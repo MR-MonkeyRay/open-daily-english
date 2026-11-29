@@ -1,0 +1,575 @@
+openapi: 3.1.0
+info:
+  title: Open Daily English Public API
+  version: 1.0.0
+  summary: Auth-free bilingual (EN/ZH) Daily English, Random Lexicon & Multi-Format Public API
+  description: |
+    Public, zero-authentication REST API for **Open Daily English (开放每日英语)**.
+    Supports dual-track content negotiation (`?format=` / `.ext` suffix > HTTP `Accept` header)
+    across 8 output representations (`json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js`),
+    always emitting `Vary: Accept` and IETF `RateLimit-*` headers.
+  license:
+    name: GPL-3.0-only
+    url: https://www.gnu.org/licenses/gpl-3.0.html
+servers:
+  - url: http://localhost:8080
+    description: Local API server or Docker Compose gateway
+paths:
+  /healthz:
+    get:
+      operationId: getHealthz
+      summary: Liveness and database connectivity probe
+      responses:
+        '200':
+          description: Healthy API server and active dataset version
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, dataset_version, server_timezone]
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  dataset_version:
+                    type: integer
+                    example: 1
+                  server_timezone:
+                    type: string
+                    example: Asia/Shanghai
+        '503':
+          $ref: '#/components/responses/ProblemResponse'
+
+  /api/v1/meta:
+    get:
+      operationId: getServiceMeta
+      summary: Dataset version, inventory counts, server timezone, and filter enumerations
+      parameters:
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [json, yaml]
+      responses:
+        '200':
+          description: Service capability metadata
+          headers:
+            Vary:
+              schema:
+                type: string
+                example: Accept
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetaEnvelope'
+            application/yaml:
+              schema:
+                type: string
+
+  /api/v1/tags:
+    get:
+      operationId: getTagsAlias
+      summary: Alias of /api/v1/meta returning available CEFR, POS, and tag enumerations
+      parameters:
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [json, yaml]
+      responses:
+        '200':
+          description: Available filter enumerations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetaEnvelope'
+
+  /api/v1/daily:
+    get:
+      operationId: getDailyEdition
+      summary: Authoritative daily bilingual word and quote (rolls over at server local midnight)
+      parameters:
+        - name: date
+          in: query
+          description: Historical date in YYYY-MM-DD (must not exceed server local date)
+          schema:
+            type: string
+            format: date
+        - $ref: '#/components/parameters/FormatParam'
+        - $ref: '#/components/parameters/IncludeParam'
+        - $ref: '#/components/parameters/ExamplesParam'
+        - $ref: '#/components/parameters/IpaVariantParam'
+        - $ref: '#/components/parameters/ThemeParam'
+        - $ref: '#/components/parameters/SelectParam'
+      responses:
+        '200':
+          description: Daily edition rendered in negotiated format
+          headers:
+            Vary:
+              schema:
+                type: string
+                example: Accept
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailyEnvelope'
+            text/plain:
+              schema:
+                type: string
+            text/csv:
+              schema:
+                type: string
+            application/xml:
+              schema:
+                type: string
+            application/yaml:
+              schema:
+                type: string
+            text/markdown:
+              schema:
+                type: string
+            image/svg+xml:
+              schema:
+                type: string
+            application/javascript:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/ProblemResponse'
+        '406':
+          $ref: '#/components/responses/ProblemResponse'
+
+  /api/v1/daily/history:
+    get:
+      operationId: getDailyHistory
+      summary: Recent materialized daily editions up to server local date
+      parameters:
+        - name: days
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 7
+        - name: before
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [json, csv, xml, yaml, markdown]
+      responses:
+        '200':
+          description: Ordered list of daily editions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailyHistoryEnvelope'
+
+  /api/v1/words/random:
+    get:
+      operationId: getRandomWords
+      summary: Uniform O(1) filtered random bilingual word cards without ORDER BY RAND()
+      parameters:
+        - name: count
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 1
+        - name: seed
+          in: query
+          description: Optional deterministic PRNG seed for reproducible sampling
+          schema:
+            type: string
+        - name: cefr
+          in: query
+          description: Comma-separated CEFR filter (A1,A2,B1,B2,C1,C2)
+          schema:
+            type: string
+        - name: pos
+          in: query
+          description: Comma-separated POS filter (n,v,adj,adv,prep,conj,pron,interj,phr)
+          schema:
+            type: string
+        - name: tag
+          in: query
+          description: Comma-separated corpus tags (e.g. core,cet4,cet6,ielts,toefl,gre)
+          schema:
+            type: string
+        - name: diff
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 5
+        - name: min_len
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 64
+        - name: max_len
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 64
+        - $ref: '#/components/parameters/FormatParam'
+        - $ref: '#/components/parameters/IncludeParam'
+        - $ref: '#/components/parameters/ExamplesParam'
+        - $ref: '#/components/parameters/IpaVariantParam'
+        - $ref: '#/components/parameters/ThemeParam'
+        - $ref: '#/components/parameters/SelectParam'
+      responses:
+        '200':
+          description: Sampled lexical entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WordsEnvelope'
+        '400':
+          $ref: '#/components/responses/ProblemResponse'
+
+  /api/v1/random:
+    get:
+      operationId: getRandomWordsAlias
+      summary: Short alias for /api/v1/words/random
+      responses:
+        '200':
+          description: Sampled lexical entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WordsEnvelope'
+
+  /api/v1/quotes/random:
+    get:
+      operationId: getRandomQuotes
+      summary: Random attributed bilingual proverbs and quotes
+      parameters:
+        - name: count
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 1
+        - name: seed
+          in: query
+          schema:
+            type: string
+        - name: category
+          in: query
+          schema:
+            type: string
+        - name: min_len
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000
+        - name: max_len
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000
+        - $ref: '#/components/parameters/FormatParam'
+        - $ref: '#/components/parameters/ThemeParam'
+        - $ref: '#/components/parameters/SelectParam'
+      responses:
+        '200':
+          description: Sampled bilingual quotes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotesEnvelope'
+
+  /api/v1/words/{word}:
+    get:
+      operationId: getWordByHeadword
+      summary: Exact headword dictionary lookup (supports optional .svg/.md/.yaml suffix)
+      parameters:
+        - name: word
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [json, text, markdown, xml, yaml, svg]
+        - $ref: '#/components/parameters/IncludeParam'
+        - $ref: '#/components/parameters/ExamplesParam'
+        - $ref: '#/components/parameters/IpaVariantParam'
+        - $ref: '#/components/parameters/ThemeParam'
+      responses:
+        '200':
+          description: Matched lexical card
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SingleWordEnvelope'
+        '404':
+          $ref: '#/components/responses/ProblemResponse'
+
+components:
+  parameters:
+    FormatParam:
+      name: format
+      in: query
+      description: Explicit output format override (highest priority over Accept header)
+      schema:
+        type: string
+        enum: [json, text, csv, xml, yaml, markdown, svg, js]
+    IncludeParam:
+      name: include
+      in: query
+      description: Comma-separated projection fields (ipa,senses,zh,en,examples,exchange,tags)
+      schema:
+        type: string
+    ExamplesParam:
+      name: examples
+      in: query
+      schema:
+        type: boolean
+        default: true
+    IpaVariantParam:
+      name: ipa_variant
+      in: query
+      schema:
+        type: string
+        enum: [both, us, uk]
+        default: both
+    ThemeParam:
+      name: theme
+      in: query
+      description: Visual theme for SVG card output
+      schema:
+        type: string
+        enum: [light, dark]
+        default: light
+    SelectParam:
+      name: select
+      in: query
+      description: CSS selector target when rendering format=js DOM embed snippet
+      schema:
+        type: string
+
+  responses:
+    ProblemResponse:
+      description: RFC 9457 Problem Details error response
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+
+  schemas:
+    ProblemDetails:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+
+    IPA:
+      type: object
+      properties:
+        uk:
+          type: string
+        us:
+          type: string
+
+    Sense:
+      type: object
+      required: [pos]
+      properties:
+        pos:
+          type: string
+        zh:
+          type: string
+        en:
+          type: string
+        source:
+          type: string
+
+    Example:
+      type: object
+      required: [en, zh, source, attribution, license]
+      properties:
+        en:
+          type: string
+        zh:
+          type: string
+        source:
+          type: string
+        attribution:
+          type: string
+        license:
+          type: string
+
+    Word:
+      type: object
+      required: [id, word]
+      properties:
+        id:
+          type: integer
+        word:
+          type: string
+        ipa:
+          $ref: '#/components/schemas/IPA'
+        cefr:
+          type: string
+        ngsl_tier:
+          type: string
+        collins:
+          type: integer
+        oxford_3000:
+          type: boolean
+        tags:
+          type: array
+          items:
+            type: string
+        exchange:
+          type: object
+          additionalProperties:
+            type: string
+        senses:
+          type: array
+          items:
+            $ref: '#/components/schemas/Sense'
+        examples:
+          type: array
+          items:
+            $ref: '#/components/schemas/Example'
+
+    Quote:
+      type: object
+      required: [id, en, zh, author, category, source, attribution, license]
+      properties:
+        id:
+          type: integer
+        en:
+          type: string
+        zh:
+          type: string
+        author:
+          type: string
+        category:
+          type: string
+        source:
+          type: string
+        attribution:
+          type: string
+        license:
+          type: string
+
+    DailyEdition:
+      type: object
+      required: [date, server_tz, word, quote]
+      properties:
+        date:
+          type: string
+          format: date
+        server_tz:
+          type: string
+        word:
+          $ref: '#/components/schemas/Word'
+        quote:
+          $ref: '#/components/schemas/Quote'
+
+    ResponseMeta:
+      type: object
+      required: [dataset_version, server_date, server_timezone, utc_offset, license_notice]
+      properties:
+        dataset_version:
+          type: integer
+        server_date:
+          type: string
+          format: date
+        server_timezone:
+          type: string
+        utc_offset:
+          type: string
+        next_rollover_in_sec:
+          type: integer
+        count:
+          type: integer
+        seed:
+          type: string
+        fallback_from_date:
+          type: string
+        license_notice:
+          type: string
+
+    DailyEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          $ref: '#/components/schemas/DailyEdition'
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    DailyHistoryEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/DailyEdition'
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    WordsEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Word'
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    SingleWordEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          $ref: '#/components/schemas/Word'
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    QuotesEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Quote'
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    MetaEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'

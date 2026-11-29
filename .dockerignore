@@ -1,0 +1,26 @@
+# Git and editor metadata
+.git
+.gitignore
+.idea
+.vscode
+
+# Local environment secrets and build caches
+.env
+*.log
+*.patch
+*.zip
+bin/
+dist/
+coverage.out
+
+# Frontend local node_modules and Vite output
+web/node_modules
+web/dist
+web/*.tsbuildinfo
+
+# Python test and bytecode caches
+__pycache__
+**/__pycache__
+.pytest_cache
+scripts/.pytest_cache
+scripts/data

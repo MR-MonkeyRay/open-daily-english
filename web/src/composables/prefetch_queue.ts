@@ -1,0 +1,223 @@
+/**
+ * @fileoverview Sliding prefetch buffer composable for 0ms random word cards.
+ * Maintains a pre-fetched queue of random lexical entries and replenishes
+ * asynchronously when remaining items drop to or below `LOW_WATERMARK`.
+ */
+
+import {computed, ref, type ComputedRef, type Ref} from 'vue';
+import type {ApiEnvelope, LexicalWord, RandomFilterOptions} from '../types';
+
+const BUFFER_BATCH_SIZE = 6;
+const LOW_WATERMARK = 2;
+const MAX_HISTORY_ITEMS = 40;
+
+/** State and actions exposed by `useWordPrefetchQueue`. */
+export interface WordPrefetchQueue {
+  currentWord: Ref<LexicalWord | null>;
+  bufferedCount: ComputedRef<number>;
+  canGoBack: ComputedRef<boolean>;
+  isLoading: Ref<boolean>;
+  errorMessage: Ref<string>;
+  nextWord: () => Promise<void>;
+  previousWord: () => void;
+  resetWithFilters: (filters: RandomFilterOptions) => Promise<void>;
+}
+
+function buildRandomWordsUrl(
+  filters: RandomFilterOptions,
+  count: number,
+): string {
+  const params = new URLSearchParams();
+  params.set('count', String(count));
+  params.set('examples', 'true');
+  if (filters.cefr) {
+    params.set('cefr', filters.cefr);
+  }
+  if (filters.pos) {
+    params.set('pos', filters.pos);
+  }
+  if (filters.tag) {
+    params.set('tag', filters.tag);
+  }
+  if (filters.ipaVariant !== 'both') {
+    params.set('ipa_variant', filters.ipaVariant);
+  }
+  return `/api/v1/words/random?${params.toString()}`;
+}
+
+/**
+ * Creates a reactive prefetch queue backed by `/api/v1/words/random`.
+ */
+export function useWordPrefetchQueue(
+  initialFilters: RandomFilterOptions,
+): WordPrefetchQueue {
+  const queue = ref<LexicalWord[]>([]);
+  const history = ref<LexicalWord[]>([]);
+  const historyIndex = ref<number>(-1);
+  const currentWord = ref<LexicalWord | null>(null);
+  const isLoading = ref<boolean>(false);
+  const errorMessage = ref<string>('');
+
+  let activeFilters: RandomFilterOptions = {...initialFilters};
+  let inflightPromise: Promise<void> | null = null;
+  let generation = 0;
+
+  async function fetchBatch(
+    targetGen: number,
+    count: number,
+  ): Promise<LexicalWord[]> {
+    const response = await fetch(buildRandomWordsUrl(activeFilters, count), {
+      headers: {Accept: 'application/json'},
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} while fetching random words`);
+    }
+    const payload = (await response.json()) as ApiEnvelope<LexicalWord[]>;
+    if (targetGen !== generation) {
+      return [];
+    }
+    return Array.isArray(payload.data) ? payload.data : [];
+  }
+
+  async function replenishIfNeeded(): Promise<void> {
+    if (queue.value.length > LOW_WATERMARK || inflightPromise !== null) {
+      return;
+    }
+    const reqGen = generation;
+    inflightPromise = (async () => {
+      try {
+        const items = await fetchBatch(reqGen, BUFFER_BATCH_SIZE);
+        if (reqGen === generation && items.length > 0) {
+          const seenIds = new Set<number>(queue.value.map((w) => w.id));
+          if (currentWord.value) {
+            seenIds.add(currentWord.value.id);
+          }
+          for (const item of items) {
+            if (!seenIds.has(item.id)) {
+              queue.value.push(item);
+              seenIds.add(item.id);
+            }
+          }
+          if (queue.value.length === 0) {
+            queue.value.push(...items);
+          }
+        }
+      } catch (err: unknown) {
+        if (reqGen === generation && currentWord.value === null) {
+          errorMessage.value =
+            err instanceof Error ? err.message : 'Failed to load random words';
+        }
+      } finally {
+        if (reqGen === generation) {
+          inflightPromise = null;
+        }
+      }
+    })();
+    await inflightPromise;
+  }
+
+  function pushToHistory(word: LexicalWord): void {
+    if (historyIndex.value < history.value.length - 1) {
+      history.value = history.value.slice(0, historyIndex.value + 1);
+    }
+    history.value.push(word);
+    if (history.value.length > MAX_HISTORY_ITEMS) {
+      history.value.shift();
+    }
+    historyIndex.value = history.value.length - 1;
+  }
+
+  async function nextWord(): Promise<void> {
+    errorMessage.value = '';
+    if (historyIndex.value >= 0 && historyIndex.value < history.value.length - 1) {
+      historyIndex.value += 1;
+      currentWord.value = history.value[historyIndex.value] ?? null;
+      return;
+    }
+
+    if (queue.value.length > 0) {
+      const shifted = queue.value.shift() ?? null;
+      if (shifted !== null) {
+        currentWord.value = shifted;
+        pushToHistory(shifted);
+      }
+      void replenishIfNeeded();
+      return;
+    }
+
+    isLoading.value = true;
+    try {
+      await replenishIfNeeded();
+      const shifted = queue.value.shift() ?? null;
+      if (shifted !== null) {
+        currentWord.value = shifted;
+        pushToHistory(shifted);
+        void replenishIfNeeded();
+      } else {
+        errorMessage.value = '当前筛选条件下暂无匹配词条，请放宽筛选条件重试。';
+      }
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  function previousWord(): void {
+    if (historyIndex.value <= 0) {
+      return;
+    }
+    historyIndex.value -= 1;
+    currentWord.value = history.value[historyIndex.value] ?? null;
+  }
+
+  async function resetWithFilters(filters: RandomFilterOptions): Promise<void> {
+    generation += 1;
+    inflightPromise = null;
+    activeFilters = {...filters};
+    queue.value = [];
+    history.value = [];
+    historyIndex.value = -1;
+    errorMessage.value = '';
+    isLoading.value = true;
+    const reqGen = generation;
+    try {
+      const batch = await fetchBatch(reqGen, BUFFER_BATCH_SIZE);
+      if (reqGen !== generation) {
+        return;
+      }
+      if (batch.length === 0) {
+        currentWord.value = null;
+        errorMessage.value = '当前筛选条件下未找到匹配单词，请切换等级或词性。';
+        return;
+      }
+      const [first, ...rest] = batch;
+      if (first !== undefined) {
+        currentWord.value = first;
+        pushToHistory(first);
+      }
+      queue.value = rest;
+    } catch (err: unknown) {
+      if (reqGen === generation) {
+        errorMessage.value =
+          err instanceof Error ? err.message : '加载随机词卡失败';
+      }
+    } finally {
+      if (reqGen === generation) {
+        isLoading.value = false;
+      }
+    }
+  }
+
+  const bufferedCount = computed<number>(() => queue.value.length);
+  const canGoBack = computed<boolean>(() => historyIndex.value > 0);
+
+  return {
+    currentWord,
+    bufferedCount,
+    canGoBack,
+    isLoading,
+    errorMessage,
+    nextWord,
+    previousWord,
+    resetWithFilters,
+  };
+}

@@ -1,0 +1,22 @@
+# syntax=docker/dockerfile:1
+# Run-to-completion Dockerfile for the Python 3.12 etl-worker job (root context).
+
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app
+
+WORKDIR /app
+
+COPY scripts/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt \
+    && useradd -m -u 10002 etl \
+    && mkdir -p /work/data \
+    && chown -R etl:etl /app /work
+
+COPY --chown=etl:etl scripts/ /app/
+RUN chmod +x /app/entrypoint.sh /app/run_etl.py /app/verify_import.py
+
+USER etl
+ENTRYPOINT ["/app/entrypoint.sh"]
