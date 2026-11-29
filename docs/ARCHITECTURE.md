@@ -1,8 +1,8 @@
 # Architecture & Engineering Standards (`open-daily-english`)
 
-## 1. Repository Layout & Configuration Architecture
+## 1. Repository Layout & Self-Contained `deployments/` Topology
 
-The repository follows the official Go team [Organizing a Go module — Server project](https://go.dev/doc/modules/layout) layout with `go.mod` and semantic `VERSION` at the repository root, compiler-enforced private packages ([Go 1.4 internal packages](https://go.dev/doc/go1.4)) under `internal/`, structured YAML configuration files under `configs/`, build scripts and Dockerfiles under `build/`, and pure deployment manifests under `deployments/` ([golang-standards/project-layout](https://github.com/golang-standards/project-layout)):
+The repository follows the official Go team [Organizing a Go module — Server project](https://go.dev/doc/modules/layout) layout with `go.mod` and semantic `VERSION` at the repository root, compiler-enforced private packages ([Go 1.4 internal packages](https://go.dev/doc/go1.4)) under `internal/`, build scripts and Dockerfiles under `build/`, and a 100% self-contained deployment directory under `deployments/` ([golang-standards/project-layout](https://github.com/golang-standards/project-layout)):
 
 ```text
 open-daily-english/
@@ -10,9 +10,9 @@ open-daily-english/
 ├── VERSION                        # Canonical SemVer version file (e.g. v0.1.0)
 ├── Makefile                       # Unified fmt, vet, test, build, package, and deploy targets
 ├── .github/workflows/ci.yml       # CI test pipeline + main-branch idempotent tag/GHCR publisher
-├── configs/
-│   ├── api.yaml                   # Structured YAML config for api-server (port 10621)
-│   └── etl.yaml                   # Structured YAML config for etl-worker batch job
+├── configs/                       # Default YAML configs for local development & image defaults
+│   ├── api.yaml
+│   └── etl.yaml
 ├── cmd/
 │   └── api-server/main.go         # Stateless HTTP API entrypoint (-config & -version flags)
 ├── internal/
@@ -27,22 +27,28 @@ open-daily-english/
 │   └── version/                   # Build-time -ldflags version & VCS metadata provider
 ├── build/
 │   ├── build.sh                   # Unified binary, release tarball, and container build script
-│   └── package/                   # Multi-stage Dockerfiles (default ENV TZ=Asia/Shanghai)
-├── deployments/
-│   ├── docker-compose.yml         # Pull-only GHCR deployment (10620 web / 10621 api)
-│   └── nginx/nginx.conf           # Nginx gateway (:10620 -> api-server:10621 + limit_req_zone)
+│   └── package/                   # Multi-stage Dockerfiles (TZ=Asia/Shanghai, USER 1000:1000)
+├── deployments/                   # Self-contained deployment tree (bind mounts only, no named volumes)
+│   ├── docker-compose.yml         # Pull-only GHCR deployment (user: "1000:1000", 10620/10621)
+│   ├── configs/                   # Tracked deployment YAML templates (*.example.yaml)
+│   │   ├── api.example.yaml
+│   │   └── etl.example.yaml
+│   ├── data/etl/                  # Host directory bind mount for ETL cache
+│   └── nginx/nginx.conf           # Rootless Nginx gateway (:10620 -> :10621 + limit_req_zone)
 ├── api/openapi.yaml               # OpenAPI 3.1 contract
 ├── web/                           # Vue 3 + TypeScript + Vite SPA (dev port 10620 -> 10621)
 └── scripts/                       # Python 3.12 run-to-completion etl-worker + MySQL DDL/grants
 ```
 
-## 2. File-Based YAML Configuration, Timezone & Sequential Ports
+## 2. YAML Configuration, Rootless `1000:1000` Security & Gateway Rate Limiting
 
-- **Strict YAML Configuration (Zero Env Overrides)**: Both `api-server` (`configs/api.yaml` via `gopkg.in/yaml.v3` `KnownFields(true)`) and `etl-worker` (`configs/etl.yaml` via `scripts/ode_etl/config.py`) read all runtime settings strictly from YAML files passed via `-config` / `--config`, rejecting unknown keys at startup so configuration typos fail fast.
-- **Default `Asia/Shanghai` Timezone in Dockerfiles**: `build/package/Dockerfile.{api,web,etl}` install `tzdata` and set `ENV TZ=Asia/Shanghai` directly inside the image layers. Operators only need to populate `server.timezone` in `configs/api.yaml` when overriding `Asia/Shanghai`.
+- **Strict YAML Configuration & Synced Deployment Examples**: Both `api-server` and `etl-worker` load configuration exclusively from YAML files (`-config` / `--config`) with unknown-key rejection. Unit tests in `internal/config/config_test.go` and `scripts/tests/test_etl.py` verify that `deployments/configs/{api,etl}.example.yaml` remain strictly synchronized with `configs/{api,etl}.yaml`.
+- **Current-Directory Bind Mounts & `1000:1000` User Enforcement**:
+  - `deployments/docker-compose.yml` uses only `./...` bind mounts inside `deployments/` (`./configs/api.yaml`, `./configs/etl.yaml`, `./nginx/nginx.conf`, `./data/etl`), completely eliminating opaque Docker-managed named volumes.
+  - All three images (`Dockerfile.api`, `Dockerfile.web`, `Dockerfile.etl`) set `ENV TZ=Asia/Shanghai` and `USER 1000:1000`, and `deployments/docker-compose.yml` enforces `user: "1000:1000"`. `deployments/nginx/nginx.conf` writes PID and proxy temp files under `/tmp` so Nginx runs cleanly without root privileges.
 - **Sequential Service Ports & Gateway-First Rate Limiting**:
-  - **`10620` (`web-gateway` / Nginx & Vite)**: Hosts static SPA bundles, reverse-proxies `/api/` and `/healthz` to `api-server:10621`, and enforces IP rate limiting via `limit_req_zone` (`25r/s`, `burst=50`), returning RFC 9457 `application/problem+json` on HTTP `429`.
-  - **`10621` (`api-server` / Go)**: Stateless REST backend. `security.rate_limit.enabled` in `configs/api.yaml` defaults to `false` to avoid redundant double-throttling behind Nginx, while preserving `requests_per_second` and `burst` settings so operators exposing `:10621` directly can flip `enabled: true`.
+  - **`10620` (`web-gateway`)**: Serves SPA static assets, proxies `/api/` and `/healthz` to `api-server:10621`, and enforces IP rate limiting via `limit_req_zone` (`25r/s`, `burst=50`).
+  - **`10621` (`api-server`)**: Stateless Go backend with `security.rate_limit.enabled: false` by default (configurable to `true` when exposed directly without Nginx).
 
 ## 3. Dual-Backend Split, Hot Reload & Content Negotiation
 

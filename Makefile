@@ -1,4 +1,4 @@
-.PHONY: all fmt vet test test-go test-etl build-api build-web package images etl-seed compose-up compose-etl compose-down clean
+.PHONY: all fmt vet test test-go test-etl build-api build-web package images etl-seed deploy-init compose-up compose-etl compose-down clean
 
 GO ?= go
 PYTHON ?= python3
@@ -36,10 +36,15 @@ images:
 etl-seed:
 	PYTHONPATH=scripts $(PYTHON) scripts/run_etl.py --config configs/etl.yaml --mode seed
 
-compose-up:
+deploy-init:
+	mkdir -p deployments/data/etl
+	[ -f deployments/configs/api.yaml ] || cp deployments/configs/api.example.yaml deployments/configs/api.yaml
+	[ -f deployments/configs/etl.yaml ] || cp deployments/configs/etl.example.yaml deployments/configs/etl.yaml
+
+compose-up: deploy-init
 	docker compose -f $(COMPOSE_FILE) up -d api-server web-gateway
 
-compose-etl:
+compose-etl: deploy-init
 	docker compose -f $(COMPOSE_FILE) --profile etl run --rm etl-worker
 
 compose-down:

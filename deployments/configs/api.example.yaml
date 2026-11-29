@@ -1,0 +1,42 @@
+# Open Daily English — API Server Deployment Configuration Example
+# Copy this file to deployments/configs/api.yaml before starting containers:
+#   cp configs/api.example.yaml configs/api.yaml
+
+server:
+  host: "0.0.0.0"
+  port: 10621
+  # Leave empty to use container default TZ (Asia/Shanghai in Dockerfile),
+  # or specify an IANA timezone such as "Asia/Shanghai" or "UTC".
+  timezone: ""
+  read_header_timeout: 5s
+  read_timeout: 10s
+  write_timeout: 15s
+  idle_timeout: 60s
+  shutdown_timeout: 8s
+
+database:
+  host: "host.docker.internal"
+  port: 3306
+  name: "open_daily_english"
+  # Least-privilege account: SELECT on lexicon tables + INSERT on daily_editions only.
+  user: "ode_api_ro"
+  password: "change_me_readonly_password"
+  max_open_conns: 30
+  max_idle_conns: 10
+  conn_max_lifetime: 15m
+  connect_timeout: 5s
+  read_timeout: 5s
+  write_timeout: 5s
+
+lexicon:
+  daily_secret_salt: "open-daily-english-v1"
+  reload_poll_interval: 60s
+
+security:
+  cors_allow_origin: "*"
+  # Disabled by default; request throttling is handled by upstream Nginx (port 10620).
+  # Set enabled: true if exposing api-server (port 10621) directly without Nginx.
+  rate_limit:
+    enabled: false
+    requests_per_second: 25
+    burst: 50

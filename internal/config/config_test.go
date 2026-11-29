@@ -11,21 +11,32 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
 )
 
-func TestLoadDefaultRepoConfig(t *testing.T) {
-	cfgPath := filepath.Join("..", "..", "configs", "api.yaml")
-	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		t.Fatalf("config.Load(%q) unexpected error: %v", cfgPath, err)
+func TestLoadDefaultAndDeploymentExampleConfigs(t *testing.T) {
+	paths := []string{
+		filepath.Join("..", "..", "configs", "api.yaml"),
+		filepath.Join("..", "..", "deployments", "configs", "api.example.yaml"),
 	}
 
-	if got, want := cfg.Server.Port, config.DefaultAPIPort; got != want {
-		t.Errorf("cfg.Server.Port = %d, want %d", got, want)
+	var loaded []config.Config
+	for _, p := range paths {
+		cfg, err := config.Load(p)
+		if err != nil {
+			t.Fatalf("config.Load(%q) unexpected error: %v", p, err)
+		}
+		if got, want := cfg.Server.Port, config.DefaultAPIPort; got != want {
+			t.Errorf("%s: cfg.Server.Port = %d, want %d", p, got, want)
+		}
+		if cfg.Security.RateLimit.Enabled {
+			t.Errorf("%s: cfg.Security.RateLimit.Enabled = true, want false by default", p)
+		}
+		if got, want := cfg.Lexicon.ReloadPollInterval, 60*time.Second; got != want {
+			t.Errorf("%s: cfg.Lexicon.ReloadPollInterval = %v, want %v", p, got, want)
+		}
+		loaded = append(loaded, cfg)
 	}
-	if cfg.Security.RateLimit.Enabled {
-		t.Errorf("cfg.Security.RateLimit.Enabled = true, want false by default")
-	}
-	if got, want := cfg.Lexicon.ReloadPollInterval, 60*time.Second; got != want {
-		t.Errorf("cfg.Lexicon.ReloadPollInterval = %v, want %v", got, want)
+
+	if diff := cmp.Diff(loaded[0], loaded[1]); diff != "" {
+		t.Errorf("configs/api.yaml and deployments/configs/api.example.yaml drifted (-root +deploy):\n%s", diff)
 	}
 }
 

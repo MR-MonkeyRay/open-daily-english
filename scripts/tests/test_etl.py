@@ -69,6 +69,9 @@ def test_yaml_config_load_and_unknown_key_rejection(tmp_path: pathlib.Path) -> N
         pathlib.Path(__file__).resolve().parent.parent.parent / 'configs' / 'etl.yaml'
     )
     cfg = etl_config.load_config(repo_cfg_path)
+    deploy_example = repo_cfg_path.parent.parent / 'deployments' / 'configs' / 'etl.example.yaml'
+    deploy_cfg = etl_config.load_config(deploy_example)
+    assert cfg == deploy_cfg
     assert cfg.database.port == 3306
     assert cfg.database.user == 'ode_etl_rw'
     assert cfg.etl.mode == 'seed'

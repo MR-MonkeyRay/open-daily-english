@@ -5,11 +5,13 @@
 .idea
 .vscode
 
-# Local environment secrets and build outputs
+# Local environment secrets, deployment runtime data, and build outputs
 .env
 configs/*.local.yaml
 deployments/.env
-configs/*.local.yaml
+deployments/configs/api.yaml
+deployments/configs/etl.yaml
+deployments/data
 *.log
 *.patch
 *.zip

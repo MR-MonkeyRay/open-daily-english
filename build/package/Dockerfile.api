@@ -36,13 +36,15 @@ LABEL org.opencontainers.image.version="${VERSION}"
 ENV TZ=Asia/Shanghai
 
 RUN apk add --no-cache ca-certificates tzdata wget \
-    && adduser -D -u 10001 ode \
-    && mkdir -p /etc/open-daily-english
+    && (addgroup -g 1000 -S ode || true) \
+    && (adduser -u 1000 -S -G ode -H -s /sbin/nologin ode || true) \
+    && mkdir -p /etc/open-daily-english \
+    && chown -R 1000:1000 /etc/open-daily-english
 
-COPY --from=builder /out/api-server /usr/local/bin/api-server
-COPY configs/api.yaml /etc/open-daily-english/api.yaml
+COPY --from=builder --chown=1000:1000 /out/api-server /usr/local/bin/api-server
+COPY --chown=1000:1000 configs/api.yaml /etc/open-daily-english/api.yaml
 
-USER ode
+USER 1000:1000
 EXPOSE 10621
 
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \

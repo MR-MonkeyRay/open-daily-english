@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Run-to-completion Dockerfile for the Python 3.12 etl-worker job (root context).
+# Run-to-completion Dockerfile for the Python 3.12 etl-worker job (user 1000:1000).
 
 FROM python:3.12-slim
 
@@ -19,13 +19,14 @@ RUN apt-get update \
 
 COPY scripts/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt \
-    && useradd -m -u 10002 etl \
+    && (groupadd -g 1000 etl || true) \
+    && (useradd -m -u 1000 -g 1000 -s /usr/sbin/nologin etl || true) \
     && mkdir -p /work/data /etc/open-daily-english \
-    && chown -R etl:etl /app /work /etc/open-daily-english
+    && chown -R 1000:1000 /app /work /etc/open-daily-english
 
-COPY --chown=etl:etl scripts/ /app/
-COPY --chown=etl:etl configs/etl.yaml /etc/open-daily-english/etl.yaml
+COPY --chown=1000:1000 scripts/ /app/
+COPY --chown=1000:1000 configs/etl.yaml /etc/open-daily-english/etl.yaml
 RUN chmod +x /app/entrypoint.sh /app/run_etl.py /app/verify_import.py
 
-USER etl
+USER 1000:1000
 ENTRYPOINT ["/app/entrypoint.sh"]

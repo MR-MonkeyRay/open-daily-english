@@ -1,10 +1,15 @@
 # Secrets and local configuration
 .env
-configs/*.local.yaml
 .env.local
-deployments/.env
 configs/*.local.yaml
+deployments/.env
 deployments/.env.local
+deployments/configs/api.yaml
+deployments/configs/etl.yaml
+
+# Local deployment runtime data directories
+deployments/data/etl/*
+!deployments/data/etl/.gitkeep
 
 # Compiled Go binaries, release archives, and coverage artifacts
 /api-server
