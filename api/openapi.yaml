@@ -7,7 +7,7 @@ info:
     Public, zero-authentication REST API for **Open Daily English (开放每日英语)**.
     Supports dual-track content negotiation (`?format=` / `.ext` suffix > HTTP `Accept` header)
     across 8 output representations (`json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js`),
-    always emitting `Vary: Accept` and IETF `RateLimit-*` headers.
+    always emitting `Vary: Accept` (with gateway throttling or opt-in `RateLimit-*` headers).
   license:
     name: GPL-3.0-only
     url: https://www.gnu.org/licenses/gpl-3.0.html
@@ -180,7 +180,7 @@ paths:
             type: string
         - name: pos
           in: query
-          description: Comma-separated POS filter (n,v,adj,adv,prep,conj,pron,interj,phr)
+          description: Comma-separated POS filter (n,v,adj,adv,prep,conj,pron,interj,phrase)
           schema:
             type: string
         - name: tag

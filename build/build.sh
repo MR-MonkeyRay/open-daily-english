@@ -129,6 +129,7 @@ build_release_packages() {
     rm -rf "${stage_dir}/scripts/ode_etl/__pycache__"
 
     cp -a "${REPO_ROOT}/api" "${stage_dir}/api"
+    cp -a "${REPO_ROOT}/docs" "${stage_dir}/docs"
     cp -a "${REPO_ROOT}/LICENSE" "${REPO_ROOT}/README.md" "${REPO_ROOT}/VERSION" "${stage_dir}/"
 
     tar -C "${dist_dir}" -czf "${dist_dir}/${stage_name}.tar.gz" "${stage_name}"

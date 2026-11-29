@@ -469,7 +469,7 @@
     <footer class="site-footer">
       <div>
         <strong>开源语料署名 (Open Corpus Attribution):</strong>
-        词典底座融合自 skywind3000/ECDICT (MIT)、Kaikki.org / Wiktionary (CC BY-SA 4.0)、Open English WordNet 2025+ (CC BY 4.0)、Chinese Open Wordnet v1.1、CEFR-J v1.6 &amp; NGSL 1.2 (CC BY-SA 4.0)，双语例句与名言源自 Tatoeba / ManyThings.org (CC BY 2.0 FR / CC0 1.0) 及 Wikiquote (CC BY-SA 4.0)。
+        词典底座融合自 skywind3000/ECDICT (MIT)、Kaikki.org / Wiktionary (CC BY-SA 4.0)、Open English WordNet 2025+ (CC BY 4.0)、Chinese Open Wordnet v1.1、CEFR-J v1.5 &amp; NGSL 1.2 (CC BY-SA 4.0)，双语例句与名言源自 Tatoeba / ManyThings.org (CC BY 2.0 FR / CC0 1.0) 及 Wikiquote (CC BY-SA 4.0)。
       </div>
       <div class="footer-links">
         <a class="footer-link" href="/api/v1/meta" target="_blank" rel="noopener noreferrer">

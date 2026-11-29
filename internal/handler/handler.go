@@ -26,7 +26,7 @@ type ctxKey string
 const pathExtKey ctxKey = "ode_path_ext"
 
 // LicenseNotice summarizes upstream open-license corpus attributions in response metadata.
-const LicenseNotice = "ECDICT (MIT), Kaikki/Wiktionary (CC BY-SA 4.0), OEWN 2025+ (CC BY 4.0), COW v1.1, CEFR-J / NGSL 1.2 (CC BY-SA 4.0), Tatoeba / ManyThings (CC BY 2.0 FR / CC0 1.0)."
+const LicenseNotice = "ECDICT (MIT), Kaikki/Wiktionary (CC BY-SA 4.0), OEWN 2025+ (CC BY 4.0), COW v1.1, CEFR-J v1.5 / Octanove & NGSL 1.2 (CC BY-SA 4.0), Tatoeba / ManyThings (CC BY 2.0 FR / CC0 1.0), Wikiquote (CC BY-SA 4.0)."
 
 var (
 	allFormatsSet = stringSet(formatter.AllFormats)
@@ -197,7 +197,7 @@ func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
 			"skywind3000/ECDICT (MIT License)",
 			"Kaikki.org / Wiktionary via Wiktextract (CC BY-SA 4.0)",
 			"Open English WordNet 2025+ (CC BY 4.0) & Chinese Open Wordnet v1.1",
-			"CEFR-J v1.6 (Tono Lab) & Octanove C1/C2 / NGSL 1.2 (CC BY-SA 4.0)",
+			"CEFR-J v1.5 (Tono Lab) & Octanove C1/C2 / NGSL 1.2 (CC BY-SA 4.0)",
 			"Tatoeba & ManyThings.org Bilingual Sentences (CC BY 2.0 FR / CC0 1.0)",
 			"Wikiquote Bilingual Proverbs & Quotes (CC BY-SA 4.0)",
 		},
