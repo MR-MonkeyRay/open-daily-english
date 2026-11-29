@@ -1,0 +1,271 @@
+name: CI & Release
+
+on:
+  push:
+    branches:
+      - '**'
+    tags-ignore:
+      - '**'
+  pull_request:
+    branches:
+      - main
+      - develop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  backend-ci:
+    name: Backend & ETL Build + Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify gofmt formatting and go vet
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [[ -n "${unformatted}" ]]; then
+            echo "The following Go files are not formatted with gofmt:"
+            echo "${unformatted}"
+            exit 1
+          fi
+          go vet ./...
+
+      - name: Run Go unit tests
+        run: go test -v -race -coverprofile=coverage.out ./...
+
+      - name: Build Go api-server binary
+        run: |
+          ./build/build.sh api
+          ./bin/api-server --version
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/requirements.txt
+
+      - name: Install Python ETL dependencies and run pytest
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r scripts/requirements.txt pytest
+          PYTHONPATH=scripts pytest -v scripts/tests/test_etl.py
+
+  frontend-ci:
+    name: Frontend TypeCheck + Production Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies, type-check, and build SPA
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+  release-and-publish:
+    name: Release Packages & Push GHCR Images (main only)
+    needs:
+      - backend-ci
+      - frontend-ci
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout repository with full history and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check whether current VERSION is already tagged and published
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          raw_ver="$(tr -d '[:space:]' < VERSION)"
+          if [[ -z "${raw_ver}" ]]; then
+            echo "VERSION file is empty" >&2
+            exit 1
+          fi
+          ver="v${raw_ver#v}"
+          if [[ ! "${ver}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid semantic version in VERSION: ${ver}" >&2
+            exit 1
+          fi
+
+          image_ns="$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          commit_short="$(git rev-parse --short=12 HEAD)"
+          build_time="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+
+          tag_exists=false
+          if git ls-remote --exit-code --tags origin "refs/tags/${ver}" >/dev/null 2>&1; then
+            tag_exists=true
+          fi
+
+          release_exists=false
+          if gh release view "${ver}" >/dev/null 2>&1; then
+            release_exists=true
+          fi
+
+          images_exist=true
+          for svc in api-server web-gateway etl-worker; do
+            if ! docker manifest inspect "ghcr.io/${image_ns}/${svc}:${ver}" >/dev/null 2>&1; then
+              images_exist=false
+              break
+            fi
+          done
+
+          {
+            echo "version=${ver}"
+            echo "image_ns=${image_ns}"
+            echo "commit_short=${commit_short}"
+            echo "build_time=${build_time}"
+          } >> "${GITHUB_OUTPUT}"
+
+          if [[ "${tag_exists}" == "true" && "${release_exists}" == "true" && "${images_exist}" == "true" ]]; then
+            echo "should_publish=false" >> "${GITHUB_OUTPUT}"
+            echo "Version ${ver} is already tagged, released, and pushed to GHCR; passing."
+            {
+              echo "### Release Check Passed (No-Op)"
+              echo "- Version \`${ver}\` already has Git tag, GitHub Release packages, and GHCR images (\`ghcr.io/${image_ns}/*:${ver}\`)."
+            } >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "should_publish=true" >> "${GITHUB_OUTPUT}"
+            echo "Publishing version ${ver} (tag_exists=${tag_exists}, release_exists=${release_exists}, images_exist=${images_exist})."
+          fi
+
+      - name: Set up Go for release packaging
+        if: steps.check.outputs.should_publish == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node.js 22 for release packaging
+        if: steps.check.outputs.should_publish == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build release distribution archives
+        if: steps.check.outputs.should_publish == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+          GIT_COMMIT: ${{ steps.check.outputs.commit_short }}
+        run: ./build/build.sh package
+
+      - name: Set up QEMU for multi-platform builds
+        if: steps.check.outputs.should_publish == 'true'
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        if: steps.check.outputs.should_publish == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push api-server image to GHCR
+        if: steps.check.outputs.should_publish == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: build/package/Dockerfile.api
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            VERSION=${{ steps.check.outputs.version }}
+            GIT_COMMIT=${{ steps.check.outputs.commit_short }}
+            BUILD_TIME=${{ steps.check.outputs.build_time }}
+          tags: |
+            ghcr.io/${{ steps.check.outputs.image_ns }}/api-server:${{ steps.check.outputs.version }}
+            ghcr.io/${{ steps.check.outputs.image_ns }}/api-server:latest
+          cache-from: type=gha,scope=api-server
+          cache-to: type=gha,mode=max,scope=api-server
+
+      - name: Build and push web-gateway image to GHCR
+        if: steps.check.outputs.should_publish == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: build/package/Dockerfile.web
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            VERSION=${{ steps.check.outputs.version }}
+          tags: |
+            ghcr.io/${{ steps.check.outputs.image_ns }}/web-gateway:${{ steps.check.outputs.version }}
+            ghcr.io/${{ steps.check.outputs.image_ns }}/web-gateway:latest
+          cache-from: type=gha,scope=web-gateway
+          cache-to: type=gha,mode=max,scope=web-gateway
+
+      - name: Build and push etl-worker image to GHCR
+        if: steps.check.outputs.should_publish == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: build/package/Dockerfile.etl
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            VERSION=${{ steps.check.outputs.version }}
+          tags: |
+            ghcr.io/${{ steps.check.outputs.image_ns }}/etl-worker:${{ steps.check.outputs.version }}
+            ghcr.io/${{ steps.check.outputs.image_ns }}/etl-worker:latest
+          cache-from: type=gha,scope=etl-worker
+          cache-to: type=gha,scope=etl-worker,mode=max
+
+      - name: Create Git tag and publish GitHub Release packages
+        if: steps.check.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          if ! git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "${VERSION}" -m "Release ${VERSION}"
+            git push origin "refs/tags/${VERSION}"
+          fi
+
+          if gh release view "${VERSION}" >/dev/null 2>&1; then
+            gh release upload "${VERSION}" dist/* --clobber
+          else
+            gh release create "${VERSION}" dist/* \
+              --verify-tag \
+              --title "Open Daily English ${VERSION}" \
+              --generate-notes
+          fi
