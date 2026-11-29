@@ -7,7 +7,9 @@
 
 # Local environment secrets and build outputs
 .env
+configs/*.local.yaml
 deployments/.env
+configs/*.local.yaml
 *.log
 *.patch
 *.zip

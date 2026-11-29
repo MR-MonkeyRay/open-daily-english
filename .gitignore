@@ -1,7 +1,9 @@
 # Secrets and local configuration
 .env
+configs/*.local.yaml
 .env.local
 deployments/.env
+configs/*.local.yaml
 deployments/.env.local
 
 # Compiled Go binaries, release archives, and coverage artifacts

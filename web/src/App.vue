@@ -794,6 +794,7 @@ async function runPlaygroundRequest(): Promise<void> {
       'vary',
       'cache-control',
       'ratelimit-remaining',
+      'x-service-version',
       'x-dataset-version',
       'x-server-timezone',
     ];
