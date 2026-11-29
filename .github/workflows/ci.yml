@@ -142,7 +142,7 @@ jobs:
 
           images_exist=true
           for svc in api-server web-gateway etl-worker; do
-            if ! docker manifest inspect "ghcr.io/${image_ns}/${svc}:${ver}" >/dev/null 2>&1; then
+            if ! docker buildx imagetools inspect "ghcr.io/${image_ns}/${svc}:${ver}" >/dev/null 2>&1; then
               images_exist=false
               break
             fi

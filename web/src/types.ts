@@ -90,6 +90,7 @@ export interface TagStat {
 /** Service capability and dataset inventory returned by `/api/v1/meta`. */
 export interface ServiceMeta {
   service: string;
+  version?: string;
   dataset_version: number;
   word_count: number;
   example_count: number;

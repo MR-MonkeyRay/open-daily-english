@@ -1,8 +1,10 @@
 # syntax=docker/dockerfile:1
 # Multi-stage Dockerfile for the stateless Go api-server (root build context).
 
-FROM golang:1.23-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.23-alpine AS builder
 
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
 ARG VERSION=v0.1.0
 ARG GIT_COMMIT=unknown
 ARG BUILD_TIME=unknown
@@ -13,11 +15,11 @@ RUN apk add --no-cache ca-certificates tzdata
 COPY go.mod go.sum ./
 RUN go mod download
 
-COPY VERSION* ./
+COPY VERSION ./
 COPY cmd ./cmd
 COPY internal ./internal
 
-RUN CGO_ENABLED=0 GOOS=linux go build \
+RUN CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build \
     -trimpath \
     -ldflags="-s -w \
       -X github.com/MR-MonkeyRay/open-daily-english/internal/version.version=${VERSION} \
@@ -27,6 +29,9 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
     ./cmd/api-server
 
 FROM alpine:3.21
+
+ARG VERSION=v0.1.0
+LABEL org.opencontainers.image.version="${VERSION}"
 
 RUN apk add --no-cache ca-certificates tzdata wget \
     && adduser -D -u 10001 ode

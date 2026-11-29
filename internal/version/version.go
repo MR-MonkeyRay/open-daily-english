@@ -36,22 +36,32 @@ func (i Info) String() string {
 	)
 }
 
-// Current returns the active build metadata, falling back to Go VCS build info when uninjected.
-func Current() Info {
-	ver := strings.TrimSpace(version)
+func normalizeVersion(raw string, mainModuleVersion string) string {
+	ver := strings.TrimSpace(raw)
 	if ver == "" {
-		ver = "v0.1.0"
-	} else if !strings.HasPrefix(ver, "v") {
+		if mainModuleVersion != "" &&
+			!strings.Contains(mainModuleVersion, "(devel)") &&
+			!strings.HasPrefix(mainModuleVersion, "v0.0.0-") &&
+			!strings.Contains(mainModuleVersion, "+dirty") {
+			ver = mainModuleVersion
+		} else {
+			ver = "v0.1.0"
+		}
+	}
+	if !strings.HasPrefix(ver, "v") {
 		ver = "v" + ver
 	}
+	return ver
+}
 
+// Current returns the active build metadata, enriching VCS commit and timestamp when uninjected.
+func Current() Info {
 	commit := gitCommit
 	built := buildTime
+	mainModVer := ""
 
 	if bi, ok := debug.ReadBuildInfo(); ok {
-		if (ver == "v0.1.0" || ver == "") && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
-			ver = bi.Main.Version
-		}
+		mainModVer = bi.Main.Version
 		for _, s := range bi.Settings {
 			switch s.Key {
 			case "vcs.revision":
@@ -71,7 +81,7 @@ func Current() Info {
 	}
 
 	return Info{
-		Version:   ver,
+		Version:   normalizeVersion(version, mainModVer),
 		GitCommit: commit,
 		BuildTime: built,
 		GoVersion: runtime.Version(),

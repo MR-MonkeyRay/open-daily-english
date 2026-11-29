@@ -4,6 +4,7 @@ GO ?= go
 PYTHON ?= python3
 COMPOSE_FILE := deployments/docker-compose.yml
 ENV_FILE := deployments/.env
+RACE_FLAG := $(shell [ "$$($(GO) env CGO_ENABLED)" = "1" ] && echo "-race")
 
 all: fmt vet test build-api build-web
 
@@ -16,7 +17,7 @@ vet:
 test: test-go test-etl
 
 test-go:
-	$(GO) test -v -race ./...
+	$(GO) test -v $(RACE_FLAG) ./...
 
 test-etl:
 	PYTHONPATH=scripts $(PYTHON) -m pytest -v scripts/tests/test_etl.py

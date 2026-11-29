@@ -9,7 +9,7 @@
       </div>
       <div class="status-strip">
         <span class="status-pill status-pill-accent">
-          Dataset v{{ serviceMeta?.dataset_version ?? dailyMeta?.dataset_version ?? 1 }}
+          {{ serviceMeta?.version ?? 'v0.1.0' }} · Dataset v{{ serviceMeta?.dataset_version ?? dailyMeta?.dataset_version ?? 1 }}
         </span>
         <span v-if="serviceMeta" class="status-pill">
           词条 {{ serviceMeta.word_count }} · 例句 {{ serviceMeta.example_count }} · 名言 {{ serviceMeta.quote_count }}

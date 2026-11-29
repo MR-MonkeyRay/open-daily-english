@@ -33,3 +33,46 @@ func TestCurrentMatchesRootVersionFile(t *testing.T) {
 		t.Errorf("Info.String() = %q, want substring %q", got, wantVer)
 	}
 }
+
+func TestNormalizeVersionIgnoresPseudoVersions(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		mainMod string
+		want    string
+	}{
+		{
+			name:    "explicit_release_not_overwritten_by_pseudo_version",
+			raw:     "v0.1.0",
+			mainMod: "v0.0.0-20261129100535-bb285bb53b51+dirty",
+			want:    "v0.1.0",
+		},
+		{
+			name:    "strips_missing_v_prefix",
+			raw:     "0.2.0",
+			mainMod: "(devel)",
+			want:    "v0.2.0",
+		},
+		{
+			name:    "empty_raw_uses_tagged_module_version",
+			raw:     "",
+			mainMod: "v1.2.3",
+			want:    "v1.2.3",
+		},
+		{
+			name:    "empty_raw_ignores_pseudo_version",
+			raw:     "",
+			mainMod: "v0.0.0-20261129100535-bb285bb53b51",
+			want:    "v0.1.0",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := normalizeVersion(tc.raw, tc.mainMod)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("normalizeVersion(%q, %q) mismatch (-want +got):\n%s", tc.raw, tc.mainMod, diff)
+			}
+		})
+	}
+}
