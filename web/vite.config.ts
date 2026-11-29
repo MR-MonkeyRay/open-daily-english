@@ -1,12 +1,12 @@
 /**
- * @fileoverview Vite build configuration for the Open Daily English SPA.
+ * @fileoverview Vite & Vitest configuration for the Open Daily English SPA.
  * Sequential ports: 10620 (web) -> 10621 (api).
  * Note: Vite requires a default export for vite.config.ts (framework exception
  * per Google TypeScript Style Guide).
  */
 
 import vue from '@vitejs/plugin-vue';
-import {defineConfig} from 'vite';
+import {defineConfig} from 'vitest/config';
 
 export default defineConfig({
   plugins: [vue()],
@@ -25,5 +25,9 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
+  },
+  test: {
+    environment: 'jsdom',
+    include: ['src/**/*.test.ts'],
   },
 });

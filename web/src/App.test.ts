@@ -1,0 +1,489 @@
+/**
+ * @fileoverview Component integration tests for the Open Daily English SPA (`App.vue`).
+ */
+
+import {flushPromises, mount} from '@vue/test-utils';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import App from './App.vue';
+
+const MOCK_DAILY = {
+  data: {
+    date: '2026-11-29',
+    word: {
+      id: 101,
+      word: 'serendipity',
+      ipa: {uk: '/ˌser.ənˈdɪp.ə.ti/', us: '/ˌser.ənˈdɪp.ə.t̬i/'},
+      cefr: 'C1',
+      ngsl_tier: 'NAWL',
+      collins: 3,
+      oxford_3000: true,
+      exchange: {s: 'serendipities'},
+      senses: [{pos: 'n', zh: '机缘巧合', en: 'happy chance discovery'}],
+      examples: [
+        {
+          en: 'Finding that book was pure serendipity.',
+          zh: '淘到那本书纯属机缘巧合。',
+          source: 'tatoeba',
+          attribution: 'Tatoeba #1',
+          license: 'CC-BY-2.0-FR',
+        },
+      ],
+    },
+    quote: {
+      en: 'Fortune favors the prepared mind.',
+      zh: '机遇偏爱有准备的头脑。',
+      author: 'Louis Pasteur',
+      category: 'wisdom',
+      source: 'wikiquote',
+      license: 'CC-BY-SA-4.0',
+    },
+  },
+  meta: {
+    dataset_version: 20,
+    server_date: '2026-11-29',
+    server_timezone: 'Asia/Shanghai',
+    next_rollover_in_sec: 3661,
+  },
+};
+
+const MOCK_META = {
+  data: {
+    version: 'v0.1.0',
+    dataset_version: 20,
+    word_count: 36,
+    example_count: 23,
+    quote_count: 12,
+    server_date: '2026-11-29',
+    server_timezone: 'Asia/Shanghai',
+    tags: [{name: 'ielts', count: 14}],
+  },
+  meta: {
+    dataset_version: 20,
+    server_date: '2026-11-29',
+    server_timezone: 'Asia/Shanghai',
+  },
+};
+
+const MOCK_RANDOM_WORDS = {
+  data: [
+    {
+      id: 201,
+      word: 'resilience',
+      ipa: {uk: '/rɪˈzɪl.jəns/', us: '/rɪˈzɪl.jəns/'},
+      cefr: 'C1',
+      oxford_3000: true,
+      tags: ['ielts'],
+      senses: [{pos: 'n', zh: '韧性', en: 'ability to recover quickly'}],
+      examples: [
+        {
+          en: 'Resilience grows through practice.',
+          zh: '韧性在历练中成长。',
+          source: 'tatoeba',
+          attribution: 'Tatoeba #2',
+          license: 'CC-BY-2.0-FR',
+        },
+      ],
+    },
+    {
+      id: 202,
+      word: 'eloquent',
+      cefr: 'C1',
+      tags: ['toefl'],
+      senses: [{pos: 'adj', zh: '雄辩的', en: 'fluent or persuasive'}],
+    },
+  ],
+  meta: {
+    dataset_version: 20,
+    server_date: '2026-11-29',
+    server_timezone: 'Asia/Shanghai',
+  },
+};
+
+const MOCK_QUOTES = {
+  data: [
+    {
+      en: 'Knowledge is power.',
+      zh: '知识就是力量。',
+      author: 'Francis Bacon',
+      category: 'wisdom',
+      source: 'wikiquote',
+      license: 'CC-BY-SA-4.0',
+    },
+  ],
+  meta: {
+    dataset_version: 20,
+    server_date: '2026-11-29',
+    server_timezone: 'Asia/Shanghai',
+  },
+};
+
+const DEFAULT_HEADERS = {
+  'content-type': 'application/json; charset=utf-8',
+  vary: 'Accept',
+  'x-service-version': 'v0.1.0',
+  'x-dataset-version': '20',
+  'x-server-timezone': 'Asia/Shanghai',
+};
+
+describe('App.vue integration', () => {
+  const speakSpy = vi.fn();
+  const cancelSpy = vi.fn();
+  const writeTextSpy = vi.fn(() => Promise.resolve());
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    speakSpy.mockClear();
+    cancelSpy.mockClear();
+    writeTextSpy.mockClear();
+
+    vi.stubGlobal(
+      'SpeechSynthesisUtterance',
+      class {
+        text: string;
+        lang = '';
+        rate = 1;
+        constructor(text: string) {
+          this.text = text;
+        }
+      },
+    );
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {speak: speakSpy, cancel: cancelSpy},
+    });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {writeText: writeTextSpy},
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/meta')) {
+          return new Response(JSON.stringify(MOCK_META), {
+            status: 200,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        if (url.startsWith('/api/v1/daily/history')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                MOCK_DAILY.data,
+                {
+                  ...MOCK_DAILY.data,
+                  date: '2026-11-28',
+                  word: {...MOCK_DAILY.data.word, word: 'pragmatic'},
+                },
+              ],
+              meta: MOCK_DAILY.meta,
+            }),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        if (url.includes('date=2026-11-28')) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                ...MOCK_DAILY.data,
+                date: '2026-11-28',
+                word: {...MOCK_DAILY.data.word, word: 'pragmatic'},
+              },
+              meta: MOCK_DAILY.meta,
+            }),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        if (url.includes('date=2026-10-01')) {
+          return new Response(
+            JSON.stringify({
+              data: {...MOCK_DAILY.data, date: '2026-10-01'},
+              meta: {...MOCK_DAILY.meta, fallback_from_date: '2026-10-01'},
+            }),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        if (url.includes('format=svg')) {
+          return new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
+            status: 200,
+            headers: {...DEFAULT_HEADERS, 'content-type': 'image/svg+xml'},
+          });
+        }
+        if (url.startsWith('/api/v1/daily')) {
+          return new Response(JSON.stringify(MOCK_DAILY), {
+            status: 200,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          return new Response(JSON.stringify(MOCK_RANDOM_WORDS), {
+            status: 200,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return new Response(JSON.stringify(MOCK_QUOTES), {
+            status: 200,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        if (url.startsWith('/api/v1/words/ephemeral')) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                id: 303,
+                word: 'ephemeral',
+                cefr: 'C2',
+                senses: [{pos: 'adj', zh: '短暂的', en: 'short-lived'}],
+              },
+              meta: MOCK_DAILY.meta,
+            }),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        return new Response(JSON.stringify({detail: 'Not Found'}), {
+          status: 404,
+        });
+      }),
+    );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('renders daily edition, random explorer, pronunciation, lookup, and 8-format playground', async () => {
+    const wrapper = mount(App);
+    await flushPromises();
+
+    // Top status strip displays version, counts, Shanghai timezone, and formatted countdown.
+    expect(wrapper.text()).toContain('v0.1.0 · Dataset v20');
+    expect(wrapper.text()).toContain('词条 36 · 例句 23 · 名言 12');
+    expect(wrapper.text()).toContain('2026-11-29 (Asia/Shanghai)');
+    expect(wrapper.text()).toContain('01:01:01');
+
+    vi.advanceTimersByTime(2000);
+    await flushPromises();
+    expect(wrapper.text()).toContain('01:00:59');
+
+    // Daily word, inflection label ("复数"), & quote rendered cleanly.
+    expect(wrapper.text()).toContain('serendipity');
+    expect(wrapper.text()).toContain('复数: serendipities');
+    expect(wrapper.text()).toContain('机缘巧合');
+    expect(wrapper.text()).toContain('Fortune favors the prepared mind.');
+
+    // Pronunciation button invokes Web Speech API.
+    const ipaButtons = wrapper.findAll('.ipa-btn');
+    expect(ipaButtons.length).toBeGreaterThanOrEqual(2);
+    await ipaButtons[0]!.trigger('click');
+    expect(speakSpy).toHaveBeenCalledTimes(1);
+
+    // Random Explorer 0ms next/previous navigation & exact word lookup.
+    expect(wrapper.text()).toContain('resilience');
+    const nextBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('换一词 (0ms)'));
+    expect(nextBtn).toBeDefined();
+    await nextBtn!.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('eloquent');
+
+    const prevBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('上一词'));
+    await prevBtn!.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('resilience');
+
+    const searchInput = wrapper.find('input[type="search"]');
+    await searchInput.setValue('ephemeral');
+    await wrapper.find('form.lookup-bar').trigger('submit');
+    await flushPromises();
+    expect(wrapper.text()).toContain('ephemeral');
+    expect(wrapper.text()).toContain('短暂的');
+
+    // Missing word lookup displays alert banner.
+    await searchInput.setValue('unknownzz');
+    await wrapper.find('form.lookup-bar').trigger('submit');
+    await flushPromises();
+    expect(wrapper.text()).toContain('未在词库中找到 “unknownzz”');
+
+    // Historical fallback notice banner when selecting an unmaterialized past date.
+    const dateInput = wrapper.find('#daily-date-input');
+    await dateInput.setValue('2026-10-01');
+    await dateInput.trigger('change');
+    await flushPromises();
+    expect(wrapper.text()).toContain('2026-10-01 未预生成独立刊期');
+
+    // API Playground: switching to SVG renders SVG preview image & copies cURL command.
+    const svgTab = wrapper
+      .findAll('.format-tabs .chip-btn')
+      .find((b) => b.text() === 'SVG');
+    expect(svgTab).toBeDefined();
+    await svgTab!.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.svg-preview-img').exists()).toBe(true);
+    expect(wrapper.text()).toContain('x-service-version: v0.1.0');
+
+    const copyBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('复制 cURL'));
+    await copyBtn!.trigger('click');
+    await flushPromises();
+    expect(writeTextSpy).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).toContain('已复制');
+    vi.advanceTimersByTime(1700);
+    await flushPromises();
+    expect(wrapper.text()).toContain('复制 cURL');
+
+    // Switching playground endpoint to /api/v1/meta restricts format tabs to JSON & YAML.
+    const endpointSelect = wrapper.find('#pg-endpoint');
+    await endpointSelect.setValue('/api/v1/meta');
+    await endpointSelect.trigger('change');
+    await flushPromises();
+    const formatLabels = wrapper
+      .findAll('.format-tabs .chip-btn')
+      .map((b) => b.text());
+    expect(formatLabels).toEqual(['JSON', 'YAML']);
+
+    wrapper.unmount();
+  });
+
+  it('switches history date chips, resets back to today, and applies random filters and quote refresh', async () => {
+    const fetchSpy = vi.mocked(globalThis.fetch);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    // Select historical chip 2026-11-28 -> loads "pragmatic", then click "回到今日" -> restores "serendipity".
+    const historyChip = wrapper
+      .findAll('.history-strip .chip-btn')
+      .find((b) => b.text() === '2026-11-28');
+    expect(historyChip).toBeDefined();
+    await historyChip!.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('pragmatic');
+
+    const todayBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('回到今日'));
+    await todayBtn!.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('serendipity');
+
+    // Change CEFR, POS, Tag, and IPA variant selects -> triggers filtered random fetch.
+    await wrapper.find('#filter-cefr').setValue('C1');
+    await wrapper.find('#filter-pos').setValue('n');
+    await wrapper.find('#filter-tag').setValue('ielts');
+    await wrapper.find('#filter-ipa').setValue('us');
+    await flushPromises();
+
+    const calledUrls = fetchSpy.mock.calls.map((c) => String(c[0]));
+    expect(
+      calledUrls.some(
+        (u) =>
+          u.includes('/api/v1/words/random') &&
+          u.includes('cefr=C1') &&
+          u.includes('pos=n') &&
+          u.includes('tag=ielts') &&
+          u.includes('ipa_variant=us'),
+      ),
+    ).toBe(true);
+
+    // Click "随机双语名言" -> triggers quote refresh.
+    const quoteCallsBefore = calledUrls.filter((u) =>
+      u.startsWith('/api/v1/quotes/random'),
+    ).length;
+    const quoteBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('随机双语名言'));
+    await quoteBtn!.trigger('click');
+    await flushPromises();
+    const quoteCallsAfter = fetchSpy.mock.calls
+      .map((c) => String(c[0]))
+      .filter((u) => u.startsWith('/api/v1/quotes/random')).length;
+    expect(quoteCallsAfter).toBe(quoteCallsBefore + 1);
+
+    wrapper.unmount();
+  });
+
+  it('automatically refreshes daily edition and history when midnight rollover timer hits zero', async () => {
+    let dailyFetchCount = 0;
+    let historyFetchCount = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/daily/history')) {
+          historyFetchCount += 1;
+          return new Response(
+            JSON.stringify({data: [MOCK_DAILY.data], meta: MOCK_DAILY.meta}),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        if (url === '/api/v1/daily') {
+          dailyFetchCount += 1;
+          return new Response(
+            JSON.stringify({
+              ...MOCK_DAILY,
+              meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 1},
+            }),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          return new Response(JSON.stringify(MOCK_RANDOM_WORDS), {status: 200});
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return new Response(JSON.stringify(MOCK_QUOTES), {status: 200});
+        }
+        return new Response(JSON.stringify(MOCK_META), {status: 200});
+      }),
+    );
+
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(dailyFetchCount).toBe(1);
+    expect(historyFetchCount).toBe(1);
+
+    // Advance 1 second past midnight rollover -> auto-refreshes daily & history!
+    vi.advanceTimersByTime(1000);
+    await flushPromises();
+    expect(dailyFetchCount).toBe(2);
+    expect(historyFetchCount).toBe(2);
+
+    wrapper.unmount();
+  });
+
+  it('displays RFC 9457 error detail when /api/v1/daily returns HTTP 503', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === '/api/v1/daily') {
+          return new Response(
+            JSON.stringify({
+              title: 'Service Unavailable',
+              status: 503,
+              detail: 'Lexicon snapshot is warming up',
+            }),
+            {status: 503, headers: {'content-type': 'application/problem+json'}},
+          );
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          return new Response(JSON.stringify(MOCK_RANDOM_WORDS), {status: 200});
+        }
+        return new Response(JSON.stringify(MOCK_META), {status: 200});
+      }),
+    );
+
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.find('.alert-banner').text()).toContain(
+      'Lexicon snapshot is warming up',
+    );
+    wrapper.unmount();
+  });
+});

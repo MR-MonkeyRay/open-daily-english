@@ -20,10 +20,12 @@ bin/
 dist/
 coverage.out
 
-# Frontend local node_modules and Vite output
+# Frontend local node_modules, test suites, and Vite output
 web/node_modules
 web/dist
+web/coverage
 web/*.tsbuildinfo
+web/src/**/*.test.ts
 
 # Python test suite, SQL admin templates, and bytecode caches
 __pycache__
