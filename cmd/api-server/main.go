@@ -21,7 +21,16 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
+func defaultConfigPath() string {
+	const containerPath = "/etc/open-daily-english/api.yaml"
+	if _, err := os.Stat(containerPath); err == nil {
+		return containerPath
+	}
+	return "configs/api.yaml"
+}
+
 func main() {
+	configPath := flag.String("config", defaultConfigPath(), "Path to YAML configuration file")
 	showVersion := flag.Bool("version", false, "Print version information and exit")
 	flag.Parse()
 	if *showVersion {
@@ -29,11 +38,22 @@ func main() {
 		return
 	}
 
-	verInfo := version.Current()
-	cfg := config.LoadFromEnv()
-	clk := clock.NewHost()
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		log.Fatalf("[api-server] load config: %v", err)
+	}
 
-	db, err := store.NewMySQL(cfg.FormatDSN(), cfg.DBMaxOpenConns, cfg.DBMaxIdleConns)
+	clk, err := clock.New(cfg.Server.Timezone)
+	if err != nil {
+		log.Fatalf("[api-server] initialize clock: %v", err)
+	}
+
+	db, err := store.NewMySQL(
+		cfg.Database.FormatDSN(),
+		cfg.Database.MaxOpenConns,
+		cfg.Database.MaxIdleConns,
+		cfg.Database.ConnMaxLifetime,
+	)
 	if err != nil {
 		log.Fatalf("[api-server] initialize mysql: %v", err)
 	}
@@ -45,31 +65,46 @@ func main() {
 	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	if err := db.Ping(pingCtx); err != nil {
 		cancel()
-		log.Fatalf("[api-server] database ping (%s:%d/%s): %v", cfg.DBHost, cfg.DBPort, cfg.DBName, err)
+		log.Fatalf(
+			"[api-server] database ping (%s:%d/%s): %v",
+			cfg.Database.Host, cfg.Database.Port, cfg.Database.Name, err,
+		)
 	}
 	cancel()
 
-	mgr := reloader.New(db, clk, cfg.DailySecretSalt, cfg.ReloadPollInterval)
+	mgr := reloader.New(db, clk, cfg.Lexicon.DailySecretSalt, cfg.Lexicon.ReloadPollInterval)
 	if err := mgr.Init(ctx); err != nil {
 		log.Fatalf("[api-server] load initial snapshot: %v", err)
 	}
 	mgr.Start(ctx)
 
-	api := handler.New(db, mgr, clk, cfg.DailySecretSalt, cfg.RateLimitRPS, cfg.RateLimitBurst)
+	api := handler.New(db, mgr, clk, handler.Options{
+		Salt:             cfg.Lexicon.DailySecretSalt,
+		CORSAllowOrigin:  cfg.Security.CORSAllowOrigin,
+		RateLimitEnabled: cfg.Security.RateLimit.Enabled,
+		RateLimitRPS:     cfg.Security.RateLimit.RequestsPerSecond,
+		RateLimitBurst:   cfg.Security.RateLimit.Burst,
+	})
 
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
+		Addr:              cfg.Server.ListenAddr(),
 		Handler:           api.Routes(),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout,
+		ReadTimeout:       cfg.Server.ReadTimeout,
+		WriteTimeout:      cfg.Server.WriteTimeout,
+		IdleTimeout:       cfg.Server.IdleTimeout,
 	}
 
+	verInfo := version.Current()
 	go func() {
 		log.Printf(
-			"[api-server] version=%s commit=%s listening on :%s (host_tz=%s, reload_poll=%s)",
-			verInfo.Version, verInfo.GitCommit, cfg.Port, clk.TimezoneName(), cfg.ReloadPollInterval,
+			"[api-server] version=%s commit=%s listening on %s (tz=%s, rate_limit=%v, reload_poll=%s)",
+			verInfo.Version,
+			verInfo.GitCommit,
+			cfg.Server.ListenAddr(),
+			clk.TimezoneName(),
+			cfg.Security.RateLimit.Enabled,
+			cfg.Lexicon.ReloadPollInterval,
 		)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("[api-server] http server: %v", err)
@@ -78,7 +113,7 @@ func main() {
 
 	<-ctx.Done()
 	log.Println("[api-server] shutting down gracefully...")
-	shutCtx, shutCancel := context.WithTimeout(context.Background(), 8*time.Second)
+	shutCtx, shutCancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 	defer shutCancel()
 	_ = srv.Shutdown(shutCtx)
 }

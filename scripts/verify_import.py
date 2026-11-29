@@ -5,11 +5,14 @@
 
 from __future__ import annotations
 
+import argparse
+from collections.abc import Sequence
 import contextlib
 import json
-import os
+import pathlib
 import sys
 
+from ode_etl import config as etl_config
 from ode_etl import publisher
 
 
@@ -111,24 +114,30 @@ def verify_database(
             }
 
 
-def main() -> int:
-    """Runs database verification using environment credentials."""
-    host = os.environ.get('DB_HOST', '127.0.0.1')
-    port = int(os.environ.get('DB_PORT', '3306'))
-    user = os.environ.get('DB_USER') or os.environ.get(
-        'DB_READONLY_USER', 'ode_api_ro'
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parses CLI flags for `verify_import.py`."""
+    parser = argparse.ArgumentParser(
+        description='Verify Open Daily English MySQL dataset integrity'
     )
-    password = os.environ.get('DB_PASS') or os.environ.get(
-        'DB_READONLY_PASS', ''
+    parser.add_argument(
+        '--config',
+        type=pathlib.Path,
+        default=etl_config.default_config_path(),
+        help='Path to etl.yaml configuration file.',
     )
-    database = os.environ.get('DB_NAME', 'open_daily_english')
+    return parser.parse_args(argv)
 
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Runs database verification using credentials from YAML configuration."""
+    args = parse_args(argv)
+    cfg = etl_config.load_config(args.config)
     report = verify_database(
-        host=host,
-        port=port,
-        user=user,
-        password=password,
-        database=database,
+        host=cfg.database.host,
+        port=cfg.database.port,
+        user=cfg.database.user,
+        password=cfg.database.password,
+        database=cfg.database.name,
     )
     print(json.dumps(report, indent=2, default=str))
     return 0

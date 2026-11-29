@@ -10,6 +10,7 @@ import pathlib
 
 import pytest
 
+from ode_etl import config as etl_config
 from ode_etl import normalizer
 from ode_etl import publisher
 from ode_etl import seed_corpus
@@ -59,6 +60,23 @@ def test_cefr_inference_and_sentence_scoring() -> None:
     assert wc == 7 and score >= 90
     _, short_score = normalizer.score_example_sentence('Hi!', '你好！')
     assert short_score == 0
+
+
+
+def test_yaml_config_load_and_unknown_key_rejection(tmp_path: pathlib.Path) -> None:
+    """Verifies configs/etl.yaml loading and strict unknown-key rejection."""
+    repo_cfg_path = (
+        pathlib.Path(__file__).resolve().parent.parent.parent / 'configs' / 'etl.yaml'
+    )
+    cfg = etl_config.load_config(repo_cfg_path)
+    assert cfg.database.port == 3306
+    assert cfg.database.user == 'ode_etl_rw'
+    assert cfg.etl.mode == 'seed'
+
+    bad_cfg = tmp_path / 'bad.yaml'
+    bad_cfg.write_text('database:\n  unknown_opt: 123\n', encoding='utf-8')
+    with pytest.raises(etl_config.ConfigError):
+        etl_config.load_config(bad_cfg)
 
 
 @pytest.mark.skipif(

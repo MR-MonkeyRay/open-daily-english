@@ -10,13 +10,14 @@ from collections.abc import Sequence
 import contextlib
 import json
 import logging
-import os
 import pathlib
 import sys
 
+from ode_etl import config as etl_config
 from ode_etl import fetcher
 from ode_etl import publisher
 from ode_etl import seed_corpus
+import verify_import
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -29,56 +30,25 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         Parsed `argparse.Namespace`.
     """
     parser = argparse.ArgumentParser(
-        description='Open Daily English batch ETL worker'
+        description='Open Daily English batch ETL worker (YAML-configured)'
+    )
+    parser.add_argument(
+        '--config',
+        type=pathlib.Path,
+        default=etl_config.default_config_path(),
+        help='Path to etl.yaml configuration file.',
     )
     parser.add_argument(
         '--mode',
         choices=['seed', 'incremental', 'full'],
-        default=os.environ.get('ETL_MODE', 'seed'),
-        help='ETL execution mode (default: env ETL_MODE or seed).',
-    )
-    parser.add_argument(
-        '--data-dir',
-        type=pathlib.Path,
-        default=pathlib.Path(os.environ.get('ETL_DATA_DIR', './data_cache')),
-        help='Directory for cached upstream corpus archives.',
-    )
-    parser.add_argument(
-        '--init-schema',
-        action='store_true',
-        default=os.environ.get('ETL_INIT_SCHEMA', 'true').lower()
-        in {'1', 'true', 'yes'},
-        help='Apply idempotent schema.sql before importing.',
-    )
-    parser.add_argument(
-        '--max-upstream-words',
-        type=int,
-        default=int(os.environ['ETL_MAX_WORDS'])
-        if os.environ.get('ETL_MAX_WORDS')
-        else None,
-        help='Optional cap on upstream ECDICT/Kaikki rows.',
-    )
-    parser.add_argument(
-        '--max-upstream-examples',
-        type=int,
-        default=int(os.environ['ETL_MAX_EXAMPLES'])
-        if os.environ.get('ETL_MAX_EXAMPLES')
-        else None,
-        help='Optional cap on upstream bilingual sentence pairs.',
-    )
-    parser.add_argument(
-        '--kaikki-jsonl',
-        type=pathlib.Path,
-        default=pathlib.Path(os.environ['KAIKKI_JSONL_PATH'])
-        if os.environ.get('KAIKKI_JSONL_PATH')
-        else None,
-        help='Optional path to Kaikki.org English Wiktionary JSONL(.gz) dump.',
+        default=None,
+        help='Optional CLI override for etl.mode in YAML.',
     )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Runs the selected ETL pipeline and publishes buckets atomically.
+    """Runs the configured ETL pipeline and publishes buckets atomically.
 
     Args:
         argv: Optional CLI argument list.
@@ -91,65 +61,65 @@ def main(argv: Sequence[str] | None = None) -> int:
         format='%(asctime)s %(levelname)s [etl-worker] %(message)s',
     )
     args = parse_args(argv)
+    cfg = etl_config.load_config(args.config)
+    mode = args.mode or cfg.etl.mode
+
     scripts_dir = pathlib.Path(__file__).resolve().parent
     schema_path = scripts_dir / 'schema.sql'
 
-    host = os.environ.get('DB_HOST', '127.0.0.1')
-    port = int(os.environ.get('DB_PORT', '3306'))
-    user = os.environ.get('DB_USER') or os.environ.get(
-        'DB_ETL_WRITER_USER', 'ode_etl_rw'
-    )
-    password = os.environ.get('DB_PASS') or os.environ.get(
-        'DB_ETL_WRITER_PASS', ''
-    )
-    database = os.environ.get('DB_NAME', 'open_daily_english')
-
     logging.info(
-        'Connecting to MySQL %s:%d/%s as %s (mode=%s)',
-        host,
-        port,
-        database,
-        user,
-        args.mode,
+        'Connecting to MySQL %s:%d/%s as %s (mode=%s, config=%s)',
+        cfg.database.host,
+        cfg.database.port,
+        cfg.database.name,
+        cfg.database.user,
+        mode,
+        args.config,
     )
 
     with contextlib.closing(
         publisher.connect_mysql(
-            host=host,
-            port=port,
-            user=user,
-            password=password,
-            database=database,
+            host=cfg.database.host,
+            port=cfg.database.port,
+            user=cfg.database.user,
+            password=cfg.database.password,
+            database=cfg.database.name,
         )
     ) as conn:
-        if args.init_schema:
+        if cfg.etl.init_schema:
             logging.info('Applying idempotent schema from %s', schema_path)
             publisher.apply_schema(conn, schema_path)
 
         lemma_lookup: dict[str, str] = {}
 
-        if args.mode in {'incremental', 'full'}:
-            data_dir: pathlib.Path = args.data_dir
+        if mode in {'incremental', 'full'}:
+            data_dir = cfg.etl.data_dir
+            ua = cfg.etl.http_user_agent or fetcher.DEFAULT_USER_AGENT
             logging.info('Fetching upstream corpora into %s', data_dir)
             cefrj_path = fetcher.fetch_with_etag(
                 fetcher.UPSTREAM_URLS['cefrj'],
                 data_dir / 'cefrj.csv',
+                user_agent=ua,
             )
             octanove_path = fetcher.fetch_with_etag(
                 fetcher.UPSTREAM_URLS['octanove_c1c2'],
                 data_dir / 'octanove_c1c2.csv',
+                user_agent=ua,
             )
             lemma_path = fetcher.fetch_with_etag(
                 fetcher.UPSTREAM_URLS['ecdict_lemma'],
                 data_dir / 'lemma.en.txt',
+                user_agent=ua,
             )
             ecdict_path = fetcher.fetch_with_etag(
                 fetcher.UPSTREAM_URLS['ecdict_mini'],
                 data_dir / 'ecdict.mini.csv',
+                user_agent=ua,
             )
             manythings_path = fetcher.fetch_with_etag(
                 fetcher.UPSTREAM_URLS['manythings_cmn'],
                 data_dir / 'cmn-eng.zip',
+                user_agent=ua,
             )
 
             cefr_map = fetcher.load_cefr_map(cefrj_path, octanove_path)
@@ -160,21 +130,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 fetcher.iter_ecdict_csv(
                     ecdict_path,
                     cefr_map=cefr_map,
-                    max_rows=args.max_upstream_words,
+                    max_rows=cfg.etl.max_upstream_words,
                 ),
             )
             logging.info('Upserted %d upstream ECDICT entries', ec_total)
 
             if (
-                args.mode == 'full'
-                and args.kaikki_jsonl
-                and args.kaikki_jsonl.exists()
+                mode == 'full'
+                and cfg.etl.kaikki_jsonl_path
+                and cfg.etl.kaikki_jsonl_path.exists()
             ):
                 kk_total = publisher.upsert_words_and_senses(
                     conn,
                     fetcher.iter_kaikki_jsonl(
-                        args.kaikki_jsonl,
-                        max_rows=args.max_upstream_words,
+                        cfg.etl.kaikki_jsonl_path,
+                        max_rows=cfg.etl.max_upstream_words,
                     ),
                 )
                 logging.info('Upserted %d Kaikki Wiktionary entries', kk_total)
@@ -189,7 +159,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 conn,
                 fetcher.iter_manythings_bilingual(
                     manythings_path,
-                    max_rows=args.max_upstream_examples,
+                    max_rows=cfg.etl.max_upstream_examples,
                 ),
                 lemma_lookup=lemma_lookup,
             )
@@ -225,9 +195,20 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         summary = publisher.atomic_publish_buckets_and_bump_version(
             conn,
-            source_tag=f'mode:{args.mode}',
+            source_tag=f'mode:{mode}',
         )
         print(json.dumps(summary, indent=2, ensure_ascii=False))
+
+    if cfg.etl.verify_after_import:
+        report = verify_import.verify_database(
+            host=cfg.database.host,
+            port=cfg.database.port,
+            user=cfg.database.user,
+            password=cfg.database.password,
+            database=cfg.database.name,
+        )
+        logging.info('Post-import verification passed: %s', report)
+
     return 0
 
 

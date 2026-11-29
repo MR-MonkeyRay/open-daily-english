@@ -53,30 +53,52 @@ type clockSource interface {
 	TimezoneName() string
 }
 
-// API serves the auth-free public REST endpoints for Open Daily English.
-type API struct {
-	db      *store.MySQL
-	mgr     *reloader.Manager
-	clk     clockSource
-	salt    string
-	limiter *ipLimiter
+// Options configures security, CORS, and optional application-level rate limiting on API.
+type Options struct {
+	Salt             string
+	CORSAllowOrigin  string
+	RateLimitEnabled bool
+	RateLimitRPS     float64
+	RateLimitBurst   int
 }
 
-// New constructs an API handler wired to db, mgr, clk, and per-IP token-bucket limits.
+// API serves the auth-free public REST endpoints for Open Daily English.
+type API struct {
+	db         *store.MySQL
+	mgr        *reloader.Manager
+	clk        clockSource
+	salt       string
+	corsOrigin string
+	limiter    *ipLimiter
+}
+
+// New constructs an API handler wired to db, mgr, clk, and opts.
+// Application-level rate limiting is disabled unless opts.RateLimitEnabled is true.
 func New(
 	db *store.MySQL,
 	mgr *reloader.Manager,
 	clk clockSource,
-	salt string,
-	rps float64,
-	burst int,
+	opts Options,
 ) *API {
+	corsOrigin := strings.TrimSpace(opts.CORSAllowOrigin)
+	if corsOrigin == "" {
+		corsOrigin = "*"
+	}
+	salt := strings.TrimSpace(opts.Salt)
+	if salt == "" {
+		salt = "open-daily-english-v1"
+	}
+	var lim *ipLimiter
+	if opts.RateLimitEnabled {
+		lim = newIPLimiter(opts.RateLimitRPS, opts.RateLimitBurst)
+	}
 	return &API{
-		db:      db,
-		mgr:     mgr,
-		clk:     clk,
-		salt:    salt,
-		limiter: newIPLimiter(rps, burst),
+		db:         db,
+		mgr:        mgr,
+		clk:        clk,
+		salt:       salt,
+		corsOrigin: corsOrigin,
+		limiter:    lim,
 	}
 }
 
@@ -534,11 +556,15 @@ func (a *API) buildMeta(now time.Time, ver uint64, count int, seed, fallback str
 
 func (a *API) withMiddlewares(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Origin", a.corsOrigin)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type")
 		w.Header().Set("Access-Control-Max-Age", "86400")
-		w.Header().Set("Access-Control-Expose-Headers", "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Dataset-Version, X-Server-Timezone, X-Service-Version")
+		if a.limiter != nil {
+			w.Header().Set("Access-Control-Expose-Headers", "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Dataset-Version, X-Server-Timezone, X-Service-Version")
+		} else {
+			w.Header().Set("Access-Control-Expose-Headers", "X-Dataset-Version, X-Server-Timezone, X-Service-Version")
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Server-Timezone", a.clk.TimezoneName())
 		w.Header().Set("X-Service-Version", version.Current().Version)
@@ -555,7 +581,7 @@ func (a *API) withMiddlewares(next http.Handler) http.Handler {
 			return
 		}
 
-		if r.URL.Path != "/healthz" {
+		if a.limiter != nil && r.URL.Path != "/healthz" {
 			ip := extractClientIP(r)
 			ok, rem, retryAfter := a.limiter.allow(ip)
 			w.Header().Set("RateLimit-Limit", strconv.Itoa(a.limiter.burst))

@@ -7,8 +7,7 @@
 
 set -euo pipefail
 
-readonly DEFAULT_ETL_MODE="seed"
-readonly DEFAULT_DATA_DIR="/work/data"
+readonly DEFAULT_CONFIG_PATH="/etc/open-daily-english/etl.yaml"
 
 #######################################
 # Writes a timestamped error message to STDERR.
@@ -24,37 +23,27 @@ err() {
 }
 
 #######################################
-# Executes the ETL ingestion pipeline and post-import verification.
+# Executes the YAML-configured ETL pipeline.
 # Globals:
-#   ETL_MODE
-#   ETL_DATA_DIR
-#   DB_USER
-#   DB_PASS
-#   DB_ETL_WRITER_USER
-#   DB_ETL_WRITER_PASS
+#   DEFAULT_CONFIG_PATH
 # Arguments:
-#   Optional CLI flags forwarded to run_etl.py.
+#   Optional CLI flags forwarded to run_etl.py (e.g. --config /path/to/etl.yaml).
 # Returns:
 #   0 on success, non-zero on failure.
 #######################################
 main() {
-  local mode="${ETL_MODE:-${DEFAULT_ETL_MODE}}"
-  local data_dir="${ETL_DATA_DIR:-${DEFAULT_DATA_DIR}}"
-  local verify_user="${DB_USER:-${DB_ETL_WRITER_USER:-ode_etl_rw}}"
-  local verify_pass="${DB_PASS:-${DB_ETL_WRITER_PASS:-}}"
-
-  echo "[etl-worker] Starting batch ETL job (mode=${mode})..."
-  if ! python3 /app/run_etl.py --mode "${mode}" --data-dir "${data_dir}" "$@"; then
-    err "run_etl.py failed for mode=${mode}"
-    return 1
+  echo "[etl-worker] Starting YAML-configured batch ETL job..."
+  if [[ $# -eq 0 ]]; then
+    if ! python3 /app/run_etl.py --config "${DEFAULT_CONFIG_PATH}"; then
+      err "run_etl.py failed with default config ${DEFAULT_CONFIG_PATH}"
+      return 1
+    fi
+  else
+    if ! python3 /app/run_etl.py "$@"; then
+      err "run_etl.py failed"
+      return 1
+    fi
   fi
-
-  echo "[etl-worker] Running post-import verification..."
-  if ! DB_USER="${verify_user}" DB_PASS="${verify_pass}" python3 /app/verify_import.py; then
-    err "verify_import.py detected integrity violation"
-    return 1
-  fi
-
   echo "[etl-worker] Completed cleanly; exiting container to release memory."
 }
 

@@ -25,14 +25,17 @@ type MySQL struct {
 }
 
 // NewMySQL opens a configured MySQL connection pool for dsn.
-func NewMySQL(dsn string, maxOpen, maxIdle int) (*MySQL, error) {
+func NewMySQL(dsn string, maxOpen, maxIdle int, connMaxLifetime time.Duration) (*MySQL, error) {
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open mysql: %v", err)
 	}
 	db.SetMaxOpenConns(maxOpen)
 	db.SetMaxIdleConns(maxIdle)
-	db.SetConnMaxLifetime(15 * time.Minute)
+	if connMaxLifetime <= 0 {
+		connMaxLifetime = 15 * time.Minute
+	}
+	db.SetConnMaxLifetime(connMaxLifetime)
 	return &MySQL{db: db}, nil
 }
 
