@@ -76,7 +76,7 @@ def default_config_path() -> pathlib.Path:
     return repo_root / 'deployments' / 'configs' / 'etl.example.yaml'
 
 
-def _reject_unknown_keys(
+def _validate_section_keys_and_non_null(
     section_name: str,
     mapping: dict[str, Any],
     allowed: frozenset[str],
@@ -85,6 +85,13 @@ def _reject_unknown_keys(
     if unknown:
         joined = ', '.join(sorted(unknown))
         raise ConfigError(f'Unknown keys in {section_name}: {joined}')
+    null_keys = sorted(k for k, v in mapping.items() if v is None)
+    if null_keys:
+        joined_null = ', '.join(f'{section_name}.{k}' for k in null_keys)
+        raise ConfigError(
+            f'Configuration fields must not be null ({joined_null}); '
+            'comment out unused optional keys instead'
+        )
 
 
 def load_config(path: pathlib.Path) -> EtlConfig:
@@ -98,12 +105,12 @@ def load_config(path: pathlib.Path) -> EtlConfig:
     if not isinstance(raw, dict):
         raise ConfigError('Top-level YAML root must be a mapping')
 
-    _reject_unknown_keys('root', raw, ALLOWED_ROOT_KEYS)
+    _validate_section_keys_and_non_null('root', raw, ALLOWED_ROOT_KEYS)
 
-    db_raw = raw.get('database') or {}
+    db_raw = raw.get('database', {})
     if not isinstance(db_raw, dict):
         raise ConfigError('database section must be a mapping')
-    _reject_unknown_keys('database', db_raw, ALLOWED_DB_KEYS)
+    _validate_section_keys_and_non_null('database', db_raw, ALLOWED_DB_KEYS)
 
     db_port = int(db_raw.get('port', 3306))
     if db_port < 1 or db_port > 65535:
@@ -125,10 +132,10 @@ def load_config(path: pathlib.Path) -> EtlConfig:
         password=str(db_raw.get('password', '')),
     )
 
-    etl_raw = raw.get('etl') or {}
+    etl_raw = raw.get('etl', {})
     if not isinstance(etl_raw, dict):
         raise ConfigError('etl section must be a mapping')
-    _reject_unknown_keys('etl', etl_raw, ALLOWED_ETL_KEYS)
+    _validate_section_keys_and_non_null('etl', etl_raw, ALLOWED_ETL_KEYS)
 
     mode = str(etl_raw.get('mode', 'seed')).strip()
     if mode not in VALID_MODES:
@@ -137,7 +144,7 @@ def load_config(path: pathlib.Path) -> EtlConfig:
         )
 
     kaikki_raw = etl_raw.get('kaikki_jsonl_path')
-    kaikki_path = pathlib.Path(kaikki_raw) if kaikki_raw else None
+    kaikki_path = pathlib.Path(str(kaikki_raw)) if kaikki_raw else None
 
     max_words = etl_raw.get('max_upstream_words')
     max_examples = etl_raw.get('max_upstream_examples')

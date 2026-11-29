@@ -1,16 +1,16 @@
 -- Copyright 2026 Open Daily English Authors
 -- SPDX-License-Identifier: GPL-3.0-only
 --
--- Least-Privilege MySQL / MariaDB Account Provisioning Template.
--- Safe to run BEFORE or AFTER `schema.sql` (pre-creates `daily_editions` so
--- table-scoped GRANT INSERT succeeds on fresh databases).
+-- MySQL 8.0+ / MariaDB 10.6+ 最小权限双账号授权配置样例
+-- 说明：可在执行 `schema.sql` 之前或之后安全执行（脚本会预先幂等创建 `daily_editions` 表，
+-- 确保全新的空库也能直接完成单表 INSERT 细粒度授权）。执行前请务必替换下方的示例强密码。
 
 CREATE DATABASE IF NOT EXISTS open_daily_english
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS open_daily_english.daily_editions (
-    edition_date DATE NOT NULL PRIMARY KEY COMMENT 'Server host local date YYYY-MM-DD',
+    edition_date DATE NOT NULL PRIMARY KEY COMMENT '服务端本地时区日期 YYYY-MM-DD',
     word_id      INT UNSIGNED NOT NULL,
     quote_id     INT UNSIGNED NOT NULL,
     server_tz    VARCHAR(64) NOT NULL,
@@ -19,12 +19,13 @@ CREATE TABLE IF NOT EXISTS open_daily_english.daily_editions (
     KEY idx_quote (quote_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 1. Dedicated Writer Account for Batch `etl-worker`
+-- 1. 离线批处理专用读写账号（仅供按需运行的 etl-worker 使用，对应 configs/etl.yaml）
 CREATE USER IF NOT EXISTS 'ode_etl_rw'@'%' IDENTIFIED BY 'CHANGE_ME_STRONG_ETL_PASSWORD';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER
   ON open_daily_english.* TO 'ode_etl_rw'@'%';
 
--- 2. Dedicated Least-Privilege Account for 24/7 Public `api-server`
+-- 2. 常驻公共 API 最小权限账号（仅供 7x24 运行的 api-server 使用，对应 configs/api.yaml）
+-- 权限范围：全库词条/例句/名言表只读 SELECT + 仅允许向 daily_editions 表幂等写入当日刊期
 CREATE USER IF NOT EXISTS 'ode_api_ro'@'%' IDENTIFIED BY 'CHANGE_ME_STRONG_API_PASSWORD';
 GRANT SELECT ON open_daily_english.* TO 'ode_api_ro'@'%';
 GRANT INSERT ON open_daily_english.daily_editions TO 'ode_api_ro'@'%';

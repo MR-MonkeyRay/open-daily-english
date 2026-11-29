@@ -2,8 +2,10 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -129,21 +131,68 @@ func Default() Config {
 	}
 }
 
+func rejectNullNodes(node *yaml.Node, keyPath string) error {
+	if node == nil {
+		return nil
+	}
+	switch node.Kind {
+	case yaml.DocumentNode:
+		for _, child := range node.Content {
+			if err := rejectNullNodes(child, keyPath); err != nil {
+				return err
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			kNode := node.Content[i]
+			vNode := node.Content[i+1]
+			nextPath := kNode.Value
+			if keyPath != "" {
+				nextPath = keyPath + "." + kNode.Value
+			}
+			if vNode.Kind == yaml.ScalarNode && vNode.Tag == "!!null" {
+				return fmt.Errorf("config field %q must not be null (line %d); comment out unused options instead", nextPath, vNode.Line)
+			}
+			if err := rejectNullNodes(vNode, nextPath); err != nil {
+				return err
+			}
+		}
+	case yaml.SequenceNode:
+		for idx, item := range node.Content {
+			itemPath := fmt.Sprintf("%s[%d]", keyPath, idx)
+			if item.Kind == yaml.ScalarNode && item.Tag == "!!null" {
+				return fmt.Errorf("config element %q must not be null (line %d)", itemPath, item.Line)
+			}
+			if err := rejectNullNodes(item, itemPath); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Load reads, strictly decodes, and validates a YAML configuration file from path.
 func Load(path string) (Config, error) {
 	if strings.TrimSpace(path) == "" {
 		return Config{}, errors.New("configuration file path must not be empty")
 	}
-	f, err := os.Open(path)
+	rawBytes, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, fmt.Errorf("open config %q: %w", path, err)
 	}
-	defer f.Close()
+
+	var doc yaml.Node
+	if err := yaml.Unmarshal(rawBytes, &doc); err != nil {
+		return Config{}, fmt.Errorf("decode yaml config %q: %w", path, err)
+	}
+	if err := rejectNullNodes(&doc, ""); err != nil {
+		return Config{}, fmt.Errorf("validate config %q: %w", path, err)
+	}
 
 	cfg := Default()
-	dec := yaml.NewDecoder(f)
+	dec := yaml.NewDecoder(bytes.NewReader(rawBytes))
 	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil {
+	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("decode yaml config %q: %w", path, err)
 	}
 	if err := cfg.Validate(); err != nil {

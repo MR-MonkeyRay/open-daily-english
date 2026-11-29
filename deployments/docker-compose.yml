@@ -1,11 +1,12 @@
 name: open-daily-english
 
-# Self-contained deployment Compose specification (pulling GHCR images).
-# - All mounts reside under the current deployments/ directory (no Docker named volumes).
-# - All containers enforce non-root runtime user 1000:1000 by default.
-# - Sequential ports: 10620 (web-gateway) and 10621 (api-server).
+# 自包含生产部署编排文件（直接拉取 GitHub Container Registry 官方镜像）
+# - 挂载说明：统一使用当前 deployments/ 目录下的相对路径挂载，不创建 Docker 命名数据卷（volumes）
+# - 权限说明：所有容器默认强制以非特权用户 "1000:1000" 运行（宿主机 ./data/etl 目录需具备 1000:1000 写权限）
+# - 端口规划：10620 为前端网关（web-gateway），10621 为后端接口服务（api-server）
 #
-# Quick start inside deployments/:
+# 快速启动步骤（在 deployments/ 目录下执行）：
+#   mkdir -p data/etl
 #   cp configs/api.example.yaml configs/api.yaml
 #   cp configs/etl.example.yaml configs/etl.yaml
 #   docker compose --profile etl run --rm etl-worker
@@ -14,14 +15,19 @@ name: open-daily-english
 services:
   api-server:
     image: ghcr.io/mr-monkeyray/open-daily-english/api-server:latest
+    # 镜像拉取策略（可选值：always 总是检查最新镜像 | missing 本地不存在时拉取 | never 仅用本地镜像）
     pull_policy: always
+    # 容器运行 UID:GID（默认非 root 账号 "1000:1000"）
     user: "1000:1000"
+    # 重启策略（可选值：unless-stopped | always | on-failure | "no"）
     restart: unless-stopped
     ports:
+      # 宿主机端口:容器端口（若仅允许通过 web-gateway 访问，可改为 "127.0.0.1:10621:10621"）
       - "10621:10621"
     volumes:
       - ./configs/api.yaml:/etc/open-daily-english/api.yaml:ro
     extra_hosts:
+      # 将宿主机网关映射为 host.docker.internal，便于连接宿主机上的 MySQL / MariaDB
       - "host.docker.internal:host-gateway"
 
   web-gateway:
@@ -31,6 +37,7 @@ services:
     restart: unless-stopped
     depends_on:
       api-server:
+        # 依赖就绪条件（可选值：service_healthy 等待健康检查通过 | service_started 容器启动即放行）
         condition: service_healthy
     ports:
       - "10620:10620"
@@ -41,6 +48,7 @@ services:
     image: ghcr.io/mr-monkeyray/open-daily-english/etl-worker:latest
     pull_policy: always
     user: "1000:1000"
+    # 按需激活分组：默认 docker compose up 不会常驻启动，仅在指定 --profile etl 时运行并在完成后自动退出
     profiles: ["etl"]
     restart: "no"
     volumes:

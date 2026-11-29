@@ -14,12 +14,23 @@ import (
 
 func TestLoadDeploymentExampleConfigAndDSN(t *testing.T) {
 	p := filepath.Join("..", "..", "deployments", "configs", "api.example.yaml")
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("os.ReadFile(%q) failed: %v", p, err)
+	}
+	if strings.Contains(string(raw), ": null") {
+		t.Errorf("api.example.yaml must comment out optional keys instead of setting null")
+	}
+
 	cfg, err := config.Load(p)
 	if err != nil {
 		t.Fatalf("config.Load(%q) unexpected error: %v", p, err)
 	}
 	if got, want := cfg.Server.Port, config.DefaultAPIPort; got != want {
 		t.Errorf("cfg.Server.Port = %d, want %d", got, want)
+	}
+	if got := cfg.Server.Timezone; got != "" {
+		t.Errorf("cfg.Server.Timezone = %q, want empty (commented out by default)", got)
 	}
 	if cfg.Security.RateLimit.Enabled {
 		t.Errorf("cfg.Security.RateLimit.Enabled = true, want false by default")
@@ -68,6 +79,26 @@ security:
     burst: 30
 `,
 			wantErr: false,
+		},
+		{
+			name:    "comment_only_file_uses_defaults",
+			yaml:    "# 全部使用默认配置\nserver:\n  host: \"127.0.0.1\"\n",
+			wantErr: false,
+		},
+		{
+			name:    "explicit_null_value_rejected",
+			yaml:    "server:\n  timezone: null\n",
+			wantErr: true,
+		},
+		{
+			name:    "explicit_null_section_rejected",
+			yaml:    "lexicon: null\n",
+			wantErr: true,
+		},
+		{
+			name:    "malformed_yaml_syntax_rejected",
+			yaml:    "server:\n  port: [unclosed\n",
+			wantErr: true,
 		},
 		{
 			name:    "unknown_yaml_key_rejected",
