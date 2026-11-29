@@ -116,7 +116,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 | 响应头名称 | 示例值 | 说明 |
 | :--- | :--- | :--- |
 | `Vary` | `Accept`（经网关压缩时附加 `Accept-Encoding`） | 确保 CDN 与浏览器按协商格式分别缓存响应 |
-| `X-Service-Version` | `v0.1.0` | 后端二进制编译版本号（与根级 `VERSION` 一致） |
+| `X-Service-Version` | `v0.1.1` | 后端二进制编译版本号（与根级 `VERSION` 一致） |
 | `X-Dataset-Version` | `1` | 当前生效的内存词库快照版本号 |
 | `X-Server-Timezone` | `Asia/Shanghai` | 服务端权威时区标识 |
 | `X-Content-Type-Options` | `nosniff` | 禁止客户端嗅探篡改响应 MIME 类型 |
@@ -157,7 +157,7 @@ curl -sS http://localhost:10620/healthz
 响应示例（`200 OK`）：
 
 ```json
-{"status":"ok","version":"v0.1.0","dataset_version":1,"server_timezone":"Asia/Shanghai"}
+{"status":"ok","version":"v0.1.1","dataset_version":1,"server_timezone":"Asia/Shanghai"}
 ```
 
 当外部 MySQL 不可达或连接超时时返回 `503 Service Unavailable`（`application/problem+json`）。

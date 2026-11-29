@@ -48,7 +48,7 @@ const MOCK_DAILY = {
 
 const MOCK_META = {
   data: {
-    version: 'v0.1.0',
+    version: 'v0.1.1',
     dataset_version: 20,
     word_count: 36,
     example_count: 23,
@@ -120,7 +120,7 @@ const MOCK_QUOTES = {
 const DEFAULT_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
   vary: 'Accept',
-  'x-service-version': 'v0.1.0',
+  'x-service-version': 'v0.1.1',
   'x-dataset-version': '20',
   'x-server-timezone': 'Asia/Shanghai',
 };
@@ -259,7 +259,7 @@ describe('App.vue integration', () => {
     await flushPromises();
 
     // Top status strip displays version, counts, Shanghai timezone, and formatted countdown.
-    expect(wrapper.text()).toContain('v0.1.0 · Dataset v20');
+    expect(wrapper.text()).toContain('v0.1.1 · Dataset v20');
     expect(wrapper.text()).toContain('词条 36 · 例句 23 · 名言 12');
     expect(wrapper.text()).toContain('2026-11-29 (Asia/Shanghai)');
     expect(wrapper.text()).toContain('01:01:01');
@@ -325,7 +325,7 @@ describe('App.vue integration', () => {
     await svgTab!.trigger('click');
     await flushPromises();
     expect(wrapper.find('.svg-preview-img').exists()).toBe(true);
-    expect(wrapper.text()).toContain('x-service-version: v0.1.0');
+    expect(wrapper.text()).toContain('x-service-version: v0.1.1');
 
     const copyBtn = wrapper
       .findAll('button')

@@ -11,7 +11,7 @@ import (
 
 // Linker-overridable variables populated via -ldflags "-X ...".
 var (
-	version   = "v0.1.0"
+	version   = "v0.1.1"
 	gitCommit = "unknown"
 	buildTime = "unknown"
 )
@@ -46,7 +46,7 @@ func normalizeVersion(raw string, mainModuleVersion string) string {
 			!strings.Contains(mainModuleVersion, "+dirty") {
 			ver = mainModuleVersion
 		} else {
-			ver = "v0.1.0"
+			ver = "v0.1.1"
 		}
 	}
 	if !strings.HasPrefix(ver, "v") {
