@@ -1,22 +1,40 @@
-# Open Daily English — Batch ETL Worker Deployment Configuration Example
-# Copy this file to deployments/configs/etl.yaml before running etl-worker:
+# Open Daily English — 离线词库批处理任务（etl-worker）配置样例
+# 使用方式：运行 etl-worker 前复制为正式配置文件并按实际环境修改：
 #   cp configs/etl.example.yaml configs/etl.yaml
+# 注意：请勿将配置值填写为 null；不需要启用的可选配置项请保持注释状态。
 
 database:
+  # 外部 MySQL 8.0+ / MariaDB 10.6+ 主机地址
+  # 示例：宿主机数据库填 "host.docker.internal"，内网数据库填 "10.0.0.15" 或 "mysql.example.com"
   host: "host.docker.internal"
+  # 数据库服务端口（取值范围：1–65535，默认 3306）
   port: 3306
+  # 数据库名称（需与 api.yaml 中的库名保持一致）
   name: "open_daily_english"
-  # Writer account used exclusively by the run-to-completion etl-worker batch job.
+  # 离线批处理专用读写账号（需具备建表与 RENAME TABLE 原子换表权限，详见 scripts/grants.example.sql）
   user: "ode_etl_rw"
+  # 数据库账号密码
   password: "change_me_etl_writer_password"
 
 etl:
-  # Execution mode: seed | incremental | full
+  # 运行模式（必选其一）：
+  #   - "seed"        : 仅导入内置精选种子双语词库（无需联网下载外部大语料，适合首次快速验证）
+  #   - "incremental" : 基于本地缓存与 HTTP ETag 条件请求增量同步上游开源语料（推荐日常更新使用）
+  #   - "full"        : 忽略本地缓存，强制全量重新下载、清洗并发布全部上游开源语料
   mode: "seed"
+  # 语料下载与 ETag 元数据缓存目录（容器内默认挂载路径为 "/work/data"，本地运行示例："./data/etl"）
   data_dir: "/work/data"
+  # 导入前是否自动执行 schema.sql 初始化基础表结构（可选值：true | false）
   init_schema: true
+  # 影子表切换后是否执行数据规模、分桶连续性与开源许可红线校验（可选值：true | false）
   verify_after_import: true
-  max_upstream_words: null
-  max_upstream_examples: null
-  kaikki_jsonl_path: null
-  http_user_agent: null
+
+  # 以下为高阶可选配置项，默认不启用；如需限制抓取规模、指定离线语料或自定义请求头，请取消对应注释：
+  # 上游词条最大解析数量上限（正整数，默认不限制；调试抽样示例：50000）
+  # max_upstream_words: 50000
+  # 上游双语例句最大解析数量上限（正整数，默认不限制；调试抽样示例：100000）
+  # max_upstream_examples: 100000
+  # 本地预下载的 Kaikki Wiktionary 词典文件路径（支持 .jsonl 或 .jsonl.gz，仅 incremental/full 模式生效）
+  # kaikki_jsonl_path: "/work/data/kaikki.org-dictionary-English.jsonl.gz"
+  # 拉取上游开源语料时的自定义 HTTP User-Agent 标识（非空字符串）
+  # http_user_agent: "OpenDailyEnglish-ETL/0.1 (+https://github.com/MR-MonkeyRay/open-daily-english)"

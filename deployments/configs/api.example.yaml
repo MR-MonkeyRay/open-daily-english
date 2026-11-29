@@ -1,42 +1,61 @@
-# Open Daily English — API Server Deployment Configuration Example
-# Copy this file to deployments/configs/api.yaml before starting containers:
+# Open Daily English — API 服务端配置样例
+# 使用方式：启动容器前复制为正式配置文件并按实际环境修改：
 #   cp configs/api.example.yaml configs/api.yaml
+# 注意：请勿将配置值填写为 null；不需要自定义的可选配置项请保持注释状态以使用内置默认值。
 
 server:
+  # HTTP 监听网卡地址（可选示例："0.0.0.0" 监听所有网卡，"127.0.0.1" 仅限本机反代访问）
   host: "0.0.0.0"
+  # HTTP 监听端口（取值范围：1–65535；默认连号规划：10620 为前端网关，10621 为后端 API）
   port: 10621
-  # Leave empty to use container default TZ (Asia/Shanghai in Dockerfile),
-  # or specify an IANA timezone such as "Asia/Shanghai" or "UTC".
-  timezone: ""
+  # 每日英语零点切换与日期计算使用的 IANA 时区（默认注释即可，自动沿用容器内置 TZ=Asia/Shanghai）
+  # 可选值示例："Asia/Shanghai" | "UTC" | "Asia/Tokyo" | "America/New_York" | "Europe/London"
+  # timezone: "Asia/Shanghai"
+  # HTTP 超时参数（支持单位：ms、s、m、h；示例：500ms、5s、1m30s）
   read_header_timeout: 5s
   read_timeout: 10s
   write_timeout: 15s
   idle_timeout: 60s
+  # 收到退出信号后等待存量请求优雅结束的最大时长（示例：5s、8s、15s）
   shutdown_timeout: 8s
 
 database:
+  # 外部 MySQL 8.0+ / MariaDB 10.6+ 主机地址
+  # 示例：宿主机数据库填 "host.docker.internal"，独立数据库填 "10.0.0.15" 或 "mysql.example.com"
   host: "host.docker.internal"
+  # 数据库服务端口（取值范围：1–65535，默认 3306）
   port: 3306
+  # 数据库名称（需与 scripts/schema.sql 及 etl.yaml 中的库名一致）
   name: "open_daily_english"
-  # Least-privilege account: SELECT on lexicon tables + INSERT on daily_editions only.
+  # 最小权限账号（仅授予词库表 SELECT 与 daily_editions 表 INSERT 权限，详见 scripts/grants.example.sql）
   user: "ode_api_ro"
+  # 数据库账号密码
   password: "change_me_readonly_password"
+  # 连接池最大打开连接数（正整数 >= 1，示例：20、30、50）
   max_open_conns: 30
+  # 连接池最大空闲连接数（非负整数 >= 0，建议小于等于 max_open_conns，示例：5、10、20）
   max_idle_conns: 10
+  # 单个连接最大复用存活时长（支持单位：s、m、h；示例：10m、15m、1h）
   conn_max_lifetime: 15m
+  # 数据库建连、读、写超时时长（支持单位：ms、s、m；示例：3s、5s、10s）
   connect_timeout: 5s
   read_timeout: 5s
   write_timeout: 5s
 
 lexicon:
+  # 每日词卡确定性抽样的哈希盐值（非空字符串；相同日期与盐值生成固定刊期，示例："prod-ode-salt-v1"）
   daily_secret_salt: "open-daily-english-v1"
+  # 后台轮询 dataset_meta.version 检测词库零停机热更新的间隔（最小 100ms，示例：30s、60s、5m）
   reload_poll_interval: 60s
 
 security:
+  # CORS 允许的跨域来源（可选内容：默认 "*" 允许所有公共来源，或指定前端站点源如 "https://english.example.com"）
   cors_allow_origin: "*"
-  # Disabled by default; request throttling is handled by upstream Nginx (port 10620).
-  # Set enabled: true if exposing api-server (port 10621) directly without Nginx.
+  # 应用层单 IP 令牌桶限流（默认关闭，交由前置 Nginx 网关处理；若直接对外暴露 10621 端口可按需开启）
   rate_limit:
+    # 是否启用应用层限流（可选值：false | true）
     enabled: false
+    # 单 IP 每秒允许的平均请求数（正数，enabled 为 true 时生效，示例：10、25、50）
     requests_per_second: 25
+    # 单 IP 允许的瞬时突发请求上限（正整数 >= 1，enabled 为 true 时生效，示例：20、50、100）
     burst: 50

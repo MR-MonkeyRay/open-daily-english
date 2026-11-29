@@ -78,10 +78,13 @@ def test_yaml_config_validation_branches(tmp_path: pathlib.Path) -> None:
         / 'configs'
         / 'etl.example.yaml'
     )
+    assert ': null' not in deploy_example.read_text(encoding='utf-8')
     cfg = etl_config.load_config(deploy_example)
     assert cfg.database.port == 3306
     assert cfg.database.user == 'ode_etl_rw'
     assert cfg.etl.mode == 'seed'
+    assert cfg.etl.max_upstream_words is None
+    assert cfg.etl.kaikki_jsonl_path is None
     assert etl_config.default_config_path().exists()
 
     with pytest.raises(etl_config.ConfigError):
@@ -94,6 +97,8 @@ def test_yaml_config_validation_branches(tmp_path: pathlib.Path) -> None:
         'database:\n  port: 99999\n',
         'database:\n  host: ""\n',
         'etl:\n  mode: "invalid_mode"\n',
+        'etl:\n  max_upstream_words: null\n',
+        'database: null\n',
     ]
     for idx, content in enumerate(invalid_cases):
         bad_file = tmp_path / f'bad_{idx}.yaml'

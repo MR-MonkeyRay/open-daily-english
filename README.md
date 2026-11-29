@@ -1,112 +1,158 @@
-# Open Daily English · 开放每日英语
+# Open Daily English
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](LICENSE)
 [![CI & Release](https://github.com/MR-MonkeyRay/open-daily-english/actions/workflows/ci.yml/badge.svg)](https://github.com/MR-MonkeyRay/open-daily-english/actions/workflows/ci.yml)
+[![Go 1.27+](https://img.shields.io/badge/Go-1.27%2B-00ADD8.svg)](go.mod)
+[![Python 3.15](https://img.shields.io/badge/Python-3.15-3776AB.svg)](scripts/requirements.txt)
 
-**Open Daily English (`open-daily-english`)** 是一个公开免鉴权的中英双语 **「每日英语 + 随机英语」** Web 门户与多格式公共 API 服务。支持在浏览器首页零延迟探索双语词卡，并通过双轨内容协商（`?format=` / `.ext` 后缀 / HTTP `Accept`，统一携带 [Vary: Accept](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Vary) 与 [Access-Control-Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Expose-Headers)）直接输出 **JSON、Text、CSV、XML、YAML、Markdown、SVG 卡片与 JS 嵌入脚本** 等 8 种格式。
+**Open Daily English** 是一个公开免鉴权的中英双语「每日英语 + 随机英语」Web 门户与 8 格式公共开放 API 服务。
 
----
+[核心特性](#核心特性) · [架构与目录](#系统架构与目录结构) · [快速部署](#快速部署) · [配置说明](#配置说明) · [API 文档](#api-概览与接口文档) · [本地开发](#本地开发与测试) · [引用数据清单](#引用数据与合规说明) · [开源协议](#开源协议)
 
-## 核心架构与工程特性
+## 核心特性
 
-- **双后端物理拆分 + 零停机无锁热更新**：
-  - **`api-server`（Go 1.23+，端口 `10621`）**：7×24 常驻无状态服务，仅使用外部 MySQL 最小受限账号（`ode_api_ro`：词表 `SELECT` + `daily_editions` 单表 `INSERT`）；摒弃慢速 `ORDER BY RAND()` 全表扫描（参考 [MySQL ORDER BY RAND() 基准测试](https://jan.kneschke.de/projects/mysql/order-by-rand/)），采用内存紧凑分桶切片配合 `sync/atomic.Pointer` 轮询 `dataset_meta.version` 实现亚毫秒采样与零停机热切换。
-  - **`etl-worker`（Python 3.12，`scripts/`）**：按需运行的批处理容器（Compose `profiles: ["etl"]`），流式融合开源语料后通过影子表 `RENAME TABLE` 原子切换并递增版本号，完成后作为 PID 1 直接退出释放全部内存。
-- **单一事实源 YAML 配置 + 默认上海时区 + `1000:1000` 非特权运行**：
-  - 移除环境变量配置读取，统一以 `deployments/configs/{api,etl}.example.yaml` 作为配置模板事实源，启用严格未知字段拦截校验。
-  - 三套镜像均内置 `tzdata`、`ENV TZ=Asia/Shanghai` 与默认 `USER 1000:1000`（`deployments/docker-compose.yml` 同步强制 `user: "1000:1000"`），按本地时区 `00:00:00` 权威切换并幂等固化每日刊期。
-- **连号端口与前置 Nginx 限流**：`10620` 为非特权 `web-gateway`（静态 SPA + `/api/v1` 反代 + `limit_req_zone` `25r/s` 前置限流），`10621` 为 `api-server`（应用层 `security.rate_limit.enabled` 默认关闭，直连暴露时可按需开启）。
-- **规范工程布局与自动化 CI/CD**：遵循 Go 官方 [Organizing a Go module](https://go.dev/doc/modules/layout) 与 [Google Style Guides](https://google.github.io/styleguide/)（[Go](https://google.github.io/styleguide/go/)、[Python](https://google.github.io/styleguide/pyguide.html)、[Shell](https://google.github.io/styleguide/shellguide.html)、[TypeScript](https://google.github.io/styleguide/tsguide.html)、[HTML/CSS](https://google.github.io/styleguide/htmlcssguide.html)）；`.github/workflows/ci.yml` 在非 `main` 分支执行构建与单测，在 `main` 分支自动幂等检测 `VERSION` 并完成跨平台归档包、多架构 GHCR 镜像与 Git Tag / Release 发布。
+- **权威本地零点切换与防重抽样**：默认内置 `Asia/Shanghai` 时区，每日 `00:00:00` 自动切换「今日双语一词 + 每日名言」，基于 `HMAC-SHA256` 剔除近 365 天已展示词条并通过 `INSERT IGNORE` 幂等持久化，同时支持历史日期回溯。
+- **亚毫秒级 O(1) 随机抽词与 0ms 前端预取**：后端摒弃慢速 SQL `ORDER BY RAND()`，将紧凑词库索引加载至无锁不可变内存快照（支持 `CEFR`、词性、考试标签、词长与可复现 `seed` 交集过滤）；前端配合低水位异步滑动预取队列实现零延迟切词与英美双音标朗读。
+- **双轨内容协商与 8 种输出格式**：原生支持路径后缀（`.svg`、`.md`、`.csv` 等）、`?format=` 查询参数与 [RFC 9110 `Accept` 权重协商](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Content_negotiation)，统一输出 `JSON`、`Text`、`CSV`、`XML`、`YAML`、`Markdown`、`SVG` 矢量卡片与 `JS` 网页挂件。
+- **动静物理拆分与零停机热更新**：按需运行的批处理容器 `etl-worker` 通过影子表 `RENAME TABLE` 原子发布词库并退出释放内存；常驻服务 `api-server` 仅持最小只读权限账号，通过 `sync/atomic.Pointer` 轮询版本号实现零停机快照热切换。
+- **根级非特权安全运行与纯 YAML 配置**：三套官方 GHCR 多架构镜像均默认强制 `USER 1000:1000`，采用 `deployments/` 相对目录挂载（零 Docker 命名数据卷），配置解析器严格校验未知字段并禁止显式 `null` 值。
 
----
+## 系统架构与目录结构
 
-## 目录结构
+系统由三组职责正交的组件与用户自备的外部 MySQL 8.0+ / MariaDB 10.6+ 数据库组成：
+
+1. **`web-gateway`（Nginx 1.30 + Vue 3 SPA，端口 `10620`）**：对外统一入口，负责静态门户分发、`/openapi.yaml` 暴露、Gzip 压缩与前置单 IP `25r/s` 突发限流，并将 `/api/` 与 `/healthz` 反向代理至后端服务。
+2. **`api-server`（Go 1.27，端口 `10621`）**：7×24 无状态接口服务，使用最小权限数据库账号（`ode_api_ro`：全库 `SELECT` + 仅 `daily_editions` 单表 `INSERT`）提供高并发查询与多格式渲染。
+3. **`etl-worker`（Python 3.15，按需运行）**：离线语料拉取、NFKC 归一化、CEFR 等级对齐、双语例句优选与影子表原子切换批处理任务（Compose `profiles: ["etl"]`），校验通过后即刻退出。
 
 ```text
 open-daily-english/
-├── go.mod / go.sum                # Go 根模块定义
-├── VERSION                        # 语义化版本号单一事实源（如 v0.1.0）
-├── Makefile                       # 统一格式化、静态检查、测试、构建与部署命令
-├── .github/workflows/ci.yml       # 全分支构建单测 + main 分支幂等打标、发包与 GHCR 推送
-├── cmd/api-server/main.go         # Go API 服务入口（-config / -version 与优雅停机）
-├── internal/                      # 编译器强制隔离私有包（8 个高内聚领域包）
-│   ├── clock/                     # 时区解析与本地零点倒计时计算
-│   ├── config/                    # 严格 KnownFields YAML 配置解析与校验
-│   ├── formatter/                 # 8 格式双轨内容协商器与安全转义渲染器
-│   ├── handler/                   # HTTP 路由、可选令牌桶限流与 RFC 9457 错误响应
-│   ├── lexicon/                   # 词条、释义、例句、名言与响应信封模型
-│   ├── sampler/                   # 内存分桶 O(1) 随机采样器与可复现 Seed 支持
-│   ├── store/                     # MySQL 连接池、每日固化与 atomic.Pointer 热重载器
-│   └── version/                   # 编译期 -ldflags 版本注入与 sync.OnceValue 缓存
-├── build/                         # 构建脚本与容器镜像定义（TZ=Asia/Shanghai, USER 1000:1000）
-│   ├── build.sh                   # 二进制交叉编译、无密钥纯净归档打包与镜像构建脚本
-│   └── package/                   # Dockerfile.api / Dockerfile.web / Dockerfile.etl
-├── deployments/                   # 自包含纯部署目录（当前目录挂载、无 Docker 命名 volumes）
-│   ├── docker-compose.yml         # 拉取 GHCR 镜像编排（10620 web / 10621 api, user 1000:1000）
-│   ├── configs/                   # 唯一 YAML 配置样例（api.example.yaml / etl.example.yaml）
-│   └── nginx/nginx.conf           # 非特权 Nginx 网关配置与 limit_req_zone 前置限流
-├── api/openapi.yaml               # OpenAPI 3.1 接口契约（5 个核心业务路由 + /healthz）
-├── web/                           # Vue 3 + TypeScript + Vite 双语首页与实时 API 调试台
-└── scripts/                       # Python 3.12 离线 ETL 模块（ode_etl/、run_etl.py、DDL 与授权模板）
+├── cmd/api-server/            # Go API 服务启动入口与生命周期管理
+├── internal/                  # 编译器隔离的 8 个高内聚私有包
+│   ├── clock/                 # IANA 时区解析与本地零点倒计时计算
+│   ├── config/                # 严格 KnownFields 与非 null 校验的 YAML 配置加载器
+│   ├── formatter/             # 双轨内容协商器与 8 种格式安全渲染器
+│   ├── handler/               # HTTP 路由、参数白名单、可选限流与 RFC 9457 错误响应
+│   ├── lexicon/               # 词条、释义、双语例句、名言与信封模型及字段投影
+│   ├── sampler/               # 内存分桶 O(1) 无放回采样器与 ChaCha8 种子复现
+│   ├── store/                 # MySQL 连接池、每日刊期固化与 atomic.Pointer 热重载器
+│   └── version/               # 编译期 -ldflags 版本元数据注入与缓存
+├── api/openapi.yaml           # OpenAPI 3.1 机器可读接口契约
+├── docs/api.md                # 公共开放 API 详细参考手册
+├── web/                       # Vue 3 + TypeScript + Vite 双语门户与实时 API 调试台
+├── scripts/                   # Python 3.15 ETL 模块（ode_etl/、run_etl.py、DDL 与授权脚本）
+├── build/                     # 构建打包脚本（build.sh）与多架构 Dockerfile.{api,web,etl}
+├── deployments/               # 自包含纯部署目录（docker-compose.yml、configs/、nginx/）
+├── Makefile                   # 统一格式化、静态检查、三端测试、构建与编排命令
+└── VERSION                    # 语义化版本号单一事实源（当前 v0.1.0）
 ```
 
----
+## 快速部署
 
-## 快速部署指南（`deployments/` 自包含部署 + 外部 MySQL 8.0+）
+### 前置准备：初始化外部数据库与最小权限账号
 
-### 1. 初始化外部 MySQL 表结构与最小权限双账号
+在外部 MySQL 8.0+ 或 MariaDB 10.6+ 实例上创建表结构并配置读写分离的最小权限双账号（执行前请先修改 `scripts/grants.example.sql` 中的示例密码）：
 
 ```bash
-mysql -h <YOUR_MYSQL_HOST> -P 3306 -u root -p < scripts/schema.sql
-# 请先修改 scripts/grants.example.sql 中的示例密码后再执行：
-mysql -h <YOUR_MYSQL_HOST> -P 3306 -u root -p < scripts/grants.example.sql
+mysql -h <MYSQL_HOST> -P 3306 -u root -p < scripts/schema.sql
+mysql -h <MYSQL_HOST> -P 3306 -u root -p < scripts/grants.example.sql
 ```
 
-### 2. 进入 `deployments/` 初始化配置与本地目录并启动容器
+### 启动容器服务（`deployments/` 自包含部署）
+
+`deployments/docker-compose.yml` 直接拉取 GitHub Container Registry 官方镜像（`ghcr.io/mr-monkeyray/open-daily-english/*`），所有挂载文件均位于当前目录下：
 
 ```bash
 cd deployments
 mkdir -p data/etl
 cp configs/api.example.yaml configs/api.yaml
 cp configs/etl.example.yaml configs/etl.yaml
-# 编辑 configs/api.yaml 与 configs/etl.yaml 填入外部 MySQL 连接地址与密码
-# 若宿主机当前账号非 1000:1000，执行 chown -R 1000:1000 data/etl 授权写入
 
-# 运行一次性离线词库清洗、影子换表与完整性校验（完成后自动退出释放内存）
+# 1. 编辑 configs/api.yaml 与 configs/etl.yaml 填入外部数据库连接地址与对应密码
+# 2. 所有容器默认以 1000:1000 非特权用户运行；若宿主机当前账号非 1000:1000，请授权数据目录可写：
+chown -R 1000:1000 data/etl
+
+# 3. 执行一次性词库初始化导入与完整性校验（默认 seed 模式无需外网下载，完成后自动退出）
 docker compose --profile etl run --rm etl-worker
 
-# 启动常驻 Web 网关（10620）与 Go API 服务（10621）
+# 4. 后台启动常驻 API 服务（10621）与 Web 网关（10620）
 docker compose up -d api-server web-gateway
 ```
 
-启动后访问：`http://localhost:10620/`（Web 首页与 8 格式调试台）、`http://localhost:10620/openapi.yaml`（接口规范）、`http://localhost:10621/healthz`（API 直连健康探针）。
+服务就绪后可通过以下地址访问验证：
 
----
+- **双语门户与 8 格式实时调试台**：`http://localhost:10620/`
+- **OpenAPI 3.1 接口规范文件**：`http://localhost:10620/openapi.yaml`
+- **健康检查探针**：`http://localhost:10620/healthz`（或直连 `http://localhost:10621/healthz`）
 
-## 核心 API 端点与本地开发命令
+## 配置说明
 
-| 端点 | 功能说明 | 支持格式 |
+项目统一采用 YAML 配置文件管理运行参数（不读取环境变量），唯一配置样例位于 [`deployments/configs/api.example.yaml`](deployments/configs/api.example.yaml) 与 [`deployments/configs/etl.example.yaml`](deployments/configs/etl.example.yaml)，所有字段均附有中文说明、可选枚举与配置示例：
+
+| 配置文件 | 适用组件 | 核心配置分组与规范约束 |
 | :--- | :--- | :--- |
-| `GET /api/v1/daily` | 获取今日（或 `?date=YYYY-MM-DD` 历史）权威双语一词与名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
-| `GET /api/v1/daily/history` | 获取近期已固化的每日英语列表（`?days=7`） | `json`, `csv`, `xml`, `yaml`, `markdown` |
-| `GET /api/v1/words/random` | O(1) 随机双语单词（支持 `count`, `seed`, `cefr`, `pos`, `tag`, `ipa_variant`） | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
-| `GET /api/v1/quotes/random` | 随机双语格言名句（支持 `count`, `seed`, `category`） | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
-| `GET /api/v1/words/{word}` | 精准单词词卡查询（支持 `/api/v1/words/resilience.svg`） | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` |
-| `GET /api/v1/meta` | 服务版本号、数据集版本、词条规模、服务端时区与筛选项枚举 | `json`, `yaml` |
+| `deployments/configs/api.example.yaml` | `api-server` | 包含 `server`（默认端口 `10621`，时区默认沿用容器 `TZ=Asia/Shanghai`）、`database`（连接池与超时）、`lexicon`（每日抽样盐值与 `60s` 热重载轮询）、`security`（CORS 与默认关闭的应用层限流） |
+| `deployments/configs/etl.example.yaml` | `etl-worker` | 包含 `database`（`ode_etl_rw` 写账号）与 `etl`（运行模式可选 `"seed"` / `"incremental"` / `"full"`、缓存目录 `"/work/data"`、自动建表与入库后校验开关） |
 
-常用开发命令：`make fmt`、`make vet`、`make test`（联动运行 `test-go`、`test-etl` 与前端 Vitest `test-web`）、`make build-api`、`make build-web`、`make package`。
+> **配置校验规则**：Go 与 Python 配置加载器均开启未知字段拒绝（`KnownFields`）与显式 `null` 值拦截；不需要自定义的可选配置项请保持 `#` 注释状态，切勿填写 `: null`。
 
----
+## API 概览与接口文档
 
-## 开源许可与语料署名（Open Corpus Attribution）
+完整参数字典、双轨内容协商优先级、各场景缓存与限流头及错误码规范请查阅 **[`docs/api.md`](docs/api.md)**（机器可读契约见 [`api/openapi.yaml`](api/openapi.yaml)）。
 
-本项目源代码采用 **GNU General Public License v3.0 (`GPL-3.0-only`)**（详见 [LICENSE](LICENSE)）。所有词条、音标、分级词表、双语例句及每日名言均源自合规开源语料并在接口 `meta.license_notice` 及单条记录中保留完整署名：
+| 端点路径 | 功能简述 | 支持的输出格式 |
+| :--- | :--- | :--- |
+| `GET /healthz` | 服务存活与数据库连接探针 | `json` |
+| `GET /api/v1/meta` | 服务版本、词库规模、时区与筛选项枚举统计 | `json`, `yaml` |
+| `GET /api/v1/daily` | 获取今日（或 `?date=YYYY-MM-DD`）双语一词与每日名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
+| `GET /api/v1/daily/history` | 获取近期已固化的每日刊期列表（`?days=7&before=...`） | `json`, `csv`, `xml`, `yaml`, `markdown` |
+| `GET /api/v1/words/random` | O(1) 多维过滤随机单词抽样（支持 `count`, `seed`, `cefr`, `pos`, `tag` 等） | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
+| `GET /api/v1/quotes/random` | 随机双语格言与名句抽样（支持 `count`, `seed`, `category` 等） | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
+| `GET /api/v1/words/{word}` | 精准词头或词干词卡查询（支持 `/api/v1/words/serendipity.svg`） | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` |
 
-1. **[skywind3000/ECDICT](https://github.com/skywind3000/ECDICT)**（**MIT License**）— 基础英汉释义、柯林斯星级、牛津 3000 标记、考试词表标签与词形变化。
-2. **[Kaikki.org Raw Dictionary Data](https://kaikki.org/dictionary/rawdata.html) / [tatuylonen/wiktextract](https://github.com/tatuylonen/wiktextract)**（**CC BY-SA 4.0 / GFDL**）— 英美双音标（IPA）与结构化英文义项。
-3. **[Open English WordNet 2025+](https://en-word.net/downloads)**（**CC BY 4.0**）& **[Chinese Open Wordnet v1.1](https://bond-lab.github.io/cow/)** — 同义词集（Synset）中英义项对齐。
-4. **[CEFR-J Wordlist](https://github.com/openlanguageprofiles/olp-en-cefrj)** & **[New General Service List 1.2](https://www.newgeneralservicelist.com/new-general-service-list)**（**CC BY-SA 4.0**）— `A1`–`C2` 难度分级与核心高频词分层。
-5. **[Tatoeba Project](https://tatoeba.org/en/downloads)** & **[ManyThings.org (`cmn-eng`)](https://www.manythings.org/anki/)**（**CC BY 2.0 FR / CC0 1.0**）— 带贡献者署名的中英双语例句对。
-6. **[English Wikiquote](https://en.wikiquote.org/)**（**CC BY-SA 4.0**）— 双语谚语与每日格言金句。
+## 本地开发与测试
 
-> 合规红线：项目严格排除无明确许可或含非商用（`NC`）限制的数据源（如 [kajweb/dict](https://github.com/kajweb/dict)、[mahavivo/english-wordlists](https://github.com/mahavivo/english-wordlists)、[KyleBing/english-vocabulary](https://github.com/KyleBing/english-vocabulary)、[IWSLT TED2020](https://huggingface.co/datasets/IWSLT/ted_talks_iwslt) 与已归档的 [rspeer/wordfreq](https://github.com/rspeer/wordfreq)）。
+本地开发需准备 **Go 1.27+**、**Python 3.15**（或 3.12+ 兼容环境）及 **Node.js 26 LTS**。常用工程任务均已封装于 [`Makefile`](Makefile)：
+
+| 命令 | 说明 |
+| :--- | :--- |
+| `make fmt` / `make vet` | 使用 `gofmt -s` 格式化全部 Go 源码并运行 `go vet ./...` 静态检查 |
+| `make test` | 一键串联运行后端（`test-go`）、ETL（`test-etl`）与前端 Vitest + 类型检查（`test-web`）；设置 `TEST_MYSQL_PORT=3306` 时自动启用全部实库集成测试 |
+| `make build-api` / `make build-web` | 编译注入版本信息的 `bin/api-server` 二进制与 `web/dist` 前端生产静态包 |
+| `make package` | 在 `dist/` 生成跨架构发行归档包（`linux-amd64` / `linux-arm64` / `web`）及 `SHA256SUMS.txt` |
+| `make images` | 使用 `build/package/Dockerfile.{api,web,etl}` 本地构建三套容器镜像 |
+
+## 引用数据与合规说明
+
+### 引用的开源数据集清单
+
+本项目严格遵循开放数据 [TASL（Title, Author, Source, License）署名规范](https://creativecommons.org/use-remix/)，词库构建、难度分级、双语例句及每日名言所引用的全部外部开源数据与内置语料如下表所示（单条记录的 `attribution` 与 `license` 字段以及接口 `meta.license_notice` 均在运行时完整保留署名）：
+
+| 数据集名称（Title） | 作者 / 维护机构（Author） | 官方来源（Source） | 开源许可证（License） | 在本项目中的具体用途与接入方式 |
+| :--- | :--- | :--- | :--- | :--- |
+| **ECDICT (`ecdict.mini.csv` & `lemma.en.txt`)** | skywind3000（韦易笑） | [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT) | `MIT` | `incremental`/`full` 模式在线拉取基础词头、英汉释义、柯林斯星级、牛津 3000 标记、词频排名、考试标签、词形变化及词干还原表 |
+| **Kaikki.org English Wiktionary Data** | Tatu Ylönen & Wiktionary Contributors（基于 [wiktextract](https://github.com/tatuylonen/wiktextract) 提取） | [Kaikki.org Raw Dictionary Data](https://kaikki.org/dictionary/rawdata.html) | 数据 `CC-BY-SA-4.0`（兼容 `GFDL`）<br>提取工具 `MIT` | 提取英式（RP）与美式（GA）双音标 IPA、结构化英文义项及中文译词（支持 `full` 模式离线 JSONL 流式导入与种子融合） |
+| **Open English WordNet (OEWN) 2025+** | Global WordNet Association | [en-word.net](https://en-word.net/downloads) · [globalwordnet/english-wordnet](https://github.com/globalwordnet/english-wordnet) | `CC-BY-4.0` | 英文同义词集（Synset）释义校对与种子词库融合（表结构原生支持 `synset_id` 映射） |
+| **Chinese Open Wordnet (COW) v1.1** | Francis Bond & Shan Wang (Bond Lab) | [Chinese Open Wordnet](https://bond-lab.github.io/cow/) · [bond-lab/cow](https://github.com/bond-lab/cow) | `WordNet`（Princeton WordNet 宽松许可） | 汉语同义词集与英文义项跨语言概念对齐参考 |
+| **CEFR-J Vocabulary Profile v1.5** | 东京外国语大学投野由纪夫研究室（Tono Lab, TUFS） | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | Tono Lab 免费学术与商用署名许可 | `incremental`/`full` 模式在线拉取核心词汇 `A1`–`B2` 权威难度等级映射 |
+| **Octanove Vocabulary Profile C1/C2 v1.0** | Octanove Labs | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | `CC-BY-SA-4.0` | `incremental`/`full` 模式在线拉取高阶学术与专业词汇 `C1`–`C2` 难度等级映射 |
+| **New General Service List (NGSL) 1.2** | Charles Browne, Brent Culligan & Joseph Phillips | [newgeneralservicelist.com](https://www.newgeneralservicelist.com/new-general-service-list) | `CC-BY-SA-4.0` | 核心高频词族分层标签体系（`NGSL` / `NGSL_SPOKEN` / `NAWL` / `TSL` / `BSL`） |
+| **Tatoeba & ManyThings.org (`cmn-eng`)** | Tatoeba Contributors & Charles Kelly (ManyThings.org) | [Tatoeba Downloads](https://tatoeba.org/en/downloads) · [ManyThings.org Anki](https://www.manythings.org/anki/) | 例句全集 `CC-BY-2.0-FR`<br>谚语子集 `CC0-1.0` | `incremental`/`full` 模式在线拉取中英双语例句并完整保留原生贡献者编号署名；收录公有领域英语谚语子集 |
+| **English Wikiquote** | Wikiquote Contributors | [en.wikiquote.org](https://en.wikiquote.org/wiki/Main_Page) | `CC-BY-SA-4.0` | 提供带出处与作者署名的每日双语名言与格言金句 |
+| **Open Daily English Curated Seed Corpus** | Open Daily English Authors & Classical Public Domain Works | 仓库内置 [`scripts/ode_etl/seed_corpus.py`](scripts/ode_etl/seed_corpus.py) | `CC0-1.0` | 提供零外网依赖冷启动词库（含现代工程技术词汇、自编 CC0 双语例句及古典公有领域文献名言） |
+
+### 合规校验机制与明确排除的数据源
+
+`scripts/schema.sql` 与 `ode_etl/publisher.py`（`verify_database`）在数据库层和发布层双重强制校验 `examples` 与 `daily_quotes` 表每行记录的 `attribution` 及 `license` 非空。同时，为确保全量词库可合法开源再分发与商用部署，项目明确**排除**以下存在版权缺陷、非商用（`NC`）限制或已停更的数据集：
+
+| 已排除数据源 | 排除原因说明 |
+| :--- | :--- |
+| [kajweb/dict](https://github.com/kajweb/dict) | 仓库未提供开源许可证，且数据抓取自商业背单词软件及受版权保护的教材词书 |
+| [mahavivo/english-wordlists](https://github.com/mahavivo/english-wordlists) | 仓库未提供开源许可证，混编了商业词典（如牛津高阶双解、金山词霸等）受版权保护的释义文本 |
+| [KyleBing/english-vocabulary](https://github.com/KyleBing/english-vocabulary) | 上游数据血统派生自无授权的 `kajweb/dict`，存在上游商业词书版权污染风险 |
+| [IWSLT/ted_talks_iwslt](https://huggingface.co/datasets/IWSLT/ted_talks_iwslt) | 采用 `CC-BY-NC-ND-4.0` 协议，带有非商业性使用（`NC`）与禁止演绎（`ND`）限制，与开源自由分发不兼容 |
+| [rspeer/wordfreq](https://github.com/rspeer/wordfreq) | 已于 2024 年 9 月正式归档停更（见其 `SUNSET.md`），本项目改用可溯源的 CEFR-J / Octanove / NGSL 与 BNC 词频体系 |
+
+## 开源协议
+
+本项目源代码基于 **GNU General Public License v3.0 only (`GPL-3.0-only`)** 协议开源，完整条款请参阅仓库根目录下的 [LICENSE](LICENSE) 文件。
