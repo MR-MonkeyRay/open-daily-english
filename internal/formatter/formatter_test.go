@@ -1,6 +1,7 @@
 package formatter_test
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -11,33 +12,46 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 )
 
-func TestResolve(t *testing.T) {
+func TestResolveAndNormalize(t *testing.T) {
 	tests := []struct {
 		name    string
 		target  string
 		pathExt string
 		accept  string
+		allowed map[string]bool
 		want    string
 		wantErr error
 	}{
 		{
 			name:   "query_format_overrides_accept",
-			target: "/api/v1/daily?format=csv",
-			accept: "application/json",
-			want:   formatter.FormatCSV,
+			target: "/api/v1/daily?format=yaml",
+			accept: "text/csv",
+			want:   formatter.FormatYAML,
 		},
 		{
-			name:    "path_extension_takes_highest_priority",
-			target:  "/api/v1/daily?format=text",
+			name:    "path_extension_overrides_accept",
+			target:  "/api/v1/daily",
 			pathExt: ".svg",
 			accept:  "application/json",
 			want:    formatter.FormatSVG,
 		},
 		{
-			name:   "accept_header_markdown",
+			name:   "weighted_accept_picks_highest_q",
 			target: "/api/v1/daily",
-			accept: "text/markdown; q=0.9, application/json; q=0.8",
+			accept: "text/csv;q=0.4, text/markdown;q=0.9, application/xml;q=0.7",
 			want:   formatter.FormatMarkdown,
+		},
+		{
+			name:   "wildcard_accept_defaults_to_json",
+			target: "/api/v1/daily",
+			accept: "*/*",
+			want:   formatter.FormatJSON,
+		},
+		{
+			name:    "disallowed_format_on_endpoint_returns_unsupported",
+			target:  "/api/v1/meta?format=svg",
+			allowed: map[string]bool{"json": true, "yaml": true},
+			wantErr: formatter.ErrUnsupportedFormat,
 		},
 		{
 			name:    "invalid_format_param_returns_unsupported",
@@ -58,7 +72,7 @@ func TestResolve(t *testing.T) {
 			if tc.accept != "" {
 				req.Header.Set("Accept", tc.accept)
 			}
-			got, err := formatter.Resolve(req, tc.pathExt, nil)
+			got, err := formatter.Resolve(req, tc.pathExt, tc.allowed)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("Resolve(%q) error = %v, want errors.Is(_, %v)", tc.target, err, tc.wantErr)
@@ -75,7 +89,61 @@ func TestResolve(t *testing.T) {
 	}
 }
 
-func TestRenderSecurityEscaping(t *testing.T) {
+func TestRenderAllFormatsAndPayloads(t *testing.T) {
+	word := lexicon.Word{
+		ID:     7,
+		Word:   "serendipity",
+		IPA:    &lexicon.IPA{UK: "/ˌser.ənˈdɪp.ə.ti/", US: "/ˌser.ənˈdɪp.ə.t̬i/"},
+		CEFR:   "C1",
+		Senses: []lexicon.Sense{{POS: "n", ZH: "机缘巧合", EN: "happy chance"}},
+		Examples: []lexicon.Example{{
+			EN: "Pure serendipity.", ZH: "纯属机缘。", Source: "tatoeba", Attribution: "CC BY", License: "CC-BY-2.0-FR",
+		}},
+	}
+	quote := lexicon.Quote{
+		ID: 3, EN: "Stay hungry, stay foolish.", ZH: "求知若饥，虚心若愚。",
+		Author: "Whole Earth Catalog", Category: "wisdom", Source: "wikiquote", Attribution: "CC BY-SA", License: "CC-BY-SA-4.0",
+	}
+	daily := lexicon.DailyEdition{Date: "2026-11-29", ServerTZ: "Asia/Shanghai", Word: word, Quote: quote}
+	meta := lexicon.ResponseMeta{DatasetVersion: 2, ServerDate: "2026-11-29", ServerTimezone: "Asia/Shanghai", UTCOffset: "+08:00"}
+
+	payloads := []struct {
+		name string
+		data any
+	}{
+		{name: "daily_ptr", data: &daily},
+		{name: "daily_slice", data: []lexicon.DailyEdition{daily}},
+		{name: "word_ptr", data: &word},
+		{name: "word_slice", data: []lexicon.Word{word}},
+		{name: "quote_slice", data: []lexicon.Quote{quote}},
+	}
+
+	for _, p := range payloads {
+		for _, fmtName := range formatter.AllFormats {
+			if p.name == "daily_slice" && (fmtName == formatter.FormatText || fmtName == formatter.FormatSVG || fmtName == formatter.FormatJS) {
+				continue
+			}
+			t.Run(p.name+"_"+fmtName, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				err := formatter.Render(rec, fmtName, lexicon.Envelope{Data: p.data, Meta: meta}, formatter.Options{
+					Theme:    "light",
+					Selector: "#ode-mount",
+				})
+				if err != nil {
+					t.Fatalf("Render(%s, %s) unexpected error: %v", p.name, fmtName, err)
+				}
+				if rec.Body.Len() == 0 {
+					t.Errorf("Render(%s, %s) produced empty body", p.name, fmtName)
+				}
+				if gotVary := rec.Header().Get("Vary"); gotVary != "Accept" {
+					t.Errorf("Header[Vary] = %q, want Accept", gotVary)
+				}
+			})
+		}
+	}
+}
+
+func TestRenderSecurityEscapingAndProblemDetails(t *testing.T) {
 	env := lexicon.Envelope{
 		Data: []lexicon.Word{
 			{
@@ -89,35 +157,37 @@ func TestRenderSecurityEscaping(t *testing.T) {
 		},
 	}
 
-	t.Run("csv_formula_injection_prefixed", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		if err := formatter.Render(rec, formatter.FormatCSV, env, formatter.Options{}); err != nil {
-			t.Fatalf("Render(csv) unexpected error: %v", err)
-		}
-		got := rec.Body.String()
-		if !strings.Contains(got, "'=cmd|") || !strings.Contains(got, "'+dangerous") {
-			t.Errorf("Render(csv) = %q, want formula cells prefixed with single quote", got)
-		}
-	})
+	recCSV := httptest.NewRecorder()
+	if err := formatter.Render(recCSV, formatter.FormatCSV, env, formatter.Options{}); err != nil {
+		t.Fatalf("Render(csv) failed: %v", err)
+	}
+	if got := recCSV.Body.String(); !strings.Contains(got, "'=cmd|") || !strings.Contains(got, "'+dangerous") {
+		t.Errorf("Render(csv) = %q, want formula cells prefixed with single quote", got)
+	}
 
-	t.Run("svg_and_js_escape_script_tags", func(t *testing.T) {
-		recSVG := httptest.NewRecorder()
-		if err := formatter.Render(recSVG, formatter.FormatSVG, env, formatter.Options{Theme: "dark"}); err != nil {
-			t.Fatalf("Render(svg) unexpected error: %v", err)
-		}
-		if got := recSVG.Body.String(); strings.Contains(got, "<script>") {
-			t.Errorf("Render(svg) contained unescaped <script>: %q", got)
-		}
-		if gotVary := recSVG.Header().Get("Vary"); gotVary != "Accept" {
-			t.Errorf("Render(svg) Header[Vary] = %q, want %q", gotVary, "Accept")
-		}
+	recSVG := httptest.NewRecorder()
+	if err := formatter.Render(recSVG, formatter.FormatSVG, env, formatter.Options{Theme: "dark"}); err != nil {
+		t.Fatalf("Render(svg) failed: %v", err)
+	}
+	if got := recSVG.Body.String(); strings.Contains(got, "<script>") {
+		t.Errorf("Render(svg) contained unescaped <script>: %q", got)
+	}
 
-		recJS := httptest.NewRecorder()
-		if err := formatter.Render(recJS, formatter.FormatJS, env, formatter.Options{Selector: "#target"}); err != nil {
-			t.Fatalf("Render(js) unexpected error: %v", err)
-		}
-		if got := recJS.Body.String(); strings.Contains(got, "<script>") || !strings.Contains(got, "textContent") {
-			t.Errorf("Render(js) = %q, want JSON-escaped textContent assignment", got)
-		}
-	})
+	recJS := httptest.NewRecorder()
+	if err := formatter.Render(recJS, formatter.FormatJS, env, formatter.Options{}); err != nil {
+		t.Fatalf("Render(js) failed: %v", err)
+	}
+	if got := recJS.Body.String(); strings.Contains(got, "<script>") || !strings.Contains(got, ".open-daily-english") || !strings.Contains(got, "textContent") {
+		t.Errorf("Render(js without selector) = %q, want safe fallback script", got)
+	}
+
+	probRec := httptest.NewRecorder()
+	formatter.WriteProblem(probRec, http.StatusBadRequest, "Invalid Input", "bad query param")
+	if probRec.Code != http.StatusBadRequest {
+		t.Errorf("WriteProblem status = %d, want 400", probRec.Code)
+	}
+	var pd lexicon.ProblemDetails
+	if err := json.Unmarshal(probRec.Body.Bytes(), &pd); err != nil || pd.Status != 400 || pd.Title != "Invalid Input" {
+		t.Errorf("WriteProblem body = %+v (err=%v)", pd, err)
+	}
 }

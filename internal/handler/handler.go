@@ -18,7 +18,6 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/formatter"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
-	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
@@ -50,6 +49,26 @@ type clockSource interface {
 	TimezoneName() string
 }
 
+// dataStore is the consumer-side persistence contract satisfied by *store.MySQL and unit-test fakes.
+type dataStore interface {
+	Ping(ctx context.Context) error
+	ResolveDailyEdition(
+		ctx context.Context,
+		targetDate, todayDate, serverTZ, salt string,
+		snap *sampler.Snapshot,
+		includeExamples bool,
+	) (*lexicon.DailyEdition, string, error)
+	FetchDailyHistory(ctx context.Context, beforeDate string, days int) ([]lexicon.DailyEdition, error)
+	FetchWordsByIDs(ctx context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error)
+	FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error)
+	FetchWordByHeadword(ctx context.Context, headword string, includeExamples bool) (*lexicon.Word, error)
+}
+
+// snapshotProvider returns the active lock-free lexical snapshot (satisfied by *store.Reloader).
+type snapshotProvider interface {
+	Snapshot() *sampler.Snapshot
+}
+
 // Options configures security, CORS, and optional application-level rate limiting on API.
 type Options struct {
 	Salt             string
@@ -61,8 +80,8 @@ type Options struct {
 
 // API serves the auth-free public REST endpoints for Open Daily English.
 type API struct {
-	db         *store.MySQL
-	mgr        *store.Reloader
+	db         dataStore
+	mgr        snapshotProvider
 	clk        clockSource
 	salt       string
 	corsOrigin string
@@ -72,8 +91,8 @@ type API struct {
 // New constructs an API handler wired to db, mgr, clk, and opts.
 // Application-level rate limiting is disabled unless opts.RateLimitEnabled is true.
 func New(
-	db *store.MySQL,
-	mgr *store.Reloader,
+	db dataStore,
+	mgr snapshotProvider,
 	clk clockSource,
 	opts Options,
 ) *API {

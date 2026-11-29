@@ -4,55 +4,84 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
 )
 
-func mustLoadLocation(t *testing.T, name string) *time.Location {
-	t.Helper()
-	loc, err := time.LoadLocation(name)
+func TestNewAndTimezoneResolution(t *testing.T) {
+	shClk, err := clock.New("Asia/Shanghai")
 	if err != nil {
-		t.Fatalf("time.LoadLocation(%q) failed: %v", name, err)
+		t.Fatalf("clock.New(Asia/Shanghai) unexpected error: %v", err)
 	}
-	return loc
+	if diff := cmp.Diff("Asia/Shanghai", shClk.TimezoneName()); diff != "" {
+		t.Errorf("TimezoneName() mismatch (-want +got):\n%s", diff)
+	}
+	if got := clock.FormatUTCOffset(shClk.Now()); got != "+08:00" {
+		t.Errorf("FormatUTCOffset(Asia/Shanghai) = %q, want +08:00", got)
+	}
+
+	sysClk, err := clock.New("")
+	if err != nil {
+		t.Fatalf("clock.New(\"\") unexpected error: %v", err)
+	}
+	if sysClk.TimezoneName() == "" {
+		t.Error("clock.New(\"\").TimezoneName() returned empty string")
+	}
+
+	if _, err := clock.New("Invalid/Timezone_Zone"); err == nil {
+		t.Error("clock.New(invalid) succeeded, want error")
+	}
+}
+
+func TestFormatDateAndUTCOffset(t *testing.T) {
+	west := time.FixedZone("UTC-5", -5*3600-30*60)
+	ts := time.Date(2026, 11, 29, 9, 15, 0, 0, west)
+	if got, want := clock.FormatDate(ts), "2026-11-29"; got != want {
+		t.Errorf("FormatDate() = %q, want %q", got, want)
+	}
+	if got, want := clock.FormatUTCOffset(ts), "-05:30"; got != want {
+		t.Errorf("FormatUTCOffset() = %q, want %q", got, want)
+	}
 }
 
 func TestSecondsUntilNextMidnight(t *testing.T) {
-	shanghai := mustLoadLocation(t, "Asia/Shanghai")
-	losAngeles := mustLoadLocation(t, "America/Los_Angeles")
+	shLoc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("time.LoadLocation(Asia/Shanghai) failed: %v", err)
+	}
+	laLoc, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatalf("time.LoadLocation(America/Los_Angeles) failed: %v", err)
+	}
 
 	tests := []struct {
-		name       string
-		now        time.Time
-		wantSec    int
-		wantOffset string
+		name string
+		now  time.Time
+		want int
 	}{
 		{
-			name:       "shanghai_50s_before_midnight",
-			now:        time.Date(2026, 11, 28, 23, 59, 10, 0, shanghai),
-			wantSec:    50,
-			wantOffset: "+08:00",
+			name: "shanghai_50s_before_midnight",
+			now:  time.Date(2026, 11, 28, 23, 59, 10, 0, shLoc),
+			want: 50,
 		},
 		{
-			name:       "los_angeles_noon",
-			now:        time.Date(2026, 11, 28, 12, 0, 0, 0, losAngeles),
-			wantSec:    43200,
-			wantOffset: "-08:00",
+			name: "los_angeles_noon",
+			now:  time.Date(2026, 11, 28, 12, 0, 0, 0, laLoc),
+			want: 43200,
 		},
 		{
-			name:       "utc_subsecond_floor_at_one",
-			now:        time.Date(2026, 11, 28, 23, 59, 59, 900_000_000, time.UTC),
-			wantSec:    1,
-			wantOffset: "+00:00",
+			name: "utc_subsecond_floor_at_one",
+			now:  time.Date(2026, 11, 28, 23, 59, 59, 900_000_000, time.UTC),
+			want: 1,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := clock.SecondsUntilNextMidnight(tc.now); got != tc.wantSec {
-				t.Errorf("SecondsUntilNextMidnight(%v) = %d, want %d", tc.now, got, tc.wantSec)
-			}
-			if got := clock.FormatUTCOffset(tc.now); got != tc.wantOffset {
-				t.Errorf("FormatUTCOffset(%v) = %q, want %q", tc.now, got, tc.wantOffset)
+			got := clock.SecondsUntilNextMidnight(tc.now)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("SecondsUntilNextMidnight(%v) mismatch (-want +got):\n%s", tc.now, diff)
 			}
 		})
 	}

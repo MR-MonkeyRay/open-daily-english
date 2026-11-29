@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
 )
 
-func TestLoadDeploymentExampleConfig(t *testing.T) {
+func TestLoadDeploymentExampleConfigAndDSN(t *testing.T) {
 	p := filepath.Join("..", "..", "deployments", "configs", "api.example.yaml")
 	cfg, err := config.Load(p)
 	if err != nil {
@@ -25,6 +26,19 @@ func TestLoadDeploymentExampleConfig(t *testing.T) {
 	}
 	if got, want := cfg.Lexicon.ReloadPollInterval, 60*time.Second; got != want {
 		t.Errorf("cfg.Lexicon.ReloadPollInterval = %v, want %v", got, want)
+	}
+	dsn := cfg.Database.FormatDSN()
+	if !strings.Contains(dsn, "charset=utf8mb4") || !strings.Contains(dsn, "open_daily_english") {
+		t.Errorf("FormatDSN() = %q, missing expected parameters", dsn)
+	}
+}
+
+func TestLoadPathErrors(t *testing.T) {
+	if _, err := config.Load("   "); err == nil {
+		t.Error("config.Load(empty) succeeded, want error")
+	}
+	if _, err := config.Load(filepath.Join(t.TempDir(), "nonexistent.yaml")); err == nil {
+		t.Error("config.Load(missing) succeeded, want error")
 	}
 }
 
@@ -56,27 +70,68 @@ security:
 			wantErr: false,
 		},
 		{
-			name: "unknown_yaml_key_rejected",
-			yaml: `
-server:
-  port: 10621
-  unknown_field: true
-`,
+			name:    "unknown_yaml_key_rejected",
+			yaml:    "server:\n  port: 10621\n  unknown_field: true\n",
 			wantErr: true,
 		},
 		{
-			name: "invalid_port_rejected",
-			yaml: `
-server:
-  port: 70000
-`,
+			name:    "invalid_server_port",
+			yaml:    "server:\n  port: 70000\n",
 			wantErr: true,
 		},
 		{
-			name: "invalid_timezone_rejected",
+			name:    "invalid_timezone",
+			yaml:    "server:\n  timezone: \"Mars/Olympus_Mons\"\n",
+			wantErr: true,
+		},
+		{
+			name:    "zero_http_timeout",
+			yaml:    "server:\n  read_timeout: 0s\n",
+			wantErr: true,
+		},
+		{
+			name:    "empty_db_host",
+			yaml:    "database:\n  host: \"\"\n",
+			wantErr: true,
+		},
+		{
+			name:    "invalid_db_port",
+			yaml:    "database:\n  port: 0\n",
+			wantErr: true,
+		},
+		{
+			name:    "empty_db_name",
+			yaml:    "database:\n  name: \"\"\n",
+			wantErr: true,
+		},
+		{
+			name:    "empty_db_user",
+			yaml:    "database:\n  user: \"\"\n",
+			wantErr: true,
+		},
+		{
+			name:    "invalid_db_pool_limits",
+			yaml:    "database:\n  max_open_conns: 0\n",
+			wantErr: true,
+		},
+		{
+			name:    "poll_interval_too_short",
+			yaml:    "lexicon:\n  reload_poll_interval: 10ms\n",
+			wantErr: true,
+		},
+		{
+			name:    "empty_daily_salt",
+			yaml:    "lexicon:\n  daily_secret_salt: \"\"\n",
+			wantErr: true,
+		},
+		{
+			name: "enabled_rate_limit_with_zero_burst_rejected",
 			yaml: `
-server:
-  timezone: "Mars/Olympus_Mons"
+security:
+  rate_limit:
+    enabled: true
+    requests_per_second: 10
+    burst: 0
 `,
 			wantErr: true,
 		},

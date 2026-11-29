@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 )
 
@@ -16,9 +17,21 @@ type clockSource interface {
 	TimezoneName() string
 }
 
+// snapshotStore is the minimal persistence contract required by Reloader (satisfied by *MySQL).
+type snapshotStore interface {
+	LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error)
+	FetchDatasetVersion(ctx context.Context) (uint64, error)
+	ResolveDailyEdition(
+		ctx context.Context,
+		targetDate, todayDate, serverTZ, salt string,
+		snap *sampler.Snapshot,
+		includeExamples bool,
+	) (*lexicon.DailyEdition, string, error)
+}
+
 // Reloader coordinates lock-free atomic.Pointer[sampler.Snapshot] swaps driven by dataset_meta.version.
 type Reloader struct {
-	db           *MySQL
+	db           snapshotStore
 	clk          clockSource
 	salt         string
 	pollInterval time.Duration
@@ -27,7 +40,7 @@ type Reloader struct {
 
 // NewReloader constructs a Reloader without starting background goroutines.
 func NewReloader(
-	db *MySQL,
+	db snapshotStore,
 	clk clockSource,
 	salt string,
 	pollInterval time.Duration,

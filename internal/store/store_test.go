@@ -1,0 +1,204 @@
+package store_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
+)
+
+type stubClock struct {
+	now time.Time
+	tz  string
+}
+
+func (s stubClock) Now() time.Time       { return s.now }
+func (s stubClock) TimezoneName() string { return s.tz }
+
+type stubSnapshotStore struct {
+	snap       *sampler.Snapshot
+	dbVersion  uint64
+	loadErr    error
+	versionErr error
+	dailyCalls int
+}
+
+func (s *stubSnapshotStore) LoadSnapshot(context.Context) (*sampler.Snapshot, error) {
+	if s.loadErr != nil {
+		return nil, s.loadErr
+	}
+	return s.snap, nil
+}
+
+func (s *stubSnapshotStore) FetchDatasetVersion(context.Context) (uint64, error) {
+	if s.versionErr != nil {
+		return 0, s.versionErr
+	}
+	return s.dbVersion, nil
+}
+
+func (s *stubSnapshotStore) ResolveDailyEdition(
+	_ context.Context,
+	targetDate, _, serverTZ, _ string,
+	_ *sampler.Snapshot,
+	_ bool,
+) (*lexicon.DailyEdition, string, error) {
+	s.dailyCalls++
+	return &lexicon.DailyEdition{Date: targetDate, ServerTZ: serverTZ}, "", nil
+}
+
+func TestReloaderLifecycleAndErrorResilience(t *testing.T) {
+	snapV1 := sampler.NewSnapshot(
+		1, 1, 1, 1, "2026-11-29T00:00:00Z",
+		[]sampler.WordEntry{{ID: 1, WordLen: 5, CEFR: "B1", DailyEligible: true}},
+		[]sampler.QuoteEntry{{ID: 10, Category: "wisdom", CharLen: 30}},
+	)
+	snapV2 := sampler.NewSnapshot(
+		2, 2, 2, 1, "2026-11-29T01:00:00Z",
+		[]sampler.WordEntry{
+			{ID: 1, WordLen: 5, CEFR: "B1", DailyEligible: true},
+			{ID: 2, WordLen: 8, CEFR: "B2", DailyEligible: true},
+		},
+		[]sampler.QuoteEntry{{ID: 10, Category: "wisdom", CharLen: 30}},
+	)
+
+	clk := stubClock{
+		now: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC),
+		tz:  "Asia/Shanghai",
+	}
+	st := &stubSnapshotStore{snap: snapV1, dbVersion: 1}
+	rel := store.NewReloader(st, clk, "salt", 50*time.Millisecond)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Init error handling when LoadSnapshot fails.
+	st.loadErr = errors.New("db offline")
+	if err := rel.Init(ctx); err == nil {
+		t.Fatal("Reloader.Init() succeeded with loadErr, want error")
+	}
+
+	st.loadErr = nil
+	if err := rel.Init(ctx); err != nil {
+		t.Fatalf("Reloader.Init() unexpected error: %v", err)
+	}
+	if got := rel.Snapshot().Version; got != 1 {
+		t.Errorf("Snapshot().Version = %d, want 1", got)
+	}
+	if st.dailyCalls != 1 {
+		t.Errorf("dailyCalls after Init = %d, want 1", st.dailyCalls)
+	}
+
+	// Unchanged version is a no-op.
+	if rel.CheckAndReloadOnce(ctx) {
+		t.Error("CheckAndReloadOnce() = true when version unchanged, want false")
+	}
+
+	// Transient version fetch error preserves v1 snapshot.
+	st.versionErr = errors.New("timeout")
+	if rel.CheckAndReloadOnce(ctx) {
+		t.Error("CheckAndReloadOnce() = true on versionErr, want false")
+	}
+	st.versionErr = nil
+
+	// Transient LoadSnapshot error on version bump preserves v1 snapshot.
+	st.dbVersion = 2
+	st.loadErr = errors.New("transient scan error")
+	if rel.CheckAndReloadOnce(ctx) {
+		t.Error("CheckAndReloadOnce() = true on loadErr, want false")
+	}
+	if got := rel.Snapshot().Version; got != 1 {
+		t.Errorf("Snapshot().Version after failed reload = %d, want 1", got)
+	}
+
+	// Clean recovery swaps atomically to v2.
+	st.loadErr = nil
+	st.snap = snapV2
+	if !rel.CheckAndReloadOnce(ctx) {
+		t.Error("CheckAndReloadOnce() = false on v1->v2 bump, want true")
+	}
+	if got := rel.Snapshot().Version; got != 2 {
+		t.Errorf("Snapshot().Version = %d, want 2", got)
+	}
+
+	// Start and cleanly stop background goroutines.
+	rel.Start(ctx)
+	cancel()
+}
+
+func TestMySQLStoreLiveQueries(t *testing.T) {
+	port := os.Getenv("TEST_MYSQL_PORT")
+	if port == "" {
+		t.Skip("TEST_MYSQL_PORT not set; skipping live MySQL store test")
+	}
+
+	dsn := fmt.Sprintf("ode_api_ro:api_pass_test@tcp(127.0.0.1:%s)/open_daily_english?charset=utf8mb4&parseTime=true&loc=UTC", port)
+	db, err := store.NewMySQL(dsn, 10, 5, 0)
+	if err != nil {
+		t.Fatalf("store.NewMySQL() failed: %v", err)
+	}
+	defer db.Close()
+
+	ctx := context.Background()
+	if err := db.Ping(ctx); err != nil {
+		t.Fatalf("db.Ping() failed: %v", err)
+	}
+
+	snap, err := db.LoadSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("db.LoadSnapshot() failed: %v", err)
+	}
+	if len(snap.AllWordIDs) < 2 {
+		t.Fatalf("expected seeded words in snapshot, got %d", len(snap.AllWordIDs))
+	}
+
+	// Empty slice returns empty without DB round-trip error.
+	emptyWords, err := db.FetchWordsByIDs(ctx, nil, false)
+	if err != nil || len(emptyWords) != 0 {
+		t.Errorf("FetchWordsByIDs(nil) = (%v, %v), want empty", emptyWords, err)
+	}
+
+	// Reversed ID order must be preserved by FetchWordsByIDs.
+	wantOrder := []uint32{snap.AllWordIDs[1], snap.AllWordIDs[0]}
+	gotWords, err := db.FetchWordsByIDs(ctx, wantOrder, true)
+	if err != nil || len(gotWords) != 2 {
+		t.Fatalf("FetchWordsByIDs(%v) = (%d items, %v)", wantOrder, len(gotWords), err)
+	}
+	gotOrder := []uint32{gotWords[0].ID, gotWords[1].ID}
+	if diff := cmp.Diff(wantOrder, gotOrder); diff != "" {
+		t.Errorf("FetchWordsByIDs order mismatch (-want +got):\n%s", diff)
+	}
+
+	// Exact lookup + stripword fallback lookup + missing headword.
+	exact, err := db.FetchWordByHeadword(ctx, gotWords[0].Word, true)
+	if err != nil || exact == nil || exact.ID != gotWords[0].ID {
+		t.Errorf("FetchWordByHeadword(exact) = (%+v, %v)", exact, err)
+	}
+	stripped, err := db.FetchWordByHeadword(ctx, "  "+gotWords[0].Word+"!! ", false)
+	if err != nil || stripped == nil || stripped.ID != gotWords[0].ID {
+		t.Errorf("FetchWordByHeadword(stripword fallback) = (%+v, %v)", stripped, err)
+	}
+	missing, err := db.FetchWordByHeadword(ctx, "zzzz_nonexistent_entry", false)
+	if err != nil || missing != nil {
+		t.Errorf("FetchWordByHeadword(missing) = (%+v, %v), want (nil, nil)", missing, err)
+	}
+
+	// Historical fallback when requesting an older unmaterialized date.
+	ed, fallbackFrom, err := db.ResolveDailyEdition(ctx, "1999-01-01", "2026-11-29", "Asia/Shanghai", "salt", snap, true)
+	if err != nil || ed == nil || fallbackFrom != "1999-01-01" {
+		t.Errorf("ResolveDailyEdition(1999-01-01) = (%+v, %q, %v), want fallbackFrom=1999-01-01", ed, fallbackFrom, err)
+	}
+
+	history, err := db.FetchDailyHistory(ctx, "2026-11-29", 5)
+	if err != nil || len(history) == 0 {
+		t.Errorf("FetchDailyHistory() = (%d items, %v), want >= 1", len(history), err)
+	}
+}
