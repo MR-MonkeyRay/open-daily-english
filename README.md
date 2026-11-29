@@ -10,8 +10,8 @@
 ## 核心架构与工程特性
 
 - **双后端物理拆分 + 零停机无锁热更新**：
-  - **`api-server`（Go 1.23+，端口 `10621`）**：7×24 常驻无状态服务，仅使用外部 MySQL 最小受限账号（`ode_api_ro`：词表 `SELECT` + `daily_editions` 单表 `INSERT`）；摒弃慢速 `ORDER BY RAND()` 全表扫描（参考 [MySQL ORDER BY RAND() 基准测试](https://jan.kneschke.de/projects/mysql/order-by-rand/)），采用内存紧凑分桶切片配合 `sync/atomic.Pointer` 轮询 `dataset_meta.version` 实现亚毫秒采样与零停机热切换。
-  - **`etl-worker`（Python 3.12，`scripts/`）**：按需运行的批处理容器（Compose `profiles: ["etl"]`），流式融合开源语料后通过影子表 `RENAME TABLE` 原子切换并递增版本号，完成后作为 PID 1 直接退出释放全部内存。
+  - **`api-server`（Go 1.27+，端口 `10621`）**：7×24 常驻无状态服务，仅使用外部 MySQL 最小受限账号（`ode_api_ro`：词表 `SELECT` + `daily_editions` 单表 `INSERT`）；摒弃慢速 `ORDER BY RAND()` 全表扫描（参考 [MySQL ORDER BY RAND() 基准测试](https://jan.kneschke.de/projects/mysql/order-by-rand/)），采用内存紧凑分桶切片配合 `sync/atomic.Pointer` 轮询 `dataset_meta.version` 实现亚毫秒采样与零停机热切换。
+  - **`etl-worker`（Python 3.15，`scripts/`）**：按需运行的批处理容器（Compose `profiles: ["etl"]`），流式融合开源语料后通过影子表 `RENAME TABLE` 原子切换并递增版本号，完成后作为 PID 1 直接退出释放全部内存。
 - **单一事实源 YAML 配置 + 默认上海时区 + `1000:1000` 非特权运行**：
   - 移除环境变量配置读取，统一以 `deployments/configs/{api,etl}.example.yaml` 作为配置模板事实源，启用严格未知字段拦截校验。
   - 三套镜像均内置 `tzdata`、`ENV TZ=Asia/Shanghai` 与默认 `USER 1000:1000`（`deployments/docker-compose.yml` 同步强制 `user: "1000:1000"`），按本地时区 `00:00:00` 权威切换并幂等固化每日刊期。
@@ -47,7 +47,7 @@ open-daily-english/
 │   └── nginx/nginx.conf           # 非特权 Nginx 网关配置与 limit_req_zone 前置限流
 ├── api/openapi.yaml               # OpenAPI 3.1 接口契约（5 个核心业务路由 + /healthz）
 ├── web/                           # Vue 3 + TypeScript + Vite 双语首页与实时 API 调试台
-└── scripts/                       # Python 3.12 离线 ETL 模块（ode_etl/、run_etl.py、DDL 与授权模板）
+└── scripts/                       # Python 3.15 离线 ETL 模块（ode_etl/、run_etl.py、DDL 与授权模板）
 ```
 
 ---
