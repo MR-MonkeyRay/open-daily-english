@@ -156,8 +156,8 @@ func TestMySQLStoreLiveQueries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("db.LoadSnapshot() failed: %v", err)
 	}
-	if len(snap.AllWordIDs) < 2 {
-		t.Fatalf("expected seeded words in snapshot, got %d", len(snap.AllWordIDs))
+	if len(snap.AllWordIDs) < 2 || len(snap.AllQuoteIDs) < 2 {
+		t.Fatalf("expected seeded words and quotes in snapshot, got words=%d quotes=%d", len(snap.AllWordIDs), len(snap.AllQuoteIDs))
 	}
 
 	// Empty slice returns empty without DB round-trip error.
@@ -165,8 +165,12 @@ func TestMySQLStoreLiveQueries(t *testing.T) {
 	if err != nil || len(emptyWords) != 0 {
 		t.Errorf("FetchWordsByIDs(nil) = (%v, %v), want empty", emptyWords, err)
 	}
+	emptyQuotes, err := db.FetchQuotesByIDs(ctx, nil)
+	if err != nil || len(emptyQuotes) != 0 {
+		t.Errorf("FetchQuotesByIDs(nil) = (%v, %v), want empty", emptyQuotes, err)
+	}
 
-	// Reversed ID order must be preserved by FetchWordsByIDs.
+	// Reversed ID order must be preserved by FetchWordsByIDs and FetchQuotesByIDs.
 	wantOrder := []uint32{snap.AllWordIDs[1], snap.AllWordIDs[0]}
 	gotWords, err := db.FetchWordsByIDs(ctx, wantOrder, true)
 	if err != nil || len(gotWords) != 2 {
@@ -175,6 +179,15 @@ func TestMySQLStoreLiveQueries(t *testing.T) {
 	gotOrder := []uint32{gotWords[0].ID, gotWords[1].ID}
 	if diff := cmp.Diff(wantOrder, gotOrder); diff != "" {
 		t.Errorf("FetchWordsByIDs order mismatch (-want +got):\n%s", diff)
+	}
+
+	wantQuoteOrder := []uint32{snap.AllQuoteIDs[1], snap.AllQuoteIDs[0]}
+	gotQuotes, err := db.FetchQuotesByIDs(ctx, wantQuoteOrder)
+	if err != nil || len(gotQuotes) != 2 {
+		t.Fatalf("FetchQuotesByIDs(%v) = (%d items, %v)", wantQuoteOrder, len(gotQuotes), err)
+	}
+	if gotQuotes[0].ID != wantQuoteOrder[0] || gotQuotes[1].ID != wantQuoteOrder[1] {
+		t.Errorf("FetchQuotesByIDs IDs = [%d, %d], want %v", gotQuotes[0].ID, gotQuotes[1].ID, wantQuoteOrder)
 	}
 
 	// Exact lookup + stripword fallback lookup + missing headword.
@@ -191,10 +204,22 @@ func TestMySQLStoreLiveQueries(t *testing.T) {
 		t.Errorf("FetchWordByHeadword(missing) = (%+v, %v), want (nil, nil)", missing, err)
 	}
 
-	// Historical fallback when requesting an older unmaterialized date.
-	ed, fallbackFrom, err := db.ResolveDailyEdition(ctx, "1999-01-01", "2026-11-29", "Asia/Shanghai", "salt", snap, true)
-	if err != nil || ed == nil || fallbackFrom != "1999-01-01" {
-		t.Errorf("ResolveDailyEdition(1999-01-01) = (%+v, %q, %v), want fallbackFrom=1999-01-01", ed, fallbackFrom, err)
+	// 1. Materialize serverToday ("2026-11-29") via INSERT IGNORE.
+	todayEd, todayFB, err := db.ResolveDailyEdition(ctx, "2026-11-29", "2026-11-29", "Asia/Shanghai", "salt", snap, true)
+	if err != nil || todayEd == nil || todayEd.Date != "2026-11-29" || todayFB != "" {
+		t.Fatalf("ResolveDailyEdition(today=2026-11-29) = (%+v, %q, %v), want Date=2026-11-29 fallbackFrom=\"\"", todayEd, todayFB, err)
+	}
+
+	// 2. Unmaterialized gap date after 2026-11-29 falls back to nearest prior materialized row (2026-11-29).
+	gapEd, gapFB, err := db.ResolveDailyEdition(ctx, "2026-11-30", "2026-12-01", "Asia/Shanghai", "salt", snap, false)
+	if err != nil || gapEd == nil || gapEd.Date != "2026-11-29" || gapFB != "2026-11-30" {
+		t.Errorf("ResolveDailyEdition(gap=2026-11-30) = (%+v, %q, %v), want Date=2026-11-29 fallbackFrom=\"2026-11-30\"", gapEd, gapFB, err)
+	}
+
+	// 3. Date preceding all materialized rows synthesizes deterministically via PickDaily with empty fallbackFrom.
+	synEd, synFB, err := db.ResolveDailyEdition(ctx, "1999-01-01", "2026-11-29", "Asia/Shanghai", "salt", snap, true)
+	if err != nil || synEd == nil || synEd.Date != "1999-01-01" || synFB != "" {
+		t.Errorf("ResolveDailyEdition(pre-history=1999-01-01) = (%+v, %q, %v), want Date=1999-01-01 fallbackFrom=\"\"", synEd, synFB, err)
 	}
 
 	history, err := db.FetchDailyHistory(ctx, "2026-11-29", 5)
