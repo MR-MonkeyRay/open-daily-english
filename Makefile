@@ -19,7 +19,7 @@ test-go:
 	$(GO) test -v $(RACE_FLAG) ./...
 
 test-etl:
-	PYTHONPATH=scripts $(PYTHON) -m pytest -v scripts/tests/test_etl.py
+	PYTHONPATH=scripts $(PYTHON) -m pytest -v scripts/tests
 
 build-api:
 	./build/build.sh api
@@ -33,8 +33,8 @@ package:
 images:
 	./build/build.sh images
 
-etl-seed:
-	PYTHONPATH=scripts $(PYTHON) scripts/run_etl.py --config configs/etl.yaml --mode seed
+etl-seed: deploy-init
+	PYTHONPATH=scripts $(PYTHON) scripts/run_etl.py --config deployments/configs/etl.yaml --mode seed
 
 deploy-init:
 	mkdir -p deployments/data/etl
@@ -51,4 +51,4 @@ compose-down:
 	docker compose -f $(COMPOSE_FILE) down
 
 clean:
-	rm -rf bin dist web/dist .pytest_cache scripts/.pytest_cache
+	rm -rf bin dist web/dist coverage.out .pytest_cache scripts/.pytest_cache

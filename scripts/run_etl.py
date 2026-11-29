@@ -17,18 +17,10 @@ from ode_etl import config as etl_config
 from ode_etl import fetcher
 from ode_etl import publisher
 from ode_etl import seed_corpus
-import verify_import
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    """Parses command-line flags for the batch ETL job.
-
-    Args:
-        argv: Optional CLI argument list; defaults to `sys.argv[1:]`.
-
-    Returns:
-        Parsed `argparse.Namespace`.
-    """
+    """Parses command-line flags for the batch ETL job."""
     parser = argparse.ArgumentParser(
         description='Open Daily English batch ETL worker (YAML-configured)'
     )
@@ -44,18 +36,16 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help='Optional CLI override for etl.mode in YAML.',
     )
+    parser.add_argument(
+        '--verify-only',
+        action='store_true',
+        help='Only verify existing database integrity without importing.',
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Runs the configured ETL pipeline and publishes buckets atomically.
-
-    Args:
-        argv: Optional CLI argument list.
-
-    Returns:
-        Process exit code (0 on success).
-    """
+    """Runs the configured ETL pipeline and publishes buckets atomically."""
     logging.basicConfig(
         level=logging.INFO,
         format='%(asctime)s %(levelname)s [etl-worker] %(message)s',
@@ -73,7 +63,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         cfg.database.port,
         cfg.database.name,
         cfg.database.user,
-        mode,
+        'verify-only' if args.verify_only else mode,
         args.config,
     )
 
@@ -86,6 +76,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             database=cfg.database.name,
         )
     ) as conn:
+        if args.verify_only:
+            report = publisher.verify_database(conn)
+            print(json.dumps(report, indent=2, default=str))
+            return 0
+
         if cfg.etl.init_schema:
             logging.info('Applying idempotent schema from %s', schema_path)
             publisher.apply_schema(conn, schema_path)
@@ -199,15 +194,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         print(json.dumps(summary, indent=2, ensure_ascii=False))
 
-    if cfg.etl.verify_after_import:
-        report = verify_import.verify_database(
-            host=cfg.database.host,
-            port=cfg.database.port,
-            user=cfg.database.user,
-            password=cfg.database.password,
-            database=cfg.database.name,
-        )
-        logging.info('Post-import verification passed: %s', report)
+        if cfg.etl.verify_after_import:
+            report = publisher.verify_database(conn)
+            logging.info('Post-import verification passed: %s', report)
 
     return 0
 

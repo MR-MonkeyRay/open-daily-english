@@ -70,7 +70,10 @@ def default_config_path() -> pathlib.Path:
     if container_path.exists():
         return container_path
     repo_root = pathlib.Path(__file__).resolve().parent.parent.parent
-    return repo_root / 'configs' / 'etl.yaml'
+    active_deploy = repo_root / 'deployments' / 'configs' / 'etl.yaml'
+    if active_deploy.exists():
+        return active_deploy
+    return repo_root / 'deployments' / 'configs' / 'etl.example.yaml'
 
 
 def _reject_unknown_keys(
@@ -85,17 +88,7 @@ def _reject_unknown_keys(
 
 
 def load_config(path: pathlib.Path) -> EtlConfig:
-    """Loads and strictly validates an `EtlConfig` from `path`.
-
-    Args:
-        path: Filesystem path to `etl.yaml`.
-
-    Returns:
-        Validated `EtlConfig` instance.
-
-    Raises:
-        ConfigError: If the file cannot be read or violates schema rules.
-    """
+    """Loads and strictly validates an `EtlConfig` from `path`."""
     if not path.exists():
         raise ConfigError(f'ETL configuration file not found: {path}')
 
@@ -139,7 +132,9 @@ def load_config(path: pathlib.Path) -> EtlConfig:
 
     mode = str(etl_raw.get('mode', 'seed')).strip()
     if mode not in VALID_MODES:
-        raise ConfigError(f'Unsupported etl.mode {mode!r}; expected {sorted(VALID_MODES)}')
+        raise ConfigError(
+            f'Unsupported etl.mode {mode!r}; expected {sorted(VALID_MODES)}'
+        )
 
     kaikki_raw = etl_raw.get('kaikki_jsonl_path')
     kaikki_path = pathlib.Path(kaikki_raw) if kaikki_raw else None

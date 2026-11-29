@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
 )
 
 // Linker-overridable variables populated via -ldflags "-X ...".
@@ -17,11 +18,11 @@ var (
 
 // Info describes the semantic version, VCS revision, and Go toolchain metadata.
 type Info struct {
-	Version   string `json:"version" yaml:"version"`
-	GitCommit string `json:"git_commit" yaml:"git_commit"`
-	BuildTime string `json:"build_time" yaml:"build_time"`
-	GoVersion string `json:"go_version" yaml:"go_version"`
-	Platform  string `json:"platform" yaml:"platform"`
+	Version   string
+	GitCommit string
+	BuildTime string
+	GoVersion string
+	Platform  string
 }
 
 // String formats i as a single-line human-readable version banner.
@@ -54,8 +55,7 @@ func normalizeVersion(raw string, mainModuleVersion string) string {
 	return ver
 }
 
-// Current returns the active build metadata, enriching VCS commit and timestamp when uninjected.
-func Current() Info {
+var cachedInfo = sync.OnceValue(func() Info {
 	commit := gitCommit
 	built := buildTime
 	mainModVer := ""
@@ -87,4 +87,9 @@ func Current() Info {
 		GoVersion: runtime.Version(),
 		Platform:  runtime.GOOS + "/" + runtime.GOARCH,
 	}
+})
+
+// Current returns the cached build metadata, enriching VCS commit and timestamp when uninjected.
+func Current() Info {
+	return cachedInfo()
 }

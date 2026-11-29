@@ -42,7 +42,7 @@ RUN apk add --no-cache ca-certificates tzdata wget \
     && chown -R 1000:1000 /etc/open-daily-english
 
 COPY --from=builder --chown=1000:1000 /out/api-server /usr/local/bin/api-server
-COPY --chown=1000:1000 configs/api.yaml /etc/open-daily-english/api.yaml
+COPY --chown=1000:1000 deployments/configs/api.example.yaml /etc/open-daily-english/api.yaml
 
 USER 1000:1000
 EXPOSE 10621

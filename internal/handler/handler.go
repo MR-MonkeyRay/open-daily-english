@@ -17,7 +17,6 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/formatter"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
-	"github.com/MR-MonkeyRay/open-daily-english/internal/reloader"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
@@ -40,10 +39,8 @@ var (
 		"/api/v1/daily":         true,
 		"/api/v1/daily/history": true,
 		"/api/v1/words/random":  true,
-		"/api/v1/random":        true,
 		"/api/v1/quotes/random": true,
 		"/api/v1/meta":          true,
-		"/api/v1/tags":          true,
 	}
 )
 
@@ -65,7 +62,7 @@ type Options struct {
 // API serves the auth-free public REST endpoints for Open Daily English.
 type API struct {
 	db         *store.MySQL
-	mgr        *reloader.Manager
+	mgr        *store.Reloader
 	clk        clockSource
 	salt       string
 	corsOrigin string
@@ -76,7 +73,7 @@ type API struct {
 // Application-level rate limiting is disabled unless opts.RateLimitEnabled is true.
 func New(
 	db *store.MySQL,
-	mgr *reloader.Manager,
+	mgr *store.Reloader,
 	clk clockSource,
 	opts Options,
 ) *API {
@@ -108,13 +105,11 @@ func (a *API) Routes() http.Handler {
 
 	mux.HandleFunc("GET /healthz", a.handleHealthz)
 	mux.HandleFunc("GET /api/v1/meta", a.handleMeta)
-	mux.HandleFunc("GET /api/v1/tags", a.handleMeta)
 
 	mux.HandleFunc("GET /api/v1/daily", a.handleDaily)
 	mux.HandleFunc("GET /api/v1/daily/history", a.handleDailyHistory)
 
 	mux.HandleFunc("GET /api/v1/words/random", a.handleRandomWords)
-	mux.HandleFunc("GET /api/v1/random", a.handleRandomWords)
 
 	mux.HandleFunc("GET /api/v1/quotes/random", a.handleRandomQuotes)
 
@@ -678,7 +673,9 @@ func parseProjectionParams(r *http.Request, defaultExamples bool) (map[string]bo
 	}
 
 	includeEx := defaultExamples
+	explicitExamples := false
 	if exStr := strings.TrimSpace(r.URL.Query().Get("examples")); exStr != "" {
+		explicitExamples = true
 		switch strings.ToLower(exStr) {
 		case "true", "1":
 			includeEx = true
@@ -704,7 +701,11 @@ func parseProjectionParams(r *http.Request, defaultExamples bool) (map[string]bo
 		}
 		incSet[tok] = true
 	}
-	includeEx = incSet["examples"]
+	if !explicitExamples {
+		includeEx = incSet["examples"]
+	} else if includeEx {
+		incSet["examples"] = true
+	}
 	return incSet, ipaVar, includeEx, nil
 }
 

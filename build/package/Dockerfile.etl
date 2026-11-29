@@ -24,9 +24,10 @@ RUN pip install --no-cache-dir -r /app/requirements.txt \
     && mkdir -p /work/data /etc/open-daily-english \
     && chown -R 1000:1000 /app /work /etc/open-daily-english
 
-COPY --chown=1000:1000 scripts/ /app/
-COPY --chown=1000:1000 configs/etl.yaml /etc/open-daily-english/etl.yaml
-RUN chmod +x /app/entrypoint.sh /app/run_etl.py /app/verify_import.py
+COPY --chown=1000:1000 scripts/ode_etl /app/ode_etl
+COPY --chown=1000:1000 scripts/run_etl.py scripts/schema.sql /app/
+COPY --chown=1000:1000 deployments/configs/etl.example.yaml /etc/open-daily-english/etl.yaml
+RUN chmod +x /app/run_etl.py
 
 USER 1000:1000
-ENTRYPOINT ["/app/entrypoint.sh"]
+ENTRYPOINT ["python3", "/app/run_etl.py"]

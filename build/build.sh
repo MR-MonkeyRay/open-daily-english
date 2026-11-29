@@ -14,12 +14,6 @@ readonly DEFAULT_REGISTRY="ghcr.io/mr-monkeyray/open-daily-english"
 
 #######################################
 # Writes an error message with timestamp to STDERR.
-# Globals:
-#   None
-# Arguments:
-#   Message string.
-# Outputs:
-#   Writes error log line to STDERR.
 #######################################
 err() {
   echo "[$(date +'%Y-%m-%dT%H:%M:%S%z')] ERROR: $*" >&2
@@ -27,11 +21,6 @@ err() {
 
 #######################################
 # Resolves canonical vX.Y.Z version string from VERSION file or override.
-# Globals:
-#   REPO_ROOT
-#   VERSION
-# Outputs:
-#   Writes normalized version tag to STDOUT.
 #######################################
 resolve_version() {
   local raw="${VERSION:-}"
@@ -49,11 +38,6 @@ resolve_version() {
 
 #######################################
 # Resolves short git commit hash or falls back to "unknown".
-# Globals:
-#   REPO_ROOT
-#   GIT_COMMIT
-# Outputs:
-#   Writes commit hash to STDOUT.
 #######################################
 resolve_commit() {
   if [[ -n "${GIT_COMMIT:-}" ]]; then
@@ -69,13 +53,6 @@ resolve_commit() {
 
 #######################################
 # Compiles the Go api-server binary with injected version metadata.
-# Globals:
-#   REPO_ROOT
-#   MODULE_PATH
-# Arguments:
-#   1: Target OS (default: host GOOS)
-#   2: Target arch (default: host GOARCH)
-#   3: Output binary path (default: bin/api-server)
 #######################################
 build_api_binary() {
   local target_os="${1:-$(go env GOOS)}"
@@ -105,8 +82,6 @@ build_api_binary() {
 
 #######################################
 # Builds the Vue 3 + TypeScript production SPA bundle inside web/.
-# Globals:
-#   REPO_ROOT
 #######################################
 build_web_assets() {
   echo "[build] Building frontend SPA in web/..."
@@ -122,9 +97,7 @@ build_web_assets() {
 }
 
 #######################################
-# Builds release tarballs and SHA256SUMS.txt into dist/.
-# Globals:
-#   REPO_ROOT
+# Builds clean release tarballs and SHA256SUMS.txt into dist/ without local secrets.
 #######################################
 build_release_packages() {
   local ver
@@ -140,19 +113,23 @@ build_release_packages() {
   for arch in amd64 arm64; do
     local stage_name="open-daily-english-${ver}-linux-${arch}"
     local stage_dir="${dist_dir}/${stage_name}"
-    mkdir -p "${stage_dir}/bin"
+    mkdir -p "${stage_dir}/bin" "${stage_dir}/deployments/configs" \
+      "${stage_dir}/deployments/nginx" "${stage_dir}/scripts"
 
     build_api_binary "linux" "${arch}" "${stage_dir}/bin/api-server"
-    cp -a "${REPO_ROOT}/configs" "${stage_dir}/configs"
-    cp -a "${REPO_ROOT}/deployments" "${stage_dir}/deployments"
-    cp -a "${REPO_ROOT}/scripts" "${stage_dir}/scripts"
+
+    cp -a "${REPO_ROOT}/deployments/docker-compose.yml" "${stage_dir}/deployments/"
+    cp -a "${REPO_ROOT}/deployments/nginx/nginx.conf" "${stage_dir}/deployments/nginx/"
+    cp -a "${REPO_ROOT}/deployments/configs/"*.example.yaml "${stage_dir}/deployments/configs/"
+
+    cp -a "${REPO_ROOT}/scripts/ode_etl" "${stage_dir}/scripts/ode_etl"
+    cp -a "${REPO_ROOT}/scripts/run_etl.py" "${REPO_ROOT}/scripts/schema.sql" \
+      "${REPO_ROOT}/scripts/grants.example.sql" "${REPO_ROOT}/scripts/requirements.txt" \
+      "${stage_dir}/scripts/"
+    rm -rf "${stage_dir}/scripts/ode_etl/__pycache__"
+
     cp -a "${REPO_ROOT}/api" "${stage_dir}/api"
-    cp -a "${REPO_ROOT}/LICENSE" "${REPO_ROOT}/ATTRIBUTION.md" "${REPO_ROOT}/README.md" "${stage_dir}/"
-    if [[ -f "${REPO_ROOT}/VERSION" ]]; then
-      cp -a "${REPO_ROOT}/VERSION" "${stage_dir}/VERSION"
-    fi
-    rm -rf "${stage_dir}/scripts/__pycache__" "${stage_dir}/scripts/ode_etl/__pycache__" \
-      "${stage_dir}/scripts/tests/__pycache__" "${stage_dir}/scripts/.pytest_cache"
+    cp -a "${REPO_ROOT}/LICENSE" "${REPO_ROOT}/README.md" "${REPO_ROOT}/VERSION" "${stage_dir}/"
 
     tar -C "${dist_dir}" -czf "${dist_dir}/${stage_name}.tar.gz" "${stage_name}"
     rm -rf "${stage_dir}"
@@ -169,10 +146,6 @@ build_release_packages() {
 
 #######################################
 # Builds (and optionally pushes) container images using build/package Dockerfiles.
-# Globals:
-#   REPO_ROOT
-#   IMAGE_REGISTRY
-#   PUSH_IMAGES
 #######################################
 build_container_images() {
   local ver
@@ -210,11 +183,6 @@ build_container_images() {
   done
 }
 
-#######################################
-# Entrypoint dispatching build subcommands.
-# Arguments:
-#   Subcommand: all | api | web | package | images
-#######################################
 main() {
   local cmd="${1:-all}"
   case "${cmd}" in

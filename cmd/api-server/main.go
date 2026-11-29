@@ -16,17 +16,21 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
-	"github.com/MR-MonkeyRay/open-daily-english/internal/reloader"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
 func defaultConfigPath() string {
-	const containerPath = "/etc/open-daily-english/api.yaml"
-	if _, err := os.Stat(containerPath); err == nil {
-		return containerPath
+	candidates := []string{
+		"/etc/open-daily-english/api.yaml",
+		"deployments/configs/api.yaml",
 	}
-	return "configs/api.yaml"
+	for _, p := range candidates {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return "deployments/configs/api.example.yaml"
 }
 
 func main() {
@@ -72,7 +76,7 @@ func main() {
 	}
 	cancel()
 
-	mgr := reloader.New(db, clk, cfg.Lexicon.DailySecretSalt, cfg.Lexicon.ReloadPollInterval)
+	mgr := store.NewReloader(db, clk, cfg.Lexicon.DailySecretSalt, cfg.Lexicon.ReloadPollInterval)
 	if err := mgr.Init(ctx); err != nil {
 		log.Fatalf("[api-server] load initial snapshot: %v", err)
 	}

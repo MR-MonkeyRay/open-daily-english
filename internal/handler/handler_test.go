@@ -15,7 +15,6 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/formatter"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
-	"github.com/MR-MonkeyRay/open-daily-english/internal/reloader"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
 )
 
@@ -55,7 +54,7 @@ func TestLiveEndToEndAndHotSwap(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	mgr := reloader.New(db, clk, "test-salt", time.Minute)
+	mgr := store.NewReloader(db, clk, "test-salt", time.Minute)
 	if err := mgr.Init(ctx); err != nil {
 		t.Fatalf("mgr.Init() failed: %v", err)
 	}

@@ -11,12 +11,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const (
-	// DefaultWebPort is the sequential starting port assigned to the web gateway.
-	DefaultWebPort = 10620
-	// DefaultAPIPort is the sequential port assigned to the Go API server.
-	DefaultAPIPort = 10621
-)
+// DefaultAPIPort is the sequential port assigned to the Go API server (web uses 10620).
+const DefaultAPIPort = 10621
 
 // ServerConfig configures the HTTP listener, timeouts, and optional IANA timezone override.
 type ServerConfig struct {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Open Daily English Public API
-  version: 1.0.0
+  version: 0.1.0
   summary: Auth-free bilingual (EN/ZH) Daily English, Random Lexicon & Multi-Format Public API
   description: |
     Public, zero-authentication REST API for **Open Daily English (开放每日英语)**.
@@ -28,11 +28,14 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [status, dataset_version, server_timezone]
+                required: [status, version, dataset_version, server_timezone]
                 properties:
                   status:
                     type: string
                     example: ok
+                  version:
+                    type: string
+                    example: v0.1.0
                   dataset_version:
                     type: integer
                     example: 1
@@ -67,24 +70,6 @@ paths:
             application/yaml:
               schema:
                 type: string
-
-  /api/v1/tags:
-    get:
-      operationId: getTagsAlias
-      summary: Alias of /api/v1/meta returning available CEFR, POS, and tag enumerations
-      parameters:
-        - name: format
-          in: query
-          schema:
-            type: string
-            enum: [json, yaml]
-      responses:
-        '200':
-          description: Available filter enumerations
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MetaEnvelope'
 
   /api/v1/daily:
     get:
@@ -236,18 +221,6 @@ paths:
                 $ref: '#/components/schemas/WordsEnvelope'
         '400':
           $ref: '#/components/responses/ProblemResponse'
-
-  /api/v1/random:
-    get:
-      operationId: getRandomWordsAlias
-      summary: Short alias for /api/v1/words/random
-      responses:
-        '200':
-          description: Sampled lexical entries
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/WordsEnvelope'
 
   /api/v1/quotes/random:
     get:
@@ -420,6 +393,8 @@ components:
         attribution:
           type: string
         license:
+          type: string
+        audio_url:
           type: string
 
     Word:

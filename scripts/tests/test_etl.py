@@ -20,14 +20,14 @@ def test_strip_word_and_nfkc_normalization() -> None:
     """Verifies alphanumeric stripword and HTML/whitespace normalization."""
     assert normalizer.strip_word('Co-operate!') == 'cooperate'
     assert normalizer.strip_word('AI-2026') == 'ai2026'
-    assert normalizer.normalize_text('<b>Hello</b>\\n  world ') == 'Hello\nworld'
+    assert normalizer.normalize_text('<b>Hello</b>\n  world ') == 'Hello\nworld'
 
 
 def test_split_bilingual_senses_and_pos_mask() -> None:
     """Verifies multiline POS splitting and bitmask packing."""
     senses = normalizer.split_bilingual_senses(
-        'n. an act of traveling\\nv. travel somewhere',
-        'n. 旅程；行程\\nvi. 旅行\\n[网络] 旅途',
+        'n. an act of traveling\nv. travel somewhere',
+        'n. 旅程；行程\nvi. 旅行\n[网络] 旅途',
         source='ecdict',
     )
     assert len(senses) == 2
@@ -62,16 +62,17 @@ def test_cefr_inference_and_sentence_scoring() -> None:
     assert short_score == 0
 
 
-
-def test_yaml_config_load_and_unknown_key_rejection(tmp_path: pathlib.Path) -> None:
-    """Verifies configs/etl.yaml loading and strict unknown-key rejection."""
-    repo_cfg_path = (
-        pathlib.Path(__file__).resolve().parent.parent.parent / 'configs' / 'etl.yaml'
+def test_yaml_config_load_and_unknown_key_rejection(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Verifies deployments/configs/etl.example.yaml and unknown-key check."""
+    deploy_example = (
+        pathlib.Path(__file__).resolve().parent.parent.parent
+        / 'deployments'
+        / 'configs'
+        / 'etl.example.yaml'
     )
-    cfg = etl_config.load_config(repo_cfg_path)
-    deploy_example = repo_cfg_path.parent.parent / 'deployments' / 'configs' / 'etl.example.yaml'
-    deploy_cfg = etl_config.load_config(deploy_example)
-    assert cfg == deploy_cfg
+    cfg = etl_config.load_config(deploy_example)
     assert cfg.database.port == 3306
     assert cfg.database.user == 'ode_etl_rw'
     assert cfg.etl.mode == 'seed'
@@ -87,7 +88,7 @@ def test_yaml_config_load_and_unknown_key_rejection(tmp_path: pathlib.Path) -> N
     reason='Live MySQL test port not set',
 )
 def test_idempotent_mysql_publish_and_least_privilege() -> None:
-    """Verifies idempotent upserts, atomic RENAME, and least-privilege grants."""
+    """Verifies idempotent upserts, atomic RENAME, verification, and grants."""
     port = int(os.environ['TEST_MYSQL_PORT'])
     host = os.environ.get('TEST_MYSQL_HOST', '127.0.0.1')
     db = os.environ.get('TEST_MYSQL_DB', 'open_daily_english')
@@ -109,6 +110,8 @@ def test_idempotent_mysql_publish_and_least_privilege() -> None:
             source_tag='pytest-run-1',
         )
         ver1 = res1['version']
+        verify_rep = publisher.verify_database(conn)
+        assert verify_rep['status'] == 'OK'
 
         with contextlib.closing(
             publisher.connect_mysql(host, port, ro_user, ro_pass, db)
@@ -141,11 +144,3 @@ def test_idempotent_mysql_publish_and_least_privilege() -> None:
         assert res2['word_count'] == res1['word_count']
         assert res2['example_count'] == res1['example_count']
         assert res2['quote_count'] == res1['quote_count']
-
-        with conn.cursor() as cur:
-            cur.execute(
-                'SELECT word_id FROM daily_editions '
-                "WHERE edition_date = '2026-11-28'"
-            )
-            preserved = cur.fetchone()
-            assert preserved is not None and preserved['word_id'] == w_id

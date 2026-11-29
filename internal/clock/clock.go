@@ -27,25 +27,12 @@ func New(timezone string) (*Host, error) {
 			tzName: tz,
 		}, nil
 	}
-	return NewHost(), nil
-}
-
-// NewHost returns a Host bound to the current process local timezone.
-func NewHost() *Host {
 	now := time.Now()
 	loc := now.Location()
 	return &Host{
 		loc:    loc,
 		tzName: detectTimezoneName(loc),
-	}
-}
-
-// NewFixedLocation returns a Host bound to loc for deterministic testing.
-func NewFixedLocation(loc *time.Location) *Host {
-	return &Host{
-		loc:    loc,
-		tzName: loc.String(),
-	}
+	}, nil
 }
 
 // Now returns the current time in the host's configured location.

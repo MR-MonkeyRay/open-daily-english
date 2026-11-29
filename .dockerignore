@@ -1,14 +1,14 @@
-# Git and editor metadata
+# Git, CI, editor, and non-image documentation files
 .git
 .gitignore
 .github
 .idea
 .vscode
+LICENSE
+Makefile
+README.md
 
-# Local environment secrets, deployment runtime data, and build outputs
-.env
-configs/*.local.yaml
-deployments/.env
+# Local deployment credentials, runtime data, and build outputs
 deployments/configs/api.yaml
 deployments/configs/etl.yaml
 deployments/data
@@ -25,9 +25,11 @@ web/node_modules
 web/dist
 web/*.tsbuildinfo
 
-# Python test and bytecode caches
+# Python test suite, SQL admin templates, and bytecode caches
 __pycache__
 **/__pycache__
-.pytest_cache
-scripts/.pytest_cache
+*.py[cod]
+**/.pytest_cache
+scripts/tests
+scripts/grants.example.sql
 scripts/data
