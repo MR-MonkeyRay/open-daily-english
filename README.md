@@ -94,7 +94,7 @@ docker compose up -d api-server web-gateway
 | `GET /api/v1/words/{word}` | 精准单词词卡查询（支持 `/api/v1/words/resilience.svg`） | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` |
 | `GET /api/v1/meta` | 服务版本号、数据集版本、词条规模、服务端时区与筛选项枚举 | `json`, `yaml` |
 
-常用开发命令：`make fmt`、`make vet`、`make test`、`make build-api`、`make build-web`、`make package`。
+常用开发命令：`make fmt`、`make vet`、`make test`（联动运行 `test-go`、`test-etl` 与前端 Vitest `test-web`）、`make build-api`、`make build-web`、`make package`。
 
 ---
 

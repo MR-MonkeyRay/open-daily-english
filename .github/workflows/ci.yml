@@ -21,8 +21,21 @@ concurrency:
 
 jobs:
   backend-ci:
-    name: Backend & ETL Build + Unit Tests
+    name: Backend & ETL Build + Unit & Integration Tests
     runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: root_ci_password
+          MARIADB_DATABASE: open_daily_english
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -32,6 +45,89 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/requirements.txt
+
+      - name: Install Python ETL dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r scripts/requirements.txt pytest
+
+      - name: Provision least-privilege MariaDB roles and run Python ETL tests
+        env:
+          TEST_MYSQL_PORT: '3306'
+        run: |
+          python - <<'PY'
+          import pymysql
+
+          conn = pymysql.connect(
+              host='127.0.0.1',
+              port=3306,
+              user='root',
+              password='root_ci_password',
+              autocommit=True,
+          )
+          with conn.cursor() as cur:
+              cur.execute(
+                  'CREATE DATABASE IF NOT EXISTS open_daily_english '
+                  'CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+              )
+              cur.execute(
+                  "CREATE USER IF NOT EXISTS 'ode_etl_rw'@'%' "
+                  "IDENTIFIED BY 'etl_pass_test'"
+              )
+              cur.execute(
+                  "GRANT ALL PRIVILEGES ON open_daily_english.* "
+                  "TO 'ode_etl_rw'@'%'"
+              )
+              cur.execute(
+                  "CREATE USER IF NOT EXISTS 'ode_api_ro'@'%' "
+                  "IDENTIFIED BY 'api_pass_test'"
+              )
+              cur.execute(
+                  "GRANT SELECT ON open_daily_english.* TO 'ode_api_ro'@'%'"
+              )
+              cur.execute('FLUSH PRIVILEGES')
+          conn.close()
+          PY
+          PYTHONPATH=scripts python scripts/run_etl.py --config <(cat <<'YAML'
+          database:
+            host: "127.0.0.1"
+            port: 3306
+            name: "open_daily_english"
+            user: "ode_etl_rw"
+            password: "etl_pass_test"
+          etl:
+            mode: "seed"
+            data_dir: "/tmp/ode-ci-etl"
+            init_schema: true
+            verify_after_import: true
+          YAML
+          )
+          python - <<'PY'
+          import pymysql
+
+          conn = pymysql.connect(
+              host='127.0.0.1',
+              port=3306,
+              user='root',
+              password='root_ci_password',
+              autocommit=True,
+          )
+          with conn.cursor() as cur:
+              cur.execute(
+                  'GRANT INSERT ON open_daily_english.daily_editions '
+                  "TO 'ode_api_ro'@'%'"
+              )
+              cur.execute('FLUSH PRIVILEGES')
+          conn.close()
+          PY
+          PYTHONPATH=scripts pytest -v scripts/tests
 
       - name: Verify gofmt formatting and go vet
         run: |
@@ -43,29 +139,20 @@ jobs:
           fi
           go vet ./...
 
-      - name: Run Go unit tests
-        run: go test -v -race -coverprofile=coverage.out ./...
+      - name: Run Go unit and live MariaDB integration tests
+        env:
+          TEST_MYSQL_PORT: '3306'
+        run: |
+          go test -v -race -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out | tail -n 5
 
       - name: Build Go api-server binary
         run: |
           ./build/build.sh api
           ./bin/api-server --version
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: scripts/requirements.txt
-
-      - name: Install Python ETL dependencies and run pytest
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r scripts/requirements.txt pytest
-          PYTHONPATH=scripts pytest -v scripts/tests
-
   frontend-ci:
-    name: Frontend TypeCheck + Production Build
+    name: Frontend Vitest + TypeCheck + Production Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -78,10 +165,11 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Install dependencies, type-check, and build SPA
+      - name: Install dependencies, run Vitest unit tests, type-check, and build SPA
         working-directory: web
         run: |
           npm ci --no-audit --no-fund
+          npm test
           npm run build
 
   release-and-publish:
