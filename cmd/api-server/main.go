@@ -4,6 +4,8 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -16,9 +18,18 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/reloader"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
 func main() {
+	showVersion := flag.Bool("version", false, "Print version information and exit")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println(version.Current().String())
+		return
+	}
+
+	verInfo := version.Current()
 	cfg := config.LoadFromEnv()
 	clk := clock.NewHost()
 
@@ -57,8 +68,8 @@ func main() {
 
 	go func() {
 		log.Printf(
-			"[api-server] listening on :%s (host_tz=%s, reload_poll=%s)",
-			cfg.Port, clk.TimezoneName(), cfg.ReloadPollInterval,
+			"[api-server] version=%s commit=%s listening on :%s (host_tz=%s, reload_poll=%s)",
+			verInfo.Version, verInfo.GitCommit, cfg.Port, clk.TimezoneName(), cfg.ReloadPollInterval,
 		)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("[api-server] http server: %v", err)

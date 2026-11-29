@@ -20,6 +20,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/reloader"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
 type ctxKey string
@@ -119,7 +120,7 @@ func (a *API) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = fmt.Fprintf(w, `{"status":"ok","dataset_version":%d,"server_timezone":%q}`+"\n", ver, a.clk.TimezoneName())
+	_, _ = fmt.Fprintf(w, `{"status":"ok","version":%q,"dataset_version":%d,"server_timezone":%q}`+"\n", version.Current().Version, ver, a.clk.TimezoneName())
 }
 
 func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
@@ -142,6 +143,7 @@ func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
 	now := a.clk.Now()
 	payload := lexicon.ServiceMeta{
 		Service:         "open-daily-english",
+		Version:         version.Current().Version,
 		DatasetVersion:  snap.Version,
 		WordCount:       snap.WordCount,
 		ExampleCount:    snap.ExampleCount,
@@ -536,9 +538,10 @@ func (a *API) withMiddlewares(next http.Handler) http.Handler {
 		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type")
 		w.Header().Set("Access-Control-Max-Age", "86400")
-		w.Header().Set("Access-Control-Expose-Headers", "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Dataset-Version, X-Server-Timezone")
+		w.Header().Set("Access-Control-Expose-Headers", "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Dataset-Version, X-Server-Timezone, X-Service-Version")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Server-Timezone", a.clk.TimezoneName())
+		w.Header().Set("X-Service-Version", version.Current().Version)
 		if snap := a.mgr.Snapshot(); snap != nil {
 			w.Header().Set("X-Dataset-Version", strconv.FormatUint(snap.Version, 10))
 		}
