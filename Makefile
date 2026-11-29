@@ -1,8 +1,9 @@
-.PHONY: all fmt vet test test-go test-etl build-api build-web etl-seed compose-up compose-down clean
+.PHONY: all fmt vet test test-go test-etl build-api build-web package images etl-seed compose-up compose-etl compose-down clean
 
 GO ?= go
 PYTHON ?= python3
-NPM ?= npm
+COMPOSE_FILE := deployments/docker-compose.yml
+ENV_FILE := deployments/.env
 
 all: fmt vet test build-api build-web
 
@@ -21,24 +22,29 @@ test-etl:
 	PYTHONPATH=scripts $(PYTHON) -m pytest -v scripts/tests/test_etl.py
 
 build-api:
-	mkdir -p bin
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o bin/api-server ./cmd/api-server
+	./build/build.sh api
 
 build-web:
-	cd web && $(NPM) install && $(NPM) run build
+	./build/build.sh web
+
+package:
+	./build/build.sh package
+
+images:
+	./build/build.sh images
 
 etl-seed:
 	PYTHONPATH=scripts $(PYTHON) scripts/run_etl.py --mode seed
 	PYTHONPATH=scripts $(PYTHON) scripts/verify_import.py
 
 compose-up:
-	docker compose up -d --build api-server web-gateway
+	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d api-server web-gateway
 
 compose-etl:
-	docker compose --profile etl run --rm --build etl-worker
+	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) --profile etl run --rm etl-worker
 
 compose-down:
-	docker compose down
+	docker compose -f $(COMPOSE_FILE) down
 
 clean:
-	rm -rf bin web/dist .pytest_cache scripts/.pytest_cache
+	rm -rf bin dist web/dist .pytest_cache scripts/.pytest_cache

@@ -1,10 +1,13 @@
 # Secrets and local configuration
 .env
 .env.local
+deployments/.env
+deployments/.env.local
 
-# Compiled Go binaries and coverage artifacts
+# Compiled Go binaries, release archives, and coverage artifacts
 /api-server
 /bin/
+/dist/
 coverage.out
 
 # Frontend dependencies and build artifacts

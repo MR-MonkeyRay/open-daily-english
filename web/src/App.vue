@@ -636,7 +636,7 @@ const playgroundRequestUrl = computed<string>(() => {
 
 const curlPreview = computed<string>(() => {
   const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8080';
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:10620';
   const accept = FORMAT_ACCEPT_MAP[playgroundFormat.value];
   return `curl -i -H 'Accept: ${accept}' '${origin}${playgroundRequestUrl.value}'`;
 });

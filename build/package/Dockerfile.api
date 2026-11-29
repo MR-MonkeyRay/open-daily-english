@@ -3,18 +3,26 @@
 
 FROM golang:1.23-alpine AS builder
 
+ARG VERSION=v0.1.0
+ARG GIT_COMMIT=unknown
+ARG BUILD_TIME=unknown
+
 WORKDIR /src
 RUN apk add --no-cache ca-certificates tzdata
 
 COPY go.mod go.sum ./
 RUN go mod download
 
+COPY VERSION* ./
 COPY cmd ./cmd
 COPY internal ./internal
 
 RUN CGO_ENABLED=0 GOOS=linux go build \
     -trimpath \
-    -ldflags="-s -w" \
+    -ldflags="-s -w \
+      -X github.com/MR-MonkeyRay/open-daily-english/internal/version.version=${VERSION} \
+      -X github.com/MR-MonkeyRay/open-daily-english/internal/version.gitCommit=${GIT_COMMIT} \
+      -X github.com/MR-MonkeyRay/open-daily-english/internal/version.buildTime=${BUILD_TIME}" \
     -o /out/api-server \
     ./cmd/api-server
 
@@ -25,10 +33,11 @@ RUN apk add --no-cache ca-certificates tzdata wget \
 
 COPY --from=builder /out/api-server /usr/local/bin/api-server
 
+ENV PORT=10620
 USER ode
-EXPOSE 8080
+EXPOSE 10620
 
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1
+    CMD wget -qO- "http://127.0.0.1:${PORT:-10620}/healthz" >/dev/null || exit 1
 
 ENTRYPOINT ["/usr/local/bin/api-server"]

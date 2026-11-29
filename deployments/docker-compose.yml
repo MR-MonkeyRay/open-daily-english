@@ -1,22 +1,24 @@
 name: open-daily-english
 
+# Deployment-only Compose specification pulling prebuilt GHCR images.
 # External MySQL 8.0+ / MariaDB 10.6+ is provided by the operator via .env.
-# No database container is bundled here by design.
+# Usage:
+#   cd deployments && cp .env.example .env
+#   docker compose --profile etl run --rm etl-worker
+#   docker compose up -d api-server web-gateway
 
 services:
   api-server:
-    build:
-      context: .
-      dockerfile: deployments/Dockerfile.api
-    image: open-daily-english/api-server:latest
+    image: ghcr.io/mr-monkeyray/open-daily-english/api-server:${IMAGE_TAG:-latest}
+    pull_policy: always
     restart: unless-stopped
     environment:
-      PORT: "8080"
-      DB_HOST: "${DB_HOST:?Set DB_HOST in .env}"
+      PORT: "10620"
+      DB_HOST: "${DB_HOST:?Set DB_HOST in deployments/.env}"
       DB_PORT: "${DB_PORT:-3306}"
       DB_NAME: "${DB_NAME:-open_daily_english}"
       DB_READONLY_USER: "${DB_READONLY_USER:-ode_api_ro}"
-      DB_READONLY_PASS: "${DB_READONLY_PASS:?Set DB_READONLY_PASS in .env}"
+      DB_READONLY_PASS: "${DB_READONLY_PASS:?Set DB_READONLY_PASS in deployments/.env}"
       DB_MAX_OPEN_CONNS: "${DB_MAX_OPEN_CONNS:-30}"
       DB_MAX_IDLE_CONNS: "${DB_MAX_IDLE_CONNS:-10}"
       RELOAD_POLL_INTERVAL: "${RELOAD_POLL_INTERVAL:-60s}"
@@ -29,33 +31,31 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     expose:
-      - "8080"
+      - "10620"
 
   web-gateway:
-    build:
-      context: .
-      dockerfile: deployments/Dockerfile.web
-    image: open-daily-english/web-gateway:latest
+    image: ghcr.io/mr-monkeyray/open-daily-english/web-gateway:${IMAGE_TAG:-latest}
+    pull_policy: always
     restart: unless-stopped
     depends_on:
       api-server:
         condition: service_healthy
     ports:
-      - "${HTTP_PORT:-8080}:80"
+      - "${HTTP_PORT:-10620}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
 
   etl-worker:
-    build:
-      context: .
-      dockerfile: deployments/Dockerfile.etl
-    image: open-daily-english/etl-worker:latest
+    image: ghcr.io/mr-monkeyray/open-daily-english/etl-worker:${IMAGE_TAG:-latest}
+    pull_policy: always
     profiles: ["etl"]
     restart: "no"
     environment:
-      DB_HOST: "${DB_HOST:?Set DB_HOST in .env}"
+      DB_HOST: "${DB_HOST:?Set DB_HOST in deployments/.env}"
       DB_PORT: "${DB_PORT:-3306}"
       DB_NAME: "${DB_NAME:-open_daily_english}"
       DB_ETL_WRITER_USER: "${DB_ETL_WRITER_USER:-ode_etl_rw}"
-      DB_ETL_WRITER_PASS: "${DB_ETL_WRITER_PASS:?Set DB_ETL_WRITER_PASS in .env}"
+      DB_ETL_WRITER_PASS: "${DB_ETL_WRITER_PASS:?Set DB_ETL_WRITER_PASS in deployments/.env}"
       ETL_MODE: "${ETL_MODE:-seed}"
       ETL_DATA_DIR: "/work/data"
       TZ: "${SERVER_TZ:-}"

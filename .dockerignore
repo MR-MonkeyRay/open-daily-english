@@ -1,14 +1,17 @@
 # Git and editor metadata
 .git
 .gitignore
+.github
 .idea
 .vscode
 
-# Local environment secrets and build caches
+# Local environment secrets and build outputs
 .env
+deployments/.env
 *.log
 *.patch
 *.zip
+*.tar.gz
 bin/
 dist/
 coverage.out

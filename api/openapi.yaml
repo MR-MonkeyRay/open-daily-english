@@ -12,7 +12,7 @@ info:
     name: GPL-3.0-only
     url: https://www.gnu.org/licenses/gpl-3.0.html
 servers:
-  - url: http://localhost:8080
+  - url: http://localhost:10620
     description: Local API server or Docker Compose gateway
 paths:
   /healthz:

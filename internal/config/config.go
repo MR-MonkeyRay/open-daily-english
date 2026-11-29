@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// DefaultPort is the default 5-digit TCP port (starts with 1, ends with 0).
+const DefaultPort = "10620"
+
 // Config holds stateless runtime settings populated from environment variables.
 type Config struct {
 	Port               string
@@ -41,7 +44,7 @@ func LoadFromEnv() Config {
 	}
 
 	return Config{
-		Port:               envOr("PORT", "8080"),
+		Port:               envOr("PORT", DefaultPort),
 		DBHost:             envOr("DB_HOST", "127.0.0.1"),
 		DBPort:             envInt("DB_PORT", 3306),
 		DBUser:             dbUser,
