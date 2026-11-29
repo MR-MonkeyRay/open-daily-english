@@ -15,7 +15,6 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/formatter"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
-	"github.com/MR-MonkeyRay/open-daily-english/internal/reloader"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
 )
 
@@ -30,7 +29,7 @@ func (f fakeClock) TimezoneName() string { return f.tz }
 func mustOpenStore(t *testing.T, port string) *store.MySQL {
 	t.Helper()
 	dsn := fmt.Sprintf("ode_api_ro:api_pass_test@tcp(127.0.0.1:%s)/open_daily_english?charset=utf8mb4&parseTime=true&loc=UTC", port)
-	db, err := store.NewMySQL(dsn, 10, 5)
+	db, err := store.NewMySQL(dsn, 10, 5, 15*time.Minute)
 	if err != nil {
 		t.Fatalf("store.NewMySQL() failed: %v", err)
 	}
@@ -55,13 +54,13 @@ func TestLiveEndToEndAndHotSwap(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	mgr := reloader.New(db, clk, "test-salt", time.Minute)
+	mgr := store.NewReloader(db, clk, "test-salt", time.Minute)
 	if err := mgr.Init(ctx); err != nil {
 		t.Fatalf("mgr.Init() failed: %v", err)
 	}
 	initialVer := mgr.Snapshot().Version
 
-	api := handler.New(db, mgr, clk, "test-salt", 200, 400)
+	api := handler.New(db, mgr, clk, handler.Options{Salt: "test-salt", RateLimitEnabled: false})
 	srv := httptest.NewServer(api.Routes())
 	defer srv.Close()
 
@@ -173,6 +172,44 @@ func TestLiveEndToEndAndHotSwap(t *testing.T) {
 		}
 		if gotVer, wantVer := mgr.Snapshot().Version, initialVer+1; gotVer != wantVer {
 			t.Errorf("mgr.Snapshot().Version = %d, want %d", gotVer, wantVer)
+		}
+	})
+
+	t.Run("rate_limit_disabled_by_default_and_opt_in_supported", func(t *testing.T) {
+		resp, err := http.Get(srv.URL + "/api/v1/meta")
+		if err != nil {
+			t.Fatalf("http.Get(/api/v1/meta) failed: %v", err)
+		}
+		_ = resp.Body.Close()
+		if got := resp.Header.Get("RateLimit-Limit"); got != "" {
+			t.Errorf("default disabled limiter emitted RateLimit-Limit = %q, want empty", got)
+		}
+
+		optInAPI := handler.New(db, mgr, clk, handler.Options{
+			Salt:             "test-salt",
+			RateLimitEnabled: true,
+			RateLimitRPS:     1,
+			RateLimitBurst:   1,
+		})
+		optInSrv := httptest.NewServer(optInAPI.Routes())
+		defer optInSrv.Close()
+
+		r1, err := http.Get(optInSrv.URL + "/api/v1/meta")
+		if err != nil {
+			t.Fatalf("first opt-in request failed: %v", err)
+		}
+		_ = r1.Body.Close()
+		if r1.StatusCode != http.StatusOK || r1.Header.Get("RateLimit-Limit") != "1" {
+			t.Errorf("first opt-in response = (%d, %q), want (200, \"1\")", r1.StatusCode, r1.Header.Get("RateLimit-Limit"))
+		}
+
+		r2, err := http.Get(optInSrv.URL + "/api/v1/meta")
+		if err != nil {
+			t.Fatalf("second opt-in request failed: %v", err)
+		}
+		_ = r2.Body.Close()
+		if r2.StatusCode != http.StatusTooManyRequests {
+			t.Errorf("second opt-in status = %d, want %d", r2.StatusCode, http.StatusTooManyRequests)
 		}
 	})
 }

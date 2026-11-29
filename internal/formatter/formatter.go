@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -80,7 +81,7 @@ func Normalize(raw string) (string, bool) {
 
 // Resolve selects the output format using dual-track precedence:
 //  1. Explicit path extension (.svg, .csv, ...) or ?format= query parameter.
-//  2. HTTP Accept header content negotiation.
+//  2. HTTP Accept header content negotiation (RFC 9110 quality weights).
 //  3. Default FormatJSON.
 //
 // Resolve returns ErrUnsupportedFormat on invalid explicit format parameters and
@@ -102,15 +103,35 @@ func Resolve(r *http.Request, pathExt string, allowed map[string]bool) (string, 
 	}
 
 	accept := strings.TrimSpace(r.Header.Get("Accept"))
-	if accept == "" || strings.Contains(accept, "*/*") {
+	if accept == "" {
 		return FormatJSON, nil
 	}
 
+	bestFormat := ""
+	bestQ := -1.0
+
 	for _, part := range strings.Split(accept, ",") {
-		media := strings.ToLower(strings.TrimSpace(strings.Split(part, ";")[0]))
+		segments := strings.Split(part, ";")
+		media := strings.ToLower(strings.TrimSpace(segments[0]))
+		q := 1.0
+		for _, param := range segments[1:] {
+			kv := strings.SplitN(strings.TrimSpace(param), "=", 2)
+			if len(kv) == 2 && strings.EqualFold(strings.TrimSpace(kv[0]), "q") {
+				parsed, err := strconv.ParseFloat(strings.TrimSpace(kv[1]), 64)
+				if err != nil || parsed < 0 || parsed > 1 {
+					q = -1
+				} else {
+					q = parsed
+				}
+			}
+		}
+		if q <= 0 {
+			continue
+		}
+
 		var candidate string
 		switch media {
-		case "application/json":
+		case "application/json", "text/html", "application/xhtml+xml", "*/*":
 			candidate = FormatJSON
 		case "text/plain":
 			candidate = FormatText
@@ -126,12 +147,14 @@ func Resolve(r *http.Request, pathExt string, allowed map[string]bool) (string, 
 			candidate = FormatSVG
 		case "application/javascript", "text/javascript":
 			candidate = FormatJS
-		case "text/html", "application/xhtml+xml":
-			candidate = FormatJSON
 		}
-		if candidate != "" && (len(allowed) == 0 || allowed[candidate]) {
-			return candidate, nil
+		if candidate != "" && (len(allowed) == 0 || allowed[candidate]) && q > bestQ {
+			bestFormat = candidate
+			bestQ = q
 		}
+	}
+	if bestFormat != "" {
+		return bestFormat, nil
 	}
 	return "", ErrNotAcceptable
 }
@@ -308,6 +331,22 @@ func renderCSV(w http.ResponseWriter, data any) error {
 		return cw.Write(safe)
 	}
 
+	writeWordsCSV := func(words []lexicon.Word) error {
+		_ = writeRow("word", "ipa_uk", "ipa_us", "cefr", "pos", "zh_def", "en_def", "tags", "example_en", "example_zh")
+		for _, item := range words {
+			uk, us := splitIPA(item.IPA)
+			pos, zh, en := primarySense(item.Senses)
+			exEN, exZH := "", ""
+			if len(item.Examples) > 0 {
+				exEN, exZH = item.Examples[0].EN, item.Examples[0].ZH
+			}
+			if err := writeRow(item.Word, uk, us, item.CEFR, pos, zh, en, strings.Join(item.Tags, "|"), exEN, exZH); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
 	switch v := data.(type) {
 	case *lexicon.DailyEdition:
 		if v == nil {
@@ -328,20 +367,17 @@ func renderCSV(w http.ResponseWriter, data any) error {
 		}
 		return nil
 
-	case []lexicon.Word:
-		_ = writeRow("word", "ipa_uk", "ipa_us", "cefr", "pos", "zh_def", "en_def", "tags", "example_en", "example_zh")
-		for _, item := range v {
-			uk, us := splitIPA(item.IPA)
-			pos, zh, en := primarySense(item.Senses)
-			exEN, exZH := "", ""
-			if len(item.Examples) > 0 {
-				exEN, exZH = item.Examples[0].EN, item.Examples[0].ZH
-			}
-			if err := writeRow(item.Word, uk, us, item.CEFR, pos, zh, en, strings.Join(item.Tags, "|"), exEN, exZH); err != nil {
-				return err
-			}
+	case *lexicon.Word:
+		if v == nil {
+			return nil
 		}
-		return nil
+		return writeWordsCSV([]lexicon.Word{*v})
+
+	case lexicon.Word:
+		return writeWordsCSV([]lexicon.Word{v})
+
+	case []lexicon.Word:
+		return writeWordsCSV(v)
 
 	case []lexicon.Quote:
 		_ = writeRow("id", "en", "zh", "author", "category", "attribution")

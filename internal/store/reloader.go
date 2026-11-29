@@ -1,5 +1,4 @@
-// Package reloader manages lock-free snapshot hot swapping and local-midnight daily pre-materialization.
-package reloader
+package store
 
 import (
 	"context"
@@ -8,8 +7,8 @@ import (
 	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
-	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
 )
 
 // clockSource is a consumer-side minimal interface satisfied by *clock.Host and test fakes.
@@ -18,23 +17,35 @@ type clockSource interface {
 	TimezoneName() string
 }
 
-// Manager coordinates atomic.Pointer[sampler.Snapshot] swaps driven by dataset_meta.version.
-type Manager struct {
-	db           *store.MySQL
+// snapshotStore is the minimal persistence contract required by Reloader (satisfied by *MySQL).
+type snapshotStore interface {
+	LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error)
+	FetchDatasetVersion(ctx context.Context) (uint64, error)
+	ResolveDailyEdition(
+		ctx context.Context,
+		targetDate, todayDate, serverTZ, salt string,
+		snap *sampler.Snapshot,
+		includeExamples bool,
+	) (*lexicon.DailyEdition, string, error)
+}
+
+// Reloader coordinates lock-free atomic.Pointer[sampler.Snapshot] swaps driven by dataset_meta.version.
+type Reloader struct {
+	db           snapshotStore
 	clk          clockSource
 	salt         string
 	pollInterval time.Duration
 	snapPtr      atomic.Pointer[sampler.Snapshot]
 }
 
-// New constructs a Manager without starting background goroutines.
-func New(
-	db *store.MySQL,
+// NewReloader constructs a Reloader without starting background goroutines.
+func NewReloader(
+	db snapshotStore,
 	clk clockSource,
 	salt string,
 	pollInterval time.Duration,
-) *Manager {
-	return &Manager{
+) *Reloader {
+	return &Reloader{
 		db:           db,
 		clk:          clk,
 		salt:         salt,
@@ -43,41 +54,41 @@ func New(
 }
 
 // Init loads the initial in-memory Snapshot and pre-materializes today's edition.
-func (m *Manager) Init(ctx context.Context) error {
-	snap, err := m.db.LoadSnapshot(ctx)
+func (r *Reloader) Init(ctx context.Context) error {
+	snap, err := r.db.LoadSnapshot(ctx)
 	if err != nil {
 		return err
 	}
-	m.snapPtr.Store(snap)
+	r.snapPtr.Store(snap)
 	log.Printf(
 		"[reloader] initialized snapshot v%d (words=%d, quotes=%d, tz=%s)",
-		snap.Version, snap.WordCount, snap.QuoteCount, m.clk.TimezoneName(),
+		snap.Version, snap.WordCount, snap.QuoteCount, r.clk.TimezoneName(),
 	)
-	m.ensureTodayMaterialized(ctx, snap)
+	r.ensureTodayMaterialized(ctx, snap)
 	return nil
 }
 
 // Snapshot returns the currently active immutable Snapshot without locking.
-func (m *Manager) Snapshot() *sampler.Snapshot {
-	return m.snapPtr.Load()
+func (r *Reloader) Snapshot() *sampler.Snapshot {
+	return r.snapPtr.Load()
 }
 
 // Start launches background version polling and local-midnight rollover goroutines bound to ctx.
-func (m *Manager) Start(ctx context.Context) {
-	go m.pollLoop(ctx)
-	go m.midnightRolloverLoop(ctx)
+func (r *Reloader) Start(ctx context.Context) {
+	go r.pollLoop(ctx)
+	go r.midnightRolloverLoop(ctx)
 }
 
 // CheckAndReloadOnce checks dataset_meta.version and swaps the active Snapshot if incremented.
-func (m *Manager) CheckAndReloadOnce(ctx context.Context) bool {
-	cur := m.snapPtr.Load()
+func (r *Reloader) CheckAndReloadOnce(ctx context.Context) bool {
+	cur := r.snapPtr.Load()
 	var curVer uint64
 	if cur != nil {
 		curVer = cur.Version
 	}
 
 	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	dbVer, err := m.db.FetchDatasetVersion(checkCtx)
+	dbVer, err := r.db.FetchDatasetVersion(checkCtx)
 	cancel()
 	if err != nil {
 		log.Printf("[reloader] dataset_meta poll warning: %v", err)
@@ -88,38 +99,38 @@ func (m *Manager) CheckAndReloadOnce(ctx context.Context) bool {
 	}
 
 	loadCtx, loadCancel := context.WithTimeout(ctx, 30*time.Second)
-	nextSnap, err := m.db.LoadSnapshot(loadCtx)
+	nextSnap, err := r.db.LoadSnapshot(loadCtx)
 	loadCancel()
 	if err != nil {
 		log.Printf("[reloader] snapshot reload error (target v%d): %v", dbVer, err)
 		return false
 	}
 
-	m.snapPtr.Store(nextSnap)
+	r.snapPtr.Store(nextSnap)
 	log.Printf(
 		"[reloader] hot-swapped snapshot v%d -> v%d (words=%d, quotes=%d)",
 		curVer, nextSnap.Version, nextSnap.WordCount, nextSnap.QuoteCount,
 	)
-	m.ensureTodayMaterialized(ctx, nextSnap)
+	r.ensureTodayMaterialized(ctx, nextSnap)
 	return true
 }
 
-func (m *Manager) pollLoop(ctx context.Context) {
-	ticker := time.NewTicker(m.pollInterval)
+func (r *Reloader) pollLoop(ctx context.Context) {
+	ticker := time.NewTicker(r.pollInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			m.CheckAndReloadOnce(ctx)
+			r.CheckAndReloadOnce(ctx)
 		}
 	}
 }
 
-func (m *Manager) midnightRolloverLoop(ctx context.Context) {
+func (r *Reloader) midnightRolloverLoop(ctx context.Context) {
 	for {
-		now := m.clk.Now()
+		now := r.clk.Now()
 		waitSec := clock.SecondsUntilNextMidnight(now)
 		timer := time.NewTimer(time.Duration(waitSec)*time.Second + 150*time.Millisecond)
 		select {
@@ -127,22 +138,22 @@ func (m *Manager) midnightRolloverLoop(ctx context.Context) {
 			timer.Stop()
 			return
 		case <-timer.C:
-			if snap := m.snapPtr.Load(); snap != nil {
-				m.ensureTodayMaterialized(ctx, snap)
+			if snap := r.snapPtr.Load(); snap != nil {
+				r.ensureTodayMaterialized(ctx, snap)
 			}
 		}
 	}
 }
 
-func (m *Manager) ensureTodayMaterialized(ctx context.Context, snap *sampler.Snapshot) {
+func (r *Reloader) ensureTodayMaterialized(ctx context.Context, snap *sampler.Snapshot) {
 	if snap == nil || len(snap.Words) == 0 || len(snap.Quotes) == 0 {
 		return
 	}
-	now := m.clk.Now()
+	now := r.clk.Now()
 	today := clock.FormatDate(now)
 	mCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if _, _, err := m.db.ResolveDailyEdition(mCtx, today, today, m.clk.TimezoneName(), m.salt, snap, false); err != nil {
+	if _, _, err := r.db.ResolveDailyEdition(mCtx, today, today, r.clk.TimezoneName(), r.salt, snap, false); err != nil {
 		log.Printf("[reloader] pre-materialize warning for %s: %v", today, err)
 	}
 }

@@ -1,26 +1,37 @@
-# Git and editor metadata
+# Git, CI, editor, and non-image documentation files
 .git
 .gitignore
+.github
 .idea
 .vscode
+LICENSE
+Makefile
+README.md
 
-# Local environment secrets and build caches
-.env
+# Local deployment credentials, runtime data, and build outputs
+deployments/configs/api.yaml
+deployments/configs/etl.yaml
+deployments/data
 *.log
 *.patch
 *.zip
+*.tar.gz
 bin/
 dist/
 coverage.out
 
-# Frontend local node_modules and Vite output
+# Frontend local node_modules, test suites, and Vite output
 web/node_modules
 web/dist
+web/coverage
 web/*.tsbuildinfo
+web/src/**/*.test.ts
 
-# Python test and bytecode caches
+# Python test suite, SQL admin templates, and bytecode caches
 __pycache__
 **/__pycache__
-.pytest_cache
-scripts/.pytest_cache
+*.py[cod]
+**/.pytest_cache
+scripts/tests
+scripts/grants.example.sql
 scripts/data

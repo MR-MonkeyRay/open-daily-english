@@ -1,8 +1,10 @@
-.PHONY: all fmt vet test test-go test-etl build-api build-web etl-seed compose-up compose-down clean
+.PHONY: all fmt vet test test-go test-etl test-web build-api build-web package images etl-seed deploy-init compose-up compose-etl compose-down clean
 
 GO ?= go
 PYTHON ?= python3
 NPM ?= npm
+COMPOSE_FILE := deployments/docker-compose.yml
+RACE_FLAG := $(shell [ "$$($(GO) env CGO_ENABLED)" = "1" ] && echo "-race")
 
 all: fmt vet test build-api build-web
 
@@ -12,33 +14,45 @@ fmt:
 vet:
 	$(GO) vet ./...
 
-test: test-go test-etl
+test: test-go test-etl test-web
 
 test-go:
-	$(GO) test -v -race ./...
+	$(GO) test -v $(RACE_FLAG) ./...
 
 test-etl:
-	PYTHONPATH=scripts $(PYTHON) -m pytest -v scripts/tests/test_etl.py
+	PYTHONPATH=scripts $(PYTHON) -m pytest -v scripts/tests
+
+test-web:
+	cd web && $(NPM) test && $(NPM) run typecheck
 
 build-api:
-	mkdir -p bin
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o bin/api-server ./cmd/api-server
+	./build/build.sh api
 
 build-web:
-	cd web && $(NPM) install && $(NPM) run build
+	./build/build.sh web
 
-etl-seed:
-	PYTHONPATH=scripts $(PYTHON) scripts/run_etl.py --mode seed
-	PYTHONPATH=scripts $(PYTHON) scripts/verify_import.py
+package:
+	./build/build.sh package
 
-compose-up:
-	docker compose up -d --build api-server web-gateway
+images:
+	./build/build.sh images
 
-compose-etl:
-	docker compose --profile etl run --rm --build etl-worker
+etl-seed: deploy-init
+	PYTHONPATH=scripts $(PYTHON) scripts/run_etl.py --config deployments/configs/etl.yaml --mode seed
+
+deploy-init:
+	mkdir -p deployments/data/etl
+	[ -f deployments/configs/api.yaml ] || cp deployments/configs/api.example.yaml deployments/configs/api.yaml
+	[ -f deployments/configs/etl.yaml ] || cp deployments/configs/etl.example.yaml deployments/configs/etl.yaml
+
+compose-up: deploy-init
+	docker compose -f $(COMPOSE_FILE) up -d api-server web-gateway
+
+compose-etl: deploy-init
+	docker compose -f $(COMPOSE_FILE) --profile etl run --rm etl-worker
 
 compose-down:
-	docker compose down
+	docker compose -f $(COMPOSE_FILE) down
 
 clean:
-	rm -rf bin web/dist .pytest_cache scripts/.pytest_cache
+	rm -rf bin dist web/dist web/coverage coverage.out .pytest_cache scripts/.pytest_cache

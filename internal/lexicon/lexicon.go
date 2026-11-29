@@ -88,6 +88,7 @@ type TagStat struct {
 // ServiceMeta describes server capabilities, dataset counts, and filter enumerations.
 type ServiceMeta struct {
 	Service         string    `json:"service" yaml:"service"`
+	Version         string    `json:"version" yaml:"version"`
 	DatasetVersion  uint64    `json:"dataset_version" yaml:"dataset_version"`
 	WordCount       int       `json:"word_count" yaml:"word_count"`
 	ExampleCount    int       `json:"example_count" yaml:"example_count"`

@@ -508,3 +508,58 @@ def atomic_publish_buckets_and_bump_version(
         'bucket_count': len(buckets),
         'bucket_rows': total_bucket_rows,
     }
+
+
+class VerificationError(RuntimeError):
+    """Raised when post-import database integrity checks fail."""
+
+
+def verify_database(conn: pymysql.connections.Connection) -> dict[str, int | str]:
+    """Validates dataset_meta, mandatory attributions, and gap-free buckets."""
+    with conn.cursor() as cur:
+        cur.execute('SELECT * FROM dataset_meta WHERE id = 1')
+        meta = cur.fetchone()
+        if not meta or int(meta['version']) < 1:
+            raise VerificationError('dataset_meta row missing or version < 1')
+
+        for tbl in ('examples', 'daily_quotes'):
+            cur.execute(
+                f'SELECT COUNT(*) AS bad FROM {tbl} '
+                "WHERE attribution IS NULL OR attribution = '' "
+                "OR license IS NULL OR license = ''"
+            )
+            if int(cur.fetchone()['bad']) != 0:
+                raise VerificationError(
+                    f'{tbl} contains rows missing attribution/license'
+                )
+
+        cur.execute(
+            """
+            SELECT bucket_key,
+                   COUNT(*) AS cnt,
+                   MIN(seq_no) AS min_seq,
+                   MAX(seq_no) AS max_seq
+            FROM word_random_buckets
+            GROUP BY bucket_key
+            """
+        )
+        buckets = cur.fetchall()
+        if len(buckets) < 3:
+            raise VerificationError(
+                'expected at least all, daily, and POS/CEFR buckets'
+            )
+        for bucket in buckets:
+            cnt = int(bucket['cnt'])
+            if int(bucket['min_seq']) != 1 or int(bucket['max_seq']) != cnt:
+                raise VerificationError(
+                    f"bucket {bucket['bucket_key']} has sequence gaps"
+                )
+
+        return {
+            'status': 'OK',
+            'dataset_version': int(meta['version']),
+            'word_count': int(meta['word_count']),
+            'example_count': int(meta['example_count']),
+            'quote_count': int(meta['quote_count']),
+            'verified_buckets': len(buckets),
+        }

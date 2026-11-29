@@ -1,88 +1,195 @@
-// Package config loads runtime configuration for the Open Daily English API server.
+// Package config loads and validates YAML runtime configuration for the API server.
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
-	"strconv"
+	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
-// Config holds stateless runtime settings populated from environment variables.
-type Config struct {
-	Port               string
-	DBHost             string
-	DBPort             int
-	DBUser             string
-	DBPass             string
-	DBName             string
-	DBMaxOpenConns     int
-	DBMaxIdleConns     int
-	ReloadPollInterval time.Duration
-	DailySecretSalt    string
-	RateLimitRPS       float64
-	RateLimitBurst     int
+// DefaultAPIPort is the sequential port assigned to the Go API server (web uses 10620).
+const DefaultAPIPort = 10621
+
+// ServerConfig configures the HTTP listener, timeouts, and optional IANA timezone override.
+type ServerConfig struct {
+	Host              string        `yaml:"host"`
+	Port              int           `yaml:"port"`
+	Timezone          string        `yaml:"timezone"`
+	ReadHeaderTimeout time.Duration `yaml:"read_header_timeout"`
+	ReadTimeout       time.Duration `yaml:"read_timeout"`
+	WriteTimeout      time.Duration `yaml:"write_timeout"`
+	IdleTimeout       time.Duration `yaml:"idle_timeout"`
+	ShutdownTimeout   time.Duration `yaml:"shutdown_timeout"`
 }
 
-// LoadFromEnv constructs a Config from process environment variables with safe defaults.
-func LoadFromEnv() Config {
-	dbUser := envOr("DB_USER", "")
-	if dbUser == "" {
-		dbUser = envOr("DB_READONLY_USER", "ode_api_ro")
-	}
-	dbPass := envOr("DB_PASS", "")
-	if dbPass == "" {
-		dbPass = envOr("DB_READONLY_PASS", "")
-	}
-
-	pollInterval, err := time.ParseDuration(envOr("RELOAD_POLL_INTERVAL", "60s"))
-	if err != nil || pollInterval < 100*time.Millisecond {
-		pollInterval = 60 * time.Second
-	}
-
-	return Config{
-		Port:               envOr("PORT", "8080"),
-		DBHost:             envOr("DB_HOST", "127.0.0.1"),
-		DBPort:             envInt("DB_PORT", 3306),
-		DBUser:             dbUser,
-		DBPass:             dbPass,
-		DBName:             envOr("DB_NAME", "open_daily_english"),
-		DBMaxOpenConns:     envInt("DB_MAX_OPEN_CONNS", 30),
-		DBMaxIdleConns:     envInt("DB_MAX_IDLE_CONNS", 10),
-		ReloadPollInterval: pollInterval,
-		DailySecretSalt:    envOr("DAILY_SECRET_SALT", "open-daily-english-v1"),
-		RateLimitRPS:       float64(envInt("RATE_LIMIT_RPS", 25)),
-		RateLimitBurst:     envInt("RATE_LIMIT_BURST", 50),
-	}
+// ListenAddr returns the TCP listen address formatted as "host:port".
+func (s ServerConfig) ListenAddr() string {
+	return fmt.Sprintf("%s:%d", s.Host, s.Port)
 }
 
-// FormatDSN returns the MySQL driver data source name for c.
-func (c Config) FormatDSN() string {
+// DatabaseConfig configures the external MySQL / MariaDB connection pool.
+type DatabaseConfig struct {
+	Host            string        `yaml:"host"`
+	Port            int           `yaml:"port"`
+	Name            string        `yaml:"name"`
+	User            string        `yaml:"user"`
+	Password        string        `yaml:"password"`
+	MaxOpenConns    int           `yaml:"max_open_conns"`
+	MaxIdleConns    int           `yaml:"max_idle_conns"`
+	ConnMaxLifetime time.Duration `yaml:"conn_max_lifetime"`
+	ConnectTimeout  time.Duration `yaml:"connect_timeout"`
+	ReadTimeout     time.Duration `yaml:"read_timeout"`
+	WriteTimeout    time.Duration `yaml:"write_timeout"`
+}
+
+// FormatDSN returns the go-sql-driver/mysql data source name for d.
+func (d DatabaseConfig) FormatDSN() string {
 	return fmt.Sprintf(
-		"%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=true&loc=UTC&timeout=5s&readTimeout=5s&writeTimeout=5s",
-		c.DBUser,
-		c.DBPass,
-		c.DBHost,
-		c.DBPort,
-		c.DBName,
+		"%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=true&loc=UTC&timeout=%s&readTimeout=%s&writeTimeout=%s",
+		d.User,
+		d.Password,
+		d.Host,
+		d.Port,
+		d.Name,
+		d.ConnectTimeout,
+		d.ReadTimeout,
+		d.WriteTimeout,
 	)
 }
 
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
+// LexiconConfig configures deterministic daily edition selection and hot-reload polling.
+type LexiconConfig struct {
+	DailySecretSalt    string        `yaml:"daily_secret_salt"`
+	ReloadPollInterval time.Duration `yaml:"reload_poll_interval"`
 }
 
-func envInt(key string, fallback int) int {
-	v := os.Getenv(key)
-	if v == "" {
-		return fallback
+// RateLimitConfig configures optional in-process per-IP token-bucket throttling.
+type RateLimitConfig struct {
+	Enabled           bool    `yaml:"enabled"`
+	RequestsPerSecond float64 `yaml:"requests_per_second"`
+	Burst             int     `yaml:"burst"`
+}
+
+// SecurityConfig configures CORS policies and optional application-level rate limiting.
+type SecurityConfig struct {
+	CORSAllowOrigin string          `yaml:"cors_allow_origin"`
+	RateLimit       RateLimitConfig `yaml:"rate_limit"`
+}
+
+// Config aggregates all YAML configuration sections for the API server.
+type Config struct {
+	Server   ServerConfig   `yaml:"server"`
+	Database DatabaseConfig `yaml:"database"`
+	Lexicon  LexiconConfig  `yaml:"lexicon"`
+	Security SecurityConfig `yaml:"security"`
+}
+
+// Default returns a Config populated with production-ready baseline settings.
+func Default() Config {
+	return Config{
+		Server: ServerConfig{
+			Host:              "0.0.0.0",
+			Port:              DefaultAPIPort,
+			Timezone:          "",
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      15 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			ShutdownTimeout:   8 * time.Second,
+		},
+		Database: DatabaseConfig{
+			Host:            "127.0.0.1",
+			Port:            3306,
+			Name:            "open_daily_english",
+			User:            "ode_api_ro",
+			Password:        "",
+			MaxOpenConns:    30,
+			MaxIdleConns:    10,
+			ConnMaxLifetime: 15 * time.Minute,
+			ConnectTimeout:  5 * time.Second,
+			ReadTimeout:     5 * time.Second,
+			WriteTimeout:    5 * time.Second,
+		},
+		Lexicon: LexiconConfig{
+			DailySecretSalt:    "open-daily-english-v1",
+			ReloadPollInterval: 60 * time.Second,
+		},
+		Security: SecurityConfig{
+			CORSAllowOrigin: "*",
+			RateLimit: RateLimitConfig{
+				Enabled:           false,
+				RequestsPerSecond: 25,
+				Burst:             50,
+			},
+		},
 	}
-	n, err := strconv.Atoi(v)
+}
+
+// Load reads, strictly decodes, and validates a YAML configuration file from path.
+func Load(path string) (Config, error) {
+	if strings.TrimSpace(path) == "" {
+		return Config{}, errors.New("configuration file path must not be empty")
+	}
+	f, err := os.Open(path)
 	if err != nil {
-		return fallback
+		return Config{}, fmt.Errorf("open config %q: %w", path, err)
 	}
-	return n
+	defer f.Close()
+
+	cfg := Default()
+	dec := yaml.NewDecoder(f)
+	dec.KnownFields(true)
+	if err := dec.Decode(&cfg); err != nil {
+		return Config{}, fmt.Errorf("decode yaml config %q: %w", path, err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, fmt.Errorf("validate config %q: %w", path, err)
+	}
+	return cfg, nil
+}
+
+// Validate checks structural and domain invariants on c.
+func (c Config) Validate() error {
+	if c.Server.Port < 1 || c.Server.Port > 65535 {
+		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
+	}
+	if tz := strings.TrimSpace(c.Server.Timezone); tz != "" {
+		if _, err := time.LoadLocation(tz); err != nil {
+			return fmt.Errorf("invalid server.timezone %q: %w", tz, err)
+		}
+	}
+	if c.Server.ReadHeaderTimeout <= 0 || c.Server.ReadTimeout <= 0 || c.Server.WriteTimeout <= 0 {
+		return errors.New("server HTTP timeouts must be positive durations")
+	}
+	if strings.TrimSpace(c.Database.Host) == "" {
+		return errors.New("database.host must not be empty")
+	}
+	if c.Database.Port < 1 || c.Database.Port > 65535 {
+		return fmt.Errorf("database.port must be between 1 and 65535, got %d", c.Database.Port)
+	}
+	if strings.TrimSpace(c.Database.Name) == "" {
+		return errors.New("database.name must not be empty")
+	}
+	if strings.TrimSpace(c.Database.User) == "" {
+		return errors.New("database.user must not be empty")
+	}
+	if c.Database.MaxOpenConns < 1 || c.Database.MaxIdleConns < 0 {
+		return errors.New("database pool limits must be non-negative and max_open_conns >= 1")
+	}
+	if c.Lexicon.ReloadPollInterval < 100*time.Millisecond {
+		return errors.New("lexicon.reload_poll_interval must be at least 100ms")
+	}
+	if strings.TrimSpace(c.Lexicon.DailySecretSalt) == "" {
+		return errors.New("lexicon.daily_secret_salt must not be empty")
+	}
+	if c.Security.RateLimit.Enabled {
+		if c.Security.RateLimit.RequestsPerSecond <= 0 || c.Security.RateLimit.Burst < 1 {
+			return errors.New("security.rate_limit requires positive requests_per_second and burst >= 1 when enabled")
+		}
+	}
+	return nil
 }

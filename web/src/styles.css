@@ -19,6 +19,7 @@
   --radius-lg: 14px;
   --radius-md: 8px;
   --radius-pill: 999px;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 *,
@@ -87,7 +88,7 @@ body {
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-pill);
   color: var(--ink-secondary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.8rem;
   padding: 4px 12px;
   white-space: nowrap;
@@ -269,7 +270,7 @@ body {
   color: var(--ink-primary);
   cursor: pointer;
   display: inline-flex;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.86rem;
   gap: 6px;
   padding: 5px 10px;
@@ -297,7 +298,7 @@ body {
 
 .sense-pos {
   color: var(--accent-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.82rem;
   font-weight: 700;
   margin-right: 8px;
@@ -367,7 +368,7 @@ body {
 .quote-box {
   background: #f8fafc;
   border: 1px solid var(--border-hairline);
-  border-left: 4px solid #0f766e;
+  border-left: 4px solid var(--accent-primary);
   border-radius: var(--radius-md);
   padding: 14px 16px;
 }
@@ -480,7 +481,7 @@ body {
 
 .queue-indicator {
   color: var(--ink-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.78rem;
 }
 
@@ -523,7 +524,7 @@ body {
   border-radius: var(--radius-md);
   display: flex;
   flex-wrap: wrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.8rem;
   gap: 10px;
   justify-content: space-between;
@@ -545,7 +546,7 @@ body {
   background: var(--bg-code);
   border-radius: var(--radius-md);
   color: var(--ink-code);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.82rem;
   line-height: 1.5;
   margin: 0;

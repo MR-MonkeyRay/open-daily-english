@@ -1,4 +1,4 @@
-// Package clock provides host-machine local timezone resolution and midnight rollover utilities.
+// Package clock provides local timezone resolution and midnight rollover utilities.
 package clock
 
 import (
@@ -9,28 +9,30 @@ import (
 	"time"
 )
 
-// Host reads the authoritative local clock of the machine running the server.
+// Host reads the authoritative clock for daily edition rollover.
 type Host struct {
 	loc    *time.Location
 	tzName string
 }
 
-// NewHost returns a Host bound to the current process local timezone.
-func NewHost() *Host {
+// New returns a Host bound to timezone (IANA name), or the system local timezone if empty.
+func New(timezone string) (*Host, error) {
+	if tz := strings.TrimSpace(timezone); tz != "" {
+		loc, err := time.LoadLocation(tz)
+		if err != nil {
+			return nil, fmt.Errorf("load timezone %q: %w", tz, err)
+		}
+		return &Host{
+			loc:    loc,
+			tzName: tz,
+		}, nil
+	}
 	now := time.Now()
 	loc := now.Location()
 	return &Host{
 		loc:    loc,
 		tzName: detectTimezoneName(loc),
-	}
-}
-
-// NewFixedLocation returns a Host bound to loc for deterministic testing.
-func NewFixedLocation(loc *time.Location) *Host {
-	return &Host{
-		loc:    loc,
-		tzName: loc.String(),
-	}
+	}, nil
 }
 
 // Now returns the current time in the host's configured location.
@@ -73,9 +75,6 @@ func SecondsUntilNextMidnight(now time.Time) int {
 }
 
 func detectTimezoneName(loc *time.Location) string {
-	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" {
-		return tz
-	}
 	if name := loc.String(); name != "" && name != "Local" {
 		return name
 	}

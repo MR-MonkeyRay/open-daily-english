@@ -9,7 +9,7 @@
       </div>
       <div class="status-strip">
         <span class="status-pill status-pill-accent">
-          Dataset v{{ serviceMeta?.dataset_version ?? dailyMeta?.dataset_version ?? 1 }}
+          {{ serviceMeta?.version ?? 'v0.1.0' }} · Dataset v{{ serviceMeta?.dataset_version ?? dailyMeta?.dataset_version ?? 1 }}
         </span>
         <span v-if="serviceMeta" class="status-pill">
           词条 {{ serviceMeta.word_count }} · 例句 {{ serviceMeta.example_count }} · 名言 {{ serviceMeta.quote_count }}
@@ -636,7 +636,7 @@ const playgroundRequestUrl = computed<string>(() => {
 
 const curlPreview = computed<string>(() => {
   const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8080';
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:10620';
   const accept = FORMAT_ACCEPT_MAP[playgroundFormat.value];
   return `curl -i -H 'Accept: ${accept}' '${origin}${playgroundRequestUrl.value}'`;
 });
@@ -794,6 +794,7 @@ async function runPlaygroundRequest(): Promise<void> {
       'vary',
       'cache-control',
       'ratelimit-remaining',
+      'x-service-version',
       'x-dataset-version',
       'x-server-timezone',
     ];

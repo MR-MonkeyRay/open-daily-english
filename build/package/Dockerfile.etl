@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+# Run-to-completion Dockerfile for the Python 3.12 etl-worker job (user 1000:1000).
+
+FROM python:3.12-slim
+
+ARG VERSION=v0.1.0
+LABEL org.opencontainers.image.version="${VERSION}"
+
+ENV TZ=Asia/Shanghai \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tzdata \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY scripts/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt \
+    && (groupadd -g 1000 etl || true) \
+    && (useradd -m -u 1000 -g 1000 -s /usr/sbin/nologin etl || true) \
+    && mkdir -p /work/data /etc/open-daily-english \
+    && chown -R 1000:1000 /app /work /etc/open-daily-english
+
+COPY --chown=1000:1000 scripts/ode_etl /app/ode_etl
+COPY --chown=1000:1000 scripts/run_etl.py scripts/schema.sql /app/
+COPY --chown=1000:1000 deployments/configs/etl.example.yaml /etc/open-daily-english/etl.yaml
+RUN chmod +x /app/run_etl.py
+
+USER 1000:1000
+ENTRYPOINT ["python3", "/app/run_etl.py"]

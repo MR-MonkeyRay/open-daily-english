@@ -9,7 +9,6 @@ import csv
 import gzip
 import io
 import json
-import os
 import pathlib
 from typing import Any
 import zipfile
@@ -38,6 +37,7 @@ def fetch_with_etag(
     url: str,
     dest: pathlib.Path,
     timeout: float = 120.0,
+    user_agent: str = DEFAULT_USER_AGENT,
 ) -> pathlib.Path:
     """Downloads an upstream corpus file with HTTP ETag/Last-Modified caching.
 
@@ -54,7 +54,7 @@ def fetch_with_etag(
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     meta_path = dest.with_suffix(f'{dest.suffix}.etag.json')
-    headers = {'User-Agent': os.environ.get('ETL_USER_AGENT', DEFAULT_USER_AGENT)}
+    headers = {'User-Agent': user_agent}
 
     if dest.exists() and meta_path.exists():
         try:

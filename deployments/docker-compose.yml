@@ -1,0 +1,50 @@
+name: open-daily-english
+
+# Self-contained deployment Compose specification (pulling GHCR images).
+# - All mounts reside under the current deployments/ directory (no Docker named volumes).
+# - All containers enforce non-root runtime user 1000:1000 by default.
+# - Sequential ports: 10620 (web-gateway) and 10621 (api-server).
+#
+# Quick start inside deployments/:
+#   cp configs/api.example.yaml configs/api.yaml
+#   cp configs/etl.example.yaml configs/etl.yaml
+#   docker compose --profile etl run --rm etl-worker
+#   docker compose up -d api-server web-gateway
+
+services:
+  api-server:
+    image: ghcr.io/mr-monkeyray/open-daily-english/api-server:latest
+    pull_policy: always
+    user: "1000:1000"
+    restart: unless-stopped
+    ports:
+      - "10621:10621"
+    volumes:
+      - ./configs/api.yaml:/etc/open-daily-english/api.yaml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  web-gateway:
+    image: ghcr.io/mr-monkeyray/open-daily-english/web-gateway:latest
+    pull_policy: always
+    user: "1000:1000"
+    restart: unless-stopped
+    depends_on:
+      api-server:
+        condition: service_healthy
+    ports:
+      - "10620:10620"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+
+  etl-worker:
+    image: ghcr.io/mr-monkeyray/open-daily-english/etl-worker:latest
+    pull_policy: always
+    user: "1000:1000"
+    profiles: ["etl"]
+    restart: "no"
+    volumes:
+      - ./configs/etl.yaml:/etc/open-daily-english/etl.yaml:ro
+      - ./data/etl:/work/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

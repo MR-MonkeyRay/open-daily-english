@@ -1,0 +1,22 @@
+# Open Daily English — Batch ETL Worker Deployment Configuration Example
+# Copy this file to deployments/configs/etl.yaml before running etl-worker:
+#   cp configs/etl.example.yaml configs/etl.yaml
+
+database:
+  host: "host.docker.internal"
+  port: 3306
+  name: "open_daily_english"
+  # Writer account used exclusively by the run-to-completion etl-worker batch job.
+  user: "ode_etl_rw"
+  password: "change_me_etl_writer_password"
+
+etl:
+  # Execution mode: seed | incremental | full
+  mode: "seed"
+  data_dir: "/work/data"
+  init_schema: true
+  verify_after_import: true
+  max_upstream_words: null
+  max_upstream_examples: null
+  kaikki_jsonl_path: null
+  http_user_agent: null

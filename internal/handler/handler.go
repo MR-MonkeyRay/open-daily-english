@@ -17,9 +17,8 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/formatter"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
-	"github.com/MR-MonkeyRay/open-daily-english/internal/reloader"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
-	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
 type ctxKey string
@@ -39,10 +38,8 @@ var (
 		"/api/v1/daily":         true,
 		"/api/v1/daily/history": true,
 		"/api/v1/words/random":  true,
-		"/api/v1/random":        true,
 		"/api/v1/quotes/random": true,
 		"/api/v1/meta":          true,
-		"/api/v1/tags":          true,
 	}
 )
 
@@ -52,30 +49,72 @@ type clockSource interface {
 	TimezoneName() string
 }
 
-// API serves the auth-free public REST endpoints for Open Daily English.
-type API struct {
-	db      *store.MySQL
-	mgr     *reloader.Manager
-	clk     clockSource
-	salt    string
-	limiter *ipLimiter
+// dataStore is the consumer-side persistence contract satisfied by *store.MySQL and unit-test fakes.
+type dataStore interface {
+	Ping(ctx context.Context) error
+	ResolveDailyEdition(
+		ctx context.Context,
+		targetDate, todayDate, serverTZ, salt string,
+		snap *sampler.Snapshot,
+		includeExamples bool,
+	) (*lexicon.DailyEdition, string, error)
+	FetchDailyHistory(ctx context.Context, beforeDate string, days int) ([]lexicon.DailyEdition, error)
+	FetchWordsByIDs(ctx context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error)
+	FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error)
+	FetchWordByHeadword(ctx context.Context, headword string, includeExamples bool) (*lexicon.Word, error)
 }
 
-// New constructs an API handler wired to db, mgr, clk, and per-IP token-bucket limits.
+// snapshotProvider returns the active lock-free lexical snapshot (satisfied by *store.Reloader).
+type snapshotProvider interface {
+	Snapshot() *sampler.Snapshot
+}
+
+// Options configures security, CORS, and optional application-level rate limiting on API.
+type Options struct {
+	Salt             string
+	CORSAllowOrigin  string
+	RateLimitEnabled bool
+	RateLimitRPS     float64
+	RateLimitBurst   int
+}
+
+// API serves the auth-free public REST endpoints for Open Daily English.
+type API struct {
+	db         dataStore
+	mgr        snapshotProvider
+	clk        clockSource
+	salt       string
+	corsOrigin string
+	limiter    *ipLimiter
+}
+
+// New constructs an API handler wired to db, mgr, clk, and opts.
+// Application-level rate limiting is disabled unless opts.RateLimitEnabled is true.
 func New(
-	db *store.MySQL,
-	mgr *reloader.Manager,
+	db dataStore,
+	mgr snapshotProvider,
 	clk clockSource,
-	salt string,
-	rps float64,
-	burst int,
+	opts Options,
 ) *API {
+	corsOrigin := strings.TrimSpace(opts.CORSAllowOrigin)
+	if corsOrigin == "" {
+		corsOrigin = "*"
+	}
+	salt := strings.TrimSpace(opts.Salt)
+	if salt == "" {
+		salt = "open-daily-english-v1"
+	}
+	var lim *ipLimiter
+	if opts.RateLimitEnabled {
+		lim = newIPLimiter(opts.RateLimitRPS, opts.RateLimitBurst)
+	}
 	return &API{
-		db:      db,
-		mgr:     mgr,
-		clk:     clk,
-		salt:    salt,
-		limiter: newIPLimiter(rps, burst),
+		db:         db,
+		mgr:        mgr,
+		clk:        clk,
+		salt:       salt,
+		corsOrigin: corsOrigin,
+		limiter:    lim,
 	}
 }
 
@@ -85,13 +124,11 @@ func (a *API) Routes() http.Handler {
 
 	mux.HandleFunc("GET /healthz", a.handleHealthz)
 	mux.HandleFunc("GET /api/v1/meta", a.handleMeta)
-	mux.HandleFunc("GET /api/v1/tags", a.handleMeta)
 
 	mux.HandleFunc("GET /api/v1/daily", a.handleDaily)
 	mux.HandleFunc("GET /api/v1/daily/history", a.handleDailyHistory)
 
 	mux.HandleFunc("GET /api/v1/words/random", a.handleRandomWords)
-	mux.HandleFunc("GET /api/v1/random", a.handleRandomWords)
 
 	mux.HandleFunc("GET /api/v1/quotes/random", a.handleRandomQuotes)
 
@@ -119,7 +156,7 @@ func (a *API) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = fmt.Fprintf(w, `{"status":"ok","dataset_version":%d,"server_timezone":%q}`+"\n", ver, a.clk.TimezoneName())
+	_, _ = fmt.Fprintf(w, `{"status":"ok","version":%q,"dataset_version":%d,"server_timezone":%q}`+"\n", version.Current().Version, ver, a.clk.TimezoneName())
 }
 
 func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
@@ -142,6 +179,7 @@ func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
 	now := a.clk.Now()
 	payload := lexicon.ServiceMeta{
 		Service:         "open-daily-english",
+		Version:         version.Current().Version,
 		DatasetVersion:  snap.Version,
 		WordCount:       snap.WordCount,
 		ExampleCount:    snap.ExampleCount,
@@ -532,13 +570,18 @@ func (a *API) buildMeta(now time.Time, ver uint64, count int, seed, fallback str
 
 func (a *API) withMiddlewares(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Origin", a.corsOrigin)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type")
 		w.Header().Set("Access-Control-Max-Age", "86400")
-		w.Header().Set("Access-Control-Expose-Headers", "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Dataset-Version, X-Server-Timezone")
+		if a.limiter != nil {
+			w.Header().Set("Access-Control-Expose-Headers", "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Dataset-Version, X-Server-Timezone, X-Service-Version")
+		} else {
+			w.Header().Set("Access-Control-Expose-Headers", "X-Dataset-Version, X-Server-Timezone, X-Service-Version")
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Server-Timezone", a.clk.TimezoneName())
+		w.Header().Set("X-Service-Version", version.Current().Version)
 		if snap := a.mgr.Snapshot(); snap != nil {
 			w.Header().Set("X-Dataset-Version", strconv.FormatUint(snap.Version, 10))
 		}
@@ -552,7 +595,7 @@ func (a *API) withMiddlewares(next http.Handler) http.Handler {
 			return
 		}
 
-		if r.URL.Path != "/healthz" {
+		if a.limiter != nil && r.URL.Path != "/healthz" {
 			ip := extractClientIP(r)
 			ok, rem, retryAfter := a.limiter.allow(ip)
 			w.Header().Set("RateLimit-Limit", strconv.Itoa(a.limiter.burst))
@@ -649,7 +692,9 @@ func parseProjectionParams(r *http.Request, defaultExamples bool) (map[string]bo
 	}
 
 	includeEx := defaultExamples
+	explicitExamples := false
 	if exStr := strings.TrimSpace(r.URL.Query().Get("examples")); exStr != "" {
+		explicitExamples = true
 		switch strings.ToLower(exStr) {
 		case "true", "1":
 			includeEx = true
@@ -675,7 +720,11 @@ func parseProjectionParams(r *http.Request, defaultExamples bool) (map[string]bo
 		}
 		incSet[tok] = true
 	}
-	includeEx = incSet["examples"]
+	if !explicitExamples {
+		includeEx = incSet["examples"]
+	} else if includeEx {
+		incSet["examples"] = true
+	}
 	return incSet, ipaVar, includeEx, nil
 }
 
