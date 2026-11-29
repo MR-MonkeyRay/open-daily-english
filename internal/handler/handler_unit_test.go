@@ -13,6 +13,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
 type memStore struct {
@@ -165,7 +166,8 @@ func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
 	t.Run("healthz_healthy_and_db_failure", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"version":"v0.1.0"`) {
+		wantVerField := `"version":"` + version.Current().Version + `"`
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), wantVerField) {
 			t.Errorf("GET /healthz = (%d, %s), want 200 with version", rec.Code, rec.Body.String())
 		}
 

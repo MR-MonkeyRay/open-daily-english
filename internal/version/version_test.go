@@ -43,9 +43,9 @@ func TestNormalizeVersionIgnoresPseudoVersions(t *testing.T) {
 	}{
 		{
 			name:    "explicit_release_not_overwritten_by_pseudo_version",
-			raw:     "v0.1.0",
+			raw:     "v0.1.1",
 			mainMod: "v0.0.0-20261129100535-bb285bb53b51+dirty",
-			want:    "v0.1.0",
+			want:    "v0.1.1",
 		},
 		{
 			name:    "strips_missing_v_prefix",
@@ -63,7 +63,7 @@ func TestNormalizeVersionIgnoresPseudoVersions(t *testing.T) {
 			name:    "empty_raw_ignores_pseudo_version",
 			raw:     "",
 			mainMod: "v0.0.0-20261129100535-bb285bb53b51",
-			want:    "v0.1.0",
+			want:    "v0.1.1",
 		},
 	}
 

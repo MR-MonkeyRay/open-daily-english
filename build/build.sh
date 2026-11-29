@@ -28,7 +28,7 @@ resolve_version() {
     raw="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
   fi
   if [[ -z "${raw}" ]]; then
-    raw="v0.1.0"
+    raw="v0.1.1"
   fi
   if [[ "${raw}" != v* ]]; then
     raw="v${raw}"

@@ -204,25 +204,25 @@ func TestMySQLStoreLiveQueries(t *testing.T) {
 		t.Errorf("FetchWordByHeadword(missing) = (%+v, %v), want (nil, nil)", missing, err)
 	}
 
-	// 1. Materialize serverToday ("2026-11-29") via INSERT IGNORE.
-	todayEd, todayFB, err := db.ResolveDailyEdition(ctx, "2026-11-29", "2026-11-29", "Asia/Shanghai", "salt", snap, true)
-	if err != nil || todayEd == nil || todayEd.Date != "2026-11-29" || todayFB != "" {
-		t.Fatalf("ResolveDailyEdition(today=2026-11-29) = (%+v, %q, %v), want Date=2026-11-29 fallbackFrom=\"\"", todayEd, todayFB, err)
+	// 1. Materialize an isolated historical anchor ("2020-05-10") via INSERT IGNORE so live wall-clock rollover never collides.
+	anchorEd, anchorFB, err := db.ResolveDailyEdition(ctx, "2020-05-10", "2020-05-10", "Asia/Shanghai", "salt", snap, true)
+	if err != nil || anchorEd == nil || anchorEd.Date != "2020-05-10" || anchorFB != "" {
+		t.Fatalf("ResolveDailyEdition(anchor=2020-05-10) = (%+v, %q, %v), want Date=2020-05-10 fallbackFrom=\"\"", anchorEd, anchorFB, err)
 	}
 
-	// 2. Unmaterialized gap date after 2026-11-29 falls back to nearest prior materialized row (2026-11-29).
-	gapEd, gapFB, err := db.ResolveDailyEdition(ctx, "2026-11-30", "2026-12-01", "Asia/Shanghai", "salt", snap, false)
-	if err != nil || gapEd == nil || gapEd.Date != "2026-11-29" || gapFB != "2026-11-30" {
-		t.Errorf("ResolveDailyEdition(gap=2026-11-30) = (%+v, %q, %v), want Date=2026-11-29 fallbackFrom=\"2026-11-30\"", gapEd, gapFB, err)
+	// 2. Unmaterialized gap date ("2020-05-11") after 2020-05-10 falls back to nearest prior materialized row (2020-05-10).
+	gapEd, gapFB, err := db.ResolveDailyEdition(ctx, "2020-05-11", "2020-05-12", "Asia/Shanghai", "salt", snap, false)
+	if err != nil || gapEd == nil || gapEd.Date != "2020-05-10" || gapFB != "2020-05-11" {
+		t.Errorf("ResolveDailyEdition(gap=2020-05-11) = (%+v, %q, %v), want Date=2020-05-10 fallbackFrom=\"2020-05-11\"", gapEd, gapFB, err)
 	}
 
 	// 3. Date preceding all materialized rows synthesizes deterministically via PickDaily with empty fallbackFrom.
-	synEd, synFB, err := db.ResolveDailyEdition(ctx, "1999-01-01", "2026-11-29", "Asia/Shanghai", "salt", snap, true)
+	synEd, synFB, err := db.ResolveDailyEdition(ctx, "1999-01-01", "2020-05-10", "Asia/Shanghai", "salt", snap, true)
 	if err != nil || synEd == nil || synEd.Date != "1999-01-01" || synFB != "" {
 		t.Errorf("ResolveDailyEdition(pre-history=1999-01-01) = (%+v, %q, %v), want Date=1999-01-01 fallbackFrom=\"\"", synEd, synFB, err)
 	}
 
-	history, err := db.FetchDailyHistory(ctx, "2026-11-29", 5)
+	history, err := db.FetchDailyHistory(ctx, "2020-05-10", 5)
 	if err != nil || len(history) == 0 {
 		t.Errorf("FetchDailyHistory() = (%d items, %v), want >= 1", len(history), err)
 	}

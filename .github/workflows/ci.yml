@@ -350,10 +350,11 @@ jobs:
           fi
 
           if gh release view "${VERSION}" >/dev/null 2>&1; then
+            gh release edit "${VERSION}" --title "${VERSION}"
             gh release upload "${VERSION}" dist/* --clobber
           else
             gh release create "${VERSION}" dist/* \
               --verify-tag \
-              --title "Open Daily English ${VERSION}" \
+              --title "${VERSION}" \
               --generate-notes
           fi

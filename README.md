@@ -44,7 +44,7 @@ open-daily-english/
 ├── build/                     # 构建打包脚本（build.sh）与多架构 Dockerfile.{api,web,etl}
 ├── deployments/               # 自包含纯部署目录（docker-compose.yml、configs/、nginx/）
 ├── Makefile                   # 统一格式化、静态检查、三端测试、构建与编排命令
-└── VERSION                    # 语义化版本号单一事实源（当前 v0.1.0）
+└── VERSION                    # 语义化版本号单一事实源（当前 v0.1.1）
 ```
 
 ## 快速部署
