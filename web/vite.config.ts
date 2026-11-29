@@ -1,5 +1,6 @@
 /**
  * @fileoverview Vite build configuration for the Open Daily English SPA.
+ * Sequential ports: 10620 (web) -> 10621 (api).
  * Note: Vite requires a default export for vite.config.ts (framework exception
  * per Google TypeScript Style Guide).
  */
@@ -10,14 +11,14 @@ import {defineConfig} from 'vite';
 export default defineConfig({
   plugins: [vue()],
   server: {
-    port: 10630,
+    port: 10620,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:10620',
+        target: 'http://127.0.0.1:10621',
         changeOrigin: true,
       },
       '/healthz': {
-        target: 'http://127.0.0.1:10620',
+        target: 'http://127.0.0.1:10621',
         changeOrigin: true,
       },
     },

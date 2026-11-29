@@ -143,6 +143,7 @@ build_release_packages() {
     mkdir -p "${stage_dir}/bin"
 
     build_api_binary "linux" "${arch}" "${stage_dir}/bin/api-server"
+    cp -a "${REPO_ROOT}/configs" "${stage_dir}/configs"
     cp -a "${REPO_ROOT}/deployments" "${stage_dir}/deployments"
     cp -a "${REPO_ROOT}/scripts" "${stage_dir}/scripts"
     cp -a "${REPO_ROOT}/api" "${stage_dir}/api"

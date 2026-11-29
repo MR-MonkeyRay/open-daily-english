@@ -1,66 +1,42 @@
 name: open-daily-english
 
 # Deployment-only Compose specification pulling prebuilt GHCR images.
-# External MySQL 8.0+ / MariaDB 10.6+ is provided by the operator via .env.
-# Usage:
-#   cd deployments && cp .env.example .env
-#   docker compose --profile etl run --rm etl-worker
-#   docker compose up -d api-server web-gateway
+# Runtime configuration is strictly file-based via ../configs/{api,etl}.yaml (no .env).
+# Sequential ports:
+#   - 10620: web-gateway (Nginx SPA + reverse-proxied /api/v1 with gateway rate limiting)
+#   - 10621: api-server  (Go stateless backend)
 
 services:
   api-server:
-    image: ghcr.io/mr-monkeyray/open-daily-english/api-server:${IMAGE_TAG:-latest}
+    image: ghcr.io/mr-monkeyray/open-daily-english/api-server:latest
     pull_policy: always
     restart: unless-stopped
-    environment:
-      PORT: "10620"
-      DB_HOST: "${DB_HOST:?Set DB_HOST in deployments/.env}"
-      DB_PORT: "${DB_PORT:-3306}"
-      DB_NAME: "${DB_NAME:-open_daily_english}"
-      DB_READONLY_USER: "${DB_READONLY_USER:-ode_api_ro}"
-      DB_READONLY_PASS: "${DB_READONLY_PASS:?Set DB_READONLY_PASS in deployments/.env}"
-      DB_MAX_OPEN_CONNS: "${DB_MAX_OPEN_CONNS:-30}"
-      DB_MAX_IDLE_CONNS: "${DB_MAX_IDLE_CONNS:-10}"
-      RELOAD_POLL_INTERVAL: "${RELOAD_POLL_INTERVAL:-60s}"
-      DAILY_SECRET_SALT: "${DAILY_SECRET_SALT:-open-daily-english-v1}"
-      RATE_LIMIT_RPS: "${RATE_LIMIT_RPS:-25}"
-      RATE_LIMIT_BURST: "${RATE_LIMIT_BURST:-50}"
-      TZ: "${SERVER_TZ:-}"
+    ports:
+      - "10621:10621"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
+      - ../configs/api.yaml:/etc/open-daily-english/api.yaml:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    expose:
-      - "10620"
 
   web-gateway:
-    image: ghcr.io/mr-monkeyray/open-daily-english/web-gateway:${IMAGE_TAG:-latest}
+    image: ghcr.io/mr-monkeyray/open-daily-english/web-gateway:latest
     pull_policy: always
     restart: unless-stopped
     depends_on:
       api-server:
         condition: service_healthy
     ports:
-      - "${HTTP_PORT:-10620}:80"
+      - "10620:10620"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
 
   etl-worker:
-    image: ghcr.io/mr-monkeyray/open-daily-english/etl-worker:${IMAGE_TAG:-latest}
+    image: ghcr.io/mr-monkeyray/open-daily-english/etl-worker:latest
     pull_policy: always
     profiles: ["etl"]
     restart: "no"
-    environment:
-      DB_HOST: "${DB_HOST:?Set DB_HOST in deployments/.env}"
-      DB_PORT: "${DB_PORT:-3306}"
-      DB_NAME: "${DB_NAME:-open_daily_english}"
-      DB_ETL_WRITER_USER: "${DB_ETL_WRITER_USER:-ode_etl_rw}"
-      DB_ETL_WRITER_PASS: "${DB_ETL_WRITER_PASS:?Set DB_ETL_WRITER_PASS in deployments/.env}"
-      ETL_MODE: "${ETL_MODE:-seed}"
-      ETL_DATA_DIR: "/work/data"
-      TZ: "${SERVER_TZ:-}"
     volumes:
-      - /etc/localtime:/etc/localtime:ro
+      - ../configs/etl.yaml:/etc/open-daily-english/etl.yaml:ro
       - etl-cache:/work/data
     extra_hosts:
       - "host.docker.internal:host-gateway"

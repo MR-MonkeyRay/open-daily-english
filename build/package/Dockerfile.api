@@ -33,16 +33,19 @@ FROM alpine:3.21
 ARG VERSION=v0.1.0
 LABEL org.opencontainers.image.version="${VERSION}"
 
+ENV TZ=Asia/Shanghai
+
 RUN apk add --no-cache ca-certificates tzdata wget \
-    && adduser -D -u 10001 ode
+    && adduser -D -u 10001 ode \
+    && mkdir -p /etc/open-daily-english
 
 COPY --from=builder /out/api-server /usr/local/bin/api-server
+COPY configs/api.yaml /etc/open-daily-english/api.yaml
 
-ENV PORT=10620
 USER ode
-EXPOSE 10620
+EXPOSE 10621
 
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget -qO- "http://127.0.0.1:${PORT:-10620}/healthz" >/dev/null || exit 1
+    CMD wget -qO- http://127.0.0.1:10621/healthz >/dev/null || exit 1
 
-ENTRYPOINT ["/usr/local/bin/api-server"]
+ENTRYPOINT ["/usr/local/bin/api-server", "-config", "/etc/open-daily-english/api.yaml"]

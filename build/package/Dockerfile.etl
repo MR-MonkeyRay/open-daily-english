@@ -6,19 +6,25 @@ FROM python:3.12-slim
 ARG VERSION=v0.1.0
 LABEL org.opencontainers.image.version="${VERSION}"
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
+ENV TZ=Asia/Shanghai \
+    PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app
 
 WORKDIR /app
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tzdata \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY scripts/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt \
     && useradd -m -u 10002 etl \
-    && mkdir -p /work/data \
-    && chown -R etl:etl /app /work
+    && mkdir -p /work/data /etc/open-daily-english \
+    && chown -R etl:etl /app /work /etc/open-daily-english
 
 COPY --chown=etl:etl scripts/ /app/
+COPY --chown=etl:etl configs/etl.yaml /etc/open-daily-english/etl.yaml
 RUN chmod +x /app/entrypoint.sh /app/run_etl.py /app/verify_import.py
 
 USER etl

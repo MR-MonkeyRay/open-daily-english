@@ -3,7 +3,6 @@
 GO ?= go
 PYTHON ?= python3
 COMPOSE_FILE := deployments/docker-compose.yml
-ENV_FILE := deployments/.env
 RACE_FLAG := $(shell [ "$$($(GO) env CGO_ENABLED)" = "1" ] && echo "-race")
 
 all: fmt vet test build-api build-web
@@ -35,14 +34,13 @@ images:
 	./build/build.sh images
 
 etl-seed:
-	PYTHONPATH=scripts $(PYTHON) scripts/run_etl.py --mode seed
-	PYTHONPATH=scripts $(PYTHON) scripts/verify_import.py
+	PYTHONPATH=scripts $(PYTHON) scripts/run_etl.py --config configs/etl.yaml --mode seed
 
 compose-up:
-	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d api-server web-gateway
+	docker compose -f $(COMPOSE_FILE) up -d api-server web-gateway
 
 compose-etl:
-	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) --profile etl run --rm etl-worker
+	docker compose -f $(COMPOSE_FILE) --profile etl run --rm etl-worker
 
 compose-down:
 	docker compose -f $(COMPOSE_FILE) down
