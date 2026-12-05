@@ -11,18 +11,25 @@ from typing import Any
 import yaml
 
 VALID_MODES = frozenset({'seed', 'incremental', 'full'})
-ALLOWED_ROOT_KEYS = frozenset({'database', 'etl'})
-ALLOWED_DB_KEYS = frozenset({'host', 'port', 'name', 'user', 'password'})
-ALLOWED_ETL_KEYS = frozenset({
-    'mode',
-    'data_dir',
-    'init_schema',
-    'verify_after_import',
-    'max_upstream_words',
-    'max_upstream_examples',
-    'kaikki_jsonl_path',
-    'http_user_agent',
-})
+ROOT_FIELD_TYPES = {'database': dict, 'etl': dict}
+DB_FIELD_TYPES = {
+    'host': str,
+    'port': int,
+    'name': str,
+    'user': str,
+    'password': str,
+}
+ETL_FIELD_TYPES = {
+    'mode': str,
+    'data_dir': str,
+    'init_schema': bool,
+    'verify_after_import': bool,
+    'max_upstream_words': int,
+    'max_upstream_examples': int,
+    'kaikki_jsonl_path': str,
+    'http_user_agent': str,
+}
+_TYPE_LABELS = {dict: 'a mapping', str: 'a string', int: 'an integer', bool: 'a boolean'}
 
 
 class ConfigError(ValueError):
@@ -76,22 +83,30 @@ def default_config_path() -> pathlib.Path:
     return repo_root / 'deployments' / 'configs' / 'etl.example.yaml'
 
 
-def _validate_section_keys_and_non_null(
+def _validate_section(
     section_name: str,
     mapping: dict[str, Any],
-    allowed: frozenset[str],
+    field_types: dict[str, type],
 ) -> None:
-    unknown = set(mapping.keys()) - allowed
+    prefix = f'{section_name}.' if section_name else ''
+    unknown = mapping.keys() - field_types.keys()
     if unknown:
-        joined = ', '.join(sorted(unknown))
-        raise ConfigError(f'Unknown keys in {section_name}: {joined}')
+        joined = ', '.join(sorted(f'{prefix}{key}' for key in unknown))
+        raise ConfigError(f'Unknown configuration keys: {joined}')
     null_keys = sorted(k for k, v in mapping.items() if v is None)
     if null_keys:
-        joined_null = ', '.join(f'{section_name}.{k}' for k in null_keys)
+        joined_null = ', '.join(f'{prefix}{key}' for key in null_keys)
         raise ConfigError(
             f'Configuration fields must not be null ({joined_null}); '
             'comment out unused optional keys instead'
         )
+    for key, value in mapping.items():
+        expected = field_types[key]
+        if type(value) is not expected:
+            raise ConfigError(
+                f'{prefix}{key} must be {_TYPE_LABELS[expected]}, '
+                f'got {type(value).__name__}'
+            )
 
 
 def load_config(path: pathlib.Path) -> EtlConfig:
@@ -99,68 +114,68 @@ def load_config(path: pathlib.Path) -> EtlConfig:
     if not path.exists():
         raise ConfigError(f'ETL configuration file not found: {path}')
 
-    raw = yaml.safe_load(path.read_text(encoding='utf-8'))
+    try:
+        raw = yaml.safe_load(path.read_text(encoding='utf-8'))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise ConfigError(f'Invalid ETL configuration file: {path}') from exc
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):
         raise ConfigError('Top-level YAML root must be a mapping')
 
-    _validate_section_keys_and_non_null('root', raw, ALLOWED_ROOT_KEYS)
+    _validate_section('', raw, ROOT_FIELD_TYPES)
 
     db_raw = raw.get('database', {})
-    if not isinstance(db_raw, dict):
-        raise ConfigError('database section must be a mapping')
-    _validate_section_keys_and_non_null('database', db_raw, ALLOWED_DB_KEYS)
+    _validate_section('database', db_raw, DB_FIELD_TYPES)
 
-    db_port = int(db_raw.get('port', 3306))
+    db_port = db_raw.get('port', 3306)
     if db_port < 1 or db_port > 65535:
         raise ConfigError(f'database.port out of range: {db_port}')
 
-    db_host = str(db_raw.get('host', '127.0.0.1')).strip()
-    db_name = str(db_raw.get('name', 'open_daily_english')).strip()
-    db_user = str(db_raw.get('user', 'ode_etl_rw')).strip()
-    if not db_host or not db_name or not db_user:
-        raise ConfigError(
-            'database.host, database.name, and database.user must be non-empty'
-        )
+    db_host = db_raw.get('host', '127.0.0.1').strip()
+    db_name = db_raw.get('name', 'open_daily_english').strip()
+    db_user = db_raw.get('user', 'ode_etl_rw').strip()
+    for key, value in (('host', db_host), ('name', db_name), ('user', db_user)):
+        if not value:
+            raise ConfigError(f'database.{key} must be non-empty')
 
     db_cfg = DatabaseSettings(
         host=db_host,
         port=db_port,
         name=db_name,
         user=db_user,
-        password=str(db_raw.get('password', '')),
+        password=db_raw.get('password', ''),
     )
 
     etl_raw = raw.get('etl', {})
-    if not isinstance(etl_raw, dict):
-        raise ConfigError('etl section must be a mapping')
-    _validate_section_keys_and_non_null('etl', etl_raw, ALLOWED_ETL_KEYS)
+    _validate_section('etl', etl_raw, ETL_FIELD_TYPES)
 
-    mode = str(etl_raw.get('mode', 'seed')).strip()
+    mode = etl_raw.get('mode', 'seed').strip()
     if mode not in VALID_MODES:
         raise ConfigError(
             f'Unsupported etl.mode {mode!r}; expected {sorted(VALID_MODES)}'
         )
 
     kaikki_raw = etl_raw.get('kaikki_jsonl_path')
-    kaikki_path = pathlib.Path(str(kaikki_raw)) if kaikki_raw else None
-
     max_words = etl_raw.get('max_upstream_words')
     max_examples = etl_raw.get('max_upstream_examples')
+    for key, limit in (
+        ('max_upstream_words', max_words),
+        ('max_upstream_examples', max_examples),
+    ):
+        if limit is not None and limit <= 0:
+            raise ConfigError(f'etl.{key} must be a positive integer')
 
     job_cfg = JobSettings(
         mode=mode,
-        data_dir=pathlib.Path(str(etl_raw.get('data_dir', '/work/data'))),
-        init_schema=bool(etl_raw.get('init_schema', True)),
-        verify_after_import=bool(etl_raw.get('verify_after_import', True)),
-        max_upstream_words=int(max_words) if max_words is not None else None,
-        max_upstream_examples=(
-            int(max_examples) if max_examples is not None else None
-        ),
-        kaikki_jsonl_path=kaikki_path,
+        data_dir=pathlib.Path(etl_raw.get('data_dir', '/work/data')),
+        init_schema=etl_raw.get('init_schema', True),
+        verify_after_import=etl_raw.get('verify_after_import', True),
+        max_upstream_words=max_words,
+        max_upstream_examples=max_examples,
+        kaikki_jsonl_path=pathlib.Path(kaikki_raw) if kaikki_raw else None,
         http_user_agent=(
-            str(etl_raw['http_user_agent']).strip()
+            etl_raw['http_user_agent'].strip()
             if etl_raw.get('http_user_agent')
             else None
         ),
