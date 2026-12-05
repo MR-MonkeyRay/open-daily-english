@@ -195,6 +195,47 @@ jobs:
           npm test
           npm run build
 
+  security:
+    name: Dependency Vulnerability Scans
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # Scan with the latest Go patch, even if the runner has an older one cached.
+          check-latest: true
+          cache: true
+
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+          cache: pip
+          cache-dependency-path: |
+            scripts/requirements.txt
+            scripts/requirements-dev.txt
+
+      - name: Install Python ETL dependencies
+        run: python -m pip install --require-hashes -r scripts/requirements-dev.txt
+
+      - run: pip-audit --disable-pip --require-hashes -r scripts/requirements.txt
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Audit npm runtime dependencies
+        working-directory: web
+        # Dependabot handles the dev-only @vue/test-utils → js-beautify advisories;
+        # npm audit fix currently offers only a downgrade.
+        run: npm audit --omit=dev --audit-level=moderate
+
   release-and-publish:
     name: Release Packages & Push GHCR Images (main only)
     needs:
@@ -203,6 +244,7 @@ jobs:
       - version-check
       - go-lint
       - etl-lint
+      - security
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main'
