@@ -32,7 +32,13 @@ RUN ver="${VERSION:-$(tr -d '[:space:]' < VERSION)}" \
 FROM alpine:3.24
 
 ARG VERSION
-LABEL org.opencontainers.image.version="${VERSION}"
+ARG GIT_COMMIT
+LABEL org.opencontainers.image.title="open-daily-english api-server" \
+      org.opencontainers.image.description="Open Daily English public read-only HTTP API" \
+      org.opencontainers.image.source="https://github.com/MR-MonkeyRay/open-daily-english" \
+      org.opencontainers.image.licenses="GPL-3.0-only" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${GIT_COMMIT}"
 
 ENV TZ=Asia/Shanghai
 
@@ -43,6 +49,7 @@ RUN apk add --no-cache ca-certificates tzdata wget \
     && chown -R 1000:1000 /etc/open-daily-english
 
 COPY --from=builder --chown=1000:1000 /out/api-server /usr/local/bin/api-server
+COPY LICENSE /usr/share/licenses/open-daily-english/LICENSE
 COPY --chown=1000:1000 deployments/configs/api.example.yaml /etc/open-daily-english/api.yaml
 
 USER 1000:1000

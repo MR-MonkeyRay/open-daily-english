@@ -329,6 +329,7 @@ jobs:
           push: true
           build-args: |
             VERSION=${{ steps.check.outputs.version }}
+            GIT_COMMIT=${{ steps.check.outputs.commit_short }}
           tags: |
             ghcr.io/${{ steps.check.outputs.image_ns }}/web-gateway:${{ steps.check.outputs.version }}
             ghcr.io/${{ steps.check.outputs.image_ns }}/web-gateway:latest
@@ -345,6 +346,7 @@ jobs:
           push: true
           build-args: |
             VERSION=${{ steps.check.outputs.version }}
+            GIT_COMMIT=${{ steps.check.outputs.commit_short }}
           tags: |
             ghcr.io/${{ steps.check.outputs.image_ns }}/etl-worker:${{ steps.check.outputs.version }}
             ghcr.io/${{ steps.check.outputs.image_ns }}/etl-worker:latest
