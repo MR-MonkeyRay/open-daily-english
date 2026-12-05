@@ -260,6 +260,7 @@ describe('App.vue integration', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -766,5 +767,240 @@ describe('App.vue integration', () => {
     await flushPromises();
     expect(randomHeadword()).toBe('eloquent');
     wrapper.unmount();
+  });
+
+  it('resyncs rollover countdown on visibilitychange after background timer drift', async () => {
+    let dailyFetchCount = 0;
+    const visibilitySpy = vi
+      .spyOn(document, 'visibilityState', 'get')
+      .mockReturnValue('visible');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === '/api/v1/daily') {
+          dailyFetchCount += 1;
+          return new Response(
+            JSON.stringify({
+              ...MOCK_DAILY,
+              meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 120},
+            }),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        if (url.startsWith('/api/v1/daily/history')) {
+          return new Response(
+            JSON.stringify({data: [MOCK_DAILY.data], meta: MOCK_DAILY.meta}),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          return new Response(JSON.stringify(MOCK_RANDOM_WORDS), {status: 200});
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return new Response(JSON.stringify(MOCK_QUOTES), {status: 200});
+        }
+        return new Response(JSON.stringify(MOCK_META), {status: 200});
+      }),
+    );
+
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.text()).toContain('00:02:00');
+    expect(dailyFetchCount).toBe(1);
+
+    // Jump wall clock 45s without advancing setInterval (simulating background tab throttling).
+    vi.setSystemTime(Date.now() + 45_000);
+    visibilitySpy.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(wrapper.text()).toContain('00:02:00');
+
+    // Returning to visible snaps the countdown to the exact deadline without reloading early.
+    visibilitySpy.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(wrapper.text()).toContain('00:01:15');
+    expect(dailyFetchCount).toBe(1);
+
+    wrapper.unmount();
+  });
+
+  it('triggers a single rollover reload on cross-midnight resume and retries a failed reload on next visibilitychange', async () => {
+    let dailyFetchCount = 0;
+    let historyFetchCount = 0;
+    let resolvePendingDaily: ((resp: Response) => void) | null = null;
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url === '/api/v1/daily') {
+          dailyFetchCount += 1;
+          if (dailyFetchCount === 1) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  ...MOCK_DAILY,
+                  meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 60},
+                }),
+                {status: 200, headers: DEFAULT_HEADERS},
+              ),
+            );
+          }
+          if (dailyFetchCount === 2) {
+            return new Promise<Response>((resolve) => {
+              resolvePendingDaily = resolve;
+            });
+          }
+          if (dailyFetchCount === 3) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({detail: 'Temporary outage'}),
+                {status: 503, headers: {'content-type': 'application/problem+json'}},
+              ),
+            );
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                ...MOCK_DAILY,
+                meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 86400},
+              }),
+              {status: 200, headers: DEFAULT_HEADERS},
+            ),
+          );
+        }
+        if (url.startsWith('/api/v1/daily/history')) {
+          historyFetchCount += 1;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({data: [MOCK_DAILY.data], meta: MOCK_DAILY.meta}),
+              {status: 200, headers: DEFAULT_HEADERS},
+            ),
+          );
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_RANDOM_WORDS), {status: 200}),
+          );
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_QUOTES), {status: 200}),
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify(MOCK_META), {status: 200}),
+        );
+      }),
+    );
+
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(dailyFetchCount).toBe(1);
+    expect(historyFetchCount).toBe(1);
+
+    // Jump wall clock past midnight and resume tab -> triggers exactly one reload.
+    vi.setSystemTime(Date.now() + 90_000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(dailyFetchCount).toBe(2);
+    expect(historyFetchCount).toBe(2);
+    expect(wrapper.text()).toContain('00:00:00');
+
+    // Interval ticks and extra visibility events must not duplicate an in-flight reload.
+    vi.advanceTimersByTime(3000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(dailyFetchCount).toBe(2);
+    expect(historyFetchCount).toBe(2);
+
+    // Resolve call 2 with 0s (clamped to >= 1s) so we can verify failed-reload retry behavior.
+    if (resolvePendingDaily !== null) {
+      (resolvePendingDaily as (resp: Response) => void)(
+        new Response(
+          JSON.stringify({
+            ...MOCK_DAILY,
+            meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 0},
+          }),
+          {status: 200, headers: DEFAULT_HEADERS},
+        ),
+      );
+    }
+    await flushPromises();
+    expect(wrapper.text()).toContain('00:00:01');
+    expect(dailyFetchCount).toBe(2);
+
+    // Next 1s tick triggers call 3 (HTTP 503 failure); subsequent ticks must NOT retry every second.
+    vi.advanceTimersByTime(1000);
+    await flushPromises();
+    expect(dailyFetchCount).toBe(3);
+
+    vi.advanceTimersByTime(5000);
+    await flushPromises();
+    expect(dailyFetchCount).toBe(3);
+
+    // Next visibilitychange retries once and re-arms the 24h countdown.
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(dailyFetchCount).toBe(4);
+    expect(wrapper.text()).toContain('24:00:00');
+
+    wrapper.unmount();
+  });
+
+  it('cleans up rollover interval and visibilitychange listener on unmount', async () => {
+    let dailyFetchCount = 0;
+    let historyFetchCount = 0;
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === '/api/v1/daily') {
+          dailyFetchCount += 1;
+          return new Response(
+            JSON.stringify({
+              ...MOCK_DAILY,
+              meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 10},
+            }),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        if (url.startsWith('/api/v1/daily/history')) {
+          historyFetchCount += 1;
+          return new Response(
+            JSON.stringify({data: [MOCK_DAILY.data], meta: MOCK_DAILY.meta}),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          return new Response(JSON.stringify(MOCK_RANDOM_WORDS), {status: 200});
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return new Response(JSON.stringify(MOCK_QUOTES), {status: 200});
+        }
+        return new Response(JSON.stringify(MOCK_META), {status: 200});
+      }),
+    );
+
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(dailyFetchCount).toBe(1);
+    expect(historyFetchCount).toBe(1);
+
+    wrapper.unmount();
+
+    // Advancing past the deadline and firing visibilitychange after unmount must trigger no fetches.
+    vi.setSystemTime(Date.now() + 20_000);
+    vi.advanceTimersByTime(5000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(dailyFetchCount).toBe(1);
+    expect(historyFetchCount).toBe(1);
   });
 });

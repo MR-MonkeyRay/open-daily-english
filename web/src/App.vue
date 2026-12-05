@@ -600,6 +600,9 @@ const playgroundLoading = ref<boolean>(false);
 const copiedCurl = ref<boolean>(false);
 
 let countdownTimer: number | null = null;
+let rolloverDeadlineMs: number | null = null;
+let rolloverRefreshInFlight = false;
+let rolloverRefreshPending = false;
 let lookupSeq = 0;
 
 const serverDateLabel = computed<string>(
@@ -753,8 +756,14 @@ async function loadDailyEdition(dateParam = ''): Promise<void> {
     dailyEdition.value = env.data;
     dailyMeta.value = env.meta;
     selectedDate.value = env.data.date;
-    if (typeof env.meta.next_rollover_in_sec === 'number') {
-      rolloverRemainingSec.value = env.meta.next_rollover_in_sec;
+    if (
+      typeof env.meta.next_rollover_in_sec === 'number' &&
+      Number.isFinite(env.meta.next_rollover_in_sec)
+    ) {
+      const remaining = Math.max(1, Math.floor(env.meta.next_rollover_in_sec));
+      rolloverDeadlineMs = Date.now() + remaining * 1000;
+      rolloverRemainingSec.value = remaining;
+      rolloverRefreshPending = false;
     }
   } catch (err: unknown) {
     dailyError.value =
@@ -936,6 +945,46 @@ async function copyCurlCommand(): Promise<void> {
   }, 1600);
 }
 
+function triggerRolloverRefresh(): void {
+  if (rolloverRefreshInFlight) {
+    return;
+  }
+  rolloverDeadlineMs = null;
+  rolloverRemainingSec.value = 0;
+  rolloverRefreshInFlight = true;
+  rolloverRefreshPending = false;
+  void Promise.all([loadDailyEdition(''), loadDailyHistory()]).finally(() => {
+    rolloverRefreshInFlight = false;
+    if (rolloverDeadlineMs === null) {
+      // Retry on the next visibilitychange if the midnight refresh failed.
+      rolloverRefreshPending = true;
+    }
+  });
+}
+
+function syncRolloverCountdown(): void {
+  if (rolloverDeadlineMs === null) {
+    return;
+  }
+  const remaining = Math.ceil((rolloverDeadlineMs - Date.now()) / 1000);
+  if (remaining > 0) {
+    rolloverRemainingSec.value = remaining;
+  } else {
+    triggerRolloverRefresh();
+  }
+}
+
+function handleVisibilityChange(): void {
+  if (typeof document === 'undefined' || document.visibilityState !== 'visible') {
+    return;
+  }
+  if (rolloverDeadlineMs !== null) {
+    syncRolloverCountdown();
+  } else if (rolloverRefreshPending) {
+    triggerRolloverRefresh();
+  }
+}
+
 onMounted(() => {
   void Promise.all([
     loadServiceMeta(),
@@ -946,20 +995,15 @@ onMounted(() => {
     runPlaygroundRequest(),
   ]);
 
-  countdownTimer = window.setInterval(() => {
-    if (rolloverRemainingSec.value > 1) {
-      rolloverRemainingSec.value -= 1;
-    } else if (rolloverRemainingSec.value === 1) {
-      rolloverRemainingSec.value = 0;
-      void loadDailyEdition('');
-      void loadDailyHistory();
-    }
-  }, 1000);
+  countdownTimer = window.setInterval(syncRolloverCountdown, 1000);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
 });
 
 onUnmounted(() => {
   if (countdownTimer !== null) {
     window.clearInterval(countdownTimer);
+    countdownTimer = null;
   }
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
 });
 </script>
