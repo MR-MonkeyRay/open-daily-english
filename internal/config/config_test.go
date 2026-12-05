@@ -43,9 +43,9 @@ func TestLoadDeploymentExampleConfigAndDSN(t *testing.T) {
 	if got, want := cfg.Lexicon.ReloadPollInterval, 60*time.Second; got != want {
 		t.Errorf("cfg.Lexicon.ReloadPollInterval = %v, want %v", got, want)
 	}
-	dsn := cfg.Database.FormatDSN()
-	if !strings.Contains(dsn, "charset=utf8mb4") || !strings.Contains(dsn, "open_daily_english") {
-		t.Errorf("FormatDSN() = %q, missing expected parameters", dsn)
+	db := parseDSN(t, cfg.Database)
+	if db.DBName != "open_daily_english" || db.TLS != nil {
+		t.Error("the example must select open_daily_english with TLS disabled by default")
 	}
 }
 
@@ -234,7 +234,7 @@ security:
 			cfg, err := config.Load(tmp)
 			if tc.wantErr {
 				if err == nil {
-					t.Errorf("config.Load() succeeded with %+v, want error", cfg)
+					t.Error("config.Load() succeeded, want error")
 				}
 				return
 			}

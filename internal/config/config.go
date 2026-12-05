@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,37 +33,7 @@ type ServerConfig struct {
 
 // ListenAddr returns the TCP listen address formatted as "host:port".
 func (s ServerConfig) ListenAddr() string {
-	return fmt.Sprintf("%s:%d", s.Host, s.Port)
-}
-
-// DatabaseConfig configures the external MySQL / MariaDB connection pool.
-type DatabaseConfig struct {
-	Host            string        `yaml:"host"`
-	Port            int           `yaml:"port"`
-	Name            string        `yaml:"name"`
-	User            string        `yaml:"user"`
-	Password        string        `yaml:"password"`
-	MaxOpenConns    int           `yaml:"max_open_conns"`
-	MaxIdleConns    int           `yaml:"max_idle_conns"`
-	ConnMaxLifetime time.Duration `yaml:"conn_max_lifetime"`
-	ConnectTimeout  time.Duration `yaml:"connect_timeout"`
-	ReadTimeout     time.Duration `yaml:"read_timeout"`
-	WriteTimeout    time.Duration `yaml:"write_timeout"`
-}
-
-// FormatDSN returns the go-sql-driver/mysql data source name for d.
-func (d DatabaseConfig) FormatDSN() string {
-	return fmt.Sprintf(
-		"%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=true&loc=UTC&timeout=%s&readTimeout=%s&writeTimeout=%s",
-		d.User,
-		d.Password,
-		d.Host,
-		d.Port,
-		d.Name,
-		d.ConnectTimeout,
-		d.ReadTimeout,
-		d.WriteTimeout,
-	)
+	return net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
 }
 
 // LexiconConfig configures deterministic daily edition selection and hot-reload polling.
@@ -111,7 +83,7 @@ func Default() Config {
 			Port:            3306,
 			Name:            "open_daily_english",
 			User:            "ode_api_ro",
-			Password:        "",
+			TLS:             DatabaseTLSConfig{Mode: tlsDisabled},
 			MaxOpenConns:    30,
 			MaxIdleConns:    10,
 			ConnMaxLifetime: 15 * time.Minute,
@@ -199,6 +171,9 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("decode yaml config %q: %w", path, err)
 	}
 	if err := cfg.Validate(); err != nil {
+		return Config{}, fmt.Errorf("validate config %q: %w", path, err)
+	}
+	if err := cfg.Database.loadConnectionOptions(); err != nil {
 		return Config{}, fmt.Errorf("validate config %q: %w", path, err)
 	}
 	return cfg, nil
