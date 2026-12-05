@@ -36,12 +36,19 @@
 
     <div class="format-tabs" role="tablist" aria-label="输出格式切换">
       <button
-        v-for="fmt in supportedFormats"
+        v-for="(fmt, idx) in supportedFormats"
+        :id="`pg-tab-${fmt}`"
         :key="fmt"
+        :ref="(el) => setTabButtonRef(fmt, el)"
         type="button"
+        role="tab"
         class="chip-btn"
         :class="{'chip-btn-active': format === fmt}"
+        :aria-selected="format === fmt"
+        aria-controls="pg-response-panel"
+        :tabindex="format === fmt ? 0 : -1"
         @click="selectFormat(fmt)"
+        @keydown="onTabKeydown($event, idx)"
       >
         {{ fmt.toUpperCase() }}
       </button>
@@ -58,26 +65,38 @@
       </button>
     </div>
 
-    <div v-if="headers.length > 0" class="headers-bar">
-      <span v-for="hdr in headers" :key="hdr" class="status-pill">
-        {{ hdr }}
-      </span>
+    <div v-if="copyError" class="alert-banner" role="alert">
+      {{ copyError }}
     </div>
 
-    <div v-if="format === 'svg' && svgPreviewUrl" class="svg-preview-box">
-      <img
-        :src="svgPreviewUrl"
-        alt="Open Daily English SVG Card Preview"
-        class="svg-preview-img"
-      >
-    </div>
+    <div
+      id="pg-response-panel"
+      class="playground-response"
+      role="tabpanel"
+      :aria-labelledby="`pg-tab-${format}`"
+      tabindex="0"
+    >
+      <div v-if="headers.length > 0" class="headers-bar">
+        <span v-for="hdr in headers" :key="hdr" class="status-pill">
+          {{ hdr }}
+        </span>
+      </div>
 
-    <pre class="code-viewer"><code>{{ output }}</code></pre>
+      <div v-if="format === 'svg' && svgPreviewUrl" class="svg-preview-box">
+        <img
+          :src="svgPreviewUrl"
+          alt="Open Daily English SVG Card Preview"
+          class="svg-preview-img"
+        >
+      </div>
+
+      <pre class="code-viewer"><code>{{ output }}</code></pre>
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import {computed, onMounted, onUnmounted, ref} from 'vue';
+import {computed, onMounted, onUnmounted, ref, type ComponentPublicInstance} from 'vue';
 import type {OutputFormat} from '../types';
 
 const ALL_FORMATS: readonly OutputFormat[] = [
@@ -129,9 +148,13 @@ const headers = ref<string[]>([]);
 const svgPreviewUrl = ref<string>('');
 const loading = ref<boolean>(false);
 const copiedCurl = ref<boolean>(false);
+const copyError = ref<string>('');
 
+const tabButtons = new Map<OutputFormat, HTMLButtonElement>();
 let requestSeq = 0;
 let activeController: AbortController | null = null;
+let copiedResetTimer: number | null = null;
+let isUnmounted = false;
 
 const supportedFormats = computed<readonly OutputFormat[]>(() => {
   if (endpoint.value === '/api/v1/meta') {
@@ -243,7 +266,26 @@ async function runRequest(): Promise<void> {
   }
 }
 
+function setTabButtonRef(
+  fmt: OutputFormat,
+  el: Element | ComponentPublicInstance | null,
+): void {
+  if (el instanceof HTMLButtonElement) {
+    tabButtons.set(fmt, el);
+  } else {
+    tabButtons.delete(fmt);
+  }
+}
+
+function clearCopiedResetTimer(): void {
+  if (copiedResetTimer !== null) {
+    window.clearTimeout(copiedResetTimer);
+    copiedResetTimer = null;
+  }
+}
+
 function onEndpointChange(): void {
+  copyError.value = '';
   if (!supportedFormats.value.includes(format.value)) {
     format.value = 'json';
   }
@@ -251,19 +293,71 @@ function onEndpointChange(): void {
 }
 
 function selectFormat(fmt: OutputFormat): void {
+  copyError.value = '';
   format.value = fmt;
   void runRequest();
 }
 
-async function copyCurlCommand(): Promise<void> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard) {
+function onTabKeydown(event: KeyboardEvent, currentIndex: number): void {
+  const formats = supportedFormats.value;
+  if (formats.length === 0) {
     return;
   }
-  await navigator.clipboard.writeText(curlPreview.value);
-  copiedCurl.value = true;
-  window.setTimeout(() => {
+  let nextIndex: number | null = null;
+  switch (event.key) {
+    case 'ArrowRight':
+      nextIndex = (currentIndex + 1) % formats.length;
+      break;
+    case 'ArrowLeft':
+      nextIndex = (currentIndex - 1 + formats.length) % formats.length;
+      break;
+    case 'Home':
+      nextIndex = 0;
+      break;
+    case 'End':
+      nextIndex = formats.length - 1;
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  const nextFormat = formats[nextIndex];
+  if (nextFormat === undefined) {
+    return;
+  }
+  selectFormat(nextFormat);
+  tabButtons.get(nextFormat)?.focus();
+}
+
+async function copyCurlCommand(): Promise<void> {
+  copyError.value = '';
+  clearCopiedResetTimer();
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.clipboard ||
+    typeof navigator.clipboard.writeText !== 'function'
+  ) {
     copiedCurl.value = false;
-  }, 1600);
+    copyError.value = '复制失败，请手动复制命令。';
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(curlPreview.value);
+    if (isUnmounted) {
+      return;
+    }
+    copiedCurl.value = true;
+    copiedResetTimer = window.setTimeout(() => {
+      copiedCurl.value = false;
+      copiedResetTimer = null;
+    }, 1600);
+  } catch {
+    if (isUnmounted) {
+      return;
+    }
+    copiedCurl.value = false;
+    copyError.value = '复制失败，请手动复制命令。';
+  }
 }
 
 onMounted(() => {
@@ -271,9 +365,11 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  isUnmounted = true;
   requestSeq += 1;
   activeController?.abort();
   activeController = null;
+  clearCopiedResetTimer();
   revokeSvgPreviewUrl();
 });
 </script>

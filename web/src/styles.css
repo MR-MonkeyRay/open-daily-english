@@ -536,6 +536,12 @@ body {
   overflow-wrap: anywhere;
 }
 
+.playground-response {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
 .headers-bar {
   display: flex;
   flex-wrap: wrap;

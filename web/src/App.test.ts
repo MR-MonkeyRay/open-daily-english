@@ -1308,4 +1308,104 @@ describe('App.vue integration', () => {
     wrapper.unmount();
     expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-svg-3');
   });
+
+  it('supports ARIA tab semantics and roving-tabindex keyboard navigation in the playground', async () => {
+    const wrapper = mount(App, {attachTo: document.body});
+    try {
+      await flushPromises();
+
+      const tabs = () => wrapper.findAll('.format-tabs [role="tab"]');
+      const panel = () => wrapper.find('#pg-response-panel');
+
+      expect(tabs().length).toBe(8);
+      expect(tabs()[0]!.attributes('aria-selected')).toBe('true');
+      expect(tabs()[0]!.attributes('tabindex')).toBe('0');
+      expect(tabs()[0]!.attributes('aria-controls')).toBe('pg-response-panel');
+      expect(tabs()[1]!.attributes('aria-selected')).toBe('false');
+      expect(tabs()[1]!.attributes('tabindex')).toBe('-1');
+      expect(panel().attributes('role')).toBe('tabpanel');
+      expect(panel().attributes('aria-labelledby')).toBe('pg-tab-json');
+
+      // ArrowRight moves from JSON -> TEXT and shifts focus.
+      await tabs()[0]!.trigger('keydown', {key: 'ArrowRight'});
+      await flushPromises();
+      expect(tabs()[1]!.attributes('aria-selected')).toBe('true');
+      expect(tabs()[1]!.attributes('tabindex')).toBe('0');
+      expect(tabs()[0]!.attributes('tabindex')).toBe('-1');
+      expect(panel().attributes('aria-labelledby')).toBe('pg-tab-text');
+      expect(document.activeElement?.id).toBe('pg-tab-text');
+
+      // End jumps to the last format tab (JS).
+      await tabs()[1]!.trigger('keydown', {key: 'End'});
+      await flushPromises();
+      expect(tabs()[7]!.attributes('aria-selected')).toBe('true');
+      expect(panel().attributes('aria-labelledby')).toBe('pg-tab-js');
+      expect(document.activeElement?.id).toBe('pg-tab-js');
+
+      // ArrowRight on last tab wraps back to JSON.
+      await tabs()[7]!.trigger('keydown', {key: 'ArrowRight'});
+      await flushPromises();
+      expect(tabs()[0]!.attributes('aria-selected')).toBe('true');
+      expect(document.activeElement?.id).toBe('pg-tab-json');
+
+      // ArrowLeft on first tab wraps to last tab (JS).
+      await tabs()[0]!.trigger('keydown', {key: 'ArrowLeft'});
+      await flushPromises();
+      expect(tabs()[7]!.attributes('aria-selected')).toBe('true');
+      expect(document.activeElement?.id).toBe('pg-tab-js');
+
+      // Home jumps back to the first tab (JSON).
+      await tabs()[7]!.trigger('keydown', {key: 'Home'});
+      await flushPromises();
+      expect(tabs()[0]!.attributes('aria-selected')).toBe('true');
+      expect(panel().attributes('aria-labelledby')).toBe('pg-tab-json');
+      expect(document.activeElement?.id).toBe('pg-tab-json');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('handles clipboard failures gracefully and clears the copied reset timer on unmount', async () => {
+    const clearTimeoutSpy = vi.spyOn(window, 'clearTimeout');
+
+    // Case 1: navigator.clipboard.writeText rejects.
+    writeTextSpy.mockRejectedValueOnce(new Error('Permission denied'));
+    const wrapper = mount(App);
+    await flushPromises();
+
+    const copyBtn = () =>
+      wrapper
+        .findAll('button')
+        .find(
+          (b) => b.text().includes('复制 cURL') || b.text().includes('已复制'),
+        )!;
+
+    await copyBtn().trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('复制失败，请手动复制命令。');
+    expect(copyBtn().text()).toBe('复制 cURL');
+
+    // Case 2: navigator.clipboard is unavailable (e.g. insecure context).
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: undefined,
+    });
+    await copyBtn().trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('复制失败，请手动复制命令。');
+
+    // Case 3: successful copy clears its pending reset timer on unmount.
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {writeText: writeTextSpy},
+    });
+    await copyBtn().trigger('click');
+    await flushPromises();
+    expect(copyBtn().text()).toBe('已复制');
+    expect(wrapper.text()).not.toContain('复制失败，请手动复制命令。');
+
+    clearTimeoutSpy.mockClear();
+    wrapper.unmount();
+    expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
+  });
 });
