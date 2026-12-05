@@ -28,7 +28,7 @@ type MySQL struct {
 func NewMySQL(dsn string, maxOpen, maxIdle int, connMaxLifetime time.Duration) (*MySQL, error) {
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("open mysql: %v", err)
+		return nil, fmt.Errorf("open mysql: %w", err)
 	}
 	db.SetMaxOpenConns(maxOpen)
 	db.SetMaxIdleConns(maxIdle)
@@ -47,7 +47,7 @@ func (s *MySQL) Close() error {
 // Ping verifies database connectivity.
 func (s *MySQL) Ping(ctx context.Context) error {
 	if err := s.db.PingContext(ctx); err != nil {
-		return fmt.Errorf("ping mysql: %v", err)
+		return fmt.Errorf("ping mysql: %w", err)
 	}
 	return nil
 }
@@ -60,7 +60,7 @@ func (s *MySQL) FetchDatasetVersion(ctx context.Context) (uint64, error) {
 		return 0, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("query dataset_meta version: %v", err)
+		return 0, fmt.Errorf("query dataset_meta version: %w", err)
 	}
 	return ver, nil
 }
@@ -79,7 +79,7 @@ func (s *MySQL) LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error) {
 		"SELECT version, word_count, example_count, quote_count, updated_at FROM dataset_meta WHERE id = 1",
 	).Scan(&ver, &wordCnt, &exCnt, &quoteCnt, &updatedAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("query dataset_meta summary: %v", err)
+		return nil, fmt.Errorf("query dataset_meta summary: %w", err)
 	}
 
 	rows, err := s.db.QueryContext(
@@ -89,7 +89,7 @@ func (s *MySQL) LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error) {
 		 FROM words ORDER BY id ASC`,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("query words index: %v", err)
+		return nil, fmt.Errorf("query words index: %w", err)
 	}
 	defer rows.Close()
 
@@ -104,7 +104,7 @@ func (s *MySQL) LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error) {
 			&entry.ID, &entry.WordLen, &entry.Collins, &entry.CEFR, &entry.NGSLTier,
 			&entry.POSMask, &tagCSV, &eligible,
 		); err != nil {
-			return nil, fmt.Errorf("scan word index row: %v", err)
+			return nil, fmt.Errorf("scan word index row: %w", err)
 		}
 		entry.DailyEligible = eligible == 1
 		if tagCSV != "" {
@@ -121,12 +121,12 @@ func (s *MySQL) LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error) {
 		words = append(words, entry)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate words index: %v", err)
+		return nil, fmt.Errorf("iterate words index: %w", err)
 	}
 
 	qRows, err := s.db.QueryContext(ctx, "SELECT id, category, char_len FROM daily_quotes ORDER BY id ASC")
 	if err != nil {
-		return nil, fmt.Errorf("query quotes index: %v", err)
+		return nil, fmt.Errorf("query quotes index: %w", err)
 	}
 	defer qRows.Close()
 
@@ -134,12 +134,12 @@ func (s *MySQL) LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error) {
 	for qRows.Next() {
 		var entry sampler.QuoteEntry
 		if err := qRows.Scan(&entry.ID, &entry.Category, &entry.CharLen); err != nil {
-			return nil, fmt.Errorf("scan quote index row: %v", err)
+			return nil, fmt.Errorf("scan quote index row: %w", err)
 		}
 		quotes = append(quotes, entry)
 	}
 	if err := qRows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate quotes index: %v", err)
+		return nil, fmt.Errorf("iterate quotes index: %w", err)
 	}
 
 	if wordCnt == 0 {
@@ -175,7 +175,7 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 		args...,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("query words by id: %v", err)
+		return nil, fmt.Errorf("query words by id: %w", err)
 	}
 	defer wRows.Close()
 
@@ -192,7 +192,7 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 			&item.CEFR, &item.NGSLTier, &item.Collins, &oxford,
 			&tagCSV, &exJSON,
 		); err != nil {
-			return nil, fmt.Errorf("scan word row: %v", err)
+			return nil, fmt.Errorf("scan word row: %w", err)
 		}
 		if ipaUK != "" || ipaUS != "" {
 			item.IPA = &lexicon.IPA{UK: ipaUK, US: ipaUS}
@@ -210,7 +210,7 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 		byID[item.ID] = &item
 	}
 	if err := wRows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate word rows: %v", err)
+		return nil, fmt.Errorf("iterate word rows: %w", err)
 	}
 
 	sRows, err := s.db.QueryContext(
@@ -223,7 +223,7 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 		args...,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("query word_senses: %v", err)
+		return nil, fmt.Errorf("query word_senses: %w", err)
 	}
 	defer sRows.Close()
 
@@ -231,14 +231,14 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 		var wordID uint32
 		var sense lexicon.Sense
 		if err := sRows.Scan(&wordID, &sense.POS, &sense.ZH, &sense.EN, &sense.Source); err != nil {
-			return nil, fmt.Errorf("scan word_senses row: %v", err)
+			return nil, fmt.Errorf("scan word_senses row: %w", err)
 		}
 		if w := byID[wordID]; w != nil {
 			w.Senses = append(w.Senses, sense)
 		}
 	}
 	if err := sRows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate word_senses: %v", err)
+		return nil, fmt.Errorf("iterate word_senses: %w", err)
 	}
 
 	if includeExamples {
@@ -255,7 +255,7 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 			args...,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("query word examples: %v", err)
+			return nil, fmt.Errorf("query word examples: %w", err)
 		}
 		defer exRows.Close()
 
@@ -265,14 +265,14 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 			if err := exRows.Scan(
 				&wordID, &ex.EN, &ex.ZH, &ex.Source, &ex.Attribution, &ex.License, &ex.AudioURL,
 			); err != nil {
-				return nil, fmt.Errorf("scan example row: %v", err)
+				return nil, fmt.Errorf("scan example row: %w", err)
 			}
 			if w := byID[wordID]; w != nil && len(w.Examples) < 3 {
 				w.Examples = append(w.Examples, ex)
 			}
 		}
 		if err := exRows.Err(); err != nil {
-			return nil, fmt.Errorf("iterate examples: %v", err)
+			return nil, fmt.Errorf("iterate examples: %w", err)
 		}
 	}
 
@@ -331,7 +331,7 @@ func (s *MySQL) FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Q
 		args...,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("query daily_quotes: %v", err)
+		return nil, fmt.Errorf("query daily_quotes: %w", err)
 	}
 	defer rows.Close()
 
@@ -341,12 +341,12 @@ func (s *MySQL) FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Q
 		if err := rows.Scan(
 			&q.ID, &q.EN, &q.ZH, &q.Author, &q.Category, &q.Source, &q.Attribution, &q.License,
 		); err != nil {
-			return nil, fmt.Errorf("scan quote row: %v", err)
+			return nil, fmt.Errorf("scan quote row: %w", err)
 		}
 		byID[q.ID] = q
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate quotes: %v", err)
+		return nil, fmt.Errorf("iterate quotes: %w", err)
 	}
 
 	out := make([]lexicon.Quote, 0, len(ids))
@@ -449,7 +449,7 @@ func (s *MySQL) ResolveDailyEdition(
 			}
 		}
 	} else if err != nil {
-		return nil, "", fmt.Errorf("query daily_editions: %v", err)
+		return nil, "", fmt.Errorf("query daily_editions: %w", err)
 	} else {
 		targetDate = edDate.Format("2006-01-02")
 	}
@@ -486,7 +486,7 @@ func (s *MySQL) FetchDailyHistory(ctx context.Context, beforeDate string, days i
 		beforeDate, days,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("query daily_editions history: %v", err)
+		return nil, fmt.Errorf("query daily_editions history: %w", err)
 	}
 	defer rows.Close()
 
@@ -502,7 +502,7 @@ func (s *MySQL) FetchDailyHistory(ctx context.Context, beforeDate string, days i
 		var dt time.Time
 		var r rawEdition
 		if err := rows.Scan(&dt, &r.wordID, &r.quoteID, &r.tz); err != nil {
-			return nil, fmt.Errorf("scan daily history row: %v", err)
+			return nil, fmt.Errorf("scan daily history row: %w", err)
 		}
 		r.dateStr = dt.Format("2006-01-02")
 		raws = append(raws, r)
@@ -510,7 +510,7 @@ func (s *MySQL) FetchDailyHistory(ctx context.Context, beforeDate string, days i
 		quoteIDs = append(quoteIDs, r.quoteID)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate daily history: %v", err)
+		return nil, fmt.Errorf("iterate daily history: %w", err)
 	}
 	if len(raws) == 0 {
 		return []lexicon.DailyEdition{}, nil
@@ -557,7 +557,7 @@ func (s *MySQL) fetchRecentDailyIDs(ctx context.Context, beforeDate string, limi
 		beforeDate, limit,
 	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("query recent daily ids: %v", err)
+		return nil, nil, fmt.Errorf("query recent daily ids: %w", err)
 	}
 	defer rows.Close()
 
@@ -566,13 +566,13 @@ func (s *MySQL) fetchRecentDailyIDs(ctx context.Context, beforeDate string, limi
 	for rows.Next() {
 		var wID, qID uint32
 		if err := rows.Scan(&wID, &qID); err != nil {
-			return nil, nil, fmt.Errorf("scan recent daily id: %v", err)
+			return nil, nil, fmt.Errorf("scan recent daily id: %w", err)
 		}
 		wordSet[wID] = true
 		quoteSet[qID] = true
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("iterate recent daily ids: %v", err)
+		return nil, nil, fmt.Errorf("iterate recent daily ids: %w", err)
 	}
 	return wordSet, quoteSet, nil
 }

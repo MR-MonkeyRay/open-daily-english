@@ -391,7 +391,8 @@ func checkRateLimitProblem(t *testing.T, rec *httptest.ResponseRecorder) {
 }
 
 func TestDatabaseErrorsAreLoggedAndSanitized(t *testing.T) {
-	err := errors.New("db-b1.internal: SELECT from private_editions failed")
+	cause := errors.New("db-b1.internal: SELECT from private_editions failed")
+	err := fmt.Errorf("database operation: %w", cause)
 	st := newMemStore()
 	st.ping = func(context.Context) error { return err }
 	st.dailyErr, st.histErr, st.wordsErr, st.quotesErr, st.lookupErr = err, err, err, err, err
@@ -418,7 +419,7 @@ func TestDatabaseErrorsAreLoggedAndSanitized(t *testing.T) {
 				detail = "The service is temporarily unavailable."
 			}
 			checkProblem(t, rec, tc.status, tc.title, detail)
-			if strings.Contains(rec.Body.String(), err.Error()) {
+			if strings.Contains(rec.Body.String(), cause.Error()) {
 				t.Errorf("database error leaked in %s", rec.Body.String())
 			}
 			want := fmt.Sprintf("[api] %s failed (%d): %v", tc.operation, tc.status, err)

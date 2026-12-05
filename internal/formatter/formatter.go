@@ -191,7 +191,7 @@ func Render(w http.ResponseWriter, format string, env lexicon.Envelope, opts Opt
 		w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 		out, err := yaml.Marshal(env)
 		if err != nil {
-			return fmt.Errorf("marshal yaml: %v", err)
+			return fmt.Errorf("marshal yaml: %w", err)
 		}
 		_, err = w.Write(out)
 		return err
@@ -241,7 +241,7 @@ func renderXML(w http.ResponseWriter, env lexicon.Envelope) error {
 	enc := xml.NewEncoder(&buf)
 	enc.Indent("", "  ")
 	if err := enc.Encode(xmlEnvelope{Data: env.Data, Meta: env.Meta}); err != nil {
-		return fmt.Errorf("encode xml: %v", err)
+		return fmt.Errorf("encode xml: %w", err)
 	}
 	buf.WriteByte('\n')
 	_, err := w.Write(buf.Bytes())

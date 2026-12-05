@@ -24,12 +24,15 @@ func TestResolveDailyEditionPropagatesDBErrors(t *testing.T) {
 	)
 	for _, tc := range []struct {
 		name, target, wantOperation string
+		initialErr                  error
+		wantQueries                 int
 	}{
-		{"fallback", "2026-11-28", "query fallback daily edition"},
-		{"insert", "2026-11-29", "insert daily edition"},
+		{"initial query", "2026-11-29", "query daily_editions", dbErr, 1},
+		{"fallback", "2026-11-28", "query fallback daily edition", nil, 2},
+		{"insert", "2026-11-29", "insert daily edition", nil, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			conn := &editionErrorConn{err: dbErr}
+			conn := &editionErrorConn{err: dbErr, initialErr: tc.initialErr}
 			db := sql.OpenDB(editionErrorConnector{conn: conn})
 			defer db.Close()
 			s := &MySQL{db: db}
@@ -38,8 +41,8 @@ func TestResolveDailyEditionPropagatesDBErrors(t *testing.T) {
 			if ed != nil || fallbackFrom != "" || !errors.Is(err, dbErr) || !strings.HasPrefix(err.Error(), tc.wantOperation+":") {
 				t.Errorf("ResolveDailyEdition = (%+v, %q, %v); want wrapped %s error", ed, fallbackFrom, err, tc.wantOperation)
 			}
-			if conn.queries != 2 {
-				t.Errorf("queries = %d, want 2 (stop on error without reading an edition)", conn.queries)
+			if conn.queries != tc.wantQueries {
+				t.Errorf("queries = %d, want %d (stop on error without reading an edition)", conn.queries, tc.wantQueries)
 			}
 		})
 	}
@@ -66,8 +69,9 @@ func (c editionErrorConnector) Driver() driver.Driver                        { r
 func (c editionErrorConnector) Open(string) (driver.Conn, error)             { return c.conn, nil }
 
 type editionErrorConn struct {
-	err     error
-	queries int
+	err        error
+	initialErr error
+	queries    int
 }
 
 func (*editionErrorConn) Close() error { return nil }
@@ -80,6 +84,9 @@ func (c *editionErrorConn) QueryContext(_ context.Context, query string, _ []dri
 	c.queries++
 	switch {
 	case strings.Contains(query, "WHERE edition_date = ?") && c.queries == 1:
+		if c.initialErr != nil {
+			return nil, c.initialErr
+		}
 		return emptyEditionRows{"edition_date", "word_id", "quote_id", "server_tz"}, nil
 	case strings.Contains(query, "WHERE edition_date <= ?"), strings.Contains(query, "FROM words WHERE word = ?"):
 		return nil, c.err

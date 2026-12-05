@@ -2,6 +2,7 @@ package formatter_test
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -141,6 +142,29 @@ func TestRenderAllFormatsAndPayloads(t *testing.T) {
 			})
 		}
 	}
+}
+
+type failingYAMLValue struct{ err error }
+
+func (v failingYAMLValue) MarshalYAML() (any, error) { return nil, v.err }
+
+func TestRenderPreservesEncodingErrors(t *testing.T) {
+	t.Run("YAML", func(t *testing.T) {
+		cause := errors.New("cannot marshal test payload")
+		env := lexicon.Envelope{Data: failingYAMLValue{err: cause}}
+		err := formatter.Render(httptest.NewRecorder(), formatter.FormatYAML, env, formatter.Options{})
+		if !errors.Is(err, cause) || !strings.HasPrefix(err.Error(), "marshal yaml: ") {
+			t.Errorf("Render(yaml) = %v, want wrapped YAML marshal error", err)
+		}
+	})
+	t.Run("XML", func(t *testing.T) {
+		env := lexicon.Envelope{Data: map[string]string{"key": "value"}}
+		err := formatter.Render(httptest.NewRecorder(), formatter.FormatXML, env, formatter.Options{})
+		var cause *xml.UnsupportedTypeError
+		if !errors.As(err, &cause) || !strings.HasPrefix(err.Error(), "encode xml: ") {
+			t.Errorf("Render(xml) = %v, want wrapped *xml.UnsupportedTypeError", err)
+		}
+	})
 }
 
 func TestRenderSecurityEscapingAndProblemDetails(t *testing.T) {
