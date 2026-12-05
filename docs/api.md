@@ -12,7 +12,7 @@
   - [服务能力与词库全局统计：`GET /api/v1/meta`](#服务能力与词库全局统计get-apiv1meta)
   - [每日双语一词与名言：`GET /api/v1/daily`](#每日双语一词与名言get-apiv1daily)
   - [近期固化每日刊期列表：`GET /api/v1/daily/history`](#近期固化每日刊期列表get-apiv1dailyhistory)
-  - [分桶随机单词抽样：`GET /api/v1/words/random`](#分桶随机单词抽样get-apiv1wordsrandom)
+  - [随机单词抽样：`GET /api/v1/words/random`](#随机单词抽样get-apiv1wordsrandom)
   - [随机双语名言抽样：`GET /api/v1/quotes/random`](#随机双语名言抽样get-apiv1quotesrandom)
   - [精准单词词典查询：`GET /api/v1/words/{word}`](#精准单词词典查询get-apiv1wordsword)
 - [错误处理与状态码速查](#错误处理与状态码速查)
@@ -32,9 +32,9 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 | :--- | :--- | :--- | :--- |
 | `GET /healthz` | 进程存活与外部 MySQL 连通性探针 | 固定 `json`（不包裹信封） | 否 |
 | `GET /api/v1/meta` | 服务版本、词库规模、服务端时区与筛选项统计 | `json`, `yaml` | 是（如 `/api/v1/meta.yaml`） |
-| `GET /api/v1/daily` | 获取当日（或指定历史日期）权威双语一词与名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/daily.svg`） |
+| `GET /api/v1/daily` | 获取当日（或指定历史日期）的双语一词与名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/daily.svg`） |
 | `GET /api/v1/daily/history` | 获取截止指定日期的近期已固化每日刊期列表 | `json`, `csv`, `xml`, `yaml`, `markdown` | 是（如 `/api/v1/daily/history.csv`） |
-| `GET /api/v1/words/random` | 基于内存快照的 O(1) 多维过滤无放回随机抽词 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/words/random.md`） |
+| `GET /api/v1/words/random` | 基于内存快照的多维过滤无放回随机抽词 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/words/random.md`） |
 | `GET /api/v1/quotes/random` | 基于内存快照的无放回随机双语名言与谚语抽样 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/quotes/random.txt`） |
 | `GET /api/v1/words/{word}` | 按词头或词干（stripword）精准查询双语词卡 | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` | 是（如 `/api/v1/words/resilience.svg`） |
 
@@ -102,7 +102,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 | `meta` 字段名 | 类型 | 出现条件 | 含义说明 |
 | :--- | :--- | :--- | :--- |
 | `dataset_version` | `uint64` | 始终返回 | 当前内存词库快照的版本号。ETL 完成语料切换和刊期引用修复后递增数据库版本，API 在下一次成功轮询后载入新快照（数据库重建后版本可能回到较小值） |
-| `server_date` | `string` | 始终返回 | 服务端权威本地日期（`YYYY-MM-DD`） |
+| `server_date` | `string` | 始终返回 | 服务端本地日期（`YYYY-MM-DD`） |
 | `server_timezone` | `string` | 始终返回 | 服务端生效的 IANA 时区名称（默认 `Asia/Shanghai`） |
 | `utc_offset` | `string` | 始终返回 | 当前时刻相对于 UTC 的偏移量（如 `+08:00`） |
 | `next_rollover_in_sec` | `int64` | 仅当日 `/api/v1/daily` | 距离服务端本地次日 `00:00:00` 刊期自动切换的剩余秒数（`1`–`86400`） |
@@ -118,7 +118,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 | `Vary` | `Accept`（经网关压缩时附加 `Accept-Encoding`） | 确保 CDN 与浏览器按协商格式分别缓存响应 |
 | `X-Service-Version` | `vX.Y.Z` | 后端二进制编译版本号（发行版与根目录 `VERSION` 一致） |
 | `X-Dataset-Version` | `1` | 当前生效的内存词库快照版本号 |
-| `X-Server-Timezone` | `Asia/Shanghai` | 服务端权威时区标识 |
+| `X-Server-Timezone` | `Asia/Shanghai` | 服务端时区标识 |
 | `X-Content-Type-Options` | `nosniff` | 禁止客户端嗅探篡改响应 MIME 类型 |
 | `Access-Control-Allow-Origin` | `*` | 默认允许任意前端跨域调用（可通过 `security.cors_allow_origin` 指定域名） |
 | `Access-Control-Allow-Methods` | `GET, HEAD, OPTIONS` | 允许的跨域请求方法（`OPTIONS` 预检直接返回 `204 No Content`） |
@@ -283,7 +283,7 @@ JSON 响应示例（`200 OK`）：
 curl -sS "http://localhost:10620/api/v1/daily/history?days=5&format=csv"
 ```
 
-### 分桶随机单词抽样：`GET /api/v1/words/random`
+### 随机单词抽样：`GET /api/v1/words/random`
 
 在进程内存不可变词库快照（`sampler.Snapshot`）上执行无放回均匀随机抽样，完全不触发慢速 SQL `ORDER BY RAND()`。同一维度内多值（逗号分隔）按 **OR** 匹配，跨维度条件按 **AND** 取交集；若交集为空则返回空数组 `[]`（HTTP `200`）。
 

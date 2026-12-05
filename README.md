@@ -11,8 +11,8 @@
 
 ## 核心特性
 
-- **权威本地零点切换与防重抽样**：默认内置 `Asia/Shanghai` 时区，每日 `00:00:00` 自动切换「今日双语一词 + 每日名言」，基于 `HMAC-SHA256` 剔除近 365 天已展示词条并通过 `INSERT IGNORE` 幂等持久化，同时支持历史日期回溯。
-- **亚毫秒级 O(1) 随机抽词与 0ms 前端预取**：后端摒弃慢速 SQL `ORDER BY RAND()`，将紧凑词库索引加载至无锁不可变内存快照（支持 `CEFR`、词性、考试标签、词长与可复现 `seed` 交集过滤）；前端配合低水位异步滑动预取队列实现零延迟切词与英美双音标朗读。
+- **本地零点切换与防重抽样**：默认内置 `Asia/Shanghai` 时区，每日 `00:00:00` 自动切换「今日双语一词 + 每日名言」，基于 `HMAC-SHA256` 剔除近 365 天已展示词条并通过 `INSERT IGNORE` 幂等持久化，同时支持历史日期回溯。
+- **内存快照随机抽词与前端预取**：后端不使用 SQL `ORDER BY RAND()`，而是从加载到内存的不可变词库快照中均匀无放回抽样（支持 `CEFR`、词性、考试标签、词长与可复现 `seed` 交集过滤；无过滤时直接从 ID 列表抽取，带过滤时线性扫描快照）；前端用低水位异步预取队列提前缓存后续词卡，切换时通常无需等待网络请求，并支持英美音标朗读。
 - **双轨内容协商与 8 种输出格式**：原生支持路径后缀（`.svg`、`.md`、`.csv` 等）、`?format=` 查询参数与 [RFC 9110 `Accept` 权重协商](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Content_negotiation)，统一输出 `JSON`、`Text`、`CSV`、`XML`、`YAML`、`Markdown`、`SVG` 矢量卡片与 `JS` 网页挂件。
 - **动静物理拆分与零停机热更新**：按需运行的批处理容器 `etl-worker` 先在暂存表完成导入，再用一条 `RENAME TABLE` 同时切换五张语料表，补齐切换期间新增刊期所需的记录后递增数据版本，随后退出释放内存；常驻服务 `api-server` 仅持最小只读权限账号，通过 `sync/atomic.Pointer` 轮询版本号实现零停机快照热切换。
 - **根级非特权安全运行与纯 YAML 配置**：三套官方 GHCR 多架构镜像均默认强制 `USER 1000:1000`，采用 `deployments/` 相对目录挂载（零 Docker 命名数据卷），配置解析器严格校验未知字段并禁止显式 `null` 值。
@@ -34,7 +34,7 @@ open-daily-english/
 │   ├── formatter/             # 双轨内容协商器与 8 种格式安全渲染器
 │   ├── handler/               # HTTP 路由、参数白名单、可选限流与 RFC 9457 错误响应
 │   ├── lexicon/               # 词条、释义、双语例句、名言与信封模型及字段投影
-│   ├── sampler/               # 内存分桶 O(1) 无放回采样器与 ChaCha8 种子复现
+│   ├── sampler/               # 内存快照无放回随机采样与 ChaCha8 可复现种子
 │   ├── store/                 # MySQL 连接池、每日刊期固化与 atomic.Pointer 热重载器
 │   └── version/               # 编译期 -ldflags 版本元数据注入与缓存
 ├── api/openapi.yaml           # OpenAPI 3.1 机器可读接口契约
@@ -118,7 +118,7 @@ docker compose up -d api-server web-gateway
 | `GET /api/v1/meta` | 服务版本、词库规模、时区与筛选项枚举统计 | `json`, `yaml` |
 | `GET /api/v1/daily` | 获取今日（或 `?date=YYYY-MM-DD`）双语一词与每日名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
 | `GET /api/v1/daily/history` | 获取近期已固化的每日刊期列表（`?days=7&before=...`） | `json`, `csv`, `xml`, `yaml`, `markdown` |
-| `GET /api/v1/words/random` | O(1) 多维过滤随机单词抽样（支持 `count`, `seed`, `cefr`, `pos`, `tag` 等） | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
+| `GET /api/v1/words/random` | 多维过滤随机单词抽样（支持 `count`, `seed`, `cefr`, `pos`, `tag` 等） | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
 | `GET /api/v1/quotes/random` | 随机双语格言与名句抽样（支持 `count`, `seed`, `category` 等） | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
 | `GET /api/v1/words/{word}` | 精准词头或词干词卡查询（支持 `/api/v1/words/serendipity.svg`） | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` |
 
@@ -147,7 +147,7 @@ docker compose up -d api-server web-gateway
 | **ECDICT (`ecdict.mini.csv` & `lemma.en.txt`)** | skywind3000（韦易笑） | [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT) | `MIT` | `incremental`/`full` 模式在线拉取基础词头、英汉释义、柯林斯星级、牛津 3000 标记、考试标签、词形变化及词干还原表 |
 | **Kaikki.org English Wiktionary Data** | Tatu Ylönen & Wiktionary Contributors（基于 [wiktextract](https://github.com/tatuylonen/wiktextract) 提取） | [Kaikki.org Raw Dictionary Data](https://kaikki.org/dictionary/rawdata.html) | 数据 `CC-BY-SA-4.0`（兼容 `GFDL`）<br>提取工具 `MIT` | 提取英式（RP）与美式（GA）双音标 IPA、结构化英文义项及中文译词（支持 `full` 模式离线 JSONL 流式导入与种子融合） |
 | **Open English WordNet (OEWN) 2025+** | Global WordNet Association | [en-word.net](https://en-word.net/downloads) · [globalwordnet/english-wordnet](https://github.com/globalwordnet/english-wordnet) | `CC-BY-4.0` | 内置种子词库英文释义的整理来源（种子词义 `source` 标注 `+oewn`）；当前没有自动导入流程，`synset_id` 列暂未填充 |
-| **CEFR-J Vocabulary Profile v1.5** | 东京外国语大学投野由纪夫研究室（Tono Lab, TUFS） | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | Tono Lab 免费学术与商用署名许可 | `incremental`/`full` 模式在线拉取核心词汇 `A1`–`B2` 权威难度等级映射 |
+| **CEFR-J Vocabulary Profile v1.5** | 东京外国语大学投野由纪夫研究室（Tono Lab, TUFS） | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | Tono Lab 免费学术与商用署名许可 | `incremental`/`full` 模式在线拉取核心词汇 `A1`–`B2` 难度等级映射 |
 | **Octanove Vocabulary Profile C1/C2 v1.0** | Octanove Labs | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | `CC-BY-SA-4.0` | `incremental`/`full` 模式在线拉取高阶学术与专业词汇 `C1`–`C2` 难度等级映射 |
 | **New General Service List (NGSL) 1.2** | Charles Browne, Brent Culligan & Joseph Phillips | [newgeneralservicelist.com](https://www.newgeneralservicelist.com/new-general-service-list) | `CC-BY-SA-4.0` | 内置种子词库 `ngsl_tier` 分层标注（`NGSL` / `NGSL_SPOKEN` / `NAWL` / `TSL` / `BSL`）的来源；在线模式尚未拉取 NGSL 词表 |
 | **Tatoeba & ManyThings.org (`cmn-eng`)** | Tatoeba Contributors & Charles Kelly (ManyThings.org) | [Tatoeba Downloads](https://tatoeba.org/en/downloads) · [ManyThings.org Anki](https://www.manythings.org/anki/) | 例句全集 `CC-BY-2.0-FR`<br>谚语子集 `CC0-1.0` | `incremental`/`full` 模式在线拉取中英双语例句并完整保留原生贡献者编号署名；收录公有领域英语谚语子集 |

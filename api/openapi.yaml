@@ -162,7 +162,7 @@ paths:
   /api/v1/words/random:
     get:
       operationId: getRandomWords
-      summary: Uniform O(1) filtered random bilingual word cards without ORDER BY RAND()
+      summary: Uniform filtered random bilingual word cards from the in-memory snapshot
       parameters:
         - name: count
           in: query
