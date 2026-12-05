@@ -266,8 +266,8 @@
             <button
               type="button"
               class="btn btn-secondary"
-              :disabled="!prefetch.canGoBack.value"
-              @click="prefetch.previousWord()"
+              :disabled="!canGoBackRandom"
+              @click="showPreviousRandomWord"
             >
               ← 上一词
             </button>
@@ -589,6 +589,7 @@ const playgroundLoading = ref<boolean>(false);
 const copiedCurl = ref<boolean>(false);
 
 let countdownTimer: number | null = null;
+let lookupSeq = 0;
 
 const serverDateLabel = computed<string>(
   () =>
@@ -622,6 +623,12 @@ const footerAttributions = computed<string[]>(() => {
 
 const displayedRandomWord = computed<LexicalWord | null>(
   () => lookedUpWord.value ?? prefetch.currentWord.value,
+);
+
+const canGoBackRandom = computed<boolean>(
+  () =>
+    prefetch.canGoBack.value ||
+    (lookedUpWord.value !== null && prefetch.currentWord.value !== null),
 );
 
 const formattedRollover = computed<string>(() => {
@@ -754,37 +761,85 @@ function resetToToday(): void {
   void loadDailyEdition('');
 }
 
+function isLexicalWord(value: unknown): value is LexicalWord {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.word === 'string' && candidate.word.trim().length > 0;
+}
+
 async function applyRandomFilters(): Promise<void> {
+  lookupSeq += 1;
   lookedUpWord.value = null;
   lookupError.value = '';
   await prefetch.resetWithFilters(filters);
 }
 
+function showPreviousRandomWord(): void {
+  lookupSeq += 1;
+  lookupError.value = '';
+  if (lookedUpWord.value !== null && prefetch.currentWord.value !== null) {
+    lookedUpWord.value = null;
+    return;
+  }
+  lookedUpWord.value = null;
+  prefetch.previousWord();
+}
+
 async function showNextRandomWord(): Promise<void> {
+  lookupSeq += 1;
   lookedUpWord.value = null;
   lookupError.value = '';
   await prefetch.nextWord();
 }
 
 async function lookupExactWord(): Promise<void> {
+  const reqSeq = ++lookupSeq;
+  const query = lookupQuery.value;
   lookupError.value = '';
-  if (!lookupQuery.value) {
+  if (!query) {
     lookedUpWord.value = null;
     return;
   }
   try {
-    const encoded = encodeURIComponent(lookupQuery.value.toLowerCase());
+    const encoded = encodeURIComponent(query.toLowerCase());
     const resp = await fetch(`/api/v1/words/${encoded}`, {
       headers: {Accept: 'application/json'},
     });
-    if (!resp.ok) {
-      lookupError.value = `未在词库中找到 “${lookupQuery.value}”`;
+    if (reqSeq !== lookupSeq) {
       return;
     }
-    const env = (await resp.json()) as ApiEnvelope<LexicalWord>;
-    lookedUpWord.value = env.data;
+    if (!resp.ok) {
+      if (resp.status === 404) {
+        lookupError.value = `未在词库中找到 “${query}”`;
+        return;
+      }
+      const errBody = (await resp.json().catch(() => null)) as {
+        detail?: string;
+      } | null;
+      if (reqSeq !== lookupSeq) {
+        return;
+      }
+      lookupError.value =
+        errBody?.detail ?? `查词请求失败 (HTTP ${resp.status})`;
+      return;
+    }
+    const parsed = (await resp.json().catch(() => null)) as {
+      data?: unknown;
+    } | null;
+    if (reqSeq !== lookupSeq) {
+      return;
+    }
+    if (parsed === null || !isLexicalWord(parsed.data)) {
+      lookupError.value = `暂无法精准查询 “${query}”（接口返回格式异常）。`;
+      return;
+    }
+    lookedUpWord.value = parsed.data;
   } catch (err: unknown) {
-    lookupError.value = err instanceof Error ? err.message : '查词请求异常';
+    if (reqSeq === lookupSeq) {
+      lookupError.value = err instanceof Error ? err.message : '查词请求异常';
+    }
   }
 }
 

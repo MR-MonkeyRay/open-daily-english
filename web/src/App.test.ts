@@ -555,4 +555,195 @@ describe('App.vue integration', () => {
     expect(readmeLink.attributes('rel')).toBe('noopener noreferrer');
     wrapper.unmount();
   });
+
+  it('restores previous random word after lookup and clears lookup errors', async () => {
+    const wrapper = mount(App);
+    await flushPromises();
+
+    const prevBtn = () =>
+      wrapper.findAll('button').find((b) => b.text().includes('上一词'))!;
+    const nextBtn = () =>
+      wrapper.findAll('button').find((b) => b.text().includes('换一词 (0ms)'))!;
+    const searchInput = wrapper.find('input[type="search"]');
+
+    // On the first random word ("resilience"), previous button is disabled.
+    expect(wrapper.text()).toContain('resilience');
+    expect(prevBtn().attributes('disabled')).toBeDefined();
+
+    // After exact lookup, previous button becomes enabled and dismisses the lookup back to word 1.
+    await searchInput.setValue('ephemeral');
+    await wrapper.find('form.lookup-bar').trigger('submit');
+    await flushPromises();
+    expect(wrapper.text()).toContain('ephemeral');
+    expect(prevBtn().attributes('disabled')).toBeUndefined();
+
+    await prevBtn().trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('resilience');
+    expect(wrapper.text()).not.toContain('ephemeral');
+
+    // Step to word 2 ("eloquent"), look up "ephemeral", then trigger a 404 lookup error.
+    await nextBtn().trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('eloquent');
+
+    await searchInput.setValue('ephemeral');
+    await wrapper.find('form.lookup-bar').trigger('submit');
+    await flushPromises();
+    await searchInput.setValue('unknownzz');
+    await wrapper.find('form.lookup-bar').trigger('submit');
+    await flushPromises();
+    expect(wrapper.text()).toContain('未在词库中找到 “unknownzz”');
+
+    // 1st click restores "eloquent" and clears lookupError; 2nd click steps back to "resilience".
+    await prevBtn().trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('eloquent');
+    expect(wrapper.text()).not.toContain('未在词库中找到');
+
+    await prevBtn().trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('resilience');
+    wrapper.unmount();
+  });
+
+  it('guards lookup against array payloads, non-JSON responses, non-404 errors, and stale responses', async () => {
+    let resolveSlowLookup: ((resp: Response) => void) | null = null;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/meta')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_META), {
+              status: 200,
+              headers: DEFAULT_HEADERS,
+            }),
+          );
+        }
+        if (url.startsWith('/api/v1/daily/history')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({data: [MOCK_DAILY.data], meta: MOCK_DAILY.meta}),
+              {status: 200, headers: DEFAULT_HEADERS},
+            ),
+          );
+        }
+        if (url.startsWith('/api/v1/daily')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_DAILY), {
+              status: 200,
+              headers: DEFAULT_HEADERS,
+            }),
+          );
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_RANDOM_WORDS), {
+              status: 200,
+              headers: DEFAULT_HEADERS,
+            }),
+          );
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_QUOTES), {
+              status: 200,
+              headers: DEFAULT_HEADERS,
+            }),
+          );
+        }
+        if (url === '/api/v1/words/serendipity.svg') {
+          return Promise.resolve(
+            new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
+              status: 200,
+              headers: {'content-type': 'image/svg+xml'},
+            }),
+          );
+        }
+        if (url === '/api/v1/words/ratelimited') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                title: 'Too Many Requests',
+                status: 429,
+                detail: 'rate limit exceeded; respect Retry-After',
+              }),
+              {status: 429, headers: {'content-type': 'application/problem+json'}},
+            ),
+          );
+        }
+        if (url === '/api/v1/words/slowword') {
+          return new Promise<Response>((resolve) => {
+            resolveSlowLookup = resolve;
+          });
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({detail: 'Not Found'}), {status: 404}),
+        );
+      }),
+    );
+
+    const wrapper = mount(App);
+    await flushPromises();
+
+    const searchInput = wrapper.find('input[type="search"]');
+    const randomHeadword = () =>
+      wrapper.findAll('.word-card .headword')[1]?.text() ?? '';
+
+    expect(randomHeadword()).toBe('resilience');
+
+    // Looking up "random" hits /api/v1/words/random (array payload) -> guarded, never blanks card.
+    await searchInput.setValue('random');
+    await wrapper.find('form.lookup-bar').trigger('submit');
+    await flushPromises();
+    expect(wrapper.text()).toContain('暂无法精准查询 “random”');
+    expect(randomHeadword()).toBe('resilience');
+
+    // Extension-suffixed lookup returning 200 SVG -> friendly error instead of raw SyntaxError.
+    await searchInput.setValue('serendipity.svg');
+    await wrapper.find('form.lookup-bar').trigger('submit');
+    await flushPromises();
+    expect(wrapper.text()).toContain('暂无法精准查询 “serendipity.svg”');
+    expect(wrapper.text()).not.toContain('Unexpected token');
+    expect(randomHeadword()).toBe('resilience');
+
+    // Non-404 RFC 9457 error surfaces server detail rather than "未在词库中找到".
+    await searchInput.setValue('ratelimited');
+    await wrapper.find('form.lookup-bar').trigger('submit');
+    await flushPromises();
+    expect(wrapper.text()).toContain('rate limit exceeded; respect Retry-After');
+    expect(wrapper.text()).not.toContain('未在词库中找到');
+
+    // Stale lookup preempted by "换一词" must not overwrite the newer random word.
+    await searchInput.setValue('slowword');
+    await wrapper.find('form.lookup-bar').trigger('submit');
+    const nextBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('换一词 (0ms)'))!;
+    await nextBtn.trigger('click');
+    await flushPromises();
+    expect(randomHeadword()).toBe('eloquent');
+
+    if (resolveSlowLookup !== null) {
+      (resolveSlowLookup as (resp: Response) => void)(
+        new Response(
+          JSON.stringify({
+            data: {
+              id: 404,
+              word: 'slowword',
+              cefr: 'B2',
+              senses: [{pos: 'n', zh: '迟到的词'}],
+            },
+            meta: MOCK_DAILY.meta,
+          }),
+          {status: 200, headers: DEFAULT_HEADERS},
+        ),
+      );
+    }
+    await flushPromises();
+    expect(randomHeadword()).toBe('eloquent');
+    wrapper.unmount();
+  });
 });
