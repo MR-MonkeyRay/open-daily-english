@@ -134,6 +134,10 @@ docker compose up -d api-server web-gateway
 | `make package` | 在 `dist/` 生成跨架构发行归档包（`linux-amd64` / `linux-arm64` / `web`）及 `SHA256SUMS.txt` |
 | `make images` | 使用 `build/package/Dockerfile.{api,web,etl}` 本地构建三套容器镜像 |
 
+GitHub Actions 会检查版本一致性，运行 Go 格式检查、`go vet`、golangci-lint、Python Ruff，以及前端 ESLint、Vitest、类型检查和生产构建。后端与 ETL 使用 [`scripts/grants.example.sql`](scripts/grants.example.sql) 中的最小权限账号，在 MySQL 8.0、8.4 和 MariaDB 10.6、12.3 上执行实库测试。CI 还会扫描 Go、Python 和 npm 运行时依赖的已知漏洞，并通过 Docker Compose 验证网关健康、每日词条、数据集版本和内容安全策略（CSP）。这些检查通过后，`main` 分支才会发布。Dependabot 每周检查依赖更新，并按生态合并次版本和补丁更新。
+
+Python 依赖的直接声明位于 `scripts/requirements.in`（运行时）和 `scripts/requirements-dev.in`（测试、Lint 与审计工具）；修改后按文件头注释用 `uv pip compile` 重新生成带哈希的 `requirements.txt` 与 `requirements-dev.txt`，不要手工编辑生成的锁文件。
+
 发布新版本时，更新 `VERSION`，同步修改 `api/openapi.yaml` 的 `info.version` 和 `web/package.json` 的 `version`（均不带 `v`），再运行 `build/check-version.sh` 校验。
 
 ## 引用数据与合规说明
