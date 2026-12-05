@@ -1,0 +1,10 @@
+# Runtime dependencies of the etl-worker (source for scripts/requirements.txt).
+# Regenerate the hashed lock after editing:
+#   uv pip compile --universal --python-version 3.15 --generate-hashes \
+#     scripts/requirements.in -o scripts/requirements.txt
+pymysql>=1.2.4
+# PyMySQL needs cryptography for caching_sha2_password and sha256_password.
+cryptography>=50.0.2
+orjson>=3.13.0
+httpx>=0.29.0
+PyYAML>=6.0.4
