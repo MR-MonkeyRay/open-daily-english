@@ -335,11 +335,11 @@ describe('App.vue integration', () => {
     await ipaButtons[0]!.trigger('click');
     expect(speakSpy).toHaveBeenCalledTimes(1);
 
-    // Random Explorer 0ms next/previous navigation & exact word lookup.
+    // Random Explorer prefetched next/previous navigation & exact word lookup.
     expect(wrapper.text()).toContain('resilience');
     const nextBtn = wrapper
       .findAll('button')
-      .find((b) => b.text().includes('换一词 (0ms)'));
+      .find((b) => b.text().includes('换一词'));
     expect(nextBtn).toBeDefined();
     await nextBtn!.trigger('click');
     await flushPromises();
@@ -622,7 +622,7 @@ describe('App.vue integration', () => {
     const prevBtn = () =>
       wrapper.findAll('button').find((b) => b.text().includes('上一词'))!;
     const nextBtn = () =>
-      wrapper.findAll('button').find((b) => b.text().includes('换一词 (0ms)'))!;
+      wrapper.findAll('button').find((b) => b.text().includes('换一词'))!;
     const searchInput = wrapper.find('input[type="search"]');
 
     // On the first random word ("resilience"), previous button is disabled.
@@ -780,7 +780,7 @@ describe('App.vue integration', () => {
     await wrapper.find('form.lookup-bar').trigger('submit');
     const nextBtn = wrapper
       .findAll('button')
-      .find((b) => b.text().includes('换一词 (0ms)'))!;
+      .find((b) => b.text().includes('换一词'))!;
     await nextBtn.trigger('click');
     await flushPromises();
     expect(randomHeadword()).toBe('eloquent');

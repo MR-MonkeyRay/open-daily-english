@@ -1,5 +1,5 @@
 /**
- * @fileoverview Unit tests for the 0ms sliding prefetch queue composable.
+ * @fileoverview Unit tests for the sliding prefetch queue composable.
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -42,7 +42,7 @@ describe('useWordPrefetchQueue', () => {
     vi.unstubAllGlobals();
   });
 
-  it('loads initial batch, shifts words instantly, navigates history, and replenishes at low watermark', async () => {
+  it('loads initial batch, shifts buffered words, navigates history, and replenishes at low watermark', async () => {
     const batch1 = [1, 2, 3, 4, 5, 6].map((n) => makeWord(n, `word-${n}`));
     const batch2 = [6, 7, 8, 9].map((n) => makeWord(n, `word-${n}`));
     let callCount = 0;

@@ -52,7 +52,7 @@ export interface BilingualQuote {
   license: string;
 }
 
-/** Authoritative daily edition pairing one word and one quote for a date. */
+/** Daily edition pairing one word and one quote for a date. */
 export interface DailyEdition {
   date: string;
   word: LexicalWord;

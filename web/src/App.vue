@@ -4,7 +4,7 @@
       <div class="brand-group">
         <h1 class="brand-title">Open Daily English · 开放每日英语</h1>
         <p class="brand-subtitle">
-          免鉴权中英双语每日一词、0ms 随机探索与 8 格式公共开放 API
+          免鉴权中英双语每日一词、随机探索与 8 格式公共开放 API
         </p>
       </div>
       <div class="status-strip">
@@ -32,7 +32,7 @@
     </header>
 
     <main class="main-grid">
-      <!-- Left Column: Authoritative Daily Edition -->
+      <!-- Left Column: Daily Edition -->
       <section class="surface-panel" aria-labelledby="daily-heading">
         <div class="panel-header">
           <div class="panel-title-group">
@@ -97,7 +97,7 @@
         </WordCard>
       </section>
 
-      <!-- Right Column: 0ms Prefetch Random Explorer -->
+      <!-- Right Column: Prefetched Random Explorer -->
       <section class="surface-panel" aria-labelledby="random-heading">
         <div class="panel-header">
           <div class="panel-title-group">
@@ -205,7 +205,7 @@
               :disabled="prefetch.isLoading.value"
               @click="showNextRandomWord"
             >
-              换一词 (0ms) →
+              换一词 →
             </button>
           </div>
           <button

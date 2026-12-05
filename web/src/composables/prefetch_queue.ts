@@ -1,5 +1,5 @@
 /**
- * @fileoverview Sliding prefetch buffer composable for 0ms random word cards.
+ * @fileoverview Sliding prefetch buffer composable for random word cards.
  * Maintains a pre-fetched queue of random lexical entries and replenishes
  * asynchronously when remaining items drop to or below `LOW_WATERMARK`.
  */
