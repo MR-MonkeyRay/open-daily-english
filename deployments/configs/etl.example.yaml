@@ -37,4 +37,4 @@ etl:
   # 本地预下载的 Kaikki Wiktionary 词典文件路径（支持 .jsonl 或 .jsonl.gz，仅 incremental/full 模式生效）
   # kaikki_jsonl_path: "/work/data/kaikki.org-dictionary-English.jsonl.gz"
   # 拉取上游开源语料时的自定义 HTTP User-Agent 标识（非空字符串）
-  # http_user_agent: "OpenDailyEnglish-ETL/0.1 (+https://github.com/MR-MonkeyRay/open-daily-english)"
+  # http_user_agent: "OpenDailyEnglish-ETL (+https://github.com/MR-MonkeyRay/open-daily-english)"

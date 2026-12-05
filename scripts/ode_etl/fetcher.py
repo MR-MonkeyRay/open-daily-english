@@ -18,9 +18,10 @@ import orjson
 
 from ode_etl import normalizer
 
+# Identifies this ETL honestly to upstream hosts; never impersonate other crawlers.
 DEFAULT_USER_AGENT = (
-    'Mozilla/5.0 (compatible; Google-Agent; '
-    '+https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)'
+    'OpenDailyEnglish-ETL '
+    '(+https://github.com/MR-MonkeyRay/open-daily-english)'
 )
 
 UPSTREAM_URLS: dict[str, str] = {

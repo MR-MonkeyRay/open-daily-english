@@ -203,6 +203,11 @@ def test_fetcher_streaming_parsers_and_etag_cache(
     assert len(calls) == 2
     assert calls[1].get('if-none-match') == '"v1-etag"'
 
+    # 6. Default User-Agent identifies this project and never impersonates crawlers.
+    assert calls[0].get('user-agent') == fetcher.DEFAULT_USER_AGENT
+    assert fetcher.DEFAULT_USER_AGENT.startswith('OpenDailyEnglish-ETL')
+    assert 'google' not in fetcher.DEFAULT_USER_AGENT.lower()
+
 
 def test_verify_database_rejects_broken_invariants() -> None:
     """Verifies publisher.verify_database raises VerificationError on bad state."""
