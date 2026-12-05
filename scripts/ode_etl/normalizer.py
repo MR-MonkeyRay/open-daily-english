@@ -353,17 +353,3 @@ def sha1_hex(text: str) -> str:
         40-character lowercase hexadecimal SHA-1 digest.
     """
     return hashlib.sha1(text.strip().lower().encode('utf-8')).hexdigest()
-
-
-def deterministic_rand_key(word: str) -> float:
-    """Computes a deterministic float in `[0, 1)` from a headword digest.
-
-    Args:
-        word: Headword string.
-
-    Returns:
-        Float value in `[0.0, 1.0)`.
-    """
-    digest = hashlib.blake2b(word.encode('utf-8'), digest_size=8).digest()
-    uint64_val = int.from_bytes(digest, 'big')
-    return (uint64_val % 10_000_000) / 10_000_000.0

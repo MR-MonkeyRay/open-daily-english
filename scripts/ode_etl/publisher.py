@@ -1,14 +1,16 @@
 # Copyright 2026 Open Daily English Authors
 # SPDX-License-Identifier: GPL-3.0-only
-"""Idempotent MySQL batch publisher and shadow-table atomic swapper."""
+"""Builds and publishes complete MySQL corpus snapshots."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-import datetime
+from collections.abc import Iterable, Iterator, Mapping
+import contextlib
+import dataclasses
 import json
 import logging
 import pathlib
+import re
 from typing import Any
 
 import pymysql
@@ -17,7 +19,57 @@ from pymysql import connections
 from ode_etl import normalizer
 
 
-_HEADWORD_MIGRATION = pathlib.Path('migrations/001_case_sensitive_headwords.sql')
+_HEADWORD_MIGRATION = '001_case_sensitive_headwords.sql'
+_MIGRATION_DIR = pathlib.Path('migrations')
+
+
+@dataclasses.dataclass(frozen=True)
+class CorpusTables:
+    """Fixed corpus table names; choose a suffix, never interpolate user input."""
+
+    words: str
+    senses: str
+    examples: str
+    example_map: str
+    quotes: str
+
+
+_LIVE = CorpusTables(
+    'words', 'word_senses', 'examples', 'word_example_map', 'daily_quotes'
+)
+_STAGING = CorpusTables(*(name + '_staging' for name in dataclasses.astuple(_LIVE)))
+_OLD = CorpusTables(*(name + '_old' for name in dataclasses.astuple(_LIVE)))
+_STAGING_NAMES = dataclasses.astuple(_STAGING)
+_OLD_NAMES = dataclasses.astuple(_OLD)
+_TABLES = tuple(zip(dataclasses.astuple(_LIVE), _STAGING_NAMES, _OLD_NAMES))
+_SWAP_TABLES = (*_STAGING_NAMES, *_OLD_NAMES)
+_COUNTED_TABLES = (
+    (_LIVE.words, 'word_count'),
+    (_LIVE.examples, 'example_count'),
+    (_LIVE.quotes, 'quote_count'),
+)
+
+
+@contextlib.contextmanager
+def etl_lock(conn: connections.Connection) -> Iterator[None]:
+    """Excludes other ETL runs in the selected database on this connection."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT GET_LOCK(CONCAT('ode_etl:', DATABASE()), 0) AS acquired")
+        acquired = cur.fetchone()['acquired']
+    if acquired == 0:
+        raise RuntimeError('another ETL run holds the lock')
+    if acquired != 1:
+        raise RuntimeError('could not acquire the ETL database lock')
+    try:
+        with conn.cursor() as cur:
+            cur.execute('SET SESSION lock_wait_timeout = 30')
+        yield
+    finally:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT RELEASE_LOCK(CONCAT('ode_etl:', DATABASE()))")
+        except pymysql.MySQLError:
+            logging.exception('Could not release the ETL lock explicitly')
 
 
 def connect_mysql(
@@ -81,54 +133,65 @@ def apply_schema(
     conn.commit()
 
 
-def ensure_headword_collation(
+def apply_pending_migrations(
     conn: connections.Connection,
     scripts_dir: pathlib.Path,
     *,
     init_schema: bool,
 ) -> None:
-    """Checks the selected database and migrates legacy headword collation.
-
-    Args:
-        conn: Open MySQL connection.
-        scripts_dir: Directory containing the packaged SQL files.
-        init_schema: Whether the ETL may apply the migration.
-
-    Raises:
-        RuntimeError: An existing column requires a manual migration.
-    """
-    with conn.cursor() as cur:
-        cur.execute(
-            """
+    """Applies upgrades in order or names the first migration needed."""
+    migrations = (
+        (_HEADWORD_MIGRATION, """
             SELECT COLLATION_NAME AS collation_name
             FROM information_schema.COLUMNS
             WHERE TABLE_SCHEMA = DATABASE()
               AND TABLE_NAME = 'words' AND COLUMN_NAME = 'word'
-            """
-        )
-        column = cur.fetchone()
-    if column is None or column['collation_name'] == 'utf8mb4_bin':
-        return
-
-    if not init_schema:
-        raise RuntimeError(
-            f"words.word uses collation {column['collation_name']!r}; "
-            f'apply scripts/{_HEADWORD_MIGRATION} to the selected database '
-            'before importing with etl.init_schema=false'
-        )
-    migration_path = scripts_dir / _HEADWORD_MIGRATION
-    logging.info(
-        'Migrating words.word collation from %s to utf8mb4_bin using %s',
-        column['collation_name'],
-        migration_path,
+              AND COLLATION_NAME <> 'utf8mb4_bin'
+            """),
+        ('002_drop_random_buckets.sql', """
+            SELECT TABLE_NAME
+            FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME IN ('word_random_buckets',
+                                 'word_random_buckets_staging',
+                                 'word_random_buckets_old')
+            LIMIT 1
+            """),
+        ('003_drop_unused_word_columns.sql', """
+            SELECT COLUMN_NAME
+            FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'words' AND COLUMN_NAME = 'rand_key'
+            """),
     )
-    apply_schema(conn, migration_path)
+    for filename, probe in migrations:
+        with conn.cursor() as cur:
+            cur.execute(probe)
+            pending = cur.fetchone()
+        if pending is None:
+            continue
+
+        migration = _MIGRATION_DIR / filename
+        if not init_schema:
+            reason = (
+                f"words.word uses collation {pending['collation_name']!r}; "
+                if filename == _HEADWORD_MIGRATION else ''
+            )
+            raise RuntimeError(
+                f'{reason}apply scripts/{migration} to the selected database '
+                'before importing with etl.init_schema=false'
+            )
+        logging.info('Applying migration %s', migration)
+        apply_schema(conn, scripts_dir / migration)
 
 
 def upsert_words_and_senses(
     conn: connections.Connection,
     records: Iterable[Mapping[str, Any]],
     batch_size: int = 1000,
+    *,
+    tables: CorpusTables = _STAGING,
+    written: set[str] | None = None,
 ) -> int:
     """Batch-upserts headwords and POS-aligned senses idempotently.
 
@@ -136,6 +199,8 @@ def upsert_words_and_senses(
         conn: Open MySQL connection.
         records: Iterable of normalized word dictionaries.
         batch_size: Rows per transaction batch.
+        tables: Target corpus tables.
+        written: Optional set collecting written canonical headwords.
 
     Returns:
         Total number of processed word records.
@@ -144,15 +209,13 @@ def upsert_words_and_senses(
         ValueError: A headword is empty after trimming.
         RuntimeError: An upserted headword ID could not be resolved.
     """
-    word_sql = """
-        INSERT INTO words (
+    word_sql = f"""
+        INSERT INTO {tables.words} (
             word, sw, word_len, ipa_uk, ipa_us, cefr, ngsl_tier,
-            collins, oxford_3000, bnc_rank, frq_rank, pos_mask,
-            tag_csv, exchange_json, rand_key
+            collins, oxford_3000, pos_mask, tag_csv, exchange_json
         ) VALUES (
             %s, %s, %s, %s, %s, %s, %s,
-            %s, %s, %s, %s, %s,
-            %s, %s, %s
+            %s, %s, %s, %s, %s
         )
         ON DUPLICATE KEY UPDATE
             ipa_uk = COALESCE(VALUES(ipa_uk), ipa_uk),
@@ -161,14 +224,12 @@ def upsert_words_and_senses(
             ngsl_tier = COALESCE(VALUES(ngsl_tier), ngsl_tier),
             collins = GREATEST(collins, VALUES(collins)),
             oxford_3000 = GREATEST(oxford_3000, VALUES(oxford_3000)),
-            bnc_rank = IF(bnc_rank = 0, VALUES(bnc_rank), bnc_rank),
-            frq_rank = IF(frq_rank = 0, VALUES(frq_rank), frq_rank),
             pos_mask = (pos_mask | VALUES(pos_mask)),
             tag_csv = COALESCE(VALUES(tag_csv), tag_csv),
             exchange_json = COALESCE(VALUES(exchange_json), exchange_json)
     """
-    sense_sql = """
-        INSERT INTO word_senses (
+    sense_sql = f"""
+        INSERT INTO {tables.senses} (
             word_id, pos, zh_def, en_def, synset_id, source, sort_order
         ) VALUES (%s, %s, %s, %s, %s, %s, %s)
         ON DUPLICATE KEY UPDATE
@@ -190,9 +251,6 @@ def upsert_words_and_senses(
             pos_mask = rec.get('pos_mask') or normalizer.compute_pos_mask(
                 s[0] for s in senses
             )
-            rand_key = rec.get('rand_key')
-            if rand_key is None:
-                rand_key = normalizer.deterministic_rand_key(word)
             word_params.append(
                 (
                     word,
@@ -204,14 +262,11 @@ def upsert_words_and_senses(
                     rec.get('ngsl_tier'),
                     rec.get('collins', 0),
                     rec.get('oxford_3000', 0),
-                    rec.get('bnc_rank', 0),
-                    rec.get('frq_rank', 0),
                     pos_mask,
                     rec.get('tag_csv') or rec.get('tags'),
                     json.dumps(ex_dict, ensure_ascii=False)
                     if ex_dict
                     else None,
-                    rand_key,
                 )
             )
 
@@ -221,7 +276,7 @@ def upsert_words_and_senses(
             with conn.cursor() as cur:
                 cur.executemany(word_sql, word_params)
                 cur.execute(
-                    f'SELECT id, word FROM words WHERE word IN ({placeholders})',
+                    f'SELECT id, word FROM {tables.words} WHERE word IN ({placeholders})',
                     words_list,
                 )
                 id_by_word = {row['word']: row['id'] for row in cur.fetchall()}
@@ -242,6 +297,8 @@ def upsert_words_and_senses(
                 if sense_params:
                     cur.executemany(sense_sql, sense_params)
             conn.commit()
+            if written is not None:
+                written.update(words_list)
         except Exception:
             conn.rollback()
             raise
@@ -264,6 +321,9 @@ def upsert_examples_and_align(
     examples: Iterable[Mapping[str, str]],
     lemma_lookup: Mapping[str, str],
     batch_size: int = 1000,
+    *,
+    tables: CorpusTables = _STAGING,
+    written: set[str] | None = None,
 ) -> tuple[int, int]:
     """Upserts bilingual examples and aligns them to headwords via lemmatization.
 
@@ -274,6 +334,8 @@ def upsert_examples_and_align(
         examples: Iterable of bilingual sentence dictionaries.
         lemma_lookup: Inflected variant -> stem lookup dictionary.
         batch_size: Sentence batch size per commit.
+        tables: Target corpus tables.
+        written: Optional set collecting written example source keys.
 
     Returns:
         Tuple `(example_count, alignment_link_count)`.
@@ -283,7 +345,7 @@ def upsert_examples_and_align(
     dynamic_lemma = dict(lemma_lookup)
 
     with conn.cursor(pymysql.cursors.SSDictCursor) as stream_cur:
-        stream_cur.execute('SELECT id, word, exchange_json FROM words')
+        stream_cur.execute(f'SELECT id, word, exchange_json FROM {tables.words}')
         for row in stream_cur:
             word = row['word']
             w_low = word.lower()
@@ -308,8 +370,8 @@ def upsert_examples_and_align(
                 except (TypeError, ValueError):
                     pass
 
-    ex_sql = """
-        INSERT INTO examples (
+    ex_sql = f"""
+        INSERT INTO {tables.examples} (
             source_key, en_text, zh_text, word_count,
             source, source_ref_id, attribution, license, audio_url
         ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
@@ -319,8 +381,8 @@ def upsert_examples_and_align(
             attribution = VALUES(attribution),
             license = VALUES(license)
     """
-    map_sql = """
-        INSERT INTO word_example_map (word_id, example_id, rank_score)
+    map_sql = f"""
+        INSERT INTO {tables.example_map} (word_id, example_id, rank_score)
         VALUES (%s, %s, %s)
         ON DUPLICATE KEY UPDATE rank_score = VALUES(rank_score)
     """
@@ -352,7 +414,7 @@ def upsert_examples_and_align(
             keys = [item['source_key'] for item, _, _ in batch]
             placeholders = ','.join(['%s'] * len(keys))
             cur.execute(
-                'SELECT id, source_key FROM examples '
+                f'SELECT id, source_key FROM {tables.examples} '
                 f'WHERE source_key IN ({placeholders})',
                 keys,
             )
@@ -375,6 +437,8 @@ def upsert_examples_and_align(
             if links:
                 cur.executemany(map_sql, links)
         conn.commit()
+        if written is not None:
+            written.update(ex_id_by_key)
         return len(links)
 
     for item in examples:
@@ -393,18 +457,23 @@ def upsert_examples_and_align(
 def upsert_quotes(
     conn: connections.Connection,
     quotes: Iterable[Mapping[str, str]],
+    *,
+    tables: CorpusTables = _STAGING,
+    written: set[str] | None = None,
 ) -> int:
     """Batch-upserts bilingual daily quotes and proverbs idempotently.
 
     Args:
         conn: Open MySQL connection.
         quotes: Iterable of quote dictionaries.
+        tables: Target corpus tables.
+        written: Optional set collecting written quote hashes.
 
     Returns:
         Number of upserted quote entries.
     """
-    sql = """
-        INSERT INTO daily_quotes (
+    sql = f"""
+        INSERT INTO {tables.quotes} (
             quote_hash, en_quote, zh_quote, author,
             category, char_len, source, attribution, license
         ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
@@ -439,41 +508,114 @@ def upsert_quotes(
     with conn.cursor() as cur:
         cur.executemany(sql, params)
     conn.commit()
+    if written is not None:
+        written.update(param[0] for param in params)
     return len(params)
 
 
-def atomic_publish_buckets_and_bump_version(
+def _create_staging(conn: connections.Connection) -> None:
+    """Copies the live corpus, including the high-water mark of numeric IDs."""
+    with conn.cursor() as cur:
+        cur.execute('DROP TABLE IF EXISTS ' + ', '.join(_SWAP_TABLES))
+        for live, staging, _ in _TABLES:
+            cur.execute(f'CREATE TABLE {staging} LIKE {live}')
+            cur.execute(f'INSERT INTO {staging} SELECT * FROM {live}')
+            if live != _LIVE.example_map:
+                # LIKE can reset the counter to MAX(id)+1, making an ID that
+                # was pruned during an earlier release refer to a new record.
+                cur.execute(f'SHOW CREATE TABLE {live}')
+                ddl = cur.fetchone()['Create Table']
+                match = re.search(r'\bAUTO_INCREMENT=(\d+)', ddl)
+                if match:
+                    next_id = int(match[1])
+                    cur.execute(f'ALTER TABLE {staging} AUTO_INCREMENT = {next_id}')
+    conn.commit()
+
+
+def _missing_ids(
     conn: connections.Connection,
-    source_tag: str | None = None,
-) -> dict[str, int]:
-    """Rebuilds gap-free buckets in staging, swaps via RENAME, and bumps version.
+    table: str,
+    key: str,
+    written: set[str],
+) -> list[int]:
+    with conn.cursor(pymysql.cursors.SSDictCursor) as cur:
+        cur.execute(f'SELECT id, {key} FROM {table}')
+        return [row['id'] for row in cur if row[key] not in written]
 
-    Preserves `daily_editions` untouched so historical editions remain immutable.
 
-    Args:
-        conn: Open MySQL connection with CREATE/DROP/ALTER privileges.
-        source_tag: Optional batch metadata label stored in `dataset_meta`.
+def prune_full_corpus(
+    conn: connections.Connection,
+    tables: CorpusTables,
+    written_words: set[str],
+    written_examples: set[str],
+    written_quotes: set[str],
+) -> None:
+    """Removes untouched corpus rows and their links, but keeps edition history."""
+    if not written_words or not written_quotes:
+        raise ValueError('A full import must write at least one word and one quote')
 
-    Returns:
-        Summary dictionary with new dataset version and table counts.
-    """
-    source_ts = source_tag or datetime.datetime.now(
-        datetime.timezone.utc
-    ).strftime('%Y-%m-%dT%H:%M:%SZ')
+    for table, key, written, edition_key in (
+        (tables.words, 'word', written_words, 'word_id'),
+        (tables.examples, 'source_key', written_examples, None),
+        (tables.quotes, 'quote_hash', written_quotes, 'quote_id'),
+    ):
+        missing_ids = _missing_ids(conn, table, key, written)
+        if table == tables.examples and missing_ids and not written:
+            raise ValueError('A full import cannot remove every example')
+        with conn.cursor() as cur:
+            for start in range(0, len(missing_ids), 1000):
+                ids = missing_ids[start:start + 1000]
+                placeholders = ','.join(['%s'] * len(ids))
+                guard = (
+                    ' AND NOT EXISTS (SELECT 1 FROM daily_editions d '
+                    f'WHERE d.{edition_key} = {table}.id)'
+                    if edition_key else ''
+                )
+                cur.execute(
+                    f'DELETE FROM {table} WHERE id IN ({placeholders}){guard}',
+                    ids,
+                )
 
+    dependent_deletes = (
+        (
+            tables.senses,
+            f'DELETE s FROM {tables.senses} s '
+            f'LEFT JOIN {tables.words} w ON w.id = s.word_id WHERE w.id IS NULL',
+        ),
+        (
+            tables.example_map,
+            f'DELETE m FROM {tables.example_map} m '
+            f'LEFT JOIN {tables.words} w ON w.id = m.word_id '
+            f'LEFT JOIN {tables.examples} e ON e.id = m.example_id '
+            'WHERE w.id IS NULL OR e.id IS NULL',
+        ),
+    )
+    with conn.cursor() as cur:
+        for table, sql in dependent_deletes:
+            if cur.execute(sql) > 0:
+                cur.execute(f'SELECT 1 FROM {table} LIMIT 1')
+                if cur.fetchone() is None:
+                    raise ValueError(f'A full import cannot empty {table}')
+    conn.commit()
+
+
+def recompute_daily_eligibility(
+    conn: connections.Connection, tables: CorpusTables
+) -> None:
+    """Recomputes eligibility against the final staged senses and alignments."""
     with conn.cursor() as cur:
         cur.execute(
-            """
-            UPDATE words w
+            f"""
+            UPDATE {tables.words} w
             SET w.is_daily_eligible = CASE
                 WHEN EXISTS (
-                    SELECT 1 FROM word_senses ws
+                    SELECT 1 FROM {tables.senses} ws
                     WHERE ws.word_id = w.id
                       AND ws.zh_def IS NOT NULL
                       AND ws.en_def IS NOT NULL
                 ) AND (
                     EXISTS (
-                        SELECT 1 FROM word_example_map wem
+                        SELECT 1 FROM {tables.example_map} wem
                         WHERE wem.word_id = w.id
                     )
                     OR w.collins >= 3
@@ -483,73 +625,69 @@ def atomic_publish_buckets_and_bump_version(
             END
             """
         )
-
-        cur.execute('DROP TABLE IF EXISTS word_random_buckets_staging')
-        cur.execute('DROP TABLE IF EXISTS word_random_buckets_old')
-        cur.execute(
-            'CREATE TABLE word_random_buckets_staging LIKE word_random_buckets'
-        )
-
-        cur.execute(
-            'SELECT id, cefr, ngsl_tier, pos_mask, tag_csv, is_daily_eligible '
-            'FROM words ORDER BY id ASC'
-        )
-        buckets: dict[str, list[int]] = {'all': []}
-        for row in cur.fetchall():
-            wid = int(row['id'])
-            buckets['all'].append(wid)
-            if row['is_daily_eligible']:
-                buckets.setdefault('daily', []).append(wid)
-            if row['cefr']:
-                buckets.setdefault(f"cefr:{row['cefr']}", []).append(wid)
-            if row['ngsl_tier']:
-                buckets.setdefault(f"ngsl:{row['ngsl_tier']}", []).append(wid)
-            mask = int(row['pos_mask'] or 0)
-            for pos_name, bit in normalizer.POS_BIT_MAP.items():
-                if mask & bit:
-                    buckets.setdefault(f'pos:{pos_name}', []).append(wid)
-            if row['tag_csv']:
-                for tag in str(row['tag_csv']).split(','):
-                    clean_tag = tag.strip().lower()
-                    if clean_tag:
-                        buckets.setdefault(f'tag:{clean_tag}', []).append(wid)
-
-        insert_sql = (
-            'INSERT INTO word_random_buckets_staging '
-            '(bucket_key, seq_no, word_id) VALUES (%s, %s, %s)'
-        )
-        batch_rows: list[tuple[str, int, int]] = []
-        total_bucket_rows = 0
-        for b_key, wid_list in buckets.items():
-            for seq_idx, wid in enumerate(wid_list, start=1):
-                batch_rows.append((b_key, seq_idx, wid))
-                total_bucket_rows += 1
-                if len(batch_rows) >= 5000:
-                    cur.executemany(insert_sql, batch_rows)
-                    batch_rows = []
-        if batch_rows:
-            cur.executemany(insert_sql, batch_rows)
     conn.commit()
 
+
+def _restore_edition_references(cur: pymysql.cursors.Cursor) -> None:
+    """Restores rows picked by the API after full-mode pruning."""
+    cur.execute(
+        """
+        INSERT INTO word_senses
+        SELECT s.*
+        FROM (SELECT DISTINCT word_id FROM daily_editions) d
+        JOIN word_senses_old s ON s.word_id = d.word_id
+        LEFT JOIN words w ON w.id = d.word_id
+        WHERE w.id IS NULL
+        """
+    )
+    for live, old, edition_key in (
+        (_LIVE.words, _OLD.words, 'word_id'),
+        (_LIVE.quotes, _OLD.quotes, 'quote_id'),
+    ):
+        cur.execute(
+            f'INSERT INTO {live} SELECT prior.* '
+            f'FROM (SELECT DISTINCT {edition_key} FROM daily_editions) d '
+            f'JOIN {old} prior ON prior.id = d.{edition_key} '
+            f'LEFT JOIN {live} current_row ON current_row.id = d.{edition_key} '
+            'WHERE current_row.id IS NULL'
+        )
+
+
+def _recover_edition_references(conn: connections.Connection) -> None:
+    """Repairs pending editions if a previous run stopped just after RENAME."""
+    old_sources = (_OLD.words, _OLD.senses, _OLD.quotes)
     with conn.cursor() as cur:
         cur.execute(
-            'RENAME TABLE word_random_buckets TO word_random_buckets_old, '
-            'word_random_buckets_staging TO word_random_buckets'
+            'SELECT COUNT(*) AS n FROM information_schema.TABLES '
+            'WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s, %s, %s)',
+            old_sources,
         )
-        cur.execute('DROP TABLE IF EXISTS word_random_buckets_old')
+        if cur.fetchone()['n'] == len(old_sources):
+            _restore_edition_references(cur)
+    conn.commit()
 
-        cur.execute('SELECT COUNT(*) AS c FROM words')
-        word_count = int(cur.fetchone()['c'])
-        cur.execute('SELECT COUNT(*) AS c FROM examples')
-        example_count = int(cur.fetchone()['c'])
-        cur.execute('SELECT COUNT(*) AS c FROM daily_quotes')
-        quote_count = int(cur.fetchone()['c'])
+
+def _atomic_publish(
+    conn: connections.Connection, source_tag: str
+) -> dict[str, int]:
+    """Swaps all five tables, restores late edition references, then versions."""
+    rename = ', '.join(
+        f'{live} TO {old}, {staging} TO {live}'
+        for live, staging, old in _TABLES
+    )
+    with conn.cursor() as cur:
+        cur.execute('RENAME TABLE ' + rename)
+        _restore_edition_references(cur)
+
+        counts = {}
+        for table, label in _COUNTED_TABLES:
+            cur.execute(f'SELECT COUNT(*) AS n FROM {table}')
+            counts[label] = int(cur.fetchone()['n'])
 
         cur.execute(
             """
             INSERT INTO dataset_meta (
-                id, version, word_count, example_count, quote_count,
-                etl_source_ts
+                id, version, word_count, example_count, quote_count, etl_source_ts
             ) VALUES (1, 1, %s, %s, %s, %s)
             ON DUPLICATE KEY UPDATE
                 version = version + 1,
@@ -558,72 +696,128 @@ def atomic_publish_buckets_and_bump_version(
                 quote_count = VALUES(quote_count),
                 etl_source_ts = VALUES(etl_source_ts)
             """,
-            (word_count, example_count, quote_count, source_ts),
+            (
+                counts['word_count'], counts['example_count'],
+                counts['quote_count'], source_tag,
+            ),
         )
         cur.execute('SELECT version FROM dataset_meta WHERE id = 1')
-        new_version = int(cur.fetchone()['version'])
+        version = int(cur.fetchone()['version'])
     conn.commit()
 
-    return {
-        'version': new_version,
-        'word_count': word_count,
-        'example_count': example_count,
-        'quote_count': quote_count,
-        'bucket_count': len(buckets),
-        'bucket_rows': total_bucket_rows,
-    }
+    with conn.cursor() as cur:
+        cur.execute('DROP TABLE ' + ', '.join(_OLD_NAMES))
+    return {'version': version, **counts}
+
+
+def publish_corpus(
+    conn: connections.Connection,
+    *,
+    mode: str,
+    words: Iterable[Mapping[str, Any]],
+    examples: Iterable[Mapping[str, str]],
+    quotes: Iterable[Mapping[str, str]],
+    lemma_lookup: Mapping[str, str],
+) -> dict[str, int]:
+    """Publishes normalized input records while the caller holds the ETL lock."""
+    _recover_edition_references(conn)
+    published = False
+    try:
+        _create_staging(conn)
+        word_keys: set[str] | None = set() if mode == 'full' else None
+        example_keys: set[str] | None = set() if mode == 'full' else None
+        quote_keys: set[str] | None = set() if mode == 'full' else None
+        word_count = upsert_words_and_senses(conn, words, written=word_keys)
+        example_count, links = upsert_examples_and_align(
+            conn, examples, lemma_lookup, written=example_keys
+        )
+        quote_count = upsert_quotes(conn, quotes, written=quote_keys)
+        logging.info(
+            'Staged %d words, %d examples (%d alignments), and %d quotes',
+            word_count, example_count, links, quote_count,
+        )
+        if (
+            word_keys is not None
+            and example_keys is not None
+            and quote_keys is not None
+        ):
+            prune_full_corpus(conn, _STAGING, word_keys, example_keys, quote_keys)
+        recompute_daily_eligibility(conn, _STAGING)
+        summary = _atomic_publish(conn, source_tag=f'mode:{mode}')
+        published = True
+        return summary
+    finally:
+        if not published:
+            # RENAME implicitly commits. Roll back incomplete DML, and never
+            # drop _old here: it may be needed to finish a completed swap.
+            try:
+                conn.rollback()
+                with conn.cursor() as cur:
+                    cur.execute(
+                        'DROP TABLE IF EXISTS ' + ', '.join(_STAGING_NAMES)
+                    )
+            except pymysql.MySQLError:
+                logging.exception('Could not clean up ETL staging tables')
 
 
 class VerificationError(RuntimeError):
     """Raised when post-import database integrity checks fail."""
 
 
-def verify_database(conn: pymysql.connections.Connection) -> dict[str, int | str]:
-    """Validates dataset_meta, mandatory attributions, and gap-free buckets."""
+def verify_database(conn: connections.Connection) -> dict[str, int | str]:
+    """Validates the published corpus, edition references, and swap cleanup."""
     with conn.cursor() as cur:
-        cur.execute('SELECT * FROM dataset_meta WHERE id = 1')
+        cur.execute('SELECT version FROM dataset_meta WHERE id = 1')
         meta = cur.fetchone()
         if not meta or int(meta['version']) < 1:
             raise VerificationError('dataset_meta row missing or version < 1')
 
-        for tbl in ('examples', 'daily_quotes'):
+        for tbl in (_LIVE.examples, _LIVE.quotes):
             cur.execute(
-                f'SELECT COUNT(*) AS bad FROM {tbl} '
+                f'SELECT 1 FROM {tbl} '
                 "WHERE attribution IS NULL OR attribution = '' "
-                "OR license IS NULL OR license = ''"
+                "OR license IS NULL OR license = '' LIMIT 1"
             )
-            if int(cur.fetchone()['bad']) != 0:
+            if cur.fetchone() is not None:
                 raise VerificationError(
                     f'{tbl} contains rows missing attribution/license'
                 )
 
-        cur.execute(
-            """
-            SELECT bucket_key,
-                   COUNT(*) AS cnt,
-                   MIN(seq_no) AS min_seq,
-                   MAX(seq_no) AS max_seq
-            FROM word_random_buckets
-            GROUP BY bucket_key
-            """
-        )
-        buckets = cur.fetchall()
-        if len(buckets) < 3:
-            raise VerificationError(
-                'expected at least all, daily, and POS/CEFR buckets'
-            )
-        for bucket in buckets:
-            cnt = int(bucket['cnt'])
-            if int(bucket['min_seq']) != 1 or int(bucket['max_seq']) != cnt:
-                raise VerificationError(
-                    f"bucket {bucket['bucket_key']} has sequence gaps"
-                )
+        counts = {}
+        for table, label in _COUNTED_TABLES:
+            cur.execute(f'SELECT COUNT(*) AS n FROM {table}')
+            counts[label] = int(cur.fetchone()['n'])
+            if not counts[label] and table != _LIVE.examples:
+                raise VerificationError(f'{table} is empty')
 
-        return {
-            'status': 'OK',
-            'dataset_version': int(meta['version']),
-            'word_count': int(meta['word_count']),
-            'example_count': int(meta['example_count']),
-            'quote_count': int(meta['quote_count']),
-            'verified_buckets': len(buckets),
-        }
+        cur.execute('SELECT 1 FROM words WHERE is_daily_eligible = 1 LIMIT 1')
+        if cur.fetchone() is None:
+            raise VerificationError('no daily-eligible word')
+
+        cur.execute(
+            'SELECT d.edition_date FROM daily_editions d '
+            'LEFT JOIN words w ON w.id = d.word_id '
+            'LEFT JOIN daily_quotes q ON q.id = d.quote_id '
+            'WHERE w.id IS NULL OR q.id IS NULL LIMIT 1'
+        )
+        orphan = cur.fetchone()
+        if orphan is not None:
+            raise VerificationError(
+                f"daily_editions has a missing word or quote on {orphan['edition_date']}"
+            )
+
+        swap_tables = (
+            *_SWAP_TABLES, 'word_random_buckets_staging', 'word_random_buckets_old'
+        )
+        placeholders = ','.join(['%s'] * len(swap_tables))
+        cur.execute(
+            'SELECT TABLE_NAME AS name FROM information_schema.TABLES '
+            f'WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ({placeholders}) '
+            'LIMIT 1',
+            swap_tables,
+        )
+        leftover = cur.fetchone()
+        if leftover is not None:
+            raise VerificationError(f"leftover corpus swap table: {leftover['name']}")
+
+    return {'status': 'OK', 'dataset_version': int(meta['version']), **counts}

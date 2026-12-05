@@ -385,23 +385,46 @@ func (s *MySQL) ResolveDailyEdition(
 			if rErr != nil {
 				return nil, "", rErr
 			}
-			pickW, pickQ := snap.PickDaily(salt, serverToday, recentW, recentQ)
-			if pickW == 0 || pickQ == 0 {
-				return nil, "", errors.New("lexicon or quote pool is empty")
+			materialize := func(snapshot *sampler.Snapshot) error {
+				pickW, pickQ := snapshot.PickDaily(salt, serverToday, recentW, recentQ)
+				if pickW == 0 || pickQ == 0 {
+					return errors.New("lexicon or quote pool is empty")
+				}
+				// A full publish can prune IDs held by a stale snapshot.
+				if _, err := s.db.ExecContext(
+					ctx,
+					`INSERT IGNORE INTO daily_editions (edition_date, word_id, quote_id, server_tz)
+					 SELECT ?, w.id, q.id, ?
+					 FROM words w JOIN daily_quotes q ON q.id = ?
+					 WHERE w.id = ?`,
+					serverToday, serverTZ, pickQ, pickW,
+				); err != nil {
+					return fmt.Errorf("insert daily edition: %w", err)
+				}
+				err := s.db.QueryRowContext(
+					ctx,
+					"SELECT edition_date, word_id, quote_id, server_tz FROM daily_editions WHERE edition_date = ?",
+					serverToday,
+				).Scan(&edDate, &wordID, &quoteID, &tzSaved)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return fmt.Errorf("read materialized daily edition: %w", err)
+				}
+				return err
 			}
-			if _, err := s.db.ExecContext(
-				ctx,
-				"INSERT IGNORE INTO daily_editions (edition_date, word_id, quote_id, server_tz) VALUES (?, ?, ?, ?)",
-				serverToday, pickW, pickQ, serverTZ,
-			); err != nil {
-				return nil, "", fmt.Errorf("insert daily edition: %w", err)
+
+			err := materialize(snap)
+			if errors.Is(err, sql.ErrNoRows) {
+				fresh, loadErr := s.LoadSnapshot(ctx)
+				if loadErr != nil {
+					return nil, "", fmt.Errorf("reload snapshot for daily edition: %w", loadErr)
+				}
+				err = materialize(fresh)
+				if errors.Is(err, sql.ErrNoRows) {
+					err = fmt.Errorf("read materialized daily edition after snapshot reload: %w", err)
+				}
 			}
-			if err := s.db.QueryRowContext(
-				ctx,
-				"SELECT edition_date, word_id, quote_id, server_tz FROM daily_editions WHERE edition_date = ?",
-				serverToday,
-			).Scan(&edDate, &wordID, &quoteID, &tzSaved); err != nil {
-				return nil, "", fmt.Errorf("read materialized daily edition: %v", err)
+			if err != nil {
+				return nil, "", err
 			}
 		} else {
 			fbErr := s.db.QueryRowContext(

@@ -21,8 +21,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': None,
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 18420,
-        'frq_rank': 15210,
         'tags': 'ielts,toefl,gre',
         'exchange': {'s': 'serendipities'},
         'senses': [
@@ -45,8 +43,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NAWL',
         'collins': 3,
         'oxford_3000': 0,
-        'bnc_rank': 7412,
-        'frq_rank': 5230,
         'tags': 'cet6,kaoyan,ielts,toefl,gre',
         'exchange': {'r': 'more resilient', 't': 'most resilient'},
         'senses': [
@@ -66,8 +62,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NAWL',
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 11240,
-        'frq_rank': 9810,
         'tags': 'ielts,toefl,gre,kaoyan',
         'exchange': {},
         'senses': [
@@ -87,8 +81,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': None,
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 14900,
-        'frq_rank': 13450,
         'tags': 'toefl,gre',
         'exchange': {},
         'senses': [
@@ -108,8 +100,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NAWL',
         'collins': 3,
         'oxford_3000': 0,
-        'bnc_rank': 6890,
-        'frq_rank': 6420,
         'tags': 'cet6,kaoyan,ielts,toefl,gre',
         'exchange': {},
         'senses': [
@@ -132,8 +122,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': None,
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 10320,
-        'frq_rank': 9450,
         'tags': 'ielts,toefl,gre,kaoyan',
         'exchange': {},
         'senses': [
@@ -153,8 +141,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': None,
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 9720,
-        'frq_rank': 8910,
         'tags': 'cet6,kaoyan,ielts,toefl,gre',
         'exchange': {},
         'senses': [
@@ -174,8 +160,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NAWL',
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 7850,
-        'frq_rank': 7120,
         'tags': 'cet6,kaoyan,ielts,toefl,gre',
         'exchange': {'s': 'catalysts'},
         'senses': [
@@ -198,8 +182,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NAWL',
         'collins': 3,
         'oxford_3000': 0,
-        'bnc_rank': 5410,
-        'frq_rank': 5980,
         'tags': 'cet4,cet6,kaoyan,ielts,toefl,gre',
         'exchange': {},
         'senses': [
@@ -222,8 +204,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NAWL',
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 6920,
-        'frq_rank': 6350,
         'tags': 'cet6,kaoyan,ielts,toefl,gre',
         'exchange': {
             'p': 'alleviated',
@@ -248,8 +228,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': None,
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 9540,
-        'frq_rank': 8210,
         'tags': 'cet6,kaoyan,ielts,toefl,gre',
         'exchange': {
             'p': 'scrutinized',
@@ -274,8 +252,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'BSL',
         'collins': 3,
         'oxford_3000': 1,
-        'bnc_rank': 4920,
-        'frq_rank': 3180,
         'tags': 'cet4,cet6,kaoyan,ielts,toefl',
         'exchange': {},
         'senses': [
@@ -298,8 +274,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'BSL',
         'collins': 3,
         'oxford_3000': 0,
-        'bnc_rank': 5120,
-        'frq_rank': 4210,
         'tags': 'cet6,kaoyan,ielts,toefl,gre',
         'exchange': {},
         'senses': [
@@ -322,8 +296,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NGSL',
         'collins': 3,
         'oxford_3000': 0,
-        'bnc_rank': 5320,
-        'frq_rank': 4190,
         'tags': 'cet6,kaoyan,ielts,toefl',
         'exchange': {},
         'senses': [
@@ -343,8 +315,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'BSL',
         'collins': 3,
         'oxford_3000': 0,
-        'bnc_rank': 4890,
-        'frq_rank': 4620,
         'tags': 'cet6,kaoyan,ielts,toefl,gre',
         'exchange': {},
         'senses': [
@@ -364,8 +334,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'BSL',
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 7620,
-        'frq_rank': 6190,
         'tags': 'cet6,ielts,toefl',
         'exchange': {
             's': 'benchmarks',
@@ -399,8 +367,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NAWL',
         'collins': 3,
         'oxford_3000': 0,
-        'bnc_rank': 4680,
-        'frq_rank': 4410,
         'tags': 'cet6,kaoyan,ielts,toefl,gre',
         'exchange': {'s': 'thresholds'},
         'senses': [
@@ -423,8 +389,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': None,
         'collins': 1,
         'oxford_3000': 0,
-        'bnc_rank': 38500,
-        'frq_rank': 29400,
         'tags': 'toefl,gre',
         'exchange': {},
         'senses': [
@@ -447,8 +411,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': None,
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 14120,
-        'frq_rank': 8950,
         'tags': 'ielts,toefl,gre',
         'exchange': {'s': 'hallucinations'},
         'senses': [
@@ -471,8 +433,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': None,
         'collins': 1,
         'oxford_3000': 0,
-        'bnc_rank': 34200,
-        'frq_rank': 19800,
         'tags': 'toefl,gre',
         'exchange': {},
         'senses': [
@@ -495,8 +455,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': None,
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 15600,
-        'frq_rank': 14200,
         'tags': 'toefl,gre',
         'exchange': {},
         'senses': [
@@ -516,8 +474,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': None,
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 9840,
-        'frq_rank': 7820,
         'tags': 'cet6,ielts,toefl,gre',
         'exchange': {
             'p': 'orchestrated',
@@ -545,8 +501,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NGSL',
         'collins': 3,
         'oxford_3000': 1,
-        'bnc_rank': 4120,
-        'frq_rank': 3690,
         'tags': 'gk,cet4,cet6,kaoyan,ielts',
         'exchange': {'s': 'curiosities'},
         'senses': [
@@ -566,8 +520,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': None,
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 8910,
-        'frq_rank': 8120,
         'tags': 'cet4,cet6,kaoyan,ielts,toefl',
         'exchange': {
             'p': 'persevered',
@@ -595,8 +547,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NGSL',
         'collins': 4,
         'oxford_3000': 1,
-        'bnc_rank': 1950,
-        'frq_rank': 1520,
         'tags': 'gk,cet4,cet6,kaoyan,ielts,toefl',
         'exchange': {'s': 'perspectives'},
         'senses': [
@@ -619,8 +569,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NAWL',
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 6450,
-        'frq_rank': 5890,
         'tags': 'cet6,kaoyan,ielts,toefl,gre',
         'exchange': {
             'p': 'illuminated',
@@ -645,8 +593,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NGSL',
         'collins': 3,
         'oxford_3000': 0,
-        'bnc_rank': 5180,
-        'frq_rank': 4650,
         'tags': 'cet4,cet6,kaoyan,ielts,toefl,gre',
         'exchange': {
             'p': 'cultivated',
@@ -674,8 +620,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': None,
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 8720,
-        'frq_rank': 8410,
         'tags': 'cet6,kaoyan,ielts,toefl,gre',
         'exchange': {'r': 'more concise', 't': 'most concise'},
         'senses': [
@@ -698,8 +642,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NAWL',
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 5210,
-        'frq_rank': 6320,
         'tags': 'cet6,kaoyan,ielts,toefl,gre',
         'exchange': {'s': 'syntheses'},
         'senses': [
@@ -722,8 +664,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NAWL',
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 4620,
-        'frq_rank': 5490,
         'tags': 'cet6,kaoyan,ielts,toefl,gre',
         'exchange': {},
         'senses': [
@@ -746,8 +686,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NGSL',
         'collins': 4,
         'oxford_3000': 1,
-        'bnc_rank': 1680,
-        'frq_rank': 1820,
         'tags': 'zk,gk,cet4,ngsl',
         'exchange': {
             's': 'journeys',
@@ -773,8 +711,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NGSL',
         'collins': 4,
         'oxford_3000': 1,
-        'bnc_rank': 920,
-        'frq_rank': 870,
         'tags': 'zk,gk,cet4,ngsl',
         'exchange': {
             'p': 'discovered',
@@ -802,8 +738,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'NGSL',
         'collins': 3,
         'oxford_3000': 1,
-        'bnc_rank': 3290,
-        'frq_rank': 3420,
         'tags': 'gk,cet4,cet6,kaoyan,ielts',
         'exchange': {'s': 'horizons'},
         'senses': [
@@ -826,8 +760,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': None,
         'collins': 3,
         'oxford_3000': 0,
-        'bnc_rank': 4380,
-        'frq_rank': 4910,
         'tags': 'gk,cet4,cet6,kaoyan,ielts',
         'exchange': {'s': 'harmonies'},
         'senses': [
@@ -850,8 +782,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'BSL',
         'collins': 3,
         'oxford_3000': 0,
-        'bnc_rank': 4980,
-        'frq_rank': 4120,
         'tags': 'cet4,cet6,kaoyan,ielts,toefl',
         'exchange': {'s': 'breakthroughs'},
         'senses': [
@@ -871,8 +801,6 @@ SEED_WORDS: list[dict[str, Any]] = [
         'ngsl_tier': 'BSL',
         'collins': 2,
         'oxford_3000': 0,
-        'bnc_rank': 6740,
-        'frq_rank': 5120,
         'tags': 'cet6,kaoyan,ielts,toefl',
         'exchange': {
             'p': 'collaborated',

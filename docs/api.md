@@ -101,7 +101,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 
 | `meta` 字段名 | 类型 | 出现条件 | 含义说明 |
 | :--- | :--- | :--- | :--- |
-| `dataset_version` | `uint64` | 始终返回 | 当前内存词库快照的单调递增版本号（随 `etl-worker` 发布原子递增） |
+| `dataset_version` | `uint64` | 始终返回 | 当前内存词库快照的版本号。ETL 完成语料切换和刊期引用修复后递增数据库版本，API 在下一次成功轮询后载入新快照（数据库重建后版本可能回到较小值） |
 | `server_date` | `string` | 始终返回 | 服务端权威本地日期（`YYYY-MM-DD`） |
 | `server_timezone` | `string` | 始终返回 | 服务端生效的 IANA 时区名称（默认 `Asia/Shanghai`） |
 | `utc_offset` | `string` | 始终返回 | 当前时刻相对于 UTC 的偏移量（如 `+08:00`） |
@@ -180,7 +180,7 @@ curl -sS "http://localhost:10620/api/v1/meta?format=yaml"
 
 ### 每日双语一词与名言：`GET /api/v1/daily`
 
-按服务端本地时区（默认 `Asia/Shanghai`）`00:00:00` 切换每日刊期。当日首次请求时使用 `HMAC-SHA256(daily_secret_salt, "daily:" + date)` 在剔除近 365 天已展示记录后确定性抽取一词与一句名言，并通过 `INSERT IGNORE` 幂等持久化至 `daily_editions` 表。
+按服务端本地时区（默认 `Asia/Shanghai`）`00:00:00` 切换每日刊期。当日首次请求时使用 `HMAC-SHA256(daily_secret_salt, "daily:" + date)` 在剔除近 365 天已展示记录后确定性抽取一词与一句名言，并通过 `INSERT IGNORE` 幂等持久化至 `daily_editions` 表；只有抽中的词条和名言仍存在时才会写入，若旧快照抽到了已在全量导入中下线的记录，服务会重载一次快照后重试。
 
 | 参数名 | 位置 | 类型 | 必填 / 默认值 | 取值范围与行为说明 |
 | :--- | :--- | :--- | :--- | :--- |

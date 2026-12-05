@@ -11,7 +11,7 @@ database:
   port: 3306
   # 已创建的数据库名称（默认 open_daily_english，需与 api.yaml 中的库名一致）
   name: "open_daily_english"
-  # 离线批处理专用读写账号（需具备建表与 RENAME TABLE 原子换表权限，详见 scripts/grants.example.sql）
+  # 离线批处理专用读写账号（需具备建表、删表与 RENAME TABLE 原子换表权限，详见 scripts/grants.example.sql）
   user: "ode_etl_rw"
   # 数据库账号密码
   password: "change_me_etl_writer_password"
@@ -20,13 +20,14 @@ etl:
   # 运行模式（必选其一）：
   #   - "seed"        : 仅导入内置精选种子双语词库（无需联网下载外部大语料，适合首次快速验证）
   #   - "incremental" : 基于本地缓存与 HTTP ETag 条件请求增量同步上游开源语料（推荐日常更新使用）
-  #   - "full"        : 忽略本地缓存，强制全量重新下载、清洗并发布全部上游开源语料
+  #   - "full"        : 按配置导入有效语料，移除本次未写入的数据；保留已发布刊期引用的词条、释义与名言
+  # 所有模式均先复制五张语料表再写入，数据库需预留约一份语料表的额外磁盘空间。
   mode: "seed"
   # 语料下载与 ETag 元数据缓存目录（容器内默认挂载路径为 "/work/data"，本地运行示例："./data/etl"）
   data_dir: "/work/data"
   # 导入前是否在 database.name 指定的现有库中建表并应用所需迁移（默认 true，不创建数据库）
   init_schema: true
-  # 影子表切换后是否执行数据规模、分桶连续性与开源许可红线校验（可选值：true | false）
+  # 切换后是否校验数据版本、词条与名言非空、每日候选词、刊期引用、署名许可与临时表清理（可选值：true | false）
   verify_after_import: true
 
   # 以下为高阶可选配置项，默认不启用；如需限制抓取规模、指定离线语料或自定义请求头，请取消对应注释：
@@ -34,7 +35,7 @@ etl:
   # max_upstream_words: 50000
   # 上游双语例句最大解析数量上限（正整数，默认不限制；调试抽样示例：100000）
   # max_upstream_examples: 100000
-  # 本地预下载的 Kaikki Wiktionary 词典文件路径（支持 .jsonl 或 .jsonl.gz，仅 incremental/full 模式生效）
+  # 本地预下载的 Kaikki Wiktionary 词典文件路径（支持 .jsonl 或 .jsonl.gz，仅 full 模式生效）
   # kaikki_jsonl_path: "/work/data/kaikki.org-dictionary-English.jsonl.gz"
   # 拉取上游开源语料时的自定义 HTTP User-Agent 标识（非空字符串）
   # http_user_agent: "OpenDailyEnglish-ETL (+https://github.com/MR-MonkeyRay/open-daily-english)"

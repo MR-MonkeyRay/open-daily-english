@@ -14,7 +14,7 @@
 - **权威本地零点切换与防重抽样**：默认内置 `Asia/Shanghai` 时区，每日 `00:00:00` 自动切换「今日双语一词 + 每日名言」，基于 `HMAC-SHA256` 剔除近 365 天已展示词条并通过 `INSERT IGNORE` 幂等持久化，同时支持历史日期回溯。
 - **亚毫秒级 O(1) 随机抽词与 0ms 前端预取**：后端摒弃慢速 SQL `ORDER BY RAND()`，将紧凑词库索引加载至无锁不可变内存快照（支持 `CEFR`、词性、考试标签、词长与可复现 `seed` 交集过滤）；前端配合低水位异步滑动预取队列实现零延迟切词与英美双音标朗读。
 - **双轨内容协商与 8 种输出格式**：原生支持路径后缀（`.svg`、`.md`、`.csv` 等）、`?format=` 查询参数与 [RFC 9110 `Accept` 权重协商](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Content_negotiation)，统一输出 `JSON`、`Text`、`CSV`、`XML`、`YAML`、`Markdown`、`SVG` 矢量卡片与 `JS` 网页挂件。
-- **动静物理拆分与零停机热更新**：按需运行的批处理容器 `etl-worker` 通过影子表 `RENAME TABLE` 原子发布词库并退出释放内存；常驻服务 `api-server` 仅持最小只读权限账号，通过 `sync/atomic.Pointer` 轮询版本号实现零停机快照热切换。
+- **动静物理拆分与零停机热更新**：按需运行的批处理容器 `etl-worker` 先在暂存表完成导入，再用一条 `RENAME TABLE` 同时切换五张语料表，补齐切换期间新增刊期所需的记录后递增数据版本，随后退出释放内存；常驻服务 `api-server` 仅持最小只读权限账号，通过 `sync/atomic.Pointer` 轮询版本号实现零停机快照热切换。
 - **根级非特权安全运行与纯 YAML 配置**：三套官方 GHCR 多架构镜像均默认强制 `USER 1000:1000`，采用 `deployments/` 相对目录挂载（零 Docker 命名数据卷），配置解析器严格校验未知字段并禁止显式 `null` 值。
 
 ## 系统架构与目录结构
@@ -23,7 +23,7 @@
 
 1. **`web-gateway`（Nginx 1.30 + Vue 3 SPA，端口 `10620`）**：对外统一入口，负责静态门户分发、`/openapi.yaml` 暴露、Gzip 压缩与前置单 IP `25r/s` 突发限流，并将 `/api/` 与 `/healthz` 反向代理至后端服务。
 2. **`api-server`（Go 1.27，端口 `10621`）**：7×24 无状态接口服务，使用最小权限数据库账号（`ode_api_ro`：全库 `SELECT` + 仅 `daily_editions` 单表 `INSERT`）提供高并发查询与多格式渲染。
-3. **`etl-worker`（Python 3.15，按需运行）**：离线语料拉取、NFKC 归一化、CEFR 等级对齐、双语例句优选与影子表原子切换批处理任务（Compose `profiles: ["etl"]`），校验通过后即刻退出。
+3. **`etl-worker`（Python 3.15，按需运行）**：离线语料拉取、NFKC 归一化、CEFR 等级对齐、双语例句优选与暂存表原子切换批处理任务（Compose `profiles: ["etl"]`），校验通过后即刻退出。同一数据库同时只允许一个 ETL 运行；`seed` 和 `incremental` 保留本次未更新的数据，`full` 移除本次未写入的数据，但保留历史刊期引用的词条、释义和名言。导入期间数据库需预留约一份语料表大小的额外磁盘空间。
 
 ```text
 open-daily-english/
@@ -64,7 +64,7 @@ mysql -h "$MYSQL_HOST" -P 3306 -u root -p --database="$DB_NAME" < scripts/schema
 
 `etl.init_schema` 默认为 `true`，导入前会在 `database.name` 指定的现有库中创建缺失的表并应用所需迁移。如果旧版 ETL 将数据误写入 `open_daily_english`，这些数据仍留在原库；如需在目标库中使用，请另行迁移。
 
-**升级旧库（词头区分大小写）：** 先备份数据库，再在维护窗口运行 ETL 应用迁移。若 `etl.init_schema: false`，请先在目标库手动执行 [`scripts/migrations/001_case_sensitive_headwords.sql`](scripts/migrations/001_case_sensitive_headwords.sql)，否则 ETL 会拒绝导入。迁移后请重新导入受影响的语料，恢复此前因大小写冲突而丢失的释义。
+**升级旧库：** 先备份数据库，再在维护窗口运行 ETL。默认 `etl.init_schema: true` 会按顺序应用所需迁移；设为 `false` 时，须先在目标库按顺序手动执行 ETL 提示的迁移，否则 ETL 会拒绝导入：[`001_case_sensitive_headwords.sql`](scripts/migrations/001_case_sensitive_headwords.sql) 使词头区分大小写，[`002_drop_random_buckets.sql`](scripts/migrations/002_drop_random_buckets.sql) 删除旧 SQL 分桶表，[`003_drop_unused_word_columns.sql`](scripts/migrations/003_drop_unused_word_columns.sql) 删除未使用的 `rand_key`、`bnc_rank`、`frq_rank` 及相关索引。应用 `001` 后请重新导入受影响的语料，恢复此前因大小写冲突而丢失的释义。
 
 ### 启动容器服务（`deployments/` 自包含部署）
 
@@ -140,7 +140,7 @@ docker compose up -d api-server web-gateway
 
 | 数据集名称（Title） | 作者 / 维护机构（Author） | 官方来源（Source） | 开源许可证（License） | 在本项目中的具体用途与接入方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **ECDICT (`ecdict.mini.csv` & `lemma.en.txt`)** | skywind3000（韦易笑） | [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT) | `MIT` | `incremental`/`full` 模式在线拉取基础词头、英汉释义、柯林斯星级、牛津 3000 标记、词频排名、考试标签、词形变化及词干还原表 |
+| **ECDICT (`ecdict.mini.csv` & `lemma.en.txt`)** | skywind3000（韦易笑） | [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT) | `MIT` | `incremental`/`full` 模式在线拉取基础词头、英汉释义、柯林斯星级、牛津 3000 标记、考试标签、词形变化及词干还原表 |
 | **Kaikki.org English Wiktionary Data** | Tatu Ylönen & Wiktionary Contributors（基于 [wiktextract](https://github.com/tatuylonen/wiktextract) 提取） | [Kaikki.org Raw Dictionary Data](https://kaikki.org/dictionary/rawdata.html) | 数据 `CC-BY-SA-4.0`（兼容 `GFDL`）<br>提取工具 `MIT` | 提取英式（RP）与美式（GA）双音标 IPA、结构化英文义项及中文译词（支持 `full` 模式离线 JSONL 流式导入与种子融合） |
 | **Open English WordNet (OEWN) 2025+** | Global WordNet Association | [en-word.net](https://en-word.net/downloads) · [globalwordnet/english-wordnet](https://github.com/globalwordnet/english-wordnet) | `CC-BY-4.0` | 内置种子词库英文释义的整理来源（种子词义 `source` 标注 `+oewn`）；当前没有自动导入流程，`synset_id` 列暂未填充 |
 | **CEFR-J Vocabulary Profile v1.5** | 东京外国语大学投野由纪夫研究室（Tono Lab, TUFS） | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | Tono Lab 免费学术与商用署名许可 | `incremental`/`full` 模式在线拉取核心词汇 `A1`–`B2` 权威难度等级映射 |

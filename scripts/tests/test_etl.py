@@ -16,6 +16,7 @@ import zipfile
 
 import httpx
 import pytest
+from pymysql import connections, err
 
 from ode_etl import config as etl_config
 from ode_etl import fetcher
@@ -291,29 +292,14 @@ def test_etl_headword_collation_preflight(
     )
     conn = mock.MagicMock()
     cursor = conn.cursor.return_value.__enter__.return_value
-    cursor.fetchone.return_value = (
-        {'collation_name': collation} if collation is not None else None
+    pending = (
+        {'collation_name': collation} if collation and collation != 'utf8mb4_bin'
+        else None
     )
+    cursor.fetchone.side_effect = [{'acquired': 1}, pending, None, None]
     monkeypatch.setattr(publisher, 'connect_mysql', lambda **_: conn)
-    writes = mock.Mock()
-
-    def upsert_words(*_args: object) -> int:
-        statements = [call.args[0] for call in cursor.execute.call_args_list]
-        assert 'FROM information_schema.COLUMNS' in statements[0]
-        assert any(
-            sql.startswith('ALTER TABLE words') for sql in statements
-        ) == migration_expected
-        return 0
-
-    writes.upsert_words_and_senses.side_effect = upsert_words
-    writes.upsert_examples_and_align.return_value = (0, 0)
-    writes.upsert_quotes.return_value = 0
-    writes.atomic_publish_buckets_and_bump_version.return_value = {}
-    for function in (
-        'upsert_words_and_senses', 'upsert_examples_and_align', 'upsert_quotes',
-        'atomic_publish_buckets_and_bump_version',
-    ):
-        monkeypatch.setattr(publisher, function, getattr(writes, function))
+    publish = mock.Mock(return_value={})
+    monkeypatch.setattr(publisher, 'publish_corpus', publish)
     verify_database = mock.Mock(return_value={})
     monkeypatch.setattr(publisher, 'verify_database', verify_database)
     args = ['--config', str(cfg_path)]
@@ -333,12 +319,14 @@ def test_etl_headword_collation_preflight(
         assert not statements
         verify_database.assert_called_once_with(conn)
     else:
-        assert 'FROM information_schema.COLUMNS' in statements[0]
-        assert 'TABLE_SCHEMA = DATABASE()' in statements[0]
+        assert 'GET_LOCK' in statements[0]
+        assert 'FROM information_schema.COLUMNS' in statements[2]
+        assert 'TABLE_SCHEMA = DATABASE()' in statements[2]
+        assert 'RELEASE_LOCK' in statements[-1]
     if blocked or verify_only:
-        assert not writes.mock_calls
+        publish.assert_not_called()
     else:
-        writes.upsert_words_and_senses.assert_called_once()
+        publish.assert_called_once()
     alter_statements = [
         sql for sql in statements if sql.startswith('ALTER TABLE words')
     ]
@@ -351,8 +339,161 @@ def test_etl_headword_collation_preflight(
     else:
         assert not alter_statements
     if blocked:
-        assert len(statements) == 1
+        assert len(statements) == 4
         conn.commit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ('buckets', 'columns', 'init_schema', 'expected'),
+    [
+        (True, True, True, ['002', '003']),
+        (True, True, False, ['002']),
+        (False, True, False, ['003']),
+        (False, False, True, []),
+        (False, False, False, []),
+    ],
+)
+def test_legacy_sampling_migrations(
+    buckets: bool,
+    columns: bool,
+    init_schema: bool,
+    expected: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn = mock.MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
+    cursor.fetchone.side_effect = [
+        None,
+        {'TABLE_NAME': 'word_random_buckets'} if buckets else None,
+        {'COLUMN_NAME': 'rand_key'} if columns else None,
+    ]
+    apply = mock.Mock()
+    monkeypatch.setattr(publisher, 'apply_schema', apply)
+    if expected and not init_schema:
+        with pytest.raises(RuntimeError, match=f'scripts/migrations/{expected[0]}_'):
+            publisher.apply_pending_migrations(conn, _SCHEMA_PATH.parent, init_schema=False)
+        apply.assert_not_called()
+        conn.commit.assert_not_called()
+    else:
+        publisher.apply_pending_migrations(conn, _SCHEMA_PATH.parent, init_schema=init_schema)
+        assert [call.args[1].name[:3] for call in apply.call_args_list] == expected
+
+
+def test_etl_lock_held_fails_before_any_write(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg_path = tmp_path / 'etl.yaml'
+    cfg_path.write_text('etl:\n  init_schema: true\n', encoding='utf-8')
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchone.return_value = {'acquired': 0}
+    monkeypatch.setattr(publisher, 'connect_mysql', lambda **_: conn)
+
+    with pytest.raises(RuntimeError, match='another ETL run holds the lock'):
+        run_etl.main(['--config', str(cfg_path)])
+
+    cur.execute.assert_called_once_with(
+        "SELECT GET_LOCK(CONCAT('ode_etl:', DATABASE()), 0) AS acquired"
+    )
+    cur.executemany.assert_not_called()
+    conn.commit.assert_not_called()
+    conn.close.assert_called_once()
+
+
+def test_failed_import_cleans_staging_without_swapping_or_versioning() -> None:
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchone.side_effect = [
+        {'acquired': 1}, {'n': 0},
+        *[{'Create Table': 'AUTO_INCREMENT=19'}] * 4,
+    ]
+
+    with pytest.raises(ValueError, match='Headword must not be empty'):
+        with publisher.etl_lock(conn):
+            publisher.publish_corpus(
+                conn, mode='seed', words=[{'word': ' '}], examples=(),
+                quotes=(), lemma_lookup={},
+            )
+
+    statements = [call.args[0] for call in cur.execute.call_args_list]
+    assert 'ALTER TABLE words_staging AUTO_INCREMENT = 19' in statements
+    assert not any('RENAME TABLE' in sql or 'dataset_meta' in sql for sql in statements)
+    assert statements[-2] == (
+        'DROP TABLE IF EXISTS words_staging, word_senses_staging, examples_staging, '
+        'word_example_map_staging, daily_quotes_staging'
+    )
+    assert 'RELEASE_LOCK' in statements[-1]
+    conn.rollback.assert_called_once()
+
+
+def test_atomic_publish_renames_all_tables_before_repair_and_version() -> None:
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchone.side_effect = [{'n': 7}, {'n': 8}, {'n': 9}, {'version': 3}]
+
+    assert publisher._atomic_publish(conn, 'mode:seed') == {
+        'version': 3, 'word_count': 7, 'example_count': 8, 'quote_count': 9,
+    }
+
+    statements = [call.args[0].strip() for call in cur.execute.call_args_list]
+    tables = ('words', 'word_senses', 'examples', 'word_example_map', 'daily_quotes')
+    assert [sql for sql in statements if sql.startswith('RENAME TABLE ')] == [
+        'RENAME TABLE ' + ', '.join(
+            f'{t} TO {t}_old, {t}_staging TO {t}' for t in tables
+        )
+    ]
+    assert statements[0].startswith('RENAME TABLE ')
+    assert [sql.split()[2] for sql in statements[1:4]] == [
+        'word_senses', 'words', 'daily_quotes',
+    ]
+    assert all('daily_editions' in sql for sql in statements[1:4])
+    assert statements[-3].startswith('INSERT INTO dataset_meta')
+    assert statements[-1] == 'DROP TABLE ' + ', '.join(f'{t}_old' for t in tables)
+    assert conn.mock_calls.index(mock.call.commit()) < conn.mock_calls.index(
+        mock.call.cursor().__enter__().execute(statements[-1])
+    )
+
+
+def test_full_prune_preserves_edition_references(monkeypatch: pytest.MonkeyPatch) -> None:
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    monkeypatch.setattr(publisher, '_missing_ids', mock.Mock(side_effect=[[1], [2], [3]]))
+    cur.execute.return_value = 0
+    publisher.prune_full_corpus(conn, publisher._STAGING, {'hi'}, {'sample'}, {'hash'})
+
+    deletes = [call.args for call in cur.execute.call_args_list]
+    assert deletes[:3] == [
+        ('DELETE FROM words_staging WHERE id IN (%s) AND NOT EXISTS '
+         '(SELECT 1 FROM daily_editions d WHERE d.word_id = words_staging.id)', [1]),
+        ('DELETE FROM examples_staging WHERE id IN (%s)', [2]),
+        ('DELETE FROM daily_quotes_staging WHERE id IN (%s) AND NOT EXISTS '
+         '(SELECT 1 FROM daily_editions d WHERE d.quote_id = daily_quotes_staging.id)', [3]),
+    ]
+    assert 'LEFT JOIN words_staging' in deletes[3][0]
+    assert 'LEFT JOIN examples_staging' in deletes[4][0]
+
+
+@pytest.mark.parametrize(('words', 'quotes'), [(set(), {'hash'}), ({'hi'}, set())])
+def test_full_prune_rejects_empty_words_or_quotes(
+    words: set[str], quotes: set[str],
+) -> None:
+    conn = mock.MagicMock()
+    with pytest.raises(ValueError, match='at least one word and one quote'):
+        publisher.prune_full_corpus(conn, publisher._STAGING, words, set(), quotes)
+    conn.cursor.assert_not_called()
+
+
+def test_full_prune_cannot_remove_all_senses(monkeypatch: pytest.MonkeyPatch) -> None:
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.execute.side_effect = [1, 0]
+    cur.fetchone.return_value = None
+    monkeypatch.setattr(publisher, '_missing_ids', mock.Mock(return_value=[]))
+
+    with pytest.raises(ValueError, match='cannot empty word_senses_staging'):
+        publisher.prune_full_corpus(conn, publisher._STAGING, {'hi'}, set(), {'hash'})
+
+    conn.commit.assert_not_called()
 
 
 def test_upsert_attaches_senses_to_trimmed_case_distinct_headwords() -> None:
@@ -375,6 +516,8 @@ def test_upsert_attaches_senses_to_trimmed_case_distinct_headwords() -> None:
         ('Polish', 'polish', 6),
         ('polish', 'polish', 6),
     ]
+    assert 'INSERT INTO words_staging' in word_call.args[0]
+    assert 'INSERT INTO word_senses_staging' in sense_call.args[0]
     assert cursor.execute.call_args.args[1] == ['Polish', 'polish']
     assert sense_call.args[1] == [
         (42, 'adj', '波兰的', 'of Poland', None, 'curated', 0),
@@ -437,6 +580,9 @@ def test_example_alignment_prefers_lowercase_then_unique_variant(
     }
 
     assert publisher.upsert_examples_and_align(conn, [example], {}) == (1, 2)
+    stream_cursor.__enter__.return_value.execute.assert_called_once_with(
+        'SELECT id, word, exchange_json FROM words_staging'
+    )
 
     assert {
         (word_id, example_id)
@@ -444,29 +590,24 @@ def test_example_alignment_prefers_lowercase_then_unique_variant(
     } == {(3, 21), (4, 21)}
 
 
-def test_verify_database_rejects_broken_invariants() -> None:
-    """Verifies publisher.verify_database raises VerificationError on bad state."""
-    fake_conn = mock.MagicMock()
-    cursor = fake_conn.cursor.return_value.__enter__.return_value
-
-    # Missing dataset_meta row
-    cursor.fetchone.return_value = None
-    with pytest.raises(publisher.VerificationError):
-        publisher.verify_database(fake_conn)
-
-    # Sequence gap in word_random_buckets
-    cursor.fetchone.side_effect = [
-        {'version': 1, 'word_count': 10, 'example_count': 5, 'quote_count': 3},
-        {'bad': 0},
-        {'bad': 0},
-    ]
-    cursor.fetchall.return_value = [
-        {'bucket_key': 'all', 'cnt': 2, 'min_seq': 1, 'max_seq': 3},
-        {'bucket_key': 'daily', 'cnt': 1, 'min_seq': 1, 'max_seq': 1},
-        {'bucket_key': 'pos:n', 'cnt': 1, 'min_seq': 1, 'max_seq': 1},
-    ]
-    with pytest.raises(publisher.VerificationError, match='sequence gaps'):
-        publisher.verify_database(fake_conn)
+@pytest.mark.parametrize(('responses', 'message'), [
+    ([None], 'dataset_meta'),
+    ([{'version': 1}, {'bad': 1}], 'attribution/license'),
+    ([{'version': 1}, None, None, {'n': 0}], 'words is empty'),
+    ([{'version': 1}, None, None, {'n': 2}, {'n': 0}, {'n': 0}], 'daily_quotes is empty'),
+    ([{'version': 1}, None, None, *[{'n': 2}] * 3, None], 'no daily-eligible word'),
+    ([{'version': 1}, None, None, *[{'n': 2}] * 3, {}, {'edition_date': '2026-11-28'}],
+     'missing word or quote'),
+    ([{'version': 1}, None, None, *[{'n': 2}] * 3, {}, None, {'name': 'words_staging'}],
+     'leftover corpus swap table'),
+])
+def test_verify_database_rejects_broken_invariants(
+    responses: list[dict[str, object] | None], message: str,
+) -> None:
+    conn = mock.MagicMock()
+    conn.cursor.return_value.__enter__.return_value.fetchone.side_effect = responses
+    with pytest.raises(publisher.VerificationError, match=message):
+        publisher.verify_database(conn)
 
 
 @pytest.mark.skipif(
@@ -501,41 +642,165 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
         encoding='utf-8',
     )
 
-    with mock.patch.object(
-        seed_corpus, 'SEED_WORDS', [*seed_corpus.SEED_WORDS, *_CASE_DISTINCT_WORDS]
-    ):
-        assert run_etl.main(['--config', str(cfg_file)]) == 0
-    assert run_etl.main(['--config', str(cfg_file), '--verify-only']) == 0
-
+    args = ['--config', str(cfg_file)]
+    legacy_quote = {**seed_corpus.SEED_QUOTES[0], 'en': 'Legacy edition quote.'}
+    late_quote = {**legacy_quote, 'en': 'Last-minute edition quote.'}
+    retired_quote = {**legacy_quote, 'en': 'Retired corpus quote.'}
+    retired_example = {
+        **seed_corpus.SEED_EXAMPLES[0],
+        'source_key': 'test:retired-example',
+        'en': 'Please polish the clean silverware.',
+    }
+    late_word = {
+        'word': 'lateword',
+        'senses': [('n', '临时词', 'word used by a late edition', 'curated')],
+    }
     with contextlib.closing(
+        publisher.connect_mysql(host, port, rw_user, rw_pass, db)
+    ) as rw_conn, contextlib.closing(
         publisher.connect_mysql(host, port, ro_user, ro_pass, db)
     ) as ro_conn:
-        with ro_conn.cursor() as cur:
+        # Re-create the old schema shape so the CLI must apply both migrations.
+        with rw_conn.cursor() as cur:
             cur.execute(
-                'SELECT w.id, w.word, s.pos, s.en_def '
-                'FROM words w JOIN word_senses s ON s.word_id = w.id '
-                'WHERE w.word IN (%s, %s) AND s.source = %s',
-                ('Polish', 'polish', 'curated'),
+                'CREATE TABLE word_random_buckets ('
+                'bucket_key VARCHAR(32), seq_no INT, word_id INT)'
             )
-            headwords = cur.fetchall()
-            assert len({row['id'] for row in headwords}) == 2
-            senses = {(row['word'], row['pos'], row['en_def']) for row in headwords}
-            assert senses == {
-                ('Polish', 'adj', 'of Poland'),
-                ('polish', 'v', 'make shiny'),
-            }
-            cur.execute('SELECT id FROM words LIMIT 1')
-            w_id = cur.fetchone()['id']
-            cur.execute('SELECT id FROM daily_quotes LIMIT 1')
-            q_id = cur.fetchone()['id']
             cur.execute(
-                'INSERT IGNORE INTO daily_editions '
-                '(edition_date, word_id, quote_id, server_tz) '
-                "VALUES ('2026-11-28', %s, %s, 'Asia/Shanghai')",
-                (w_id, q_id),
+                'ALTER TABLE words ADD COLUMN rand_key DOUBLE NOT NULL DEFAULT 0, '
+                'ADD COLUMN bnc_rank INT UNSIGNED NOT NULL DEFAULT 0, '
+                'ADD COLUMN frq_rank INT UNSIGNED NOT NULL DEFAULT 0, '
+                'ADD INDEX idx_cefr_rand (cefr, rand_key)'
             )
-        ro_conn.commit()
+        rw_conn.commit()
 
-        with pytest.raises(Exception):
+        with mock.patch.multiple(
+            seed_corpus,
+            SEED_WORDS=[*seed_corpus.SEED_WORDS, *_CASE_DISTINCT_WORDS, late_word],
+            SEED_EXAMPLES=[*seed_corpus.SEED_EXAMPLES, retired_example],
+            SEED_QUOTES=[
+                *seed_corpus.SEED_QUOTES, legacy_quote, late_quote, retired_quote,
+            ],
+        ):
+            assert run_etl.main(args) == 0
+
+        def word_ids() -> dict[str, int]:
             with ro_conn.cursor() as cur:
-                cur.execute('DELETE FROM words WHERE id = %s', (w_id,))
+                cur.execute('SELECT word, id FROM words')
+                ids = {row['word']: row['id'] for row in cur.fetchall()}
+            ro_conn.commit()
+            return ids
+
+        original_ids = word_ids()
+        assert original_ids['Polish'] != original_ids['polish']
+        assert run_etl.main(args) == 0
+        assert word_ids() == original_ids
+        assert run_etl.main([*args, '--verify-only']) == 0
+
+        with rw_conn.cursor() as cur:
+            cur.execute('SELECT quote_hash, id FROM daily_quotes')
+            quotes = {row['quote_hash']: row['id'] for row in cur.fetchall()}
+            cur.execute(
+                'SELECT id FROM examples WHERE source_key = %s',
+                (retired_example['source_key'],),
+            )
+            retired_example_id = cur.fetchone()['id']
+            cur.execute(
+                'SELECT 1 FROM word_example_map WHERE word_id = %s AND example_id = %s',
+                (original_ids['polish'], retired_example_id),
+            )
+            assert cur.fetchone() is not None
+        rw_conn.commit()
+        legacy_quote_id = quotes[normalizer.sha1_hex(legacy_quote['en'])]
+        late_quote_id = quotes[normalizer.sha1_hex(late_quote['en'])]
+        retired_quote_id = quotes[normalizer.sha1_hex(retired_quote['en'])]
+
+        def insert_edition(date: str, word_id: int, quote_id: int) -> None:
+            with ro_conn.cursor() as cur:
+                cur.execute(
+                    'INSERT IGNORE INTO daily_editions '
+                    '(edition_date, word_id, quote_id, server_tz) '
+                    "VALUES (%s, %s, %s, 'Asia/Shanghai')",
+                    (date, word_id, quote_id),
+                )
+            ro_conn.commit()
+
+        insert_edition('2026-11-27', original_ids['Polish'], legacy_quote_id)
+        with pytest.raises(err.OperationalError):
+            with ro_conn.cursor() as cur:
+                cur.execute('DELETE FROM words WHERE id = %s', (original_ids['Polish'],))
+        ro_conn.rollback()
+
+        with publisher.etl_lock(rw_conn):
+            with pytest.raises(RuntimeError, match='another ETL run holds the lock'):
+                run_etl.main(args)
+
+        atomic_publish = publisher._atomic_publish
+
+        def insert_late_edition(
+            conn: connections.Connection, source_tag: str,
+        ) -> dict[str, int]:
+            # Still visible to the API after staging pruning and before RENAME.
+            with conn.cursor() as cur:
+                cur.execute(
+                    'SELECT COUNT(*) AS n FROM words_staging WHERE id = %s',
+                    (original_ids['lateword'],),
+                )
+                assert cur.fetchone()['n'] == 0
+            insert_edition('2026-11-28', original_ids['lateword'], late_quote_id)
+            return atomic_publish(conn, source_tag)
+
+        before_full = publisher.verify_database(rw_conn)
+        rw_conn.commit()
+        with publisher.etl_lock(rw_conn), mock.patch.object(
+            publisher, '_atomic_publish', side_effect=insert_late_edition
+        ):
+            summary = publisher.publish_corpus(
+                rw_conn, mode='full', words=seed_corpus.SEED_WORDS,
+                examples=seed_corpus.SEED_EXAMPLES, quotes=seed_corpus.SEED_QUOTES,
+                lemma_lookup={},
+            )
+
+        assert summary['version'] == before_full['dataset_version'] + 1
+        assert word_ids() == {
+            word: ident for word, ident in original_ids.items() if word != 'polish'
+        }
+        report = publisher.verify_database(rw_conn)
+        assert report['status'] == 'OK'
+        assert report['dataset_version'] == summary['version']
+        with rw_conn.cursor() as cur:
+            cur.execute(
+                'SELECT w.word, s.en_def FROM words w '
+                'JOIN word_senses s ON s.word_id = w.id '
+                'WHERE w.word IN (%s, %s, %s)',
+                ('Polish', 'polish', 'lateword'),
+            )
+            assert {row['word']: row['en_def'] for row in cur.fetchall()} == {
+                'Polish': 'of Poland', 'lateword': 'word used by a late edition',
+            }
+            cur.execute(
+                'SELECT id FROM daily_quotes WHERE id IN (%s, %s, %s)',
+                (legacy_quote_id, late_quote_id, retired_quote_id),
+            )
+            assert {row['id'] for row in cur.fetchall()} == {legacy_quote_id, late_quote_id}
+            for query, param in (
+                ('SELECT 1 FROM word_senses WHERE word_id = %s', original_ids['polish']),
+                ('SELECT 1 FROM word_example_map WHERE word_id = %s', original_ids['polish']),
+                ('SELECT 1 FROM word_example_map WHERE example_id = %s', retired_example_id),
+                ('SELECT 1 FROM examples WHERE id = %s', retired_example_id),
+            ):
+                cur.execute(query, (param,))
+                assert cur.fetchone() is None
+            cur.execute(
+                'SELECT TABLE_NAME FROM information_schema.TABLES '
+                'WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s',
+                ('word_random_buckets',),
+            )
+            assert cur.fetchone() is None
+            cur.execute(
+                'SELECT COLUMN_NAME FROM information_schema.COLUMNS '
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'words' "
+                "AND COLUMN_NAME IN ('rand_key', 'bnc_rank', 'frq_rank')"
+            )
+            assert cur.fetchone() is None
+        rw_conn.commit()

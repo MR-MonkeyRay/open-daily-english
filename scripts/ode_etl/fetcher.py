@@ -221,13 +221,10 @@ def iter_ecdict_csv(
                 'ngsl_tier': ngsl_tier,
                 'collins': collins,
                 'oxford_3000': oxford,
-                'bnc_rank': bnc,
-                'frq_rank': frq,
                 'pos_mask': pos_mask,
                 'tag_csv': tags_csv,
                 'exchange': exchange,
                 'senses': senses,
-                'rand_key': normalizer.deterministic_rand_key(word),
             }
 
 
@@ -307,8 +304,6 @@ def iter_kaikki_jsonl(
                 'ngsl_tier': None,
                 'collins': 0,
                 'oxford_3000': 0,
-                'bnc_rank': 0,
-                'frq_rank': 0,
                 'pos_mask': normalizer.compute_pos_mask([pos]),
                 'tag_csv': None,
                 'exchange': {},
@@ -320,7 +315,6 @@ def iter_kaikki_jsonl(
                         'kaikki',
                     )
                 ],
-                'rand_key': normalizer.deterministic_rand_key(word),
             }
 
 
