@@ -3,14 +3,9 @@
 --
 -- Database Schema (MySQL 8.0+ / MariaDB 10.6+ Compatible)
 -- Charset: utf8mb4 / utf8mb4_unicode_ci
+-- Select an existing database before running this script.
 
 SET NAMES utf8mb4;
-
-CREATE DATABASE IF NOT EXISTS open_daily_english
-    CHARACTER SET utf8mb4
-    COLLATE utf8mb4_unicode_ci;
-
-USE open_daily_english;
 
 -- 1. Core Lexicon Table
 CREATE TABLE IF NOT EXISTS words (

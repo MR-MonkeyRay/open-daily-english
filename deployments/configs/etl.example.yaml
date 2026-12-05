@@ -9,7 +9,7 @@ database:
   host: "host.docker.internal"
   # 数据库服务端口（取值范围：1–65535，默认 3306）
   port: 3306
-  # 数据库名称（需与 api.yaml 中的库名保持一致）
+  # 已创建的数据库名称（默认 open_daily_english，需与 api.yaml 中的库名一致）
   name: "open_daily_english"
   # 离线批处理专用读写账号（需具备建表与 RENAME TABLE 原子换表权限，详见 scripts/grants.example.sql）
   user: "ode_etl_rw"
@@ -24,7 +24,7 @@ etl:
   mode: "seed"
   # 语料下载与 ETag 元数据缓存目录（容器内默认挂载路径为 "/work/data"，本地运行示例："./data/etl"）
   data_dir: "/work/data"
-  # 导入前是否自动执行 schema.sql 初始化基础表结构（可选值：true | false）
+  # 导入前是否在 database.name 指定的现有库中创建缺失的表（默认 true，不负责创建数据库）
   init_schema: true
   # 影子表切换后是否执行数据规模、分桶连续性与开源许可红线校验（可选值：true | false）
   verify_after_import: true

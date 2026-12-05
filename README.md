@@ -51,12 +51,18 @@ open-daily-english/
 
 ### 前置准备：初始化外部数据库与最小权限账号
 
-在外部 MySQL 8.0+ 或 MariaDB 10.6+ 实例上创建表结构并配置读写分离的最小权限双账号（执行前请先修改 `scripts/grants.example.sql` 中的示例密码）：
+在外部 MySQL 8.0+ 或 MariaDB 10.6+ 实例上，先用 `scripts/grants.example.sql` 创建数据库并配置最小权限账号，再用 `scripts/schema.sql` 在指定库中建表。执行前请替换授权脚本中的示例密码，并将 `MYSQL_HOST` 改为实际地址。
+
+默认库名为 `open_daily_english`。若使用自定义库名，请统一修改授权脚本中所有库名引用、下方的 `DB_NAME`，以及 `api.yaml` 和 `etl.yaml` 中的 `database.name`。
 
 ```bash
-mysql -h <MYSQL_HOST> -P 3306 -u root -p < scripts/schema.sql
-mysql -h <MYSQL_HOST> -P 3306 -u root -p < scripts/grants.example.sql
+MYSQL_HOST='127.0.0.1'
+DB_NAME='open_daily_english'
+mysql -h "$MYSQL_HOST" -P 3306 -u root -p < scripts/grants.example.sql
+mysql -h "$MYSQL_HOST" -P 3306 -u root -p --database="$DB_NAME" < scripts/schema.sql
 ```
+
+`etl.init_schema` 默认为 `true`，导入前仅在 `database.name` 指定的现有库中创建缺失的表。如果旧版 ETL 将数据误写入 `open_daily_english`，修复后这些数据仍留在原库；如需在目标库中使用，请另行迁移。
 
 ### 启动容器服务（`deployments/` 自包含部署）
 

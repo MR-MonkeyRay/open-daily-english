@@ -10,6 +10,7 @@ import io
 import json
 import os
 import pathlib
+import re
 from unittest import mock
 import zipfile
 
@@ -22,6 +23,13 @@ from ode_etl import normalizer
 from ode_etl import publisher
 from ode_etl import seed_corpus
 import run_etl
+
+
+_SCHEMA_PATH = pathlib.Path(run_etl.__file__).resolve().with_name('schema.sql')
+_DATABASE_TARGET_STATEMENT = re.compile(
+    r'(?:^|;)\s*(?:CREATE\s+(?:DATABASE|SCHEMA)|USE)\b',
+    re.IGNORECASE | re.MULTILINE,
+)
 
 
 def test_strip_word_and_nfkc_normalization() -> None:
@@ -207,6 +215,25 @@ def test_fetcher_streaming_parsers_and_etag_cache(
     assert calls[0].get('user-agent') == fetcher.DEFAULT_USER_AGENT
     assert fetcher.DEFAULT_USER_AGENT.startswith('OpenDailyEnglish-ETL')
     assert 'google' not in fetcher.DEFAULT_USER_AGENT.lower()
+
+
+def test_schema_sql_does_not_create_or_select_database() -> None:
+    """Keeps the shipped SQL relative to the client's selected database."""
+    sql = _SCHEMA_PATH.read_text(encoding='utf-8')
+    assert not _DATABASE_TARGET_STATEMENT.search(sql)
+
+
+def test_apply_schema_does_not_create_or_select_database() -> None:
+    """Checks the statements sent to the already-connected database."""
+    conn = mock.MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
+
+    publisher.apply_schema(conn, _SCHEMA_PATH)
+
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    assert any(stmt.upper().startswith('CREATE TABLE ') for stmt in statements)
+    for stmt in statements:
+        assert not _DATABASE_TARGET_STATEMENT.search(stmt), stmt
 
 
 def test_verify_database_rejects_broken_invariants() -> None:

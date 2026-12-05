@@ -2,8 +2,9 @@
 -- SPDX-License-Identifier: GPL-3.0-only
 --
 -- MySQL 8.0+ / MariaDB 10.6+ 最小权限双账号授权配置样例
--- 说明：可在执行 `schema.sql` 之前或之后安全执行（脚本会预先幂等创建 `daily_editions` 表，
--- 确保全新的空库也能直接完成单表 INSERT 细粒度授权）。执行前请务必替换下方的示例强密码。
+-- 说明：全新部署时请先执行本脚本，再执行 `schema.sql`。本脚本会创建数据库，并预先幂等创建
+-- `daily_editions` 表，以便完成单表 INSERT 细粒度授权。执行前请务必替换下方的示例强密码。
+-- 若使用自定义库名，请替换下方所有 `open_daily_english` 引用（建库、建表与授权语句）。
 
 CREATE DATABASE IF NOT EXISTS open_daily_english
   CHARACTER SET utf8mb4
