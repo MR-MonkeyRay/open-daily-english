@@ -101,7 +101,7 @@
       <section class="surface-panel" aria-labelledby="random-heading">
         <div class="panel-header">
           <div class="panel-title-group">
-            <p class="panel-kicker">Random Explorer · 内存分桶采样 + 滑动预取</p>
+            <p class="panel-kicker">Random Explorer · 内存快照随机抽样 + 滑动预取</p>
             <h2 id="random-heading" class="panel-title">随机词卡与词典检索</h2>
           </div>
           <span class="queue-indicator">
