@@ -146,4 +146,151 @@ describe('useWordPrefetchQueue', () => {
     await pq.resetWithFilters({...DEFAULT_FILTERS, cefr: 'B1'});
     expect(pq.errorMessage.value).toContain('HTTP 500');
   });
+
+  it('awaits an in-flight low-watermark refill when the queue empties', async () => {
+    const batch1 = [1, 2, 3, 4, 5, 6].map((n) => makeWord(n, `word-${n}`));
+    const batch2 = [7, 8, 9, 10].map((n) => makeWord(n, `word-${n}`));
+    let resolveRefill: ((resp: Response) => void) | null = null;
+    let callCount = 0;
+
+    const fetchMock = vi.fn(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return Promise.resolve(
+          new Response(JSON.stringify(makeEnvelope(batch1)), {status: 200}),
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        resolveRefill = resolve;
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pq = useWordPrefetchQueue(DEFAULT_FILTERS);
+    await pq.resetWithFilters(DEFAULT_FILTERS);
+
+    // Advance down to LOW_WATERMARK (2), starting background refill #2.
+    await pq.nextWord(); // word-2 (4 left)
+    await pq.nextWord(); // word-3 (3 left)
+    await pq.nextWord(); // word-4 (2 left) -> starts deferred refill #2
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Drain remaining buffered words while refill #2 is still in flight.
+    await pq.nextWord(); // word-5 (1 left)
+    await pq.nextWord(); // word-6 (0 left)
+    expect(pq.bufferedCount.value).toBe(0);
+
+    // Next click must await refill #2 rather than firing a duplicate request or erroring.
+    const pendingNext = pq.nextWord();
+    expect(pq.isLoading.value).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    if (resolveRefill !== null) {
+      (resolveRefill as (resp: Response) => void)(
+        new Response(JSON.stringify(makeEnvelope(batch2)), {status: 200}),
+      );
+    }
+    await pendingNext;
+
+    expect(pq.currentWord.value?.word).toBe('word-7');
+    expect(pq.bufferedCount.value).toBe(3);
+    expect(pq.errorMessage.value).toBe('');
+    expect(pq.isLoading.value).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a stale awaited nextWord when resetWithFilters preempts it', async () => {
+    const batchA1 = [1, 2, 3, 4, 5, 6].map((n) => makeWord(n, `a-${n}`));
+    const batchA2 = [7, 8].map((n) => makeWord(n, `a-${n}`));
+    const batchB = [50, 51].map((n) => makeWord(n, `b-${n}`));
+    let resolveSlowRefill: ((resp: Response) => void) | null = null;
+    let aCalls = 0;
+
+    const fetchMock = vi.fn((input: string | URL | Request) => {
+      const urlStr = String(input);
+      if (urlStr.includes('cefr=B2')) {
+        return Promise.resolve(
+          new Response(JSON.stringify(makeEnvelope(batchB)), {status: 200}),
+        );
+      }
+      aCalls += 1;
+      if (aCalls === 1) {
+        return Promise.resolve(
+          new Response(JSON.stringify(makeEnvelope(batchA1)), {status: 200}),
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        resolveSlowRefill = resolve;
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pq = useWordPrefetchQueue(DEFAULT_FILTERS);
+    await pq.resetWithFilters(DEFAULT_FILTERS);
+
+    // Drain queue so nextWord() awaits slow refill #2 of generation 1.
+    for (let i = 0; i < 5; i += 1) {
+      await pq.nextWord();
+    }
+    const staleNext = pq.nextWord();
+    expect(pq.isLoading.value).toBe(true);
+
+    // Preempt with a new filter before slow refill #2 settles.
+    await pq.resetWithFilters({...DEFAULT_FILTERS, cefr: 'B2'});
+    expect(pq.currentWord.value?.word).toBe('b-50');
+    expect(pq.bufferedCount.value).toBe(1);
+    expect(pq.isLoading.value).toBe(false);
+
+    // Settling the stale refill must not alter generation 2's state.
+    if (resolveSlowRefill !== null) {
+      (resolveSlowRefill as (resp: Response) => void)(
+        new Response(JSON.stringify(makeEnvelope(batchA2)), {status: 200}),
+      );
+    }
+    await staleNext;
+
+    expect(pq.currentWord.value?.word).toBe('b-50');
+    expect(pq.bufferedCount.value).toBe(1);
+    expect(pq.errorMessage.value).toBe('');
+    expect(pq.isLoading.value).toBe(false);
+  });
+
+  it('surfaces real HTTP error when an awaited refill fails after initial load', async () => {
+    const batch1 = [1, 2, 3, 4, 5, 6].map((n) => makeWord(n, `word-${n}`));
+    let resolveFailingRefill: ((resp: Response) => void) | null = null;
+    let callCount = 0;
+
+    const fetchMock = vi.fn(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return Promise.resolve(
+          new Response(JSON.stringify(makeEnvelope(batch1)), {status: 200}),
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        resolveFailingRefill = resolve;
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pq = useWordPrefetchQueue(DEFAULT_FILTERS);
+    await pq.resetWithFilters(DEFAULT_FILTERS);
+
+    for (let i = 0; i < 5; i += 1) {
+      await pq.nextWord();
+    }
+    expect(pq.bufferedCount.value).toBe(0);
+
+    const pendingNext = pq.nextWord();
+    if (resolveFailingRefill !== null) {
+      (resolveFailingRefill as (resp: Response) => void)(
+        new Response('Server Error', {status: 500}),
+      );
+    }
+    await pendingNext;
+
+    expect(pq.errorMessage.value).toContain('HTTP 500');
+    expect(pq.errorMessage.value).not.toContain('暂无匹配词条');
+    expect(pq.isLoading.value).toBe(false);
+  });
 });
