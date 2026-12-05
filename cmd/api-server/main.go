@@ -34,6 +34,12 @@ func defaultConfigPath() string {
 	return "deployments/configs/api.example.yaml"
 }
 
+func warnIfDefaultDailySecretSalt(salt string) {
+	if salt == config.DefaultDailySecretSalt {
+		log.Println("[api-server] WARNING: lexicon.daily_secret_salt uses the public default, so daily picks are predictable. Changing the salt changes picks for dates not yet stored in daily_editions; stored editions stay unchanged.")
+	}
+}
+
 func run(ctx context.Context, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("api-server", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -51,6 +57,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
+
+	warnIfDefaultDailySecretSalt(cfg.Lexicon.DailySecretSalt)
 
 	clk, err := clock.New(cfg.Server.Timezone)
 	if err != nil {

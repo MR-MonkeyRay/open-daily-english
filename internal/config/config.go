@@ -19,6 +19,9 @@ import (
 // DefaultAPIPort is the sequential port assigned to the Go API server (web uses 10620).
 const DefaultAPIPort = 10621
 
+// DefaultDailySecretSalt is the public salt used when no override is configured.
+const DefaultDailySecretSalt = "open-daily-english-v1"
+
 // ServerConfig configures the HTTP listener, timeouts, and optional IANA timezone override.
 type ServerConfig struct {
 	Host              string        `yaml:"host"`
@@ -92,7 +95,7 @@ func Default() Config {
 			WriteTimeout:    5 * time.Second,
 		},
 		Lexicon: LexiconConfig{
-			DailySecretSalt:    "open-daily-english-v1",
+			DailySecretSalt:    DefaultDailySecretSalt,
 			ReloadPollInterval: 60 * time.Second,
 		},
 		Security: SecurityConfig{

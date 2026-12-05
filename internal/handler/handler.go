@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/formatter"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
@@ -104,7 +105,7 @@ func New(
 	}
 	salt := strings.TrimSpace(opts.Salt)
 	if salt == "" {
-		salt = "open-daily-english-v1"
+		salt = config.DefaultDailySecretSalt
 	}
 	var lim *ipLimiter
 	if opts.RateLimitEnabled {

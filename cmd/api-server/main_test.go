@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
@@ -42,6 +44,31 @@ func TestDefaultConfigPathFallback(t *testing.T) {
 
 	if got, want := defaultConfigPath(), "deployments/configs/api.yaml"; got != want {
 		t.Errorf("defaultConfigPath() with deployments/configs/api.yaml = %q, want %q", got, want)
+	}
+}
+
+func TestWarnIfDefaultDailySecretSalt(t *testing.T) {
+	var logs bytes.Buffer
+	originalOutput := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(originalOutput) })
+
+	warnIfDefaultDailySecretSalt(config.Default().Lexicon.DailySecretSalt)
+	got := logs.String()
+	if strings.Count(got, "\n") != 1 || !strings.Contains(got, "[api-server] WARNING: lexicon.daily_secret_salt uses the public default") {
+		t.Errorf("default salt should log one warning; got %q", got)
+	}
+	if !strings.Contains(got, "dates not yet stored in daily_editions; stored editions stay unchanged") {
+		t.Errorf("warning should explain the effect of changing the salt; got %q", got)
+	}
+	if strings.Contains(got, config.DefaultDailySecretSalt) {
+		t.Error("warning should not log the salt")
+	}
+
+	logs.Reset()
+	warnIfDefaultDailySecretSalt("custom-salt")
+	if logs.Len() != 0 {
+		t.Error("custom salt should not log a warning")
 	}
 }
 
