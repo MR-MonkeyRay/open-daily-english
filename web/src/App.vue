@@ -84,100 +84,9 @@
           </template>
         </div>
 
-        <article v-if="dailyEdition" class="word-card">
-          <div class="word-headline-row">
-            <h3 class="headword">{{ dailyEdition.word.word }}</h3>
-            <div class="badge-row">
-              <span
-                v-if="dailyEdition.word.cefr"
-                class="meta-badge meta-badge-cefr"
-              >
-                CEFR {{ dailyEdition.word.cefr }}
-              </span>
-              <span
-                v-if="dailyEdition.word.oxford_3000"
-                class="meta-badge meta-badge-oxford"
-              >
-                Oxford 3000
-              </span>
-              <span v-if="dailyEdition.word.collins" class="meta-badge">
-                Collins {{ dailyEdition.word.collins }}★
-              </span>
-              <span v-if="dailyEdition.word.ngsl_tier" class="meta-badge">
-                {{ dailyEdition.word.ngsl_tier }}
-              </span>
-            </div>
-          </div>
-
-          <div v-if="dailyEdition.word.ipa" class="ipa-row">
-            <button
-              v-if="dailyEdition.word.ipa.uk"
-              type="button"
-              class="ipa-btn"
-              @click="speakWord(dailyEdition.word.word, 'en-GB')"
-            >
-              <span>UK {{ dailyEdition.word.ipa.uk }}</span>
-              <span aria-hidden="true">🔊</span>
-            </button>
-            <button
-              v-if="dailyEdition.word.ipa.us"
-              type="button"
-              class="ipa-btn"
-              @click="speakWord(dailyEdition.word.word, 'en-US')"
-            >
-              <span>US {{ dailyEdition.word.ipa.us }}</span>
-              <span aria-hidden="true">🔊</span>
-            </button>
-          </div>
-
-          <ul v-if="dailyEdition.word.senses?.length" class="sense-list">
-            <li
-              v-for="(sense, idx) in dailyEdition.word.senses"
-              :key="idx"
-              class="sense-item"
-            >
-              <span class="sense-pos">{{ sense.pos }}</span>
-              <span v-if="sense.zh" class="sense-zh">{{ sense.zh }}</span>
-              <span v-if="sense.en" class="sense-en">{{ sense.en }}</span>
-            </li>
-          </ul>
-
-          <div v-if="dailyEdition.word.exchange" class="exchange-row">
-            <span>词形变化:</span>
-            <span
-              v-for="(val, key) in dailyEdition.word.exchange"
-              :key="key"
-            >
-              {{ formatExchangeLabel(String(key)) }}: {{ val }}
-            </span>
-          </div>
-
-          <template v-if="dailyEdition.word.examples?.length">
-            <p class="section-subhead">双语例句 · Attributed Examples</p>
-            <ul class="example-list">
-              <li
-                v-for="(ex, idx) in dailyEdition.word.examples"
-                :key="idx"
-                class="example-item"
-              >
-                <p class="example-en">{{ ex.en }}</p>
-                <p class="example-zh">{{ ex.zh }}</p>
-                <p class="attribution-line">
-                  {{ formatExampleAttribution(ex) }}
-                </p>
-              </li>
-            </ul>
-          </template>
-
-          <div class="quote-box">
-            <p class="quote-en">“{{ dailyEdition.quote.en }}”</p>
-            <p class="quote-zh">{{ dailyEdition.quote.zh }}</p>
-            <div class="quote-meta-row">
-              <span>— {{ dailyEdition.quote.author }} · {{ dailyEdition.quote.category }}</span>
-              <span>{{ formatQuoteAttribution(dailyEdition.quote) }}</span>
-            </div>
-          </div>
-        </article>
+        <WordCard v-if="dailyEdition" :word="dailyEdition.word">
+          <QuoteBox :quote="dailyEdition.quote" />
+        </WordCard>
       </section>
 
       <!-- Right Column: 0ms Prefetch Random Explorer -->
@@ -308,91 +217,9 @@
           {{ lookupError || prefetch.errorMessage.value }}
         </div>
 
-        <article v-if="displayedRandomWord" class="word-card">
-          <div class="word-headline-row">
-            <h3 class="headword">{{ displayedRandomWord.word }}</h3>
-            <div class="badge-row">
-              <span
-                v-if="displayedRandomWord.cefr"
-                class="meta-badge meta-badge-cefr"
-              >
-                CEFR {{ displayedRandomWord.cefr }}
-              </span>
-              <span
-                v-if="displayedRandomWord.oxford_3000"
-                class="meta-badge meta-badge-oxford"
-              >
-                Oxford 3000
-              </span>
-              <span
-                v-for="tag in displayedRandomWord.tags ?? []"
-                :key="tag"
-                class="meta-badge"
-              >
-                {{ tag }}
-              </span>
-            </div>
-          </div>
+        <WordCard v-if="displayedRandomWord" :word="displayedRandomWord" />
 
-          <div v-if="displayedRandomWord.ipa" class="ipa-row">
-            <button
-              v-if="displayedRandomWord.ipa.uk"
-              type="button"
-              class="ipa-btn"
-              @click="speakWord(displayedRandomWord.word, 'en-GB')"
-            >
-              <span>UK {{ displayedRandomWord.ipa.uk }}</span>
-              <span aria-hidden="true">🔊</span>
-            </button>
-            <button
-              v-if="displayedRandomWord.ipa.us"
-              type="button"
-              class="ipa-btn"
-              @click="speakWord(displayedRandomWord.word, 'en-US')"
-            >
-              <span>US {{ displayedRandomWord.ipa.us }}</span>
-              <span aria-hidden="true">🔊</span>
-            </button>
-          </div>
-
-          <ul v-if="displayedRandomWord.senses?.length" class="sense-list">
-            <li
-              v-for="(sense, idx) in displayedRandomWord.senses"
-              :key="idx"
-              class="sense-item"
-            >
-              <span class="sense-pos">{{ sense.pos }}</span>
-              <span v-if="sense.zh" class="sense-zh">{{ sense.zh }}</span>
-              <span v-if="sense.en" class="sense-en">{{ sense.en }}</span>
-            </li>
-          </ul>
-
-          <template v-if="displayedRandomWord.examples?.length">
-            <p class="section-subhead">双语例句 · Attributed Examples</p>
-            <ul class="example-list">
-              <li
-                v-for="(ex, idx) in displayedRandomWord.examples"
-                :key="idx"
-                class="example-item"
-              >
-                <p class="example-en">{{ ex.en }}</p>
-                <p class="example-zh">{{ ex.zh }}</p>
-                <p class="attribution-line">
-                  {{ formatExampleAttribution(ex) }}
-                </p>
-              </li>
-            </ul>
-          </template>
-        </article>
-
-        <div v-if="randomQuote" class="quote-box">
-          <p class="quote-en">“{{ randomQuote.en }}”</p>
-          <p class="quote-zh">{{ randomQuote.zh }}</p>
-          <div class="quote-meta-row">
-            <span>— {{ randomQuote.author }} · {{ randomQuote.category }}</span>
-            <span>{{ formatQuoteAttribution(randomQuote) }}</span>
-          </div>
-        </div>
+        <QuoteBox v-if="randomQuote" :quote="randomQuote" />
       </section>
     </main>
 
@@ -514,12 +341,13 @@
 
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, reactive, ref} from 'vue';
+import QuoteBox from './components/QuoteBox.vue';
+import WordCard from './components/WordCard.vue';
 import {useWordPrefetchQueue} from './composables/prefetch_queue';
 import type {
   ApiEnvelope,
   BilingualQuote,
   DailyEdition,
-  ExampleSentence,
   LexicalWord,
   OutputFormat,
   RandomFilterOptions,
@@ -558,17 +386,6 @@ const FORMAT_ACCEPT_MAP: Record<OutputFormat, string> = {
   markdown: 'text/markdown',
   svg: 'image/svg+xml',
   js: 'application/javascript',
-};
-
-const EXCHANGE_LABELS: Record<string, string> = {
-  p: '过去式',
-  d: '过去分词',
-  i: '现在分词',
-  '3': '三单',
-  r: '比较级',
-  t: '最高级',
-  s: '复数',
-  '0': '词干',
 };
 
 const serviceMeta = ref<ServiceMeta | null>(null);
@@ -680,33 +497,6 @@ const curlPreview = computed<string>(() => {
   const accept = FORMAT_ACCEPT_MAP[playgroundFormat.value];
   return `curl -i -H 'Accept: ${accept}' '${origin}${playgroundRequestUrl.value}'`;
 });
-
-function formatExchangeLabel(code: string): string {
-  return EXCHANGE_LABELS[code] ?? code;
-}
-
-function formatExampleAttribution(ex: ExampleSentence): string {
-  const base = `来源: ${ex.source} · ${ex.license}`;
-  const attr = ex.attribution?.trim();
-  return attr ? `${base} (${attr})` : base;
-}
-
-function formatQuoteAttribution(quote: BilingualQuote): string {
-  const base = `${quote.source} (${quote.license})`;
-  const attr = quote.attribution?.trim();
-  return attr ? `${base} · ${attr}` : base;
-}
-
-function speakWord(text: string, lang: 'en-GB' | 'en-US'): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    return;
-  }
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = lang;
-  utterance.rate = 0.94;
-  window.speechSynthesis.speak(utterance);
-}
 
 async function loadServiceMeta(): Promise<void> {
   try {
