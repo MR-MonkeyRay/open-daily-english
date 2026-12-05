@@ -132,14 +132,13 @@ docker compose up -d api-server web-gateway
 | :--- | :--- | :--- | :--- | :--- |
 | **ECDICT (`ecdict.mini.csv` & `lemma.en.txt`)** | skywind3000（韦易笑） | [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT) | `MIT` | `incremental`/`full` 模式在线拉取基础词头、英汉释义、柯林斯星级、牛津 3000 标记、词频排名、考试标签、词形变化及词干还原表 |
 | **Kaikki.org English Wiktionary Data** | Tatu Ylönen & Wiktionary Contributors（基于 [wiktextract](https://github.com/tatuylonen/wiktextract) 提取） | [Kaikki.org Raw Dictionary Data](https://kaikki.org/dictionary/rawdata.html) | 数据 `CC-BY-SA-4.0`（兼容 `GFDL`）<br>提取工具 `MIT` | 提取英式（RP）与美式（GA）双音标 IPA、结构化英文义项及中文译词（支持 `full` 模式离线 JSONL 流式导入与种子融合） |
-| **Open English WordNet (OEWN) 2025+** | Global WordNet Association | [en-word.net](https://en-word.net/downloads) · [globalwordnet/english-wordnet](https://github.com/globalwordnet/english-wordnet) | `CC-BY-4.0` | 英文同义词集（Synset）释义校对与种子词库融合（表结构原生支持 `synset_id` 映射） |
-| **Chinese Open Wordnet (COW) v1.1** | Francis Bond & Shan Wang (Bond Lab) | [Chinese Open Wordnet](https://bond-lab.github.io/cow/) · [bond-lab/cow](https://github.com/bond-lab/cow) | `WordNet`（Princeton WordNet 宽松许可） | 汉语同义词集与英文义项跨语言概念对齐参考 |
+| **Open English WordNet (OEWN) 2025+** | Global WordNet Association | [en-word.net](https://en-word.net/downloads) · [globalwordnet/english-wordnet](https://github.com/globalwordnet/english-wordnet) | `CC-BY-4.0` | 内置种子词库英文释义的整理来源（种子词义 `source` 标注 `+oewn`）；当前没有自动导入流程，`synset_id` 列暂未填充 |
 | **CEFR-J Vocabulary Profile v1.5** | 东京外国语大学投野由纪夫研究室（Tono Lab, TUFS） | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | Tono Lab 免费学术与商用署名许可 | `incremental`/`full` 模式在线拉取核心词汇 `A1`–`B2` 权威难度等级映射 |
 | **Octanove Vocabulary Profile C1/C2 v1.0** | Octanove Labs | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | `CC-BY-SA-4.0` | `incremental`/`full` 模式在线拉取高阶学术与专业词汇 `C1`–`C2` 难度等级映射 |
-| **New General Service List (NGSL) 1.2** | Charles Browne, Brent Culligan & Joseph Phillips | [newgeneralservicelist.com](https://www.newgeneralservicelist.com/new-general-service-list) | `CC-BY-SA-4.0` | 核心高频词族分层标签体系（`NGSL` / `NGSL_SPOKEN` / `NAWL` / `TSL` / `BSL`） |
+| **New General Service List (NGSL) 1.2** | Charles Browne, Brent Culligan & Joseph Phillips | [newgeneralservicelist.com](https://www.newgeneralservicelist.com/new-general-service-list) | `CC-BY-SA-4.0` | 内置种子词库 `ngsl_tier` 分层标注（`NGSL` / `NGSL_SPOKEN` / `NAWL` / `TSL` / `BSL`）的来源；在线模式尚未拉取 NGSL 词表 |
 | **Tatoeba & ManyThings.org (`cmn-eng`)** | Tatoeba Contributors & Charles Kelly (ManyThings.org) | [Tatoeba Downloads](https://tatoeba.org/en/downloads) · [ManyThings.org Anki](https://www.manythings.org/anki/) | 例句全集 `CC-BY-2.0-FR`<br>谚语子集 `CC0-1.0` | `incremental`/`full` 模式在线拉取中英双语例句并完整保留原生贡献者编号署名；收录公有领域英语谚语子集 |
-| **English Wikiquote** | Wikiquote Contributors | [en.wikiquote.org](https://en.wikiquote.org/wiki/Main_Page) | `CC-BY-SA-4.0` | 提供带出处与作者署名的每日双语名言与格言金句 |
-| **Open Daily English Curated Seed Corpus** | Open Daily English Authors & Classical Public Domain Works | 仓库内置 [`scripts/ode_etl/seed_corpus.py`](scripts/ode_etl/seed_corpus.py) | `CC0-1.0` | 提供零外网依赖冷启动词库（含现代工程技术词汇、自编 CC0 双语例句及古典公有领域文献名言） |
+| **English Wikiquote** | Wikiquote Contributors | [en.wikiquote.org](https://en.wikiquote.org/wiki/Main_Page) | `CC-BY-SA-4.0` | 内置种子名言中标注 `wikiquote` 的条目（英文原文与出处，逐条标注 `CC-BY-SA-4.0`）；当前没有自动抓取流程 |
+| **Open Daily English Curated Seed Corpus** | Open Daily English Authors & Classical Public Domain Works | 仓库内置 [`scripts/ode_etl/seed_corpus.py`](scripts/ode_etl/seed_corpus.py) | 逐条标注：自编例句 `CC0-1.0`；Wikiquote 名言 `CC-BY-SA-4.0`；公有领域文献与 Tatoeba 谚语 `CC0-1.0`；词条释义随其上游（ECDICT / Kaikki / OEWN）许可 | 提供零外网依赖冷启动词库（含现代工程技术词汇、自编双语例句及名言格言） |
 
 ### 合规校验机制与明确排除的数据源
 

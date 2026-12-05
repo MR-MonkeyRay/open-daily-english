@@ -26,7 +26,7 @@ type ctxKey string
 const pathExtKey ctxKey = "ode_path_ext"
 
 // LicenseNotice summarizes upstream open-license corpus attributions in response metadata.
-const LicenseNotice = "ECDICT (MIT), Kaikki/Wiktionary (CC BY-SA 4.0), OEWN 2025+ (CC BY 4.0), COW v1.1, CEFR-J v1.5 / Octanove & NGSL 1.2 (CC BY-SA 4.0), Tatoeba / ManyThings (CC BY 2.0 FR / CC0 1.0), Wikiquote (CC BY-SA 4.0)."
+const LicenseNotice = "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
 
 var (
 	allFormatsSet = stringSet(formatter.AllFormats)
@@ -196,10 +196,13 @@ func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
 		Attributions: []string{
 			"skywind3000/ECDICT (MIT License)",
 			"Kaikki.org / Wiktionary via Wiktextract (CC BY-SA 4.0)",
-			"Open English WordNet 2025+ (CC BY 4.0) & Chinese Open Wordnet v1.1",
-			"CEFR-J v1.5 (Tono Lab) & Octanove C1/C2 / NGSL 1.2 (CC BY-SA 4.0)",
-			"Tatoeba & ManyThings.org Bilingual Sentences (CC BY 2.0 FR / CC0 1.0)",
-			"Wikiquote Bilingual Proverbs & Quotes (CC BY-SA 4.0)",
+			"Open English WordNet (CC BY 4.0)",
+			"CEFR-J Vocabulary Profile v1.5 (Tono Lab, TUFS; attribution required)",
+			"Octanove Vocabulary Profile C1/C2 v1.0 (CC BY-SA 4.0)",
+			"New General Service List 1.2 (CC BY-SA 4.0)",
+			"Tatoeba & ManyThings.org bilingual sentences (CC BY 2.0 FR)",
+			"English Wikiquote (CC BY-SA 4.0)",
+			"Open Daily English curated entries (CC0 1.0 / public domain where marked)",
 		},
 	}
 

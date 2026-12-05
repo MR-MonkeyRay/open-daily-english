@@ -94,7 +94,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
     "server_timezone": "Asia/Shanghai",
     "utc_offset": "+08:00",
     "next_rollover_in_sec": 41205,
-    "license_notice": "ECDICT (MIT), Kaikki/Wiktionary (CC BY-SA 4.0), OEWN 2025+ (CC BY 4.0), COW v1.1, CEFR-J v1.5 / Octanove & NGSL 1.2 (CC BY-SA 4.0), Tatoeba / ManyThings (CC BY 2.0 FR / CC0 1.0), Wikiquote (CC BY-SA 4.0)."
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
 }
 ```
@@ -260,7 +260,7 @@ JSON 响应示例（`200 OK`）：
     "server_timezone": "Asia/Shanghai",
     "utc_offset": "+08:00",
     "next_rollover_in_sec": 39600,
-    "license_notice": "ECDICT (MIT), Kaikki/Wiktionary (CC BY-SA 4.0), OEWN 2025+ (CC BY 4.0), COW v1.1, CEFR-J v1.5 / Octanove & NGSL 1.2 (CC BY-SA 4.0), Tatoeba / ManyThings (CC BY 2.0 FR / CC0 1.0), Wikiquote (CC BY-SA 4.0)."
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
 }
 ```

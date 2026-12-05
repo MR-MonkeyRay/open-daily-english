@@ -1,6 +1,12 @@
 # Copyright 2026 Open Daily English Authors
 # SPDX-License-Identifier: GPL-3.0-only
-"""Curated open-license bilingual seed corpus for zero-network bootstrap."""
+"""Curated open-license bilingual seed corpus for zero-network bootstrap.
+
+Licensing is per record, not per file: every example and quote carries its own
+`license` and `attribution`, and curated senses keep the licenses of the
+upstream sources named in their `source` field (ECDICT, Kaikki/Wiktionary,
+OEWN). The file header's GPL notice covers the code only.
+"""
 
 from __future__ import annotations
 
