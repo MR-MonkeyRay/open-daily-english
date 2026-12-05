@@ -562,6 +562,21 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
+  it('sends word lookups with the original headword case', async () => {
+    const fetchSpy = vi.mocked(globalThis.fetch);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.find('input[type="search"]').setValue('Polish');
+    await wrapper.find('form.lookup-bar').trigger('submit');
+    await flushPromises();
+
+    const calledUrls = fetchSpy.mock.calls.map((c) => String(c[0]));
+    expect(calledUrls).toContain('/api/v1/words/Polish');
+    expect(calledUrls).not.toContain('/api/v1/words/polish');
+    wrapper.unmount();
+  });
+
   it('restores previous random word after lookup and clears lookup errors', async () => {
     const wrapper = mount(App);
     await flushPromises();

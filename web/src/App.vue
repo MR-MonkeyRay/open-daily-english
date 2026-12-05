@@ -814,7 +814,9 @@ async function lookupExactWord(): Promise<void> {
     return;
   }
   try {
-    const encoded = encodeURIComponent(query.toLowerCase());
+    // Keep the original case: the API matches case-exact headwords first
+    // (e.g. Polish vs polish) and falls back to the lowercase stripword.
+    const encoded = encodeURIComponent(query);
     const resp = await fetch(`/api/v1/words/${encoded}`, {
       headers: {Accept: 'application/json'},
     });
