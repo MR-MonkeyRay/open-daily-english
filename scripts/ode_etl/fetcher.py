@@ -4,7 +4,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
+from collections.abc import Mapping
 import csv
 import gzip
 import io
@@ -70,25 +71,24 @@ def fetch_with_etag(
         follow_redirects=True,
         timeout=timeout,
         headers=headers,
-    ) as client:
-        with client.stream('GET', url) as resp:
-            if resp.status_code == 304 and dest.exists():
-                return dest
-            resp.raise_for_status()
-            tmp_path = dest.with_suffix(f'{dest.suffix}.part')
-            with tmp_path.open('wb') as out_fh:
-                for chunk in resp.iter_bytes(chunk_size=131072):
-                    out_fh.write(chunk)
-            tmp_path.replace(dest)
-            meta_info = {
-                'url': url,
-                'etag': resp.headers.get('ETag'),
-                'last_modified': resp.headers.get('Last-Modified'),
-            }
-            meta_path.write_text(
-                json.dumps(meta_info, indent=2),
-                encoding='utf-8',
-            )
+    ) as client, client.stream('GET', url) as resp:
+        if resp.status_code == 304 and dest.exists():
+            return dest
+        resp.raise_for_status()
+        tmp_path = dest.with_suffix(f'{dest.suffix}.part')
+        with tmp_path.open('wb') as out_fh:
+            for chunk in resp.iter_bytes(chunk_size=131072):
+                out_fh.write(chunk)
+        tmp_path.replace(dest)
+        meta_info = {
+            'url': url,
+            'etag': resp.headers.get('ETag'),
+            'last_modified': resp.headers.get('Last-Modified'),
+        }
+        meta_path.write_text(
+            json.dumps(meta_info, indent=2),
+            encoding='utf-8',
+        )
     return dest
 
 

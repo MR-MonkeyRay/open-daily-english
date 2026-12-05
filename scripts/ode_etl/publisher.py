@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable
+from collections.abc import Iterator
+from collections.abc import Mapping
 import contextlib
 import dataclasses
 import json
@@ -12,13 +14,13 @@ import logging
 import pathlib
 import re
 import ssl
-from typing import Any, Literal
+from typing import Any
+from typing import Literal
 
 import pymysql
 from pymysql import connections
 
 from ode_etl import normalizer
-
 
 _HEADWORD_MIGRATION = '001_case_sensitive_headwords.sql'
 _MIGRATION_DIR = pathlib.Path('migrations')
@@ -42,7 +44,9 @@ _STAGING = CorpusTables(*(name + '_staging' for name in dataclasses.astuple(_LIV
 _OLD = CorpusTables(*(name + '_old' for name in dataclasses.astuple(_LIVE)))
 _STAGING_NAMES = dataclasses.astuple(_STAGING)
 _OLD_NAMES = dataclasses.astuple(_OLD)
-_TABLES = tuple(zip(dataclasses.astuple(_LIVE), _STAGING_NAMES, _OLD_NAMES))
+_TABLES = tuple(
+    zip(dataclasses.astuple(_LIVE), _STAGING_NAMES, _OLD_NAMES, strict=True)
+)
 _SWAP_TABLES = (*_STAGING_NAMES, *_OLD_NAMES)
 _COUNTED_TABLES = (
     (_LIVE.words, 'word_count'),

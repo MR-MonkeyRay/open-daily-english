@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import contextlib
 import gzip
-import io
 import json
 import os
 import pathlib
@@ -15,8 +14,9 @@ from unittest import mock
 import zipfile
 
 import httpx
+from pymysql import connections
+from pymysql import err
 import pytest
-from pymysql import connections, err
 
 from ode_etl import config as etl_config
 from ode_etl import fetcher
@@ -24,7 +24,6 @@ from ode_etl import normalizer
 from ode_etl import publisher
 from ode_etl import seed_corpus
 import run_etl
-
 
 _SCHEMA_PATH = pathlib.Path(run_etl.__file__).resolve().with_name('schema.sql')
 _HEADWORD_MIGRATION_PATH = (
@@ -183,7 +182,8 @@ def test_fetcher_streaming_parsers_and_etag_cache(
         zf.writestr('_about.txt', 'License header')
         zf.writestr(
             'cmn.txt',
-            'Small daily steps build lasting fluency.\t每天的一小步造就持久的流利度。\tCC-BY 2.0 (France) Attribution: tatoeba.org #123\n'
+            'Small daily steps build lasting fluency.\t每天的一小步造就持久的流利度。\t'
+            'CC-BY 2.0 (France) Attribution: tatoeba.org #123\n'
             'Small daily steps build lasting fluency.\t重复句子会被自动去重。\tCC-BY 2.0\n'
             'Hi!\t太短被过滤。\tCC-BY 2.0\n',
         )
@@ -408,12 +408,14 @@ def test_failed_import_cleans_staging_without_swapping_or_versioning() -> None:
         *[{'Create Table': 'AUTO_INCREMENT=19'}] * 4,
     ]
 
-    with pytest.raises(ValueError, match='Headword must not be empty'):
-        with publisher.etl_lock(conn):
-            publisher.publish_corpus(
-                conn, mode='seed', words=[{'word': ' '}], examples=(),
-                quotes=(), lemma_lookup={},
-            )
+    with (
+        pytest.raises(ValueError, match='Headword must not be empty'),
+        publisher.etl_lock(conn),
+    ):
+        publisher.publish_corpus(
+            conn, mode='seed', words=[{'word': ' '}], examples=(),
+            quotes=(), lemma_lookup={},
+        )
 
     statements = [call.args[0] for call in cur.execute.call_args_list]
     assert 'ALTER TABLE words_staging AUTO_INCREMENT = 19' in statements
@@ -726,14 +728,15 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
             ro_conn.commit()
 
         insert_edition('2026-11-27', original_ids['Polish'], legacy_quote_id)
-        with pytest.raises(err.OperationalError):
-            with ro_conn.cursor() as cur:
-                cur.execute('DELETE FROM words WHERE id = %s', (original_ids['Polish'],))
+        with pytest.raises(err.OperationalError), ro_conn.cursor() as cur:
+            cur.execute('DELETE FROM words WHERE id = %s', (original_ids['Polish'],))
         ro_conn.rollback()
 
-        with publisher.etl_lock(rw_conn):
-            with pytest.raises(RuntimeError, match='another ETL run holds the lock'):
-                run_etl.main(args)
+        with (
+            publisher.etl_lock(rw_conn),
+            pytest.raises(RuntimeError, match='another ETL run holds the lock'),
+        ):
+            run_etl.main(args)
 
         atomic_publish = publisher._atomic_publish
 

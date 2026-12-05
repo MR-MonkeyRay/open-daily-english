@@ -13,10 +13,11 @@ from typing import Any
 from unittest import mock
 
 from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-import pytest
 from pymysql import connections
+import pytest
 
 from ode_etl import config
 from ode_etl import publisher
@@ -231,7 +232,7 @@ def test_tls_context_uses_expected_verification_and_name(
 def ca_pem() -> bytes:
     signing_key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, 'Test CA')])
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = datetime.datetime.now(datetime.UTC)
     certificate = (
         x509.CertificateBuilder()
         .subject_name(name)
@@ -292,7 +293,7 @@ def test_cli_passes_connection_options_to_pymysql(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, mode: str | None
 ) -> None:
     password_file = tmp_path / 'password'
-    password_file.write_bytes('密码\r\n'.encode('utf-8'))
+    password_file.write_bytes('密码\r\n'.encode())
     settings = f'database:\n  password_file: {json.dumps(str(password_file))}\n'
     if mode is not None:
         settings += f'  tls: {{mode: {mode}}}\n'
@@ -301,7 +302,7 @@ def test_cli_passes_connection_options_to_pymysql(
 
     def deferred_connect(**kwargs: Any) -> mock.Mock:
         client = connections.Connection(defer_connect=True, **kwargs)
-        assert client.password == '密码'.encode('utf-8')
+        assert client.password == '密码'.encode()
         if mode in {'skip-verify', 'verify-full'}:
             assert client.ssl
             assert isinstance(kwargs['ssl'], ssl.SSLContext)
