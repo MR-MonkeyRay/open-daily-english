@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import dataclasses
 import pathlib
+import socket
+import ssl
 from typing import Any
 
 import yaml
@@ -18,7 +20,10 @@ DB_FIELD_TYPES = {
     'name': str,
     'user': str,
     'password': str,
+    'password_file': str,
+    'tls': dict,
 }
+TLS_FIELD_TYPES = {'mode': str, 'ca_file': str, 'server_name': str}
 ETL_FIELD_TYPES = {
     'mode': str,
     'data_dir': str,
@@ -45,6 +50,8 @@ class DatabaseSettings:
     name: str = 'open_daily_english'
     user: str = 'ode_etl_rw'
     password: str = ''
+    password_file: str = ''
+    tls: ssl.SSLContext | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -109,6 +116,102 @@ def _validate_section(
             )
 
 
+def _load_password(password: str, password_file: str) -> str:
+    if not password_file:
+        return password
+    if password:
+        raise ConfigError(
+            'database.password and database.password_file cannot both be set'
+        )
+    try:
+        password = pathlib.Path(password_file).read_bytes().decode('utf-8')
+    except (OSError, ValueError) as exc:
+        raise ConfigError(
+            f'Cannot read database.password_file {password_file!r}'
+        ) from exc
+    if password.endswith('\r\n'):
+        password = password[:-2]
+    elif password.endswith('\n'):
+        password = password[:-1]
+    if not password:
+        raise ConfigError(f'database.password_file {password_file!r} is empty')
+    return password
+
+
+class _ServerNameContext(ssl.SSLContext):
+    """Uses the certificate name even when PyMySQL connects to another host."""
+
+    def __new__(cls, server_name: str) -> _ServerNameContext:
+        context = super().__new__(cls, ssl.PROTOCOL_TLS_CLIENT)
+        context._server_name = server_name
+        return context
+
+    def wrap_socket(
+        self,
+        sock: socket.socket,
+        server_side: bool = False,
+        do_handshake_on_connect: bool = True,
+        suppress_ragged_eofs: bool = True,
+        server_hostname: str | None = None,
+        session: ssl.SSLSession | None = None,
+    ) -> ssl.SSLSocket:
+        """Wraps the socket using the configured name for TLS identity checks."""
+        return super().wrap_socket(
+            sock,
+            server_side=server_side,
+            do_handshake_on_connect=do_handshake_on_connect,
+            suppress_ragged_eofs=suppress_ragged_eofs,
+            server_hostname=self._server_name,
+            session=session,
+        )
+
+
+def _load_tls(tls_raw: dict[str, Any]) -> ssl.SSLContext | None:
+    _validate_section('database.tls', tls_raw, TLS_FIELD_TYPES)
+    mode = tls_raw.get('mode', 'disabled')
+    if mode not in {'disabled', 'skip-verify', 'verify-full'}:
+        raise ConfigError(
+            f'Invalid database.tls.mode {mode!r}: '
+            'use disabled, skip-verify, or verify-full'
+        )
+    if mode != 'verify-full':
+        for key in ('ca_file', 'server_name'):
+            if key in tls_raw:
+                raise ConfigError(
+                    f'database.tls.{key} requires database.tls.mode verify-full'
+                )
+    if mode == 'disabled':
+        return None
+
+    server_name = tls_raw.get('server_name')
+    # PyMySQL supplies the connection host to wrap_socket by default.
+    context = (
+        _ServerNameContext(server_name)
+        if server_name
+        else ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    )
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    if mode == 'skip-verify':
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    else:
+        ca_file = tls_raw.get('ca_file')
+        if ca_file:
+            try:
+                context.load_verify_locations(cafile=ca_file)
+            except (OSError, ValueError) as exc:
+                raise ConfigError(
+                    f'Cannot load PEM certificates from database.tls.ca_file {ca_file!r}'
+                ) from exc
+            if not context.cert_store_stats()['x509']:
+                raise ConfigError(
+                    f'database.tls.ca_file {ca_file!r} contains no PEM certificates'
+                )
+        else:
+            context.load_default_certs()
+    return context
+
+
 def load_config(path: pathlib.Path) -> EtlConfig:
     """Loads and strictly validates an `EtlConfig` from `path`."""
     if not path.exists():
@@ -139,12 +242,15 @@ def load_config(path: pathlib.Path) -> EtlConfig:
         if not value:
             raise ConfigError(f'database.{key} must be non-empty')
 
+    password_file = db_raw.get('password_file', '')
     db_cfg = DatabaseSettings(
         host=db_host,
         port=db_port,
         name=db_name,
         user=db_user,
-        password=db_raw.get('password', ''),
+        password=_load_password(db_raw.get('password', ''), password_file),
+        password_file=password_file,
+        tls=_load_tls(db_raw.get('tls', {})),
     )
 
     etl_raw = raw.get('etl', {})

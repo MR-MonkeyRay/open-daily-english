@@ -76,8 +76,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             host=cfg.database.host,
             port=cfg.database.port,
             user=cfg.database.user,
-            password=cfg.database.password,
+            # PyMySQL encodes str passwords as Latin-1; keep file secrets UTF-8.
+            password=(
+                cfg.database.password.encode('utf-8')
+                if cfg.database.password_file
+                else cfg.database.password
+            ),
             database=cfg.database.name,
+            tls=cfg.database.tls or False,
         )
     ) as conn:
         if args.verify_only:

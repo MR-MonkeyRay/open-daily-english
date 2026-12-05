@@ -11,7 +11,8 @@ import json
 import logging
 import pathlib
 import re
-from typing import Any
+import ssl
+from typing import Any, Literal
 
 import pymysql
 from pymysql import connections
@@ -76,8 +77,10 @@ def connect_mysql(
     host: str,
     port: int,
     user: str,
-    password: str,
+    password: str | bytes,
     database: str,
+    *,
+    tls: ssl.SSLContext | Literal[False] | None = None,
 ) -> connections.Connection:
     """Opens a UTF-8mb4 PyMySQL connection to an external MySQL/MariaDB server.
 
@@ -87,6 +90,8 @@ def connect_mysql(
         user: Database username.
         password: Database password.
         database: Target schema name.
+        tls: TLS context to require, False to disable TLS, or None to leave
+            PyMySQL's defaults in place.
 
     Returns:
         Configured PyMySQL Connection instance.
@@ -100,6 +105,8 @@ def connect_mysql(
         charset='utf8mb4',
         autocommit=False,
         cursorclass=pymysql.cursors.DictCursor,
+        ssl=tls if tls is not False else None,
+        ssl_disabled=tls is False,
     )
 
 

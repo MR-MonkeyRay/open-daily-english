@@ -15,6 +15,15 @@ database:
   user: "ode_etl_rw"
   # 数据库账号密码
   password: "change_me_etl_writer_password"
+  # 使用 Docker Secrets 等文件提供密码时，请注释掉上面的 password；仅移除文件末尾的一个换行符。
+  # password_file: "/run/secrets/ode_etl_db_password"
+  # 数据库 TLS 模式：disabled（默认，不加密）；skip-verify（加密但不验证证书，只防被动窃听）；
+  # verify-full（推荐用于远程数据库，验证证书链和主机名）。
+  # tls:
+  #   mode: verify-full
+  #   # 仅 verify-full 可用：省略 ca_file 使用系统根证书；省略 server_name 使用 database.host。
+  #   ca_file: "/etc/open-daily-english/mysql-ca.pem"
+  #   server_name: "mysql.example.com"
 
 etl:
   # 运行模式（必选其一）：

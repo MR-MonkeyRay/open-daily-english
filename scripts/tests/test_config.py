@@ -4,12 +4,23 @@
 
 from __future__ import annotations
 
+import datetime
+import json
 import pathlib
 import re
+import ssl
+from typing import Any
+from unittest import mock
 
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 import pytest
+from pymysql import connections
 
 from ode_etl import config
+from ode_etl import publisher
+import run_etl
 
 
 @pytest.mark.parametrize(
@@ -92,3 +103,216 @@ def test_config_preserves_valid_values(tmp_path: pathlib.Path) -> None:
     assert cfg.etl.max_upstream_examples == 2
     assert cfg.etl.kaikki_jsonl_path == pathlib.Path('/work/data/words.jsonl')
     assert cfg.etl.http_user_agent == 'Custom ETL'
+
+
+@pytest.mark.parametrize(
+    ('secret', 'expected'),
+    [
+        ('密码', '密码'),
+        (' secret \n', ' secret '),
+        ('secret\r\n', 'secret'),
+        ('secret\r\n\r\n', 'secret\r\n'),
+        ('secret\r\n\n', 'secret\r\n'),
+        ('sec\r\nret\r', 'sec\r\nret\r'),
+    ],
+)
+def test_password_file_strips_one_trailing_newline(
+    tmp_path: pathlib.Path, secret: str, expected: str
+) -> None:
+    password_file = tmp_path / 'password'
+    password_file.write_bytes(secret.encode('utf-8'))
+    path = tmp_path / 'etl.yaml'
+    path.write_text(
+        f'database:\n  password: ""\n  password_file: {json.dumps(str(password_file))}\n',
+        encoding='utf-8',
+    )
+
+    assert config.load_config(path).database.password == expected
+
+
+@pytest.mark.parametrize('secret', [b'', b'\n', b'\r\n', b'\xff', None])
+def test_password_file_rejects_empty_or_unreadable_file(
+    tmp_path: pathlib.Path, secret: bytes | None
+) -> None:
+    password_file = tmp_path / 'password'
+    if secret is not None:
+        password_file.write_bytes(secret)
+    path = tmp_path / 'etl.yaml'
+    path.write_text(
+        f'database:\n  password_file: {json.dumps(str(password_file))}\n',
+        encoding='utf-8',
+    )
+
+    with pytest.raises(
+        config.ConfigError,
+        match=rf'database\.password_file.*{re.escape(str(password_file))}',
+    ):
+        config.load_config(path)
+
+
+@pytest.mark.parametrize(
+    ('settings', 'key'),
+    [
+        ('password: "secret"\n  password_file: "secret.txt"', 'password_file'),
+        ('password_file: false', 'password_file'),
+        ('password_file: null', 'password_file'),
+        ('tls: null', 'tls'),
+        ('tls: false', 'tls'),
+        ('tls: {mode: null}', 'tls.mode'),
+        ('tls: {mode: false}', 'tls.mode'),
+        ('tls: {mode: preferred}', 'tls.mode'),
+        ('tls: {unknown: true}', 'tls.unknown'),
+        ('tls: {mode: verify-full, ca_file: null}', 'tls.ca_file'),
+        ('tls: {mode: verify-full, server_name: null}', 'tls.server_name'),
+        ('tls: {mode: verify-full, ca_file: 123}', 'tls.ca_file'),
+        ('tls: {mode: verify-full, server_name: 123}', 'tls.server_name'),
+        ('tls: {ca_file: ""}', 'tls.ca_file'),
+        ('tls: {mode: disabled, server_name: ""}', 'tls.server_name'),
+        ('tls: {mode: skip-verify, ca_file: "ca.pem"}', 'tls.ca_file'),
+        ('tls: {mode: skip-verify, server_name: "mysql.example.com"}', 'tls.server_name'),
+    ],
+)
+def test_config_rejects_invalid_connection_settings(
+    tmp_path: pathlib.Path, settings: str, key: str
+) -> None:
+    path = tmp_path / 'etl.yaml'
+    path.write_text(f'database:\n  {settings}\n', encoding='utf-8')
+
+    with pytest.raises(config.ConfigError, match=re.escape(f'database.{key}')):
+        config.load_config(path)
+
+
+@pytest.mark.parametrize(
+    ('settings', 'verify_mode', 'check_hostname', 'server_name'),
+    [
+        ('mode: skip-verify', ssl.CERT_NONE, False, 'db.internal'),
+        ('mode: verify-full', ssl.CERT_REQUIRED, True, 'db.internal'),
+        (
+            'mode: verify-full, server_name: mysql.example.com',
+            ssl.CERT_REQUIRED,
+            True,
+            'mysql.example.com',
+        ),
+    ],
+)
+def test_tls_context_uses_expected_verification_and_name(
+    tmp_path: pathlib.Path,
+    settings: str,
+    verify_mode: ssl.VerifyMode,
+    check_hostname: bool,
+    server_name: str,
+) -> None:
+    path = tmp_path / 'etl.yaml'
+    path.write_text(
+        f'database:\n  host: db.internal\n  tls: {{{settings}}}\n',
+        encoding='utf-8',
+    )
+    with mock.patch.object(ssl.SSLContext, 'load_default_certs') as load_roots:
+        database = config.load_config(path).database
+    context = database.tls
+
+    assert context is not None
+    assert context.minimum_version == ssl.TLSVersion.TLSv1_2
+    assert context.verify_mode == verify_mode
+    assert context.check_hostname is check_hostname
+    if check_hostname:
+        load_roots.assert_called_once_with()
+    else:
+        load_roots.assert_not_called()
+
+    sock = mock.Mock()
+    with mock.patch.object(ssl.SSLSocket, '_create') as create_socket:
+        context.wrap_socket(sock, server_hostname=database.host)
+    create_socket.assert_called_once()
+    assert create_socket.call_args.kwargs['server_hostname'] == server_name
+
+
+@pytest.fixture
+def ca_pem() -> bytes:
+    signing_key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, 'Test CA')])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(signing_key.public_key())
+        .serial_number(1)
+        .not_valid_before(now)
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(signing_key, hashes.SHA256())
+    )
+    return certificate.public_bytes(serialization.Encoding.PEM)
+
+
+def test_tls_loads_only_configured_ca(
+    tmp_path: pathlib.Path, ca_pem: bytes
+) -> None:
+    ca_file = tmp_path / 'ca.pem'
+    ca_file.write_bytes(ca_pem)
+    path = tmp_path / 'etl.yaml'
+    path.write_text(
+        'database:\n  tls:\n    mode: verify-full\n'
+        f'    ca_file: {json.dumps(str(ca_file))}\n',
+        encoding='utf-8',
+    )
+
+    context = config.load_config(path).database.tls
+
+    assert context is not None
+    assert context.get_ca_certs(binary_form=True) == [
+        ssl.PEM_cert_to_DER_cert(ca_pem.decode('ascii'))
+    ]
+
+
+@pytest.mark.parametrize('content', [b'not a PEM certificate', b'', None])
+def test_tls_rejects_unusable_ca_file(
+    tmp_path: pathlib.Path, content: bytes | None
+) -> None:
+    ca_file = tmp_path / 'ca.pem'
+    if content is not None:
+        ca_file.write_bytes(content)
+    path = tmp_path / 'etl.yaml'
+    path.write_text(
+        'database:\n  tls:\n    mode: verify-full\n'
+        f'    ca_file: {json.dumps(str(ca_file))}\n',
+        encoding='utf-8',
+    )
+
+    with pytest.raises(
+        config.ConfigError,
+        match=rf'database\.tls\.ca_file.*{re.escape(str(ca_file))}',
+    ):
+        config.load_config(path)
+
+
+@pytest.mark.parametrize('mode', [None, 'disabled', 'skip-verify', 'verify-full'])
+def test_cli_passes_connection_options_to_pymysql(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, mode: str | None
+) -> None:
+    password_file = tmp_path / 'password'
+    password_file.write_bytes('密码\r\n'.encode('utf-8'))
+    settings = f'database:\n  password_file: {json.dumps(str(password_file))}\n'
+    if mode is not None:
+        settings += f'  tls: {{mode: {mode}}}\n'
+    path = tmp_path / 'etl.yaml'
+    path.write_text(settings, encoding='utf-8')
+
+    def deferred_connect(**kwargs: Any) -> mock.Mock:
+        client = connections.Connection(defer_connect=True, **kwargs)
+        assert client.password == '密码'.encode('utf-8')
+        if mode in {'skip-verify', 'verify-full'}:
+            assert client.ssl
+            assert isinstance(kwargs['ssl'], ssl.SSLContext)
+            assert client.ctx is kwargs['ssl']
+        else:
+            assert not client.ssl
+        return mock.Mock()
+
+    connect = mock.Mock(side_effect=deferred_connect)
+    monkeypatch.setattr(publisher.pymysql, 'connect', connect)
+    monkeypatch.setattr(publisher, 'verify_database', mock.Mock(return_value={}))
+
+    assert run_etl.main(['--config', str(path), '--verify-only']) == 0
+    connect.assert_called_once()
