@@ -79,7 +79,10 @@ func (r *Reloader) Start(ctx context.Context) {
 	go r.midnightRolloverLoop(ctx)
 }
 
-// CheckAndReloadOnce checks dataset_meta.version and swaps the active Snapshot if incremented.
+// CheckAndReloadOnce checks dataset_meta.version and swaps the active Snapshot
+// when it differs from the active version. A lower version (for example after
+// the database was rebuilt) also reloads; version 0 means the marker is absent
+// and keeps the current Snapshot.
 func (r *Reloader) CheckAndReloadOnce(ctx context.Context) bool {
 	cur := r.snapPtr.Load()
 	var curVer uint64
@@ -94,7 +97,7 @@ func (r *Reloader) CheckAndReloadOnce(ctx context.Context) bool {
 		log.Printf("[reloader] dataset_meta poll warning: %v", err)
 		return false
 	}
-	if dbVer <= curVer {
+	if dbVer == 0 || dbVer == curVer {
 		return false
 	}
 
