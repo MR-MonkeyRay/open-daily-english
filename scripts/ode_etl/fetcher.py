@@ -13,9 +13,6 @@ import pathlib
 from typing import Any
 import zipfile
 
-import httpx
-import orjson
-
 from ode_etl import normalizer
 
 # Identifies this ETL honestly to upstream hosts; never impersonate other crawlers.
@@ -53,6 +50,8 @@ def fetch_with_etag(
     Raises:
         httpx.HTTPError: If the upstream HTTP download fails.
     """
+    import httpx
+
     dest.parent.mkdir(parents=True, exist_ok=True)
     meta_path = dest.with_suffix(f'{dest.suffix}.etag.json')
     headers = {'User-Agent': user_agent}
@@ -241,6 +240,8 @@ def iter_kaikki_jsonl(
     Yields:
         Normalized lexical records containing UK/US IPA and bilingual glosses.
     """
+    import orjson
+
     opener = gzip.open if jsonl_path.suffix == '.gz' else open
     count = 0
     with opener(jsonl_path, 'rb') as fh:
