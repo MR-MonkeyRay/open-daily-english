@@ -91,7 +91,7 @@ func (s *MySQL) LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error) {
 	if err != nil {
 		return nil, fmt.Errorf("query words index: %w", err)
 	}
-	defer rows.Close()
+	defer rows.Close() //nolint:errcheck // rows.Err() is checked after iteration.
 
 	words := make([]sampler.WordEntry, 0, max(wordCnt, 64))
 	for rows.Next() {
@@ -128,7 +128,7 @@ func (s *MySQL) LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error) {
 	if err != nil {
 		return nil, fmt.Errorf("query quotes index: %w", err)
 	}
-	defer qRows.Close()
+	defer qRows.Close() //nolint:errcheck // qRows.Err() is checked after iteration.
 
 	quotes := make([]sampler.QuoteEntry, 0, max(quoteCnt, 16))
 	for qRows.Next() {
@@ -177,7 +177,7 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 	if err != nil {
 		return nil, fmt.Errorf("query words by id: %w", err)
 	}
-	defer wRows.Close()
+	defer wRows.Close() //nolint:errcheck // wRows.Err() is checked after iteration.
 
 	byID := make(map[uint32]*lexicon.Word, len(ids))
 	for wRows.Next() {
@@ -225,7 +225,7 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 	if err != nil {
 		return nil, fmt.Errorf("query word_senses: %w", err)
 	}
-	defer sRows.Close()
+	defer sRows.Close() //nolint:errcheck // sRows.Err() is checked after iteration.
 
 	for sRows.Next() {
 		var wordID uint32
@@ -257,7 +257,7 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 		if err != nil {
 			return nil, fmt.Errorf("query word examples: %w", err)
 		}
-		defer exRows.Close()
+		defer exRows.Close() //nolint:errcheck // exRows.Err() is checked after iteration.
 
 		for exRows.Next() {
 			var wordID uint32
@@ -333,7 +333,7 @@ func (s *MySQL) FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Q
 	if err != nil {
 		return nil, fmt.Errorf("query daily_quotes: %w", err)
 	}
-	defer rows.Close()
+	defer rows.Close() //nolint:errcheck // rows.Err() is checked after iteration.
 
 	byID := make(map[uint32]lexicon.Quote, len(ids))
 	for rows.Next() {
@@ -488,7 +488,7 @@ func (s *MySQL) FetchDailyHistory(ctx context.Context, beforeDate string, days i
 	if err != nil {
 		return nil, fmt.Errorf("query daily_editions history: %w", err)
 	}
-	defer rows.Close()
+	defer rows.Close() //nolint:errcheck // rows.Err() is checked after iteration.
 
 	type rawEdition struct {
 		dateStr string
@@ -559,7 +559,7 @@ func (s *MySQL) fetchRecentDailyIDs(ctx context.Context, beforeDate string, limi
 	if err != nil {
 		return nil, nil, fmt.Errorf("query recent daily ids: %w", err)
 	}
-	defer rows.Close()
+	defer rows.Close() //nolint:errcheck // rows.Err() is checked after iteration.
 
 	wordSet := map[uint32]bool{}
 	quoteSet := map[uint32]bool{}

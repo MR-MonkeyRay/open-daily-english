@@ -74,7 +74,11 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("initialize mysql: %w", err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			log.Printf("[api-server] close database: %v", err)
+		}
+	}()
 
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	if err := db.Ping(pingCtx); err != nil {

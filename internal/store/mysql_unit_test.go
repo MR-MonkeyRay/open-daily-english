@@ -34,7 +34,11 @@ func TestResolveDailyEditionPropagatesDBErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			conn := &editionErrorConn{err: dbErr, initialErr: tc.initialErr}
 			db := sql.OpenDB(editionErrorConnector{conn: conn})
-			defer db.Close()
+			t.Cleanup(func() {
+				if err := db.Close(); err != nil {
+					t.Errorf("db.Close() failed: %v", err)
+				}
+			})
 			s := &MySQL{db: db}
 
 			ed, fallbackFrom, err := s.ResolveDailyEdition(t.Context(), tc.target, "2026-11-29", "UTC", "test-salt", snap, false)
@@ -52,7 +56,11 @@ func TestFetchWordByHeadwordErrorOmitsLookupValue(t *testing.T) {
 	const query = "private-user-input"
 	dbErr := errors.New("word lookup unavailable")
 	db := sql.OpenDB(editionErrorConnector{conn: &editionErrorConn{err: dbErr}})
-	defer db.Close()
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("db.Close() failed: %v", err)
+		}
+	})
 
 	s := &MySQL{db: db}
 	_, err := s.FetchWordByHeadword(t.Context(), query, false)
@@ -132,7 +140,11 @@ func TestResolveDailyEditionWithPrunedSnapshot(t *testing.T) {
 				date:       time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC),
 			}
 			db := sql.OpenDB(editionPublishConnector{conn})
-			defer db.Close()
+			t.Cleanup(func() {
+				if err := db.Close(); err != nil {
+					t.Errorf("db.Close() failed: %v", err)
+				}
+			})
 
 			edition, fallback, err := (&MySQL{db: db}).ResolveDailyEdition(
 				t.Context(), today, today, "UTC", "test-salt", snap, false,

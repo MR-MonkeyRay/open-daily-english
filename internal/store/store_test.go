@@ -145,7 +145,11 @@ func TestMySQLStoreLiveQueries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.NewMySQL() failed: %v", err)
 	}
-	defer db.Close()
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("db.Close() failed: %v", err)
+		}
+	})
 
 	ctx := context.Background()
 	if err := db.Ping(ctx); err != nil {
