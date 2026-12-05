@@ -28,7 +28,8 @@ resolve_version() {
     raw="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
   fi
   if [[ -z "${raw}" ]]; then
-    raw="v0.1.1"
+    err "No release version found. Set VERSION or add a version to ${REPO_ROOT}/VERSION."
+    return 1
   fi
   if [[ "${raw}" != v* ]]; then
     raw="v${raw}"

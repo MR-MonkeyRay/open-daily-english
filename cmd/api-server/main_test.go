@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
 func TestDefaultConfigPathFallback(t *testing.T) {
@@ -51,8 +53,8 @@ func TestRunFlagsConfigAndDatabaseErrors(t *testing.T) {
 	if err := run(ctx, []string{"--version"}, &verOut); err != nil {
 		t.Fatalf("run(--version) unexpected error: %v", err)
 	}
-	if !strings.Contains(verOut.String(), "open-daily-english v") {
-		t.Errorf("run(--version) output = %q, want version banner", verOut.String())
+	if got, want := verOut.String(), version.Current().String()+"\n"; got != want {
+		t.Errorf("run(--version) output = %q, want %q", got, want)
 	}
 
 	// 2. Unknown CLI flag returns parse error.

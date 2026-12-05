@@ -44,7 +44,7 @@ open-daily-english/
 ├── build/                     # 构建打包脚本（build.sh）与多架构 Dockerfile.{api,web,etl}
 ├── deployments/               # 自包含纯部署目录（docker-compose.yml、configs/、nginx/）
 ├── Makefile                   # 统一格式化、静态检查、三端测试、构建与编排命令
-└── VERSION                    # 语义化版本号单一事实源（当前 v0.1.1）
+└── VERSION                    # 语义化版本号单一事实源
 ```
 
 ## 快速部署
@@ -129,6 +129,8 @@ docker compose up -d api-server web-gateway
 | `make build-api` / `make build-web` | 编译注入版本信息的 `bin/api-server` 二进制与 `web/dist` 前端生产静态包 |
 | `make package` | 在 `dist/` 生成跨架构发行归档包（`linux-amd64` / `linux-arm64` / `web`）及 `SHA256SUMS.txt` |
 | `make images` | 使用 `build/package/Dockerfile.{api,web,etl}` 本地构建三套容器镜像 |
+
+发布新版本时，更新 `VERSION`，同步修改 `api/openapi.yaml` 的 `info.version` 和 `web/package.json` 的 `version`（均不带 `v`），再运行 `build/check-version.sh` 校验。
 
 ## 引用数据与合规说明
 

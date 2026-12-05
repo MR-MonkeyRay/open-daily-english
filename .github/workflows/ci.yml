@@ -40,6 +40,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Check release version consistency
+        run: build/check-version.sh
+
       - name: Set up Go
         uses: actions/setup-go@v7
         with:

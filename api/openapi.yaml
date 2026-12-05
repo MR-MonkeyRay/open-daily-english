@@ -38,7 +38,7 @@ paths:
                     example: ok
                   version:
                     type: string
-                    example: v0.1.1
+                    example: vX.Y.Z
                   dataset_version:
                     type: integer
                     example: 1

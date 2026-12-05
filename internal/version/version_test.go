@@ -1,30 +1,17 @@
 package version
 
 import (
-	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 )
 
-var semverPattern = regexp.MustCompile(`^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
-
-func TestCurrentMatchesRootVersionFile(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "VERSION"))
-	if err != nil {
-		t.Fatalf("os.ReadFile(../../VERSION) unexpected error: %v", err)
-	}
-	wantVer := strings.TrimSpace(string(raw))
-	if !semverPattern.MatchString(wantVer) {
-		t.Fatalf("root VERSION %q does not match Go SemVer vMAJOR.MINOR.PATCH", wantVer)
-	}
-
+func TestCurrent(t *testing.T) {
+	const wantVer = "dev"
 	info := Current()
 	if diff := cmp.Diff(wantVer, info.Version); diff != "" {
-		t.Errorf("Current().Version mismatch with root VERSION (-want +got):\n%s", diff)
+		t.Errorf("Current().Version mismatch (-want +got):\n%s", diff)
 	}
 	if info.GoVersion == "" || info.Platform == "" {
 		t.Errorf("Current() missing runtime metadata: %+v", info)
@@ -34,7 +21,7 @@ func TestCurrentMatchesRootVersionFile(t *testing.T) {
 	}
 }
 
-func TestNormalizeVersionIgnoresPseudoVersions(t *testing.T) {
+func TestNormalizeVersion(t *testing.T) {
 	tests := []struct {
 		name    string
 		raw     string
@@ -48,7 +35,7 @@ func TestNormalizeVersionIgnoresPseudoVersions(t *testing.T) {
 			want:    "v0.1.1",
 		},
 		{
-			name:    "strips_missing_v_prefix",
+			name:    "adds_missing_v_prefix",
 			raw:     "0.2.0",
 			mainMod: "(devel)",
 			want:    "v0.2.0",
@@ -60,10 +47,25 @@ func TestNormalizeVersionIgnoresPseudoVersions(t *testing.T) {
 			want:    "v1.2.3",
 		},
 		{
+			name:    "dev_uses_tagged_module_version",
+			raw:     "dev",
+			mainMod: "v1.2.3",
+			want:    "v1.2.3",
+		},
+		{
 			name:    "empty_raw_ignores_pseudo_version",
-			raw:     "",
 			mainMod: "v0.0.0-20261129100535-bb285bb53b51",
-			want:    "v0.1.1",
+			want:    "dev",
+		},
+		{
+			name:    "dev_ignores_devel_module_version",
+			raw:     "dev",
+			mainMod: "(devel)",
+			want:    "dev",
+		},
+		{
+			name: "empty_raw_without_module_version",
+			want: "dev",
 		},
 	}
 
