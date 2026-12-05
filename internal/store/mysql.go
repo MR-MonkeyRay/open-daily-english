@@ -285,7 +285,9 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 	return result, nil
 }
 
-// FetchWordByHeadword looks up a single Word by exact headword first, falling back to stripword sw.
+// FetchWordByHeadword matches the case-exact headword first. If none matches, it
+// falls back to the lowercase stripword, preferring higher Collins ratings and
+// then lower IDs.
 func (s *MySQL) FetchWordByHeadword(ctx context.Context, query string, includeExamples bool) (*lexicon.Word, error) {
 	var id uint32
 	err := s.db.QueryRowContext(ctx, "SELECT id FROM words WHERE word = ? LIMIT 1", query).Scan(&id)

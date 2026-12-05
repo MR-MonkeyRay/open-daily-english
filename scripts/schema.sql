@@ -10,7 +10,7 @@ SET NAMES utf8mb4;
 -- 1. Core Lexicon Table
 CREATE TABLE IF NOT EXISTS words (
     id                INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    word              VARCHAR(128) NOT NULL COMMENT 'Canonical headword (case-preserved)',
+    word              VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'Canonical headword (case-preserved)',
     sw                VARCHAR(128) NOT NULL COMMENT 'ECDICT-compatible alphanumeric lowercase stripword',
     word_len          TINYINT UNSIGNED NOT NULL COMMENT 'Headword length for min_len/max_len filtering',
     ipa_uk            VARCHAR(128) DEFAULT NULL COMMENT 'British IPA transcription',

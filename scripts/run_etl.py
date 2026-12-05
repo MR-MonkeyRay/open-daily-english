@@ -81,6 +81,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(report, indent=2, default=str))
             return 0
 
+        publisher.ensure_headword_collation(
+            conn, scripts_dir, init_schema=cfg.etl.init_schema
+        )
         if cfg.etl.init_schema:
             logging.info('Applying idempotent schema from %s', schema_path)
             publisher.apply_schema(conn, schema_path)

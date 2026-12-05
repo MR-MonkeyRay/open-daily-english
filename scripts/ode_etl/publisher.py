@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 import datetime
 import json
+import logging
 import pathlib
 from typing import Any
 
@@ -14,6 +15,9 @@ import pymysql
 from pymysql import connections
 
 from ode_etl import normalizer
+
+
+_HEADWORD_MIGRATION = pathlib.Path('migrations/001_case_sensitive_headwords.sql')
 
 
 def connect_mysql(
@@ -51,11 +55,11 @@ def apply_schema(
     conn: connections.Connection,
     schema_sql_path: pathlib.Path,
 ) -> None:
-    """Executes idempotent DDL statements from `schema.sql`.
+    """Executes DDL statements from a schema or migration file.
 
     Args:
         conn: Open MySQL connection with DDL privileges.
-        schema_sql_path: Path to `schema.sql`.
+        schema_sql_path: Path to the SQL file.
     """
     sql_script = schema_sql_path.read_text(encoding='utf-8')
     statements: list[str] = []
@@ -77,6 +81,50 @@ def apply_schema(
     conn.commit()
 
 
+def ensure_headword_collation(
+    conn: connections.Connection,
+    scripts_dir: pathlib.Path,
+    *,
+    init_schema: bool,
+) -> None:
+    """Checks the selected database and migrates legacy headword collation.
+
+    Args:
+        conn: Open MySQL connection.
+        scripts_dir: Directory containing the packaged SQL files.
+        init_schema: Whether the ETL may apply the migration.
+
+    Raises:
+        RuntimeError: An existing column requires a manual migration.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT COLLATION_NAME AS collation_name
+            FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'words' AND COLUMN_NAME = 'word'
+            """
+        )
+        column = cur.fetchone()
+    if column is None or column['collation_name'] == 'utf8mb4_bin':
+        return
+
+    if not init_schema:
+        raise RuntimeError(
+            f"words.word uses collation {column['collation_name']!r}; "
+            f'apply scripts/{_HEADWORD_MIGRATION} to the selected database '
+            'before importing with etl.init_schema=false'
+        )
+    migration_path = scripts_dir / _HEADWORD_MIGRATION
+    logging.info(
+        'Migrating words.word collation from %s to utf8mb4_bin using %s',
+        column['collation_name'],
+        migration_path,
+    )
+    apply_schema(conn, migration_path)
+
+
 def upsert_words_and_senses(
     conn: connections.Connection,
     records: Iterable[Mapping[str, Any]],
@@ -91,6 +139,10 @@ def upsert_words_and_senses(
 
     Returns:
         Total number of processed word records.
+
+    Raises:
+        ValueError: A headword is empty after trimming.
+        RuntimeError: An upserted headword ID could not be resolved.
     """
     word_sql = """
         INSERT INTO words (
@@ -126,13 +178,13 @@ def upsert_words_and_senses(
     """
 
     total = 0
-    buffer: list[Mapping[str, Any]] = []
+    buffer: list[tuple[str, Mapping[str, Any]]] = []
 
-    def _flush(batch: list[Mapping[str, Any]]) -> None:
+    def _flush(batch: list[tuple[str, Mapping[str, Any]]]) -> None:
         if not batch:
             return
         word_params = []
-        for rec in batch:
+        for word, rec in batch:
             ex_dict = rec.get('exchange') or {}
             senses = rec.get('senses') or []
             pos_mask = rec.get('pos_mask') or normalizer.compute_pos_mask(
@@ -140,12 +192,12 @@ def upsert_words_and_senses(
             )
             rand_key = rec.get('rand_key')
             if rand_key is None:
-                rand_key = normalizer.deterministic_rand_key(rec['word'])
+                rand_key = normalizer.deterministic_rand_key(word)
             word_params.append(
                 (
-                    rec['word'],
-                    rec.get('sw') or normalizer.strip_word(rec['word']),
-                    min(len(rec['word']), 255),
+                    word,
+                    rec.get('sw') or normalizer.strip_word(word),
+                    min(len(word), 255),
                     rec.get('ipa_uk'),
                     rec.get('ipa_us'),
                     rec.get('cefr'),
@@ -163,38 +215,42 @@ def upsert_words_and_senses(
                 )
             )
 
-        with conn.cursor() as cur:
-            cur.executemany(word_sql, word_params)
-            words_list = [rec['word'] for rec in batch]
-            placeholders = ','.join(['%s'] * len(words_list))
-            cur.execute(
-                f'SELECT id, word FROM words WHERE word IN ({placeholders})',
-                words_list,
-            )
-            id_by_word = {row['word']: row['id'] for row in cur.fetchall()}
+        words_list = [word for word, _ in batch]
+        placeholders = ','.join(['%s'] * len(words_list))
+        try:
+            with conn.cursor() as cur:
+                cur.executemany(word_sql, word_params)
+                cur.execute(
+                    f'SELECT id, word FROM words WHERE word IN ({placeholders})',
+                    words_list,
+                )
+                id_by_word = {row['word']: row['id'] for row in cur.fetchall()}
 
-            sense_params = []
-            for rec in batch:
-                wid = id_by_word.get(rec['word'])
-                if not wid:
-                    continue
-                for order_idx, sense in enumerate(rec.get('senses') or []):
-                    pos, zh_def, en_def, src = (
-                        sense[0],
-                        sense[1],
-                        sense[2],
-                        sense[3],
-                    )
-                    synset_id = sense[4] if len(sense) > 4 else None
-                    sense_params.append(
-                        (wid, pos, zh_def, en_def, synset_id, src, order_idx)
-                    )
-            if sense_params:
-                cur.executemany(sense_sql, sense_params)
-        conn.commit()
+                sense_params = []
+                for word, rec in batch:
+                    wid = id_by_word.get(word)
+                    if wid is None:
+                        raise RuntimeError(
+                            f'Could not resolve headword ID for {word!r}'
+                        )
+                    for order_idx, sense in enumerate(rec.get('senses') or []):
+                        pos, zh_def, en_def, src = sense[:4]
+                        synset_id = sense[4] if len(sense) > 4 else None
+                        sense_params.append(
+                            (wid, pos, zh_def, en_def, synset_id, src, order_idx)
+                        )
+                if sense_params:
+                    cur.executemany(sense_sql, sense_params)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
 
     for rec in records:
-        buffer.append(rec)
+        word = rec['word'].strip()
+        if not word:
+            raise ValueError('Headword must not be empty')
+        buffer.append((word, rec))
         total += 1
         if len(buffer) >= batch_size:
             _flush(buffer)
@@ -211,6 +267,8 @@ def upsert_examples_and_align(
 ) -> tuple[int, int]:
     """Upserts bilingual examples and aligns them to headwords via lemmatization.
 
+    Prefers an exact lowercase headword, then a sole case variant.
+
     Args:
         conn: Open MySQL connection.
         examples: Iterable of bilingual sentence dictionaries.
@@ -220,14 +278,20 @@ def upsert_examples_and_align(
     Returns:
         Tuple `(example_count, alignment_link_count)`.
     """
-    word_id_map: dict[str, int] = {}
+    lowercase_ids: dict[str, int] = {}
+    variant_ids: dict[str, int | None] = {}
     dynamic_lemma = dict(lemma_lookup)
 
     with conn.cursor(pymysql.cursors.SSDictCursor) as stream_cur:
         stream_cur.execute('SELECT id, word, exchange_json FROM words')
         for row in stream_cur:
-            w_low = row['word'].lower()
-            word_id_map[w_low] = row['id']
+            word = row['word']
+            w_low = word.lower()
+            if word == w_low:
+                lowercase_ids[w_low] = row['id']
+            else:
+                # Keep an ID only while this is the sole non-lowercase spelling.
+                variant_ids[w_low] = None if w_low in variant_ids else row['id']
             ex_raw = row['exchange_json']
             if ex_raw:
                 try:
@@ -305,7 +369,7 @@ def upsert_examples_and_align(
                     dynamic_lemma,
                 )
                 for tok in tokens:
-                    wid = word_id_map.get(tok)
+                    wid = lowercase_ids.get(tok) or variant_ids.get(tok)
                     if wid:
                         links.append((wid, ex_id, score))
             if links:

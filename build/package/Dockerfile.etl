@@ -26,6 +26,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt \
 
 COPY --chown=1000:1000 scripts/ode_etl /app/ode_etl
 COPY --chown=1000:1000 scripts/run_etl.py scripts/schema.sql /app/
+COPY --chown=1000:1000 scripts/migrations /app/migrations
 COPY --chown=1000:1000 deployments/configs/etl.example.yaml /etc/open-daily-english/etl.yaml
 RUN chmod +x /app/run_etl.py
 

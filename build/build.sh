@@ -125,6 +125,7 @@ build_release_packages() {
     cp -a "${REPO_ROOT}/scripts/ode_etl" "${stage_dir}/scripts/ode_etl"
     cp -a "${REPO_ROOT}/scripts/run_etl.py" "${REPO_ROOT}/scripts/schema.sql" \
       "${REPO_ROOT}/scripts/grants.example.sql" "${REPO_ROOT}/scripts/requirements.txt" \
+      "${REPO_ROOT}/scripts/migrations" \
       "${stage_dir}/scripts/"
     rm -rf "${stage_dir}/scripts/ode_etl/__pycache__"
 

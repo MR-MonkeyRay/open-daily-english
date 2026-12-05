@@ -62,7 +62,9 @@ mysql -h "$MYSQL_HOST" -P 3306 -u root -p < scripts/grants.example.sql
 mysql -h "$MYSQL_HOST" -P 3306 -u root -p --database="$DB_NAME" < scripts/schema.sql
 ```
 
-`etl.init_schema` 默认为 `true`，导入前仅在 `database.name` 指定的现有库中创建缺失的表。如果旧版 ETL 将数据误写入 `open_daily_english`，修复后这些数据仍留在原库；如需在目标库中使用，请另行迁移。
+`etl.init_schema` 默认为 `true`，导入前会在 `database.name` 指定的现有库中创建缺失的表并应用所需迁移。如果旧版 ETL 将数据误写入 `open_daily_english`，这些数据仍留在原库；如需在目标库中使用，请另行迁移。
+
+**升级旧库（词头区分大小写）：** 先备份数据库，再在维护窗口运行 ETL 应用迁移。若 `etl.init_schema: false`，请先在目标库手动执行 [`scripts/migrations/001_case_sensitive_headwords.sql`](scripts/migrations/001_case_sensitive_headwords.sql)，否则 ETL 会拒绝导入。迁移后请重新导入受影响的语料，恢复此前因大小写冲突而丢失的释义。
 
 ### 启动容器服务（`deployments/` 自包含部署）
 

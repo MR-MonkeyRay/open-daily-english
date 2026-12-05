@@ -269,6 +269,12 @@ paths:
     get:
       operationId: getWordByHeadword
       summary: Exact headword dictionary lookup (supports optional .svg/.md/.yaml suffix)
+      description: >
+        Matches the headword with exact capitalization first (for example,
+        Polish and polish can match different entries). If there is no exact
+        match, the query is stripped to ASCII letters and digits and lowercased
+        for a stripword lookup, ranked by Collins rating descending and then
+        ID ascending. Accent-insensitive equality is no longer guaranteed.
       parameters:
         - name: word
           in: path
