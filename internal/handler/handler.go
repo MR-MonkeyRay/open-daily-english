@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -86,6 +87,7 @@ type API struct {
 	salt       string
 	corsOrigin string
 	limiter    *ipLimiter
+	health     healthState
 }
 
 // New constructs an API handler wired to db, mgr, clk, and opts.
@@ -145,8 +147,9 @@ func pathExtFromContext(r *http.Request) string {
 }
 
 func (a *API) handleHealthz(w http.ResponseWriter, r *http.Request) {
-	if err := a.db.Ping(r.Context()); err != nil {
-		formatter.WriteProblem(w, http.StatusServiceUnavailable, "Database Unavailable", err.Error())
+	if !a.databaseReady(r.Context()) {
+		// The shared probe has its own failure log; waiters only write a response.
+		writeServerError(w, http.StatusServiceUnavailable, "Database Unavailable", healthProbeOp, nil)
 		return
 	}
 	snap := a.mgr.Snapshot()
@@ -268,7 +271,7 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 		includeEx,
 	)
 	if err != nil {
-		formatter.WriteProblem(w, http.StatusInternalServerError, "Daily Resolution Error", err.Error())
+		writeServerError(w, http.StatusInternalServerError, "Daily Resolution Error", "daily resolve", err)
 		return
 	}
 
@@ -327,12 +330,14 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if before == today {
-		_, _, _ = a.db.ResolveDailyEdition(r.Context(), today, today, a.clk.TimezoneName(), a.salt, snap, false)
+		if _, _, err := a.db.ResolveDailyEdition(r.Context(), today, today, a.clk.TimezoneName(), a.salt, snap, false); err != nil {
+			log.Printf("[api] daily history warm-up failed: %v", err)
+		}
 	}
 
 	items, err := a.db.FetchDailyHistory(r.Context(), before, days)
 	if err != nil {
-		formatter.WriteProblem(w, http.StatusInternalServerError, "History Query Error", err.Error())
+		writeServerError(w, http.StatusInternalServerError, "History Query Error", "daily history query", err)
 		return
 	}
 
@@ -419,7 +424,7 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 
 	words, err := a.db.FetchWordsByIDs(r.Context(), ids, includeEx)
 	if err != nil {
-		formatter.WriteProblem(w, http.StatusInternalServerError, "Word Query Error", err.Error())
+		writeServerError(w, http.StatusInternalServerError, "Word Query Error", "random words query", err)
 		return
 	}
 	for i := range words {
@@ -489,7 +494,7 @@ func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
 
 	quotes, err := a.db.FetchQuotesByIDs(r.Context(), ids)
 	if err != nil {
-		formatter.WriteProblem(w, http.StatusInternalServerError, "Quote Query Error", err.Error())
+		writeServerError(w, http.StatusInternalServerError, "Quote Query Error", "random quotes query", err)
 		return
 	}
 
@@ -541,7 +546,7 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
 
 	item, err := a.db.FetchWordByHeadword(r.Context(), rawParam, includeEx)
 	if err != nil {
-		formatter.WriteProblem(w, http.StatusInternalServerError, "Lookup Error", err.Error())
+		writeServerError(w, http.StatusInternalServerError, "Lookup Error", "word lookup", err)
 		return
 	}
 	if item == nil {
@@ -754,6 +759,17 @@ func writeNegotiationProblem(w http.ResponseWriter, err error) {
 		return
 	}
 	formatter.WriteProblem(w, http.StatusBadRequest, "Unsupported Format", err.Error())
+}
+
+func writeServerError(w http.ResponseWriter, status int, title, operation string, err error) {
+	if err != nil {
+		log.Printf("[api] %s failed (%d): %v", operation, status, err)
+	}
+	detail := "An internal error occurred."
+	if status == http.StatusServiceUnavailable {
+		detail = "The service is temporarily unavailable."
+	}
+	formatter.WriteProblem(w, status, title, detail)
 }
 
 func stringSet(items []string) map[string]bool {

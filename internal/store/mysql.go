@@ -306,7 +306,7 @@ func (s *MySQL) FetchWordByHeadword(ctx context.Context, query string, includeEx
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("lookup headword %q: %v", query, err)
+		return nil, fmt.Errorf("lookup headword: %w", err)
 	}
 	items, err := s.FetchWordsByIDs(ctx, []uint32{id}, includeExamples)
 	if err != nil || len(items) == 0 {
@@ -389,11 +389,13 @@ func (s *MySQL) ResolveDailyEdition(
 			if pickW == 0 || pickQ == 0 {
 				return nil, "", errors.New("lexicon or quote pool is empty")
 			}
-			_, _ = s.db.ExecContext(
+			if _, err := s.db.ExecContext(
 				ctx,
 				"INSERT IGNORE INTO daily_editions (edition_date, word_id, quote_id, server_tz) VALUES (?, ?, ?, ?)",
 				serverToday, pickW, pickQ, serverTZ,
-			)
+			); err != nil {
+				return nil, "", fmt.Errorf("insert daily edition: %w", err)
+			}
 			if err := s.db.QueryRowContext(
 				ctx,
 				"SELECT edition_date, word_id, quote_id, server_tz FROM daily_editions WHERE edition_date = ?",
@@ -413,12 +415,14 @@ func (s *MySQL) ResolveDailyEdition(
 					fallbackFrom = targetDate
 					targetDate = resolvedDate
 				}
-			} else {
+			} else if errors.Is(fbErr, sql.ErrNoRows) {
 				pickW, pickQ := snap.PickDaily(salt, targetDate, nil, nil)
 				if pickW == 0 || pickQ == 0 {
 					return nil, "", errors.New("lexicon or quote pool is empty")
 				}
 				wordID, quoteID, tzSaved = pickW, pickQ, serverTZ
+			} else {
+				return nil, "", fmt.Errorf("query fallback daily edition: %w", fbErr)
 			}
 		}
 	} else if err != nil {

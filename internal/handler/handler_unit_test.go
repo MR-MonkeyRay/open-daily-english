@@ -1,13 +1,18 @@
 package handler_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
@@ -17,9 +22,14 @@ import (
 )
 
 type memStore struct {
-	pingErr error
-	words   map[uint32]lexicon.Word
-	quotes  map[uint32]lexicon.Quote
+	ping      func(context.Context) error
+	dailyErr  error
+	histErr   error
+	wordsErr  error
+	quotesErr error
+	lookupErr error
+	words     map[uint32]lexicon.Word
+	quotes    map[uint32]lexicon.Quote
 }
 
 func newMemStore() *memStore {
@@ -44,7 +54,12 @@ func newMemStore() *memStore {
 	}
 }
 
-func (m *memStore) Ping(context.Context) error { return m.pingErr }
+func (m *memStore) Ping(ctx context.Context) error {
+	if m.ping != nil {
+		return m.ping(ctx)
+	}
+	return nil
+}
 
 func (m *memStore) ResolveDailyEdition(
 	_ context.Context,
@@ -52,6 +67,9 @@ func (m *memStore) ResolveDailyEdition(
 	_ *sampler.Snapshot,
 	includeExamples bool,
 ) (*lexicon.DailyEdition, string, error) {
+	if m.dailyErr != nil {
+		return nil, "", m.dailyErr
+	}
 	w := m.words[1]
 	if !includeExamples {
 		w.Examples = nil
@@ -70,6 +88,9 @@ func (m *memStore) ResolveDailyEdition(
 }
 
 func (m *memStore) FetchDailyHistory(_ context.Context, beforeDate string, _ int) ([]lexicon.DailyEdition, error) {
+	if m.histErr != nil {
+		return nil, m.histErr
+	}
 	return []lexicon.DailyEdition{{
 		Date:     beforeDate,
 		ServerTZ: "Asia/Shanghai",
@@ -79,6 +100,9 @@ func (m *memStore) FetchDailyHistory(_ context.Context, beforeDate string, _ int
 }
 
 func (m *memStore) FetchWordsByIDs(_ context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error) {
+	if m.wordsErr != nil {
+		return nil, m.wordsErr
+	}
 	out := make([]lexicon.Word, 0, len(ids))
 	for _, id := range ids {
 		if w, ok := m.words[id]; ok {
@@ -92,6 +116,9 @@ func (m *memStore) FetchWordsByIDs(_ context.Context, ids []uint32, includeExamp
 }
 
 func (m *memStore) FetchQuotesByIDs(_ context.Context, ids []uint32) ([]lexicon.Quote, error) {
+	if m.quotesErr != nil {
+		return nil, m.quotesErr
+	}
 	out := make([]lexicon.Quote, 0, len(ids))
 	for _, id := range ids {
 		if q, ok := m.quotes[id]; ok {
@@ -102,6 +129,9 @@ func (m *memStore) FetchQuotesByIDs(_ context.Context, ids []uint32) ([]lexicon.
 }
 
 func (m *memStore) FetchWordByHeadword(_ context.Context, hw string, includeExamples bool) (*lexicon.Word, error) {
+	if m.lookupErr != nil {
+		return nil, m.lookupErr
+	}
 	if strings.EqualFold(hw, "serendipity") {
 		w := m.words[1]
 		if !includeExamples {
@@ -163,32 +193,30 @@ func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
 		}
 	})
 
-	t.Run("healthz_healthy_and_db_failure", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-		wantVerField := `"version":"` + version.Current().Version + `"`
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), wantVerField) {
-			t.Errorf("GET /healthz = (%d, %s), want 200 with version", rec.Code, rec.Body.String())
-		}
-
-		st.pingErr = errors.New("connection refused")
-		defer func() { st.pingErr = nil }()
-		failRec := httptest.NewRecorder()
-		mux.ServeHTTP(failRec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-		if failRec.Code != http.StatusServiceUnavailable {
-			t.Errorf("GET /healthz on ping error = %d, want 503", failRec.Code)
-		}
+	t.Run("healthz_healthy", func(t *testing.T) {
+		checkHealthy(t, get(mux, "/healthz"))
 	})
 
 	t.Run("snapshot_nil_returns_503", func(t *testing.T) {
 		unready := handler.New(st, memSnapProvider{snap: nil}, clk, handler.Options{}).Routes()
-		for _, p := range []string{"/api/v1/meta", "/api/v1/daily", "/api/v1/daily/history", "/api/v1/words/random", "/api/v1/quotes/random"} {
-			rec := httptest.NewRecorder()
-			unready.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
-			if rec.Code != http.StatusServiceUnavailable {
-				t.Errorf("GET %s with nil snapshot = %d, want 503", p, rec.Code)
-			}
+		for _, tc := range []struct{ path, detail string }{
+			{"/api/v1/meta", "lexical snapshot is not initialized"},
+			{"/api/v1/daily", "dataset snapshot not initialized"},
+			{"/api/v1/daily/history", "dataset snapshot unavailable"},
+			{"/api/v1/words/random", "dataset snapshot unavailable"},
+			{"/api/v1/quotes/random", "dataset snapshot unavailable"},
+		} {
+			t.Run(tc.path, func(t *testing.T) {
+				checkProblem(t, get(unready, tc.path), http.StatusServiceUnavailable, "Snapshot Not Ready", tc.detail)
+			})
 		}
+	})
+
+	t.Run("client_error_details_unchanged", func(t *testing.T) {
+		checkProblem(t, get(mux, "/api/v1/daily?date=29-11-2026"), http.StatusBadRequest,
+			"Invalid Date Format", "date parameter must follow YYYY-MM-DD")
+		checkProblem(t, get(mux, "/api/v1/words/unknownword"), http.StatusNotFound,
+			"Word Not Found", `no entry matched "unknownword"`)
 	})
 
 	badQueries := []struct {
@@ -303,4 +331,197 @@ func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
 			t.Errorf("second request from same client IP = (%d, Retry-After=%q), want 429", rec2.Code, rec2.Header().Get("Retry-After"))
 		}
 	})
+}
+
+func TestDatabaseErrorsAreLoggedAndSanitized(t *testing.T) {
+	err := errors.New("db-b1.internal: SELECT from private_editions failed")
+	st := newMemStore()
+	st.ping = func(context.Context) error { return err }
+	st.dailyErr, st.histErr, st.wordsErr, st.quotesErr, st.lookupErr = err, err, err, err, err
+	clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+	mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{}).Routes()
+	logs := captureLogs(t)
+
+	for _, tc := range []struct {
+		path, operation, title string
+		status                 int
+	}{
+		{"/api/v1/daily", "daily resolve", "Daily Resolution Error", http.StatusInternalServerError},
+		{"/api/v1/daily/history?before=2026-11-28", "daily history query", "History Query Error", http.StatusInternalServerError},
+		{"/api/v1/words/random", "random words query", "Word Query Error", http.StatusInternalServerError},
+		{"/api/v1/quotes/random", "random quotes query", "Quote Query Error", http.StatusInternalServerError},
+		{"/api/v1/words/serendipity", "word lookup", "Lookup Error", http.StatusInternalServerError},
+		{"/healthz", "database readiness probe", "Database Unavailable", http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			logs.Reset()
+			rec := get(mux, tc.path)
+			detail := "An internal error occurred."
+			if tc.status == http.StatusServiceUnavailable {
+				detail = "The service is temporarily unavailable."
+			}
+			checkProblem(t, rec, tc.status, tc.title, detail)
+			if strings.Contains(rec.Body.String(), err.Error()) {
+				t.Errorf("database error leaked in %s", rec.Body.String())
+			}
+			want := fmt.Sprintf("[api] %s failed (%d): %v", tc.operation, tc.status, err)
+			if got := logs.String(); !strings.Contains(got, want) {
+				t.Errorf("log = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestDailyHistoryWarmupErrorIsLogged(t *testing.T) {
+	st := newMemStore()
+	clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+	mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{}).Routes()
+	want := get(mux, "/api/v1/daily/history")
+
+	logs := captureLogs(t)
+	st.dailyErr = errors.New("daily materialization denied")
+	got := get(mux, "/api/v1/daily/history")
+	if got.Code != http.StatusOK || got.Body.String() != want.Body.String() {
+		t.Errorf("history after failed warm-up = %d %s, want 200 %s", got.Code, got.Body, want.Body)
+	}
+	if !strings.Contains(logs.String(), "[api] daily history warm-up failed: daily materialization denied") {
+		t.Errorf("failed warm-up log = %q", logs.String())
+	}
+}
+
+func TestHealthzSharesProbeAndCachesFailureAndRecovery(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		err := errors.New("readiness regression: DB unavailable")
+		clk := &fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "Asia/Shanghai"}
+		st := newMemStore()
+		release := make(chan struct{})
+		var pings atomic.Int32
+		st.ping = func(context.Context) error {
+			pings.Add(1)
+			<-release
+			return err
+		}
+		mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{}).Routes()
+		results := make(chan *httptest.ResponseRecorder, 8)
+		for range cap(results) {
+			go func() { results <- get(mux, "/healthz") }()
+		}
+		synctest.Wait()
+		beforeRelease := pings.Load()
+		close(release)
+		for range cap(results) {
+			checkProblem(t, <-results, http.StatusServiceUnavailable,
+				"Database Unavailable", "The service is temporarily unavailable.")
+		}
+		if got := pings.Load(); beforeRelease != 1 || got != 1 {
+			t.Fatalf("concurrent requests triggered %d probes before release and %d total, want 1", beforeRelease, got)
+		}
+
+		st.ping = func(context.Context) error {
+			pings.Add(1)
+			return nil
+		}
+		clk.now = clk.now.Add(time.Second - time.Nanosecond)
+		checkProblem(t, get(mux, "/healthz"), http.StatusServiceUnavailable,
+			"Database Unavailable", "The service is temporarily unavailable.")
+		if got := pings.Load(); got != 1 || strings.Count(logs.String(), err.Error()) != 1 {
+			t.Errorf("cached failure: probes = %d, log = %q; want one probe and one failure log", got, logs.String())
+		}
+
+		clk.now = clk.now.Add(time.Nanosecond)
+		checkHealthy(t, get(mux, "/healthz"))
+		checkHealthy(t, get(mux, "/healthz"))
+		if got := pings.Load(); got != 2 {
+			t.Errorf("recovery with cached success: probes = %d, want 2", got)
+		}
+	})
+}
+
+func TestHealthzProbeTimeoutAndCallerCancellation(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "Asia/Shanghai"}
+		st := newMemStore()
+		st.ping = func(ctx context.Context) error {
+			if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) != 2*time.Second {
+				t.Errorf("probe deadline = %v, want 2 seconds from start", deadline)
+				return errors.New("incorrect probe deadline")
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{}).Routes()
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		firstDone := make(chan struct{})
+		go func() {
+			defer close(firstDone)
+			mux.ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))
+		}()
+
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case <-firstDone:
+		default:
+			t.Error("canceled caller is still waiting for the probe")
+		}
+		if logs.Len() != 0 {
+			t.Errorf("caller cancellation affected shared probe: %s", logs)
+		}
+		start := time.Now()
+		checkProblem(t, get(mux, "/healthz"), http.StatusServiceUnavailable,
+			"Database Unavailable", "The service is temporarily unavailable.")
+		if elapsed := time.Since(start); elapsed != 2*time.Second {
+			t.Errorf("probe finished after %v, want 2 seconds", elapsed)
+		}
+		if got := logs.String(); !strings.Contains(got, context.DeadlineExceeded.Error()) {
+			t.Errorf("timeout log = %q", got)
+		}
+	})
+}
+
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	return &buf
+}
+
+func get(mux http.Handler, path string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	return rec
+}
+
+func checkProblem(t *testing.T, rec *httptest.ResponseRecorder, status int, title, detail string) {
+	t.Helper()
+	if rec.Code != status || rec.Header().Get("Content-Type") != "application/problem+json; charset=utf-8" ||
+		rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("response = %d, %v, want status %d, problem+json and no-store", rec.Code, rec.Header(), status)
+	}
+	want := lexicon.ProblemDetails{
+		Type: fmt.Sprintf("https://httpstatuses.com/%d", status), Title: title, Status: status, Detail: detail,
+	}
+	var got lexicon.ProblemDetails
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got != want {
+		t.Errorf("problem = %s, %v; want %+v", rec.Body, err, want)
+	}
+}
+
+func checkHealthy(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json; charset=utf-8" ||
+		rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("healthy response = %d, %v; want 200, JSON and no-store", rec.Code, rec.Header())
+	}
+	want := fmt.Sprintf(`{"status":"ok","version":%q,"dataset_version":5,"server_timezone":"Asia/Shanghai"}`+"\n", version.Current().Version)
+	if rec.Body.String() != want {
+		t.Errorf("healthy JSON = %s, want %s", rec.Body, want)
+	}
 }

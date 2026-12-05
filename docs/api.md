@@ -30,7 +30,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 
 | 端点路径 | 功能说明 | 允许的输出格式 | 支持 `.ext` 路径后缀 |
 | :--- | :--- | :--- | :--- |
-| `GET /healthz` | 进程存活与外部 MySQL 连通性实时探针 | 固定 `json`（不包裹信封） | 否 |
+| `GET /healthz` | 进程存活与外部 MySQL 连通性探针 | 固定 `json`（不包裹信封） | 否 |
 | `GET /api/v1/meta` | 服务版本、词库规模、服务端时区与筛选项统计 | `json`, `yaml` | 是（如 `/api/v1/meta.yaml`） |
 | `GET /api/v1/daily` | 获取当日（或指定历史日期）权威双语一词与名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/daily.svg`） |
 | `GET /api/v1/daily/history` | 获取截止指定日期的近期已固化每日刊期列表 | `json`, `csv`, `xml`, `yaml`, `markdown` | 是（如 `/api/v1/daily/history.csv`） |
@@ -128,7 +128,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 
 | 接口场景 | `Cache-Control` 响应头 | 设计说明 |
 | :--- | :--- | :--- |
-| `GET /healthz` 及所有 `4xx`/`5xx` 错误响应 | `no-store` | 实时健康状态与异常结果禁止任何中间层缓存 |
+| `GET /healthz` 及所有 `4xx`/`5xx` 错误响应 | `no-store` | 健康状态与异常结果禁止任何中间层缓存 |
 | `GET /api/v1/meta` | `public, max-age=60` | 60 秒短缓存，兼顾高频访问性能与热更新感知 |
 | `GET /api/v1/daily`（当日刊期） | `public, max-age=<next_rollover_in_sec>` | 动态精确对齐至服务端本地午夜 `00:00:00` 准时失效 |
 | `GET /api/v1/daily?date=YYYY-MM-DD`（历史日期） | `public, max-age=86400, immutable` | 历史刊期恒定不变，启用 24 小时强缓存与 `immutable` |
@@ -148,7 +148,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 
 ### 存活与数据库健康探针：`GET /healthz`
 
-实时执行数据库 `Ping` 检测并返回当前服务版本、活跃词库快照版本及服务端时区。
+通过数据库 `Ping` 检测连通性，成功时返回当前服务版本、活跃词库快照版本及服务端时区。每次探测最多等待 2 秒；并发请求共享同一次探测，成功或失败的结果均在进程内复用 1 秒。HTTP 响应仍为 `Cache-Control: no-store`。
 
 ```bash
 curl -sS http://localhost:10620/healthz

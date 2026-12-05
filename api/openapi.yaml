@@ -21,6 +21,9 @@ paths:
     get:
       operationId: getHealthz
       summary: Liveness and database connectivity probe
+      description: >
+        Concurrent requests share a database probe with a 2-second timeout.
+        The server reuses its result for 1 second; responses remain Cache-Control: no-store.
       responses:
         '200':
           description: Healthy API server and active dataset version
