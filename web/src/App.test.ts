@@ -207,7 +207,7 @@ describe('App.vue integration', () => {
         if (url.includes('date=2026-10-01')) {
           return new Response(
             JSON.stringify({
-              data: {...MOCK_DAILY.data, date: '2026-10-01'},
+              data: {...MOCK_DAILY.data, date: '2026-09-28'},
               meta: {...MOCK_DAILY.meta, fallback_from_date: '2026-10-01'},
             }),
             {status: 200, headers: DEFAULT_HEADERS},
@@ -332,7 +332,13 @@ describe('App.vue integration', () => {
     await dateInput.setValue('2026-10-01');
     await dateInput.trigger('change');
     await flushPromises();
-    expect(wrapper.text()).toContain('2026-10-01 未预生成独立刊期');
+    const noticeBanner = wrapper.find('.notice-banner');
+    expect(noticeBanner.attributes('role')).toBe('status');
+    expect(noticeBanner.text()).toContain(
+      '历史日期 2026-10-01 未留存独立刊期，已为您回退至最近一期已发布刊期（2026-09-28）。',
+    );
+    expect(noticeBanner.text()).not.toContain('确定性种子');
+    expect((dateInput.element as HTMLInputElement).value).toBe('2026-09-28');
 
     // API Playground: switching to SVG renders SVG preview image & copies cURL command.
     const svgTab = wrapper

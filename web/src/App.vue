@@ -69,8 +69,19 @@
           {{ dailyError }}
         </div>
 
-        <div v-if="dailyMeta?.fallback_from_date" class="notice-banner">
-          历史日期 {{ dailyMeta.fallback_from_date }} 未预生成独立刊期，已按确定性种子为您呈现当日词卡。
+        <div
+          v-if="dailyMeta?.fallback_from_date"
+          class="notice-banner"
+          role="status"
+        >
+          <template
+            v-if="dailyEdition && dailyEdition.date !== dailyMeta.fallback_from_date"
+          >
+            历史日期 {{ dailyMeta.fallback_from_date }} 未留存独立刊期，已为您回退至最近一期已发布刊期（{{ dailyEdition.date }}）。
+          </template>
+          <template v-else>
+            历史日期 {{ dailyMeta.fallback_from_date }} 未留存独立刊期，已为您呈现回退刊期。
+          </template>
         </div>
 
         <article v-if="dailyEdition" class="word-card">
