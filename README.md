@@ -83,7 +83,7 @@ chown -R 1000:1000 data/etl
 # 3. 执行一次性词库初始化导入与完整性校验（默认 seed 模式无需外网下载，完成后自动退出）
 docker compose --profile etl run --rm etl-worker
 
-# 4. 后台启动常驻 API 服务（10621）与 Web 网关（10620）
+# 4. 后台启动常驻 API 服务（仅本机可直连 10621）与 Web 网关（10620）
 docker compose up -d api-server web-gateway
 ```
 
@@ -91,7 +91,7 @@ docker compose up -d api-server web-gateway
 
 - **双语门户与 8 格式实时调试台**：`http://localhost:10620/`
 - **OpenAPI 3.1 接口规范文件**：`http://localhost:10620/openapi.yaml`
-- **健康检查探针**：`http://localhost:10620/healthz`（或直连 `http://localhost:10621/healthz`）
+- **健康检查探针**：`http://localhost:10620/healthz`（或在宿主机直连 `http://127.0.0.1:10621/healthz`）
 
 ## 配置说明
 
@@ -99,7 +99,7 @@ docker compose up -d api-server web-gateway
 
 | 配置文件 | 适用组件 | 核心配置分组与规范约束 |
 | :--- | :--- | :--- |
-| `deployments/configs/api.example.yaml` | `api-server` | 包含 `server`（默认端口 `10621`，时区默认沿用容器 `TZ=Asia/Shanghai`）、`database`（连接池与超时）、`lexicon`（每日抽样盐值与 `60s` 热重载轮询）、`security`（CORS 与默认关闭的应用层限流） |
+| `deployments/configs/api.example.yaml` | `api-server` | 包含 `server`（默认端口 `10621`，时区默认沿用容器 `TZ=Asia/Shanghai`）、`database`（连接池与超时）、`lexicon`（每日抽样盐值与 `60s` 热重载轮询）、`security`（CORS、可信代理与默认关闭的[应用层限流](docs/api.md#限流策略说明)） |
 | `deployments/configs/etl.example.yaml` | `etl-worker` | 包含 `database`（`ode_etl_rw` 写账号）与 `etl`（运行模式可选 `"seed"` / `"incremental"` / `"full"`、缓存目录 `"/work/data"`、自动建表与入库后校验开关） |
 
 > **配置校验规则**：Go 与 Python 配置加载器均开启未知字段拒绝（`KnownFields`）与显式 `null` 值拦截；不需要自定义的可选配置项请保持 `#` 注释状态，切勿填写 `: null`。

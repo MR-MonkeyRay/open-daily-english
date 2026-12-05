@@ -1,0 +1,142 @@
+package handler
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strconv"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestExtractClientIP(t *testing.T) {
+	trusted := []netip.Prefix{
+		netip.MustParsePrefix("10.0.0.0/24"),
+		netip.MustParsePrefix("fd00::/64"),
+	}
+	tests := []struct {
+		name, peer, realIP string
+		forwardedFor       []string
+		want               string
+	}{
+		{
+			name: "untrusted peer ignores forwarding headers", peer: "198.51.100.1:1234",
+			realIP: "203.0.113.7", forwardedFor: []string{"203.0.113.8"}, want: "198.51.100.1",
+		},
+		{
+			name: "trusted peer stops at first untrusted hop", peer: "10.0.0.1:1234",
+			forwardedFor: []string{"203.0.113.8, 198.51.100.2, 10.0.0.2"}, want: "198.51.100.2",
+		},
+		{
+			name: "multiple header lines", peer: "10.0.0.1:1234",
+			forwardedFor: []string{"203.0.113.8, 198.51.100.2", "10.0.0.2", "10.0.0.3"}, want: "198.51.100.2",
+		},
+		{
+			name: "invalid rightmost hop falls back to peer", peer: "10.0.0.1:1234",
+			forwardedFor: []string{"198.51.100.2, invalid"}, want: "10.0.0.1",
+		},
+		{
+			name: "invalid hop keeps nearest established hop", peer: "10.0.0.1:1234",
+			forwardedFor: []string{"198.51.100.2, invalid, 10.0.0.2"}, want: "10.0.0.2",
+		},
+		{
+			name: "too many entries across header lines", peer: "10.0.0.1:1234",
+			forwardedFor: []string{strings.Repeat("10.0.0.2,", 30) + "10.0.0.2", "198.51.100.2, 10.0.0.3"},
+			want:         "10.0.0.1",
+		},
+		{
+			name: "32 entries accepted", peer: "10.0.0.1:1234",
+			forwardedFor: []string{"198.51.100.2," + strings.Repeat("10.0.0.2,", 30) + "10.0.0.3"},
+			want:         "198.51.100.2",
+		},
+		{
+			name: "oversized combined header", peer: "10.0.0.1:1234",
+			forwardedFor: []string{strings.Repeat(" ", 4084) + "10.0.0.2", "10.0.0.3"}, want: "10.0.0.1",
+		},
+		{
+			name: "4 KiB accepted", peer: "10.0.0.1:1234",
+			forwardedFor: []string{strings.Repeat(" ", 4075) + "198.51.100.2", "10.0.0.3"}, want: "198.51.100.2",
+		},
+		{
+			name: "trusted IPv6 peer and normalized IPv6 client", peer: "[fd00::1]:1234",
+			forwardedFor: []string{"2001:0DB8:0:0::5"}, want: "2001:db8::5",
+		},
+		{
+			name: "untrusted IPv6 peer", peer: "[2001:0DB8:0:0::5]:1234",
+			forwardedFor: []string{"198.51.100.2"}, want: "2001:db8::5",
+		},
+		{
+			name: "mapped IPv4 peer and entries", peer: "[::ffff:10.0.0.1]:1234",
+			forwardedFor: []string{"::ffff:198.51.100.2, ::ffff:10.0.0.2"}, want: "198.51.100.2",
+		},
+		{
+			name: "untrusted mapped IPv4 peer", peer: "[::ffff:198.51.100.2]:1234", want: "198.51.100.2",
+		},
+		{
+			name: "all trusted uses leftmost hop", peer: "10.0.0.1:1234",
+			forwardedFor: []string{"10.0.0.2", "fd00::2"}, want: "10.0.0.2",
+		},
+		{
+			name: "trusted peer ignores X-Real-IP", peer: "10.0.0.1:1234",
+			realIP: "203.0.113.7", want: "10.0.0.1",
+		},
+		{
+			name: "invalid peers share a bucket", peer: "invalid:1234",
+			forwardedFor: []string{"198.51.100.2"}, want: "",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.RemoteAddr = tc.peer
+			req.Header.Set("X-Real-IP", tc.realIP)
+			for _, value := range tc.forwardedFor {
+				req.Header.Add("X-Forwarded-For", value)
+			}
+			if got := extractClientIP(req, trusted); got != tc.want {
+				t.Errorf("extractClientIP() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIPLimiterCapacityAndLRU(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lim := newIPLimiter(2, 2)
+		for i := range maxLimiterClients {
+			if ok, _, _ := lim.allow(strconv.Itoa(i)); !ok {
+				t.Fatalf("allow(%d) rejected before capacity", i)
+			}
+		}
+
+		time.Sleep(time.Second - time.Nanosecond)
+		if ok, rem, retry := lim.allow("new"); ok || rem != 0 || retry != 1 {
+			t.Errorf("allow(new) at active capacity = (%v, %d, %d), want (false, 0, 1)", ok, rem, retry)
+		}
+		if ok, rem, _ := lim.allow("0"); !ok || rem != 1 {
+			t.Fatalf("allow(0) at capacity = (%v, %d), want (true, 1)", ok, rem)
+		}
+		if ok, _, _ := lim.allow("0"); !ok {
+			t.Fatal("allow(0) rejected with one token remaining")
+		}
+		if ok, rem, retry := lim.allow("0"); ok || rem != 0 || retry != 1 {
+			t.Errorf("allow(0) with exhausted bucket = (%v, %d, %d), want (false, 0, 1)", ok, rem, retry)
+		}
+
+		time.Sleep(time.Nanosecond)
+		if ok, rem, _ := lim.allow("new"); !ok || rem != 1 {
+			t.Fatalf("allow(new) with an idle bucket = (%v, %d), want (true, 1)", ok, rem)
+		}
+		if lim.clients["1"] != nil || lim.clients["0"] == nil || lim.clients["2"] == nil {
+			t.Error("new key should evict only the least recently used bucket (key 1)")
+		}
+		if ok, _, _ := lim.allow("0"); ok {
+			t.Error("allow(0) lost the known client's exhausted bucket after eviction")
+		}
+		if got, listed := len(lim.clients), lim.recent.Len(); got != maxLimiterClients || listed != got {
+			t.Errorf("limiter holds %d map entries and %d list entries, want %d each", got, listed, maxLimiterClients)
+		}
+	})
+}

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -307,30 +308,86 @@ func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
 			t.Errorf("GET /api/v1/words/serendipity.svg failed: %d", wRec.Code)
 		}
 	})
+}
 
-	t.Run("opt_in_rate_limiter_extracts_forwarded_ip", func(t *testing.T) {
-		limited := handler.New(st, memSnapProvider{snap: snap}, clk, handler.Options{
+func TestRateLimitMiddlewareUsesTrustedClientIPs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clk := fakeClock{now: time.Now(), tz: "Asia/Shanghai"}
+		mux := handler.New(newMemStore(), memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			TrustedProxyPrefixes: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")},
+			RateLimitEnabled:     true,
+			RateLimitRPS:         1,
+			RateLimitBurst:       1,
+		}).Routes()
+		request := func(path, peer, xff, realIP string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.RemoteAddr = peer
+			req.Header.Set("X-Forwarded-For", xff)
+			req.Header.Set("X-Real-IP", realIP)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			return rec
+		}
+		const meta = "/api/v1/meta"
+
+		// Changing the peer's source port or the supplied headers cannot change its bucket.
+		if rec := request(meta, "198.51.100.1:1234", "203.0.113.1", "203.0.113.2"); rec.Code != http.StatusOK {
+			t.Fatalf("first direct request status = %d, want 200", rec.Code)
+		}
+		rec := request(meta, "198.51.100.1:1235", "203.0.113.3", "203.0.113.4")
+		checkRateLimitProblem(t, rec)
+		health := request("/healthz", "198.51.100.1:1235", "", "")
+		checkHealthy(t, health)
+		if got := health.Header().Get("RateLimit-Limit"); got != "" {
+			t.Errorf("/healthz RateLimit-Limit = %q, want empty", got)
+		}
+
+		// Two clients behind the same trusted proxy have separate buckets.
+		if rec := request(meta, "10.0.0.1:1234", "203.0.113.1", "203.0.113.2"); rec.Code != http.StatusOK {
+			t.Fatalf("first forwarded request status = %d, want 200", rec.Code)
+		}
+		if rec := request(meta, "10.0.0.1:1234", "203.0.113.2", "203.0.113.2"); rec.Code != http.StatusOK {
+			t.Fatalf("different forwarded client status = %d, want 200", rec.Code)
+		}
+		checkRateLimitProblem(t, request(meta, "10.0.0.1:1234", "203.0.113.3, 203.0.113.1", "203.0.113.4"))
+	})
+}
+
+func TestRateLimitMiddlewareRejectsNewClientsAtCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clk := fakeClock{now: time.Now(), tz: "Asia/Shanghai"}
+		mux := handler.New(newMemStore(), memSnapProvider{}, clk, handler.Options{
 			RateLimitEnabled: true,
 			RateLimitRPS:     1,
 			RateLimitBurst:   1,
 		}).Routes()
-
-		req1 := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
-		req1.Header.Set("X-Forwarded-For", "203.0.113.9, 10.0.0.1")
-		rec1 := httptest.NewRecorder()
-		limited.ServeHTTP(rec1, req1)
-		if rec1.Code != http.StatusOK {
-			t.Fatalf("first XFF request = %d, want 200", rec1.Code)
+		request := func(i int) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodGet, "/missing", nil)
+			req.RemoteAddr = fmt.Sprintf("[2001:db8::%x]:1234", i)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			return rec
 		}
-
-		req2 := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
-		req2.Header.Set("X-Real-IP", "203.0.113.9")
-		rec2 := httptest.NewRecorder()
-		limited.ServeHTTP(rec2, req2)
-		if rec2.Code != http.StatusTooManyRequests || rec2.Header().Get("Retry-After") == "" {
-			t.Errorf("second request from same client IP = (%d, Retry-After=%q), want 429", rec2.Code, rec2.Header().Get("Retry-After"))
+		for i := range 8192 {
+			if rec := request(i); rec.Code != http.StatusNotFound {
+				t.Fatalf("request %d status = %d, want 404 (passed the limiter)", i, rec.Code)
+			}
 		}
+		checkRateLimitProblem(t, request(8192))
+		checkRateLimitProblem(t, request(0))
 	})
+}
+
+func checkRateLimitProblem(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	checkProblem(t, rec, http.StatusTooManyRequests, "Too Many Requests", "rate limit exceeded; respect Retry-After")
+	for name, want := range map[string]string{
+		"RateLimit-Limit": "1", "RateLimit-Remaining": "0", "RateLimit-Reset": "1", "Retry-After": "1",
+	} {
+		if got := rec.Header().Get(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
 }
 
 func TestDatabaseErrorsAreLoggedAndSanitized(t *testing.T) {

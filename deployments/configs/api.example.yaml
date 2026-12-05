@@ -51,7 +51,10 @@ lexicon:
 security:
   # CORS 允许的跨域来源（可选内容：默认 "*" 允许所有公共来源，或指定前端站点源如 "https://english.example.com"）
   cors_allow_origin: "*"
-  # 应用层单 IP 令牌桶限流（默认关闭，交由前置 Nginx 网关处理；若直接对外暴露 10621 端口可按需开启）
+  # 留空时不信任任何转发头。若在 web-gateway 后启用应用层限流，请加入由可信服务独占的 Compose 网络子网
+  # （用 docker network inspect 查看）；切勿加入公网网段。
+  trusted_proxy_cidrs: []
+  # 应用层单 IP 令牌桶限流（默认交由前置 Nginx 网关处理；若直接对外暴露 10621 则必须启用）
   rate_limit:
     # 是否启用应用层限流（可选值：false | true）
     enabled: false

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -76,10 +77,12 @@ type RateLimitConfig struct {
 	Burst             int     `yaml:"burst"`
 }
 
-// SecurityConfig configures CORS policies and optional application-level rate limiting.
+// SecurityConfig configures CORS, trusted proxies, and optional application-level rate limiting.
 type SecurityConfig struct {
-	CORSAllowOrigin string          `yaml:"cors_allow_origin"`
-	RateLimit       RateLimitConfig `yaml:"rate_limit"`
+	CORSAllowOrigin      string          `yaml:"cors_allow_origin"`
+	TrustedProxyCIDRs    []string        `yaml:"trusted_proxy_cidrs"`
+	TrustedProxyPrefixes []netip.Prefix  `yaml:"-"`
+	RateLimit            RateLimitConfig `yaml:"rate_limit"`
 }
 
 // Config aggregates all YAML configuration sections for the API server.
@@ -201,8 +204,8 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
-// Validate checks structural and domain invariants on c.
-func (c Config) Validate() error {
+// Validate checks structural and domain invariants on c and parses trusted proxy CIDRs.
+func (c *Config) Validate() error {
 	if c.Server.Port < 1 || c.Server.Port > 65535 {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
@@ -240,5 +243,14 @@ func (c Config) Validate() error {
 			return errors.New("security.rate_limit requires positive requests_per_second and burst >= 1 when enabled")
 		}
 	}
+	var prefixes []netip.Prefix
+	for _, cidr := range c.Security.TrustedProxyCIDRs {
+		p, err := netip.ParsePrefix(cidr)
+		if err != nil || p.Bits() == 0 || p != p.Masked() || p.Addr().Is4In6() {
+			return fmt.Errorf("invalid security.trusted_proxy_cidrs value %q: use an IPv4 or IPv6 CIDR without host bits set; /0 and IPv4-mapped IPv6 are not allowed (use /32 or /128 for a single host)", cidr)
+		}
+		prefixes = append(prefixes, p)
+	}
+	c.Security.TrustedProxyPrefixes = prefixes
 	return nil
 }

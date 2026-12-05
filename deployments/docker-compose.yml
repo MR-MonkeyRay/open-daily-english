@@ -22,8 +22,8 @@ services:
     # 重启策略（可选值：unless-stopped | always | on-failure | "no"）
     restart: unless-stopped
     ports:
-      # 宿主机端口:容器端口（若仅允许通过 web-gateway 访问，可改为 "127.0.0.1:10621:10621"）
-      - "10621:10621"
+      # 网关通过 Compose 网络访问 API；若需将 10621 对外公开，必须启用 security.rate_limit。
+      - "127.0.0.1:10621:10621"
     volumes:
       - ./configs/api.yaml:/etc/open-daily-english/api.yaml:ro
     extra_hosts:

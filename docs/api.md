@@ -24,7 +24,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 | 访问入口 | 默认基础地址（Base URL） | 说明 |
 | :--- | :--- | :--- |
 | **Web 网关入口（推荐）** | `http://localhost:10620` | 前置非特权 Nginx（`web-gateway`），托管前端单页应用、公开暴露 `/openapi.yaml`，并对 `/api/` 实施单 IP `25r/s`（突发 `50`）限流与 Gzip 压缩 |
-| **API 服务直连入口** | `http://localhost:10621` | 后端无状态 Go 服务（`api-server`），默认关闭应用层限流（可在 `configs/api.yaml` 中开启 `security.rate_limit.enabled: true`） |
+| **API 服务直连入口** | `http://127.0.0.1:10621` | Compose 默认只向宿主机开放；网关通过 Compose 网络连接 `api-server` |
 
 ### 端点速查总表
 
@@ -140,7 +140,9 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 ### 限流策略说明
 
 - **网关层限流（默认启用）**：`deployments/nginx/nginx.conf` 对 `/api/` 路径配置了 `limit_req_zone`（单客户端 IP 平均 `25r/s`，瞬时突发 `burst=50 nodelay`）；超限时返回 HTTP `429`（`application/problem+json`）并附带 `Retry-After: 1`（`/healthz` 不计入限流）。
-- **应用层限流（默认关闭，按需开启）**：若绕过 Nginx 直接对外暴露 `10621` 端口，可在 `configs/api.yaml` 中设置 `security.rate_limit.enabled: true`，开启后服务端按 `X-Real-IP` > `X-Forwarded-For` 首地址 > `RemoteAddr` 提取客户端 IP，并在响应中附加 `RateLimit-Limit`、`RateLimit-Remaining`、`RateLimit-Reset`（超限时额外附加 `Retry-After`）。
+- **应用层限流（默认关闭）**：若需对外开放 `10621`，请先在 `configs/api.yaml` 中设置 `security.rate_limit.enabled: true`。若在 `web-gateway` 后启用限流，可用 `docker network inspect` 查看由可信服务独占的 Compose 子网并加入 `security.trusted_proxy_cidrs`；切勿加入公网网段。
+- 默认按连接对端 IP 限流。对端可信时，从右向左检查 `X-Forwarded-For`，使用第一个非可信地址；整条链均可信时使用最左侧地址。遇到无效项就停止并保留上一个已确认的地址；超过 4 KiB 或 32 项时使用连接对端。始终忽略 `X-Real-IP`。
+- 应用层限流响应包含 `RateLimit-Limit`、`RateLimit-Remaining`、`RateLimit-Reset`；返回 `429` 时还包含 `Retry-After`。最多记录 8192 个 IP；容量已满时，只有最久未使用的桶空闲至少 `burst / requests_per_second` 秒才腾出位置，否则新 IP 收到 `429` 和 `Retry-After: 1`。`/healthz` 不计入限流。
 
 ## 端点详细参考
 

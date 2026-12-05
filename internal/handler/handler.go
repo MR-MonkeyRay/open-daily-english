@@ -6,13 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
-	"net"
 	"net/http"
+	"net/netip"
 	"path"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
@@ -72,22 +70,24 @@ type snapshotProvider interface {
 
 // Options configures security, CORS, and optional application-level rate limiting on API.
 type Options struct {
-	Salt             string
-	CORSAllowOrigin  string
-	RateLimitEnabled bool
-	RateLimitRPS     float64
-	RateLimitBurst   int
+	Salt                 string
+	CORSAllowOrigin      string
+	TrustedProxyPrefixes []netip.Prefix
+	RateLimitEnabled     bool
+	RateLimitRPS         float64
+	RateLimitBurst       int
 }
 
 // API serves the auth-free public REST endpoints for Open Daily English.
 type API struct {
-	db         dataStore
-	mgr        snapshotProvider
-	clk        clockSource
-	salt       string
-	corsOrigin string
-	limiter    *ipLimiter
-	health     healthState
+	db             dataStore
+	mgr            snapshotProvider
+	clk            clockSource
+	salt           string
+	corsOrigin     string
+	trustedProxies []netip.Prefix
+	limiter        *ipLimiter
+	health         healthState
 }
 
 // New constructs an API handler wired to db, mgr, clk, and opts.
@@ -111,12 +111,13 @@ func New(
 		lim = newIPLimiter(opts.RateLimitRPS, opts.RateLimitBurst)
 	}
 	return &API{
-		db:         db,
-		mgr:        mgr,
-		clk:        clk,
-		salt:       salt,
-		corsOrigin: corsOrigin,
-		limiter:    lim,
+		db:             db,
+		mgr:            mgr,
+		clk:            clk,
+		salt:           salt,
+		corsOrigin:     corsOrigin,
+		trustedProxies: opts.TrustedProxyPrefixes,
+		limiter:        lim,
 	}
 }
 
@@ -604,7 +605,7 @@ func (a *API) withMiddlewares(next http.Handler) http.Handler {
 		}
 
 		if a.limiter != nil && r.URL.Path != "/healthz" {
-			ip := extractClientIP(r)
+			ip := extractClientIP(r, a.trustedProxies)
 			ok, rem, retryAfter := a.limiter.allow(ip)
 			w.Header().Set("RateLimit-Limit", strconv.Itoa(a.limiter.burst))
 			w.Header().Set("RateLimit-Remaining", strconv.Itoa(rem))
@@ -778,75 +779,4 @@ func stringSet(items []string) map[string]bool {
 		m[item] = true
 	}
 	return m
-}
-
-func extractClientIP(r *http.Request) string {
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-		return xri
-	}
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		return strings.TrimSpace(strings.Split(xff, ",")[0])
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil && host != "" {
-		return host
-	}
-	return r.RemoteAddr
-}
-
-type bucketState struct {
-	tokens float64
-	last   time.Time
-}
-
-type ipLimiter struct {
-	mu      sync.Mutex
-	rps     float64
-	burst   int
-	clients map[string]*bucketState
-}
-
-func newIPLimiter(rps float64, burst int) *ipLimiter {
-	if rps <= 0 {
-		rps = 25
-	}
-	if burst <= 0 {
-		burst = 50
-	}
-	return &ipLimiter{
-		rps:     rps,
-		burst:   burst,
-		clients: make(map[string]*bucketState),
-	}
-}
-
-func (l *ipLimiter) allow(ip string) (bool, int, int) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	now := time.Now()
-	if len(l.clients) > 8192 {
-		for k, v := range l.clients {
-			if now.Sub(v.last) > 5*time.Minute {
-				delete(l.clients, k)
-			}
-		}
-	}
-
-	st, exists := l.clients[ip]
-	if !exists {
-		st = &bucketState{tokens: float64(l.burst - 1), last: now}
-		l.clients[ip] = st
-		return true, l.burst - 1, 1
-	}
-
-	elapsed := now.Sub(st.last).Seconds()
-	st.last = now
-	st.tokens = math.Min(float64(l.burst), st.tokens+elapsed*l.rps)
-	if st.tokens >= 1.0 {
-		st.tokens -= 1.0
-		return true, int(st.tokens), 1
-	}
-	needed := (1.0 - st.tokens) / l.rps
-	return false, 0, int(math.Ceil(needed))
 }

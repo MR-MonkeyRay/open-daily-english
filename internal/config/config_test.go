@@ -1,8 +1,10 @@
 package config_test
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +37,9 @@ func TestLoadDeploymentExampleConfigAndDSN(t *testing.T) {
 	if cfg.Security.RateLimit.Enabled {
 		t.Errorf("cfg.Security.RateLimit.Enabled = true, want false by default")
 	}
+	if len(cfg.Security.TrustedProxyPrefixes) != 0 {
+		t.Errorf("cfg.Security.TrustedProxyPrefixes = %v, want empty", cfg.Security.TrustedProxyPrefixes)
+	}
 	if got, want := cfg.Lexicon.ReloadPollInterval, 60*time.Second; got != want {
 		t.Errorf("cfg.Lexicon.ReloadPollInterval = %v, want %v", got, want)
 	}
@@ -50,6 +55,58 @@ func TestLoadPathErrors(t *testing.T) {
 	}
 	if _, err := config.Load(filepath.Join(t.TempDir(), "nonexistent.yaml")); err == nil {
 		t.Error("config.Load(missing) succeeded, want error")
+	}
+}
+
+func TestLoadTrustedProxyCIDRs(t *testing.T) {
+	tests := []struct {
+		name    string
+		cidrs   string
+		want    []netip.Prefix
+		invalid string
+	}{
+		{name: "omitted"},
+		{
+			name:  "IPv4 and IPv6 networks and single hosts",
+			cidrs: "[172.20.0.0/16, 192.0.2.1/32, 'fd00::/64', 'fd01::1/128']",
+			want: []netip.Prefix{
+				netip.MustParsePrefix("172.20.0.0/16"), netip.MustParsePrefix("192.0.2.1/32"),
+				netip.MustParsePrefix("fd00::/64"), netip.MustParsePrefix("fd01::1/128"),
+			},
+		},
+		{name: "IPv4 default route", cidrs: "[0.0.0.0/0]", invalid: "0.0.0.0/0"},
+		{name: "IPv6 default route", cidrs: "['::/0']", invalid: "::/0"},
+		{name: "IPv4 host bits", cidrs: "[172.20.0.1/16]", invalid: "172.20.0.1/16"},
+		{name: "IPv6 host bits", cidrs: "['fd00::1/64']", invalid: "fd00::1/64"},
+		{name: "mapped IPv4", cidrs: "['::ffff:192.0.2.0/120']", invalid: "::ffff:192.0.2.0/120"},
+		{name: "garbage", cidrs: "[not-a-cidr]", invalid: "not-a-cidr"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "api.yaml")
+			body := "# Use defaults\n"
+			if tc.cidrs != "" {
+				body = "security:\n  trusted_proxy_cidrs: " + tc.cidrs + "\n"
+			}
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatalf("os.WriteFile() failed: %v", err)
+			}
+			cfg, err := config.Load(path)
+			if tc.invalid != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.invalid) ||
+					!strings.Contains(err.Error(), "trusted_proxy_cidrs") ||
+					!strings.Contains(err.Error(), "/32 or /128") {
+					t.Errorf("config.Load() error = %v, want invalid value %q and single-host guidance", err, tc.invalid)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("config.Load() failed: %v", err)
+			}
+			if got := cfg.Security.TrustedProxyPrefixes; !slices.Equal(got, tc.want) {
+				t.Errorf("trusted proxy prefixes = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
