@@ -30,11 +30,13 @@ const MOCK_DAILY = {
       ],
     },
     quote: {
+      id: 1,
       en: 'Fortune favors the prepared mind.',
       zh: '机遇偏爱有准备的头脑。',
       author: 'Louis Pasteur',
       category: 'wisdom',
       source: 'wikiquote',
+      attribution: 'Wikiquote (Louis Pasteur) · CC BY-SA 4.0',
       license: 'CC-BY-SA-4.0',
     },
   },
@@ -56,6 +58,11 @@ const MOCK_META = {
     server_date: '2026-11-29',
     server_timezone: 'Asia/Shanghai',
     tags: [{name: 'ielts', count: 14}],
+    attributions: [
+      'skywind3000/ECDICT (MIT License)',
+      'Tatoeba & ManyThings.org bilingual sentences (CC BY 2.0 FR)',
+      'English Wikiquote (CC BY-SA 4.0)',
+    ],
   },
   meta: {
     dataset_version: 20,
@@ -102,11 +109,13 @@ const MOCK_RANDOM_WORDS = {
 const MOCK_QUOTES = {
   data: [
     {
+      id: 2,
       en: 'Knowledge is power.',
       zh: '知识就是力量。',
       author: 'Francis Bacon',
       category: 'wisdom',
       source: 'wikiquote',
+      attribution: 'Wikiquote (Francis Bacon) · CC BY-SA 4.0',
       license: 'CC-BY-SA-4.0',
     },
   ],
@@ -268,11 +277,19 @@ describe('App.vue integration', () => {
     await flushPromises();
     expect(wrapper.text()).toContain('01:00:59');
 
-    // Daily word, inflection label ("复数"), & quote rendered cleanly.
+    // Daily word, inflection label ("复数"), examples & quote attributions rendered cleanly.
     expect(wrapper.text()).toContain('serendipity');
     expect(wrapper.text()).toContain('复数: serendipities');
     expect(wrapper.text()).toContain('机缘巧合');
+    expect(wrapper.text()).toContain('Tatoeba #1');
     expect(wrapper.text()).toContain('Fortune favors the prepared mind.');
+    expect(wrapper.text()).toContain('Wikiquote (Louis Pasteur) · CC BY-SA 4.0');
+    // Random example & quote attributions + dynamic footer attributions from /api/v1/meta.
+    expect(wrapper.text()).toContain('Tatoeba #2');
+    expect(wrapper.text()).toContain('Wikiquote (Francis Bacon) · CC BY-SA 4.0');
+    expect(wrapper.find('.site-footer').text()).toContain(
+      'skywind3000/ECDICT (MIT License)；Tatoeba & ManyThings.org bilingual sentences (CC BY 2.0 FR)；English Wikiquote (CC BY-SA 4.0)',
+    );
 
     // Pronunciation button invokes Web Speech API.
     const ipaButtons = wrapper.findAll('.ipa-btn');
@@ -484,6 +501,58 @@ describe('App.vue integration', () => {
     expect(wrapper.find('.alert-banner').text()).toContain(
       'Lexicon snapshot is warming up',
     );
+    wrapper.unmount();
+  });
+
+  it('falls back to neutral README attribution link when /api/v1/meta attributions are unavailable', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/meta')) {
+          return new Response(
+            JSON.stringify({detail: 'Metadata unavailable'}),
+            {status: 503, headers: {'content-type': 'application/problem+json'}},
+          );
+        }
+        if (url.startsWith('/api/v1/daily/history')) {
+          return new Response(
+            JSON.stringify({data: [MOCK_DAILY.data], meta: MOCK_DAILY.meta}),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        if (url.startsWith('/api/v1/daily')) {
+          return new Response(JSON.stringify(MOCK_DAILY), {
+            status: 200,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          return new Response(JSON.stringify(MOCK_RANDOM_WORDS), {
+            status: 200,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        return new Response(JSON.stringify(MOCK_QUOTES), {
+          status: 200,
+          headers: DEFAULT_HEADERS,
+        });
+      }),
+    );
+
+    const wrapper = mount(App);
+    await flushPromises();
+
+    const footer = wrapper.find('.site-footer');
+    expect(footer.text()).toContain(
+      '开源语料署名清单暂时无法加载，请参阅项目 README 的「引用数据与合规说明」。',
+    );
+    const readmeLink = footer.find(
+      'a[href="https://github.com/MR-MonkeyRay/open-daily-english#引用数据与合规说明"]',
+    );
+    expect(readmeLink.exists()).toBe(true);
+    expect(readmeLink.attributes('target')).toBe('_blank');
+    expect(readmeLink.attributes('rel')).toBe('noopener noreferrer');
     wrapper.unmount();
   });
 });

@@ -42,11 +42,13 @@ export interface LexicalWord {
 
 /** Bilingual proverb or inspirational quote entry. */
 export interface BilingualQuote {
+  id: number;
   en: string;
   zh: string;
   author: string;
   category: string;
   source: string;
+  attribution: string;
   license: string;
 }
 
@@ -88,6 +90,7 @@ export interface ServiceMeta {
   server_date: string;
   server_timezone: string;
   tags: TagStat[];
+  attributions?: string[];
 }
 
 /** Supported output formats exposed by the dual-track content negotiator. */

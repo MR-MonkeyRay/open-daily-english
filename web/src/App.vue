@@ -152,7 +152,7 @@
                 <p class="example-en">{{ ex.en }}</p>
                 <p class="example-zh">{{ ex.zh }}</p>
                 <p class="attribution-line">
-                  来源: {{ ex.source }} · {{ ex.license }} ({{ ex.attribution }})
+                  {{ formatExampleAttribution(ex) }}
                 </p>
               </li>
             </ul>
@@ -163,7 +163,7 @@
             <p class="quote-zh">{{ dailyEdition.quote.zh }}</p>
             <div class="quote-meta-row">
               <span>— {{ dailyEdition.quote.author }} · {{ dailyEdition.quote.category }}</span>
-              <span>{{ dailyEdition.quote.source }} ({{ dailyEdition.quote.license }})</span>
+              <span>{{ formatQuoteAttribution(dailyEdition.quote) }}</span>
             </div>
           </div>
         </article>
@@ -367,7 +367,7 @@
                 <p class="example-en">{{ ex.en }}</p>
                 <p class="example-zh">{{ ex.zh }}</p>
                 <p class="attribution-line">
-                  来源: {{ ex.source }} · {{ ex.license }}
+                  {{ formatExampleAttribution(ex) }}
                 </p>
               </li>
             </ul>
@@ -379,7 +379,7 @@
           <p class="quote-zh">{{ randomQuote.zh }}</p>
           <div class="quote-meta-row">
             <span>— {{ randomQuote.author }} · {{ randomQuote.category }}</span>
-            <span>{{ randomQuote.source }} ({{ randomQuote.license }})</span>
+            <span>{{ formatQuoteAttribution(randomQuote) }}</span>
           </div>
         </div>
       </section>
@@ -469,7 +469,17 @@
     <footer class="site-footer">
       <div>
         <strong>开源语料署名 (Open Corpus Attribution):</strong>
-        词典底座融合自 skywind3000/ECDICT (MIT)、Kaikki.org / Wiktionary (CC BY-SA 4.0)、Open English WordNet 2025+ (CC BY 4.0)、Chinese Open Wordnet v1.1、CEFR-J v1.5 &amp; NGSL 1.2 (CC BY-SA 4.0)，双语例句与名言源自 Tatoeba / ManyThings.org (CC BY 2.0 FR / CC0 1.0) 及 Wikiquote (CC BY-SA 4.0)。
+        <template v-if="footerAttributions.length > 0">
+          {{ footerAttributions.join('；') }}
+        </template>
+        <template v-else>
+          开源语料署名清单暂时无法加载，请参阅项目 README 的<a
+            class="footer-link"
+            href="https://github.com/MR-MonkeyRay/open-daily-english#引用数据与合规说明"
+            target="_blank"
+            rel="noopener noreferrer"
+          >「引用数据与合规说明」</a>。
+        </template>
       </div>
       <div class="footer-links">
         <a class="footer-link" href="/api/v1/meta" target="_blank" rel="noopener noreferrer">
@@ -498,6 +508,7 @@ import type {
   ApiEnvelope,
   BilingualQuote,
   DailyEdition,
+  ExampleSentence,
   LexicalWord,
   OutputFormat,
   RandomFilterOptions,
@@ -601,6 +612,14 @@ const availableTags = computed<TagStat[]>(
   () => serviceMeta.value?.tags ?? [],
 );
 
+const footerAttributions = computed<string[]>(() => {
+  const items = serviceMeta.value?.attributions;
+  if (!Array.isArray(items)) {
+    return [];
+  }
+  return items.map((item) => item.trim()).filter((item) => item.length > 0);
+});
+
 const displayedRandomWord = computed<LexicalWord | null>(
   () => lookedUpWord.value ?? prefetch.currentWord.value,
 );
@@ -643,6 +662,18 @@ const curlPreview = computed<string>(() => {
 
 function formatExchangeLabel(code: string): string {
   return EXCHANGE_LABELS[code] ?? code;
+}
+
+function formatExampleAttribution(ex: ExampleSentence): string {
+  const base = `来源: ${ex.source} · ${ex.license}`;
+  const attr = ex.attribution?.trim();
+  return attr ? `${base} (${attr})` : base;
+}
+
+function formatQuoteAttribution(quote: BilingualQuote): string {
+  const base = `${quote.source} (${quote.license})`;
+  const attr = quote.attribution?.trim();
+  return attr ? `${base} · ${attr}` : base;
 }
 
 function speakWord(text: string, lang: 'en-GB' | 'en-US'): void {
