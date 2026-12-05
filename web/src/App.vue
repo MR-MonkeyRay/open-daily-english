@@ -8,8 +8,8 @@
         </p>
       </div>
       <div class="status-strip">
-        <span class="status-pill status-pill-accent">
-          {{ serviceMeta?.version ?? 'v0.1.1' }} · Dataset v{{ serviceMeta?.dataset_version ?? dailyMeta?.dataset_version ?? 1 }}
+        <span v-if="versionBadgeLabel" class="status-pill status-pill-accent">
+          {{ versionBadgeLabel }}
         </span>
         <span v-if="serviceMeta" class="status-pill">
           词条 {{ serviceMeta.word_count }} · 例句 {{ serviceMeta.example_count }} · 名言 {{ serviceMeta.quote_count }}
@@ -315,6 +315,20 @@ let rolloverRefreshInFlight = false;
 let rolloverRefreshPending = false;
 let dailySeq = 0;
 let lookupSeq = 0;
+
+const versionBadgeLabel = computed<string>(() => {
+  const parts: string[] = [];
+  const version = serviceMeta.value?.version?.trim();
+  if (version) {
+    parts.push(version);
+  }
+  const datasetVersion =
+    serviceMeta.value?.dataset_version ?? dailyMeta.value?.dataset_version;
+  if (typeof datasetVersion === 'number' && Number.isFinite(datasetVersion)) {
+    parts.push(`Dataset v${datasetVersion}`);
+  }
+  return parts.join(' · ');
+});
 
 const serverDateLabel = computed<string>(
   () =>

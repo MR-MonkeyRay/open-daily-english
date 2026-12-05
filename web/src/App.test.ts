@@ -1662,4 +1662,60 @@ describe('App.vue integration', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
     wrapper2.unmount();
   });
+
+  it('renders no hardcoded version or dataset fallback when /api/v1/meta fails', async () => {
+    // Scenario 1: /api/v1/meta fails (503) while /api/v1/daily succeeds -> shows only Dataset v20, no v0.1.1.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/meta')) {
+          return new Response(JSON.stringify({detail: 'Meta unavailable'}), {
+            status: 503,
+            headers: {'content-type': 'application/problem+json'},
+          });
+        }
+        if (url.startsWith('/api/v1/daily/history')) {
+          return new Response(
+            JSON.stringify({data: [MOCK_DAILY.data], meta: MOCK_DAILY.meta}),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        if (url.startsWith('/api/v1/daily')) {
+          return new Response(JSON.stringify(MOCK_DAILY), {
+            status: 200,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          return new Response(JSON.stringify(MOCK_RANDOM_WORDS), {status: 200});
+        }
+        return new Response(JSON.stringify(MOCK_QUOTES), {status: 200});
+      }),
+    );
+
+    const wrapper1 = mount(App);
+    // Before any API response settles, no fallback version badge is rendered.
+    expect(wrapper1.find('.status-pill-accent').exists()).toBe(false);
+    await flushPromises();
+
+    const strip1 = wrapper1.find('.status-strip');
+    expect(strip1.text()).not.toContain('v0.1.1');
+    expect(wrapper1.find('.status-pill-accent').text()).toBe('Dataset v20');
+    wrapper1.unmount();
+
+    // Scenario 2: both /api/v1/meta and /api/v1/daily fail -> version/dataset badge omitted completely.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('Unavailable', {status: 503})),
+    );
+
+    const wrapper2 = mount(App);
+    await flushPromises();
+    const strip2 = wrapper2.find('.status-strip');
+    expect(wrapper2.find('.status-pill-accent').exists()).toBe(false);
+    expect(strip2.text()).not.toContain('v0.1.1');
+    expect(strip2.text()).not.toContain('Dataset v');
+    wrapper2.unmount();
+  });
 });
