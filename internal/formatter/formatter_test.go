@@ -215,3 +215,46 @@ func TestRenderSecurityEscapingAndProblemDetails(t *testing.T) {
 		t.Errorf("WriteProblem body = %+v (err=%v)", pd, err)
 	}
 }
+
+func FuzzResolve(f *testing.F) {
+	f.Add("format=yaml", "", "text/csv", false)
+	f.Add("", ".svg", "application/json", false)
+	f.Add("", "", "text/csv;q=0.4, text/markdown;q=0.9, application/xml;q=0.7", false)
+	f.Add("", "", "*/*", false)
+	f.Add("format=svg", "", "", true)
+	f.Add("format=protobuf", "", "", false)
+	f.Add("", "", "image/png", false)
+	f.Add("", "", "", false)
+
+	all := make(map[string]bool, len(formatter.AllFormats))
+	for _, format := range formatter.AllFormats {
+		all[format] = true
+	}
+	meta := map[string]bool{formatter.FormatJSON: true, formatter.FormatYAML: true}
+
+	f.Fuzz(func(t *testing.T, rawQuery, pathExt, accept string, metaOnly bool) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/daily", nil)
+		req.URL.RawQuery = rawQuery
+		req.Header.Set("Accept", accept)
+
+		allowed := all
+		if metaOnly {
+			allowed = meta
+		}
+		got, err := formatter.Resolve(req, pathExt, allowed)
+		switch {
+		case pathExt == "" && req.URL.Query().Get("format") == "" && strings.TrimSpace(accept) == "":
+			if got != formatter.FormatJSON || err != nil {
+				t.Fatalf("Resolve without preferences = (%q, %v), want JSON fallback", got, err)
+			}
+		case err == nil:
+			if !allowed[got] {
+				t.Fatalf("Resolve returned unsupported format %q", got)
+			}
+		default:
+			if got != "" || (!errors.Is(err, formatter.ErrUnsupportedFormat) && !errors.Is(err, formatter.ErrNotAcceptable)) {
+				t.Fatalf("Resolve = (%q, %v), want empty format and a negotiation error", got, err)
+			}
+		}
+	})
+}

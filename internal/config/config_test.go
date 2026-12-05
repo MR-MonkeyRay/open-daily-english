@@ -247,3 +247,26 @@ security:
 		})
 	}
 }
+
+func FuzzLoad(f *testing.F) {
+	f.Add([]byte(""))
+	f.Add([]byte("server:\n  port: 10621\n  read_timeout: 10s\n"))
+	f.Add([]byte("security:\n  trusted_proxy_cidrs: [192.0.2.1/32, 'fd00::/64']\n"))
+	f.Add([]byte("server:\n  timezone: null\n"))
+	f.Add([]byte("server:\n  port: [unclosed\n"))
+	f.Add([]byte("server:\n  unknown_field: true\n"))
+	f.Add([]byte("server:\n  port: 70000\n"))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		path := filepath.Join(t.TempDir(), "api.yaml")
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatalf("write fuzz config: %v", err)
+		}
+		cfg, err := config.Load(path)
+		if err == nil {
+			if err := cfg.Validate(); err != nil {
+				t.Fatalf("config.Load accepted an invalid config: %v", err)
+			}
+		}
+	})
+}
