@@ -174,7 +174,7 @@ jobs:
       - run: ruff check scripts
 
   frontend-ci:
-    name: Frontend Vitest + TypeCheck + Production Build
+    name: Frontend Lint, Tests & Production Build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -188,10 +188,11 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Install dependencies, run Vitest unit tests, type-check, and build SPA
+      - name: Install dependencies, lint, test, type-check, and build SPA
         working-directory: web
         run: |
           npm ci --no-audit --no-fund
+          npm run lint
           npm test
           npm run build
 
