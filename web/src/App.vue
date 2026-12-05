@@ -224,85 +224,7 @@
     </main>
 
     <!-- Live Multi-Format API Playground -->
-    <section class="surface-panel" aria-labelledby="playground-heading">
-      <div class="panel-header">
-        <div class="panel-title-group">
-          <p class="panel-kicker">Dual-Track Content Negotiation · 8 种输出格式</p>
-          <h2 id="playground-heading" class="panel-title">
-            多格式公共 API 实时调试台
-          </h2>
-        </div>
-        <div class="playground-controls">
-          <div class="field-group">
-            <label class="field-label" for="pg-endpoint">API 端点</label>
-            <select
-              id="pg-endpoint"
-              v-model="playgroundEndpoint"
-              class="control-select"
-              @change="onEndpointChange"
-            >
-              <option value="/api/v1/daily">GET /api/v1/daily (今日英语)</option>
-              <option value="/api/v1/words/random">GET /api/v1/words/random (随机单词)</option>
-              <option value="/api/v1/quotes/random">GET /api/v1/quotes/random (随机名言)</option>
-              <option value="/api/v1/daily/history">GET /api/v1/daily/history (历史刊期)</option>
-              <option value="/api/v1/meta">GET /api/v1/meta (数据集元数据)</option>
-            </select>
-          </div>
-          <button
-            type="button"
-            class="btn btn-primary"
-            :disabled="playgroundLoading"
-            @click="runPlaygroundRequest"
-          >
-            {{ playgroundLoading ? '请求中...' : '发送实时请求' }}
-          </button>
-        </div>
-      </div>
-
-      <div class="format-tabs" role="tablist" aria-label="输出格式切换">
-        <button
-          v-for="fmt in supportedPlaygroundFormats"
-          :key="fmt"
-          type="button"
-          class="chip-btn"
-          :class="{'chip-btn-active': playgroundFormat === fmt}"
-          @click="selectPlaygroundFormat(fmt)"
-        >
-          {{ fmt.toUpperCase() }}
-        </button>
-      </div>
-
-      <div class="curl-bar">
-        <code class="curl-text">{{ curlPreview }}</code>
-        <button
-          type="button"
-          class="btn btn-secondary"
-          @click="copyCurlCommand"
-        >
-          {{ copiedCurl ? '已复制' : '复制 cURL' }}
-        </button>
-      </div>
-
-      <div v-if="playgroundHeaders.length > 0" class="headers-bar">
-        <span
-          v-for="hdr in playgroundHeaders"
-          :key="hdr"
-          class="status-pill"
-        >
-          {{ hdr }}
-        </span>
-      </div>
-
-      <div v-if="playgroundFormat === 'svg'" class="svg-preview-box">
-        <img
-          :src="playgroundRequestUrl"
-          alt="Open Daily English SVG Card Preview"
-          class="svg-preview-img"
-        >
-      </div>
-
-      <pre class="code-viewer"><code>{{ playgroundOutput }}</code></pre>
-    </section>
+    <ApiPlayground />
 
     <footer class="site-footer">
       <div>
@@ -341,6 +263,7 @@
 
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, reactive, ref} from 'vue';
+import ApiPlayground from './components/ApiPlayground.vue';
 import QuoteBox from './components/QuoteBox.vue';
 import WordCard from './components/WordCard.vue';
 import {useWordPrefetchQueue} from './composables/prefetch_queue';
@@ -349,44 +272,11 @@ import type {
   BilingualQuote,
   DailyEdition,
   LexicalWord,
-  OutputFormat,
   RandomFilterOptions,
   ResponseMeta,
   ServiceMeta,
   TagStat,
 } from './types';
-
-const ALL_FORMATS: readonly OutputFormat[] = [
-  'json',
-  'text',
-  'csv',
-  'xml',
-  'yaml',
-  'markdown',
-  'svg',
-  'js',
-];
-
-const HISTORY_FORMATS: readonly OutputFormat[] = [
-  'json',
-  'csv',
-  'xml',
-  'yaml',
-  'markdown',
-];
-
-const META_FORMATS: readonly OutputFormat[] = ['json', 'yaml'];
-
-const FORMAT_ACCEPT_MAP: Record<OutputFormat, string> = {
-  json: 'application/json',
-  text: 'text/plain',
-  csv: 'text/csv',
-  xml: 'application/xml',
-  yaml: 'application/yaml',
-  markdown: 'text/markdown',
-  svg: 'image/svg+xml',
-  js: 'application/javascript',
-};
 
 const serviceMeta = ref<ServiceMeta | null>(null);
 const dailyEdition = ref<DailyEdition | null>(null);
@@ -408,13 +298,6 @@ const lookedUpWord = ref<LexicalWord | null>(null);
 const lookupQuery = ref<string>('');
 const lookupError = ref<string>('');
 const randomQuote = ref<BilingualQuote | null>(null);
-
-const playgroundEndpoint = ref<string>('/api/v1/daily');
-const playgroundFormat = ref<OutputFormat>('json');
-const playgroundOutput = ref<string>('');
-const playgroundHeaders = ref<string[]>([]);
-const playgroundLoading = ref<boolean>(false);
-const copiedCurl = ref<boolean>(false);
 
 let countdownTimer: number | null = null;
 let rolloverDeadlineMs: number | null = null;
@@ -468,34 +351,6 @@ const formattedRollover = computed<string>(() => {
   const mins = String(Math.floor((total % 3600) / 60)).padStart(2, '0');
   const secs = String(total % 60).padStart(2, '0');
   return `${hrs}:${mins}:${secs}`;
-});
-
-const supportedPlaygroundFormats = computed<readonly OutputFormat[]>(() => {
-  if (playgroundEndpoint.value === '/api/v1/meta') {
-    return META_FORMATS;
-  }
-  if (playgroundEndpoint.value === '/api/v1/daily/history') {
-    return HISTORY_FORMATS;
-  }
-  return ALL_FORMATS;
-});
-
-const playgroundRequestUrl = computed<string>(() => {
-  const params = new URLSearchParams();
-  params.set('format', playgroundFormat.value);
-  if (playgroundEndpoint.value === '/api/v1/words/random') {
-    params.set('count', '2');
-  } else if (playgroundEndpoint.value === '/api/v1/daily/history') {
-    params.set('days', '5');
-  }
-  return `${playgroundEndpoint.value}?${params.toString()}`;
-});
-
-const curlPreview = computed<string>(() => {
-  const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:10620';
-  const accept = FORMAT_ACCEPT_MAP[playgroundFormat.value];
-  return `curl -i -H 'Accept: ${accept}' '${origin}${playgroundRequestUrl.value}'`;
 });
 
 async function loadServiceMeta(): Promise<void> {
@@ -670,71 +525,6 @@ async function loadRandomQuote(): Promise<void> {
   }
 }
 
-async function runPlaygroundRequest(): Promise<void> {
-  playgroundLoading.value = true;
-  try {
-    const resp = await fetch(playgroundRequestUrl.value, {
-      headers: {Accept: FORMAT_ACCEPT_MAP[playgroundFormat.value]},
-    });
-    const text = await resp.text();
-    if (playgroundFormat.value === 'json') {
-      try {
-        playgroundOutput.value = JSON.stringify(JSON.parse(text), null, 2);
-      } catch {
-        playgroundOutput.value = text;
-      }
-    } else {
-      playgroundOutput.value = text;
-    }
-
-    const interestingHeaders = [
-      'content-type',
-      'vary',
-      'cache-control',
-      'ratelimit-remaining',
-      'x-service-version',
-      'x-dataset-version',
-      'x-server-timezone',
-    ];
-    const collected: string[] = [`HTTP ${resp.status}`];
-    for (const h of interestingHeaders) {
-      const val = resp.headers.get(h);
-      if (val !== null) {
-        collected.push(`${h}: ${val}`);
-      }
-    }
-    playgroundHeaders.value = collected;
-  } catch (err: unknown) {
-    playgroundOutput.value =
-      err instanceof Error ? err.message : '请求调试接口失败';
-  } finally {
-    playgroundLoading.value = false;
-  }
-}
-
-function onEndpointChange(): void {
-  if (!supportedPlaygroundFormats.value.includes(playgroundFormat.value)) {
-    playgroundFormat.value = 'json';
-  }
-  void runPlaygroundRequest();
-}
-
-function selectPlaygroundFormat(fmt: OutputFormat): void {
-  playgroundFormat.value = fmt;
-  void runPlaygroundRequest();
-}
-
-async function copyCurlCommand(): Promise<void> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard) {
-    return;
-  }
-  await navigator.clipboard.writeText(curlPreview.value);
-  copiedCurl.value = true;
-  window.setTimeout(() => {
-    copiedCurl.value = false;
-  }, 1600);
-}
-
 function triggerRolloverRefresh(): void {
   if (rolloverRefreshInFlight) {
     return;
@@ -782,7 +572,6 @@ onMounted(() => {
     loadDailyHistory(),
     prefetch.resetWithFilters(filters),
     loadRandomQuote(),
-    runPlaygroundRequest(),
   ]);
 
   countdownTimer = window.setInterval(syncRolloverCountdown, 1000);
