@@ -102,7 +102,11 @@ docker compose up -d api-server web-gateway
 | `deployments/configs/api.example.yaml` | `api-server` | 包含 `server`（默认端口 `10621`，时区默认沿用容器 `TZ=Asia/Shanghai`）、`database`（连接池与超时）、`lexicon`（每日抽样盐值与 `60s` 热重载轮询）、`security`（CORS、可信代理与默认关闭的[应用层限流](docs/api.md#限流策略说明)） |
 | `deployments/configs/etl.example.yaml` | `etl-worker` | 包含 `database`（`ode_etl_rw` 写账号）与 `etl`（运行模式可选 `"seed"` / `"incremental"` / `"full"`、缓存目录 `"/work/data"`、自动建表与入库后校验开关） |
 
-> **配置校验规则**：Go 与 Python 配置加载器均开启未知字段拒绝（`KnownFields`）与显式 `null` 值拦截；不需要自定义的可选配置项请保持 `#` 注释状态，切勿填写 `: null`。
+> **数据库密码与 TLS**：`api.yaml` 和 `etl.yaml` 的 `database` 段使用相同的配置项。若通过 Docker Secrets 等文件提供密码，请设置 `password_file`，并注释掉 `password` 或将其设为空字符串。文件必须可读，且移除末尾的一个 `CRLF` 或 `LF` 后内容不能为空；其余字符（包括空格）原样保留。
+>
+> 连接远程数据库时，推荐设置 `tls.mode: verify-full`，同时校验证书链和主机名（最低 TLS 1.2）。使用私有 CA 时，将 PEM 格式的 CA 证书挂载到容器内，并通过 `tls.ca_file` 指定路径；省略时使用系统根证书。如果连接地址与证书中的名称不同，请用 `tls.server_name` 指定证书名称；省略时使用 `database.host`。这两个选项仅在 `verify-full` 下可用。API 使用 Go 的证书校验，证书须在 SAN 中包含该名称（只写在 CN 中的名称不被接受，MySQL 自动生成的自签名证书即属此类）。`skip-verify` 会加密连接，但不验证服务器身份，无法防御中间人攻击；`disabled` 为默认值，不启用 TLS。请求 TLS 而服务器未启用 TLS 时，两个服务都会拒绝连接，不会退回明文。
+
+> **配置校验规则**：Go 与 Python 配置加载器均开启未知字段拒绝（`KnownFields`）、字段类型校验与显式 `null` 值拦截；不需要自定义的可选配置项请保持 `#` 注释状态，切勿填写 `: null`。
 
 ## API 概览与接口文档
 
