@@ -20,6 +20,14 @@
         <span class="status-pill">
           距零点更新 {{ formattedRollover }}
         </span>
+        <button
+          type="button"
+          class="chip-btn theme-toggle-btn"
+          :aria-label="`切换主题，当前：${theme.themeLabel.value}`"
+          @click="theme.cycleTheme"
+        >
+          主题：{{ theme.themeLabel.value }}
+        </button>
       </div>
     </header>
 
@@ -224,7 +232,7 @@
     </main>
 
     <!-- Live Multi-Format API Playground -->
-    <ApiPlayground />
+    <ApiPlayground :effective-theme="theme.effectiveTheme.value" />
 
     <footer class="site-footer">
       <div>
@@ -267,6 +275,7 @@ import ApiPlayground from './components/ApiPlayground.vue';
 import QuoteBox from './components/QuoteBox.vue';
 import WordCard from './components/WordCard.vue';
 import {useWordPrefetchQueue} from './composables/prefetch_queue';
+import {useTheme} from './composables/theme';
 import type {
   ApiEnvelope,
   BilingualQuote,
@@ -278,6 +287,7 @@ import type {
   TagStat,
 } from './types';
 
+const theme = useTheme();
 const serviceMeta = ref<ServiceMeta | null>(null);
 const dailyEdition = ref<DailyEdition | null>(null);
 const dailyMeta = ref<ResponseMeta | null>(null);

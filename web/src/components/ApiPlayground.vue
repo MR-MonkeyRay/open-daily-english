@@ -96,7 +96,8 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onMounted, onUnmounted, ref, type ComponentPublicInstance} from 'vue';
+import {computed, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance} from 'vue';
+import type {EffectiveTheme} from '../composables/theme';
 import type {OutputFormat} from '../types';
 
 const ALL_FORMATS: readonly OutputFormat[] = [
@@ -141,6 +142,15 @@ const INTERESTING_HEADERS: readonly string[] = [
   'x-server-timezone',
 ];
 
+const props = withDefaults(
+  defineProps<{
+    effectiveTheme?: EffectiveTheme;
+  }>(),
+  {
+    effectiveTheme: 'light',
+  },
+);
+
 const endpoint = ref<string>('/api/v1/daily');
 const format = ref<OutputFormat>('json');
 const output = ref<string>('');
@@ -173,6 +183,9 @@ const requestUrl = computed<string>(() => {
     params.set('count', '2');
   } else if (endpoint.value === '/api/v1/daily/history') {
     params.set('days', '5');
+  }
+  if (format.value === 'svg' && props.effectiveTheme === 'dark') {
+    params.set('theme', 'dark');
   }
   return `${endpoint.value}?${params.toString()}`;
 });
@@ -359,6 +372,15 @@ async function copyCurlCommand(): Promise<void> {
     copyError.value = '复制失败，请手动复制命令。';
   }
 }
+
+watch(
+  () => props.effectiveTheme,
+  () => {
+    if (format.value === 'svg') {
+      void runRequest();
+    }
+  },
+);
 
 onMounted(() => {
   void runRequest();

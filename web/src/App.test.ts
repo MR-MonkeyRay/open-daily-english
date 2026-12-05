@@ -5,6 +5,7 @@
 import {flushPromises, mount} from '@vue/test-utils';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import App from './App.vue';
+import {initThemePreference, THEME_STORAGE_KEY} from './composables/theme';
 
 const MOCK_DAILY = {
   data: {
@@ -146,6 +147,12 @@ describe('App.vue integration', () => {
 
   beforeEach(() => {
     window.history.replaceState(null, '', '/');
+    document.documentElement.removeAttribute('data-theme');
+    try {
+      window.localStorage.removeItem(THEME_STORAGE_KEY);
+    } catch {
+      // Ignore if a prior test stubbed storage.
+    }
     vi.useFakeTimers();
     speakSpy.mockClear();
     cancelSpy.mockClear();
@@ -1573,5 +1580,86 @@ describe('App.vue integration', () => {
     expect(window.location.search).toBe('?ref=nav');
     expect(window.location.hash).toBe('#daily');
     wrapper.unmount();
+  });
+
+  it('cycles theme preference, persists to localStorage, and updates SVG requests to theme=dark', async () => {
+    const fetchSpy = vi.mocked(globalThis.fetch);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    const themeBtn = () => wrapper.find('.theme-toggle-btn');
+    expect(themeBtn().text()).toBe('主题：跟随系统');
+    expect(document.documentElement.getAttribute('data-theme')).toBeNull();
+
+    // 跟随系统 -> 浅色
+    await themeBtn().trigger('click');
+    expect(themeBtn().text()).toBe('主题：浅色');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+
+    // 浅色 -> 深色
+    await themeBtn().trigger('click');
+    expect(themeBtn().text()).toBe('主题：深色');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+
+    // Selecting SVG in dark mode sends theme=dark and shows it in cURL preview.
+    const svgTab = wrapper
+      .findAll('.format-tabs [role="tab"]')
+      .find((b) => b.text() === 'SVG')!;
+    await svgTab.trigger('click');
+    await flushPromises();
+
+    const svgUrls = fetchSpy.mock.calls
+      .map((c) => String(c[0]))
+      .filter((u) => u.includes('format=svg'));
+    expect(svgUrls[svgUrls.length - 1]).toContain('theme=dark');
+    expect(wrapper.find('.curl-text').text()).toContain('theme=dark');
+
+    // 深色 -> 跟随系统 (light in jsdom default matchMedia) refreshes SVG without theme=dark.
+    await themeBtn().trigger('click');
+    await flushPromises();
+    expect(themeBtn().text()).toBe('主题：跟随系统');
+    expect(document.documentElement.getAttribute('data-theme')).toBeNull();
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('system');
+
+    const latestSvgUrl = fetchSpy.mock.calls
+      .map((c) => String(c[0]))
+      .filter((u) => u.includes('format=svg'))
+      .pop();
+    expect(latestSvgUrl).toBe('/api/v1/daily?format=svg');
+
+    wrapper.unmount();
+  });
+
+  it('applies stored data-theme on startup and survives localStorage access errors', async () => {
+    window.localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+    expect(initThemePreference()).toBe('dark');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+
+    const wrapper1 = mount(App);
+    await flushPromises();
+    expect(wrapper1.find('.theme-toggle-btn').text()).toBe('主题：深色');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    wrapper1.unmount();
+
+    // Throwing storage getters/setters must not break initialization, mounting, or toggling.
+    document.documentElement.removeAttribute('data-theme');
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError');
+    });
+
+    expect(initThemePreference()).toBe('system');
+    const wrapper2 = mount(App);
+    await flushPromises();
+    expect(wrapper2.find('.theme-toggle-btn').text()).toBe('主题：跟随系统');
+
+    await wrapper2.find('.theme-toggle-btn').trigger('click');
+    expect(wrapper2.find('.theme-toggle-btn').text()).toBe('主题：浅色');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    wrapper2.unmount();
   });
 });
