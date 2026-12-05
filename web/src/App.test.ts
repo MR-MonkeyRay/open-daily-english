@@ -145,6 +145,7 @@ describe('App.vue integration', () => {
   const originalRevokeObjectUrl = URL.revokeObjectURL;
 
   beforeEach(() => {
+    window.history.replaceState(null, '', '/');
     vi.useFakeTimers();
     speakSpy.mockClear();
     cancelSpy.mockClear();
@@ -1407,5 +1408,170 @@ describe('App.vue integration', () => {
     clearTimeoutSpy.mockClear();
     wrapper.unmount();
     expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads a valid initial ?date= from the URL and preserves other params and hash', async () => {
+    window.history.replaceState(null, '', '/?foo=bar&date=2026-11-28#daily');
+    const wrapper = mount(App);
+    await flushPromises();
+
+    expect(wrapper.findAll('.word-card .headword')[0]?.text()).toBe(
+      'pragmatic',
+    );
+    expect(window.location.search).toBe('?foo=bar&date=2026-11-28');
+    expect(window.location.hash).toBe('#daily');
+    wrapper.unmount();
+  });
+
+  it('ignores and strips invalid or future ?date= params on page load', async () => {
+    // Non-existent calendar date (Feb 30) is stripped immediately while preserving other params/hash.
+    window.history.replaceState(null, '', '/?lang=zh&date=2026-02-30#top');
+    const wrapper1 = mount(App);
+    await flushPromises();
+
+    expect(wrapper1.findAll('.word-card .headword')[0]?.text()).toBe(
+      'serendipity',
+    );
+    expect(window.location.search).toBe('?lang=zh');
+    expect(window.location.hash).toBe('#top');
+    wrapper1.unmount();
+
+    // Syntactically valid date after server_date (HTTP 400 from API) is stripped and falls back to today.
+    const defaultFetch = vi.mocked(globalThis.fetch);
+    const wrappedFetch = vi.fn(
+      (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input).includes('date=2099-01-01')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                title: 'Future Date Forbidden',
+                status: 400,
+                detail: 'requested date exceeds server local date',
+              }),
+              {status: 400, headers: {'content-type': 'application/problem+json'}},
+            ),
+          );
+        }
+        return defaultFetch(input, init);
+      },
+    );
+    vi.stubGlobal('fetch', wrappedFetch);
+
+    window.history.replaceState(null, '', '/?keep=1&date=2099-01-01#section');
+    const wrapper2 = mount(App);
+    await flushPromises();
+
+    expect(wrapper2.findAll('.word-card .headword')[0]?.text()).toBe(
+      'serendipity',
+    );
+    expect(wrapper2.find('.alert-banner').exists()).toBe(false);
+    expect(window.location.search).toBe('?keep=1');
+    expect(window.location.hash).toBe('#section');
+    wrapper2.unmount();
+  });
+
+  it('updates ?date= when selecting a history chip and removes it on reset to today or midnight rollover', async () => {
+    let dailyCall = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/meta')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_META), {
+              status: 200,
+              headers: DEFAULT_HEADERS,
+            }),
+          );
+        }
+        if (url.startsWith('/api/v1/daily/history')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                data: [
+                  MOCK_DAILY.data,
+                  {
+                    ...MOCK_DAILY.data,
+                    date: '2026-11-28',
+                    word: {...MOCK_DAILY.data.word, word: 'pragmatic'},
+                  },
+                ],
+                meta: MOCK_DAILY.meta,
+              }),
+              {status: 200, headers: DEFAULT_HEADERS},
+            ),
+          );
+        }
+        if (url.includes('date=2026-11-28')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                data: {
+                  ...MOCK_DAILY.data,
+                  date: '2026-11-28',
+                  word: {...MOCK_DAILY.data.word, word: 'pragmatic'},
+                },
+                meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 1},
+              }),
+              {status: 200, headers: DEFAULT_HEADERS},
+            ),
+          );
+        }
+        if (url.startsWith('/api/v1/daily')) {
+          dailyCall += 1;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                ...MOCK_DAILY,
+                meta: {...MOCK_DAILY.meta, next_rollover_in_sec: dailyCall === 1 ? 10 : 86400},
+              }),
+              {status: 200, headers: DEFAULT_HEADERS},
+            ),
+          );
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_RANDOM_WORDS), {status: 200}),
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify(MOCK_QUOTES), {status: 200}),
+        );
+      }),
+    );
+
+    window.history.replaceState(null, '', '/?ref=nav#daily');
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(window.location.search).toBe('?ref=nav');
+
+    // Selecting a history chip writes ?date= while keeping existing query params and hash.
+    const historyChip = wrapper
+      .findAll('.history-strip .chip-btn')
+      .find((b) => b.text() === '2026-11-28')!;
+    await historyChip.trigger('click');
+    await flushPromises();
+    expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
+    expect(window.location.hash).toBe('#daily');
+
+    // Clicking "回到今日" removes ?date= while preserving other params and hash.
+    const todayBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('回到今日'))!;
+    await todayBtn.trigger('click');
+    await flushPromises();
+    expect(window.location.search).toBe('?ref=nav');
+    expect(window.location.hash).toBe('#daily');
+
+    // Select history chip again, then let midnight rollover fire -> removes ?date=.
+    await historyChip.trigger('click');
+    await flushPromises();
+    expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
+
+    vi.advanceTimersByTime(1000);
+    await flushPromises();
+    expect(window.location.search).toBe('?ref=nav');
+    expect(window.location.hash).toBe('#daily');
+    wrapper.unmount();
   });
 });

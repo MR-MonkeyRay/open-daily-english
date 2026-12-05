@@ -39,7 +39,7 @@
               class="control-input"
               type="date"
               :max="maxSelectableDate"
-              @change="loadDailyEdition(selectedDate)"
+              @change="onDateInputChange"
             >
             <button
               type="button"
@@ -386,9 +386,73 @@ async function loadDailyHistory(): Promise<void> {
   }
 }
 
-async function loadDailyEdition(dateParam = ''): Promise<void> {
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidIsoDate(raw: string): boolean {
+  if (!ISO_DATE_RE.test(raw)) {
+    return false;
+  }
+  const [yearStr, monthStr, dayStr] = raw.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+function readInitialDateFromUrl(): {date: string; hadInvalid: boolean} {
+  if (typeof window === 'undefined') {
+    return {date: '', hadInvalid: false};
+  }
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get('date');
+  if (raw === null) {
+    return {date: '', hadInvalid: false};
+  }
+  const trimmed = raw.trim();
+  if (!isValidIsoDate(trimmed)) {
+    return {date: '', hadInvalid: true};
+  }
+  return {date: trimmed, hadInvalid: false};
+}
+
+function syncDateQueryParam(dateStr: string | null): void {
+  if (typeof window === 'undefined' || !window.history?.replaceState) {
+    return;
+  }
+  const url = new URL(window.location.href);
+  if (dateStr) {
+    url.searchParams.set('date', dateStr);
+  } else {
+    url.searchParams.delete('date');
+  }
+  const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (nextUrl !== currentUrl) {
+    window.history.replaceState(window.history.state, '', nextUrl);
+  }
+}
+
+async function loadDailyEdition(
+  dateParam = '',
+  options: {fromInitialUrl?: boolean} = {},
+): Promise<void> {
   const reqSeq = ++dailySeq;
   dailyError.value = '';
+  if (
+    options.fromInitialUrl &&
+    dateParam &&
+    maxSelectableDate.value &&
+    dateParam > maxSelectableDate.value
+  ) {
+    syncDateQueryParam(null);
+    await loadDailyEdition('');
+    return;
+  }
   const query = dateParam ? `?date=${encodeURIComponent(dateParam)}` : '';
   try {
     const resp = await fetch(`/api/v1/daily${query}`, {
@@ -398,6 +462,11 @@ async function loadDailyEdition(dateParam = ''): Promise<void> {
       return;
     }
     if (!resp.ok) {
+      if (options.fromInitialUrl && dateParam && resp.status === 400) {
+        syncDateQueryParam(null);
+        await loadDailyEdition('');
+        return;
+      }
       const errBody = (await resp.json().catch(() => null)) as {detail?: string} | null;
       if (reqSeq !== dailySeq) {
         return;
@@ -409,9 +478,24 @@ async function loadDailyEdition(dateParam = ''): Promise<void> {
     if (reqSeq !== dailySeq) {
       return;
     }
+    if (
+      options.fromInitialUrl &&
+      dateParam &&
+      env.meta.server_date &&
+      dateParam > env.meta.server_date
+    ) {
+      syncDateQueryParam(null);
+      await loadDailyEdition('');
+      return;
+    }
     dailyEdition.value = env.data;
     dailyMeta.value = env.meta;
     selectedDate.value = env.data.date;
+    if (!dateParam || env.data.date === env.meta.server_date) {
+      syncDateQueryParam(null);
+    } else {
+      syncDateQueryParam(env.data.date);
+    }
     if (
       typeof env.meta.next_rollover_in_sec === 'number' &&
       Number.isFinite(env.meta.next_rollover_in_sec)
@@ -429,6 +513,14 @@ async function loadDailyEdition(dateParam = ''): Promise<void> {
   }
 }
 
+function onDateInputChange(): void {
+  if (!selectedDate.value) {
+    resetToToday();
+    return;
+  }
+  void loadDailyEdition(selectedDate.value);
+}
+
 function selectHistoryDate(dateStr: string): void {
   selectedDate.value = dateStr;
   void loadDailyEdition(dateStr);
@@ -436,6 +528,7 @@ function selectHistoryDate(dateStr: string): void {
 
 function resetToToday(): void {
   selectedDate.value = maxSelectableDate.value;
+  syncDateQueryParam(null);
   void loadDailyEdition('');
 }
 
@@ -579,9 +672,15 @@ function handleVisibilityChange(): void {
 }
 
 onMounted(() => {
+  const initialDate = readInitialDateFromUrl();
+  if (initialDate.hadInvalid) {
+    syncDateQueryParam(null);
+  }
   void Promise.all([
     loadServiceMeta(),
-    loadDailyEdition(''),
+    loadDailyEdition(initialDate.date, {
+      fromInitialUrl: initialDate.date.length > 0,
+    }),
     loadDailyHistory(),
     prefetch.resetWithFilters(filters),
     loadRandomQuote(),
