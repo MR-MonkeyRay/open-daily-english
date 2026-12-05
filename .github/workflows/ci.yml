@@ -236,6 +236,99 @@ jobs:
         # npm audit fix currently offers only a downgrade.
         run: npm audit --omit=dev --audit-level=moderate
 
+  compose-smoke:
+    name: Compose Stack Smoke Test
+    needs:
+      - backend-ci
+      - frontend-ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ODE_VERSION: ci-smoke
+    defaults:
+      run:
+        shell: bash
+        working-directory: deployments
+    services:
+      database:
+        image: mariadb:12.3
+        env:
+          MYSQL_ROOT_PASSWORD: root_ci_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build local Compose images
+        working-directory: .
+        run: |
+          registry=ghcr.io/mr-monkeyray/open-daily-english
+          docker build -f build/package/Dockerfile.api -t "$registry/api-server:$ODE_VERSION" .
+          docker build -f build/package/Dockerfile.web -t "$registry/web-gateway:$ODE_VERSION" .
+          docker build -f build/package/Dockerfile.etl -t "$registry/etl-worker:$ODE_VERSION" .
+
+      - name: Apply deployment grants
+        env:
+          DB_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          sed -e 's/CHANGE_ME_STRONG_ETL_PASSWORD/etl_pass_test/g' \
+              -e 's/CHANGE_ME_STRONG_API_PASSWORD/api_pass_test/g' ../scripts/grants.example.sql |
+            docker exec -i "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot'
+
+      - name: Prepare Compose configuration
+        run: |
+          # The examples already use host.docker.internal, API bind 0.0.0.0,
+          # and ETL seed mode with /work/data as its cache directory.
+          sed 's/change_me_readonly_password/api_pass_test/' configs/api.example.yaml > configs/api.yaml
+          sed 's/change_me_etl_writer_password/etl_pass_test/' configs/etl.example.yaml > configs/etl.yaml
+          sudo install -d -o 1000 -g 1000 -m 0755 data/etl
+
+      - name: Seed database and start stack
+        run: |
+          docker compose --profile etl run --rm etl-worker
+          docker compose up -d --wait
+
+      - name: Check gateway health, dataset, and CSP
+        run: |
+          python3 - <<'PY'
+          import json
+          from urllib.request import Request, urlopen
+
+          def get(path):
+              url = f'http://127.0.0.1:10620{path}'
+              request = Request(url, headers={'Accept': 'application/json'}) if path.startswith('/api/') else url
+              with urlopen(request, timeout=10) as response:
+                  assert response.status == 200, f'{path}: HTTP {response.status}'
+                  assert response.geturl() == url, f'{path}: unexpected redirect to {response.geturl()}'
+                  return response.headers, response.read()
+
+          get('/healthz')
+          headers, body = get('/api/v1/daily')
+          assert headers.get_content_type() == 'application/json', 'daily: expected JSON'
+          word = json.loads(body)['data']['word']['word']
+          assert isinstance(word, str) and word.strip(), 'daily: expected a non-empty headword'
+
+          headers, _ = get('/')
+          assert headers.get('Content-Security-Policy'), 'gateway: missing Content-Security-Policy'
+
+          _, body = get('/api/v1/meta')
+          version = json.loads(body)['data']['dataset_version']
+          assert type(version) is int and version >= 1, f'meta: invalid dataset_version {version!r}'
+          PY
+
+      - name: Print Compose logs
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Remove Compose stack
+        if: always()
+        run: docker compose down -v
+
   release-and-publish:
     name: Release Packages & Push GHCR Images (main only)
     needs:
@@ -245,6 +338,7 @@ jobs:
       - go-lint
       - etl-lint
       - security
+      - compose-smoke
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main'
