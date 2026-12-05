@@ -215,12 +215,16 @@ jobs:
           fi
 
           image_ns="$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          head_sha="$(git rev-parse HEAD)"
           commit_short="$(git rev-parse --short=12 HEAD)"
           build_time="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 
           tag_exists=false
+          tag_sha=""
           if git ls-remote --exit-code --tags origin "refs/tags/${ver}" >/dev/null 2>&1; then
             tag_exists=true
+            git fetch --quiet --force origin "refs/tags/${ver}:refs/tags/${ver}"
+            tag_sha="$(git rev-parse "refs/tags/${ver}^{commit}")"
           fi
 
           release_exists=false
@@ -250,6 +254,15 @@ jobs:
               echo "### Release Check Passed (No-Op)"
               echo "- Version \`${ver}\` already has Git tag, GitHub Release packages, and GHCR images (\`ghcr.io/${image_ns}/*:${ver}\`)."
             } >> "${GITHUB_STEP_SUMMARY}"
+          elif [[ "${tag_exists}" == "true" && "${tag_sha}" != "${head_sha}" ]]; then
+            # Never rebuild or overwrite artifacts of a released version from another commit.
+            echo "::error::Tag ${ver} points to ${tag_sha}, but this run is at ${head_sha}; artifacts are incomplete (release_exists=${release_exists}, images_exist=${images_exist}). Bump VERSION, or repair the release from the tagged commit."
+            {
+              echo "### Release Check Failed"
+              echo "- Tag \`${ver}\` points to \`${tag_sha}\`, but this run is at \`${head_sha}\`."
+              echo "- Missing artifacts were not rebuilt from a different commit (release_exists=${release_exists}, images_exist=${images_exist})."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            exit 1
           else
             echo "should_publish=true" >> "${GITHUB_OUTPUT}"
             echo "Publishing version ${ver} (tag_exists=${tag_exists}, release_exists=${release_exists}, images_exist=${images_exist})."
