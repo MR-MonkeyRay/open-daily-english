@@ -138,12 +138,31 @@ describe('App.vue integration', () => {
   const speakSpy = vi.fn();
   const cancelSpy = vi.fn();
   const writeTextSpy = vi.fn(() => Promise.resolve());
+  let blobUrlSeq = 0;
+  const createObjectUrlSpy = vi.fn(() => `blob:mock-svg-${++blobUrlSeq}`);
+  const revokeObjectUrlSpy = vi.fn();
+  const originalCreateObjectUrl = URL.createObjectURL;
+  const originalRevokeObjectUrl = URL.revokeObjectURL;
 
   beforeEach(() => {
     vi.useFakeTimers();
     speakSpy.mockClear();
     cancelSpy.mockClear();
     writeTextSpy.mockClear();
+    blobUrlSeq = 0;
+    createObjectUrlSpy.mockClear();
+    revokeObjectUrlSpy.mockClear();
+
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: createObjectUrlSpy,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: revokeObjectUrlSpy,
+    });
 
     vi.stubGlobal(
       'SpeechSynthesisUtterance',
@@ -259,6 +278,16 @@ describe('App.vue integration', () => {
   });
 
   afterEach(() => {
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: originalCreateObjectUrl,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: originalRevokeObjectUrl,
+    });
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -1208,5 +1237,75 @@ describe('App.vue integration', () => {
       'application/yaml',
     );
     wrapper.unmount();
+  });
+
+  it('renders playground SVG preview from a single fetch via blob URL and revokes old URLs', async () => {
+    const fetchSpy = vi.mocked(globalThis.fetch);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    // Switch endpoint to /api/v1/words/random, then select SVG format.
+    const endpointSelect = wrapper.find('#pg-endpoint');
+    await endpointSelect.setValue('/api/v1/words/random');
+    await endpointSelect.trigger('change');
+    await flushPromises();
+
+    const svgCallsBefore = fetchSpy.mock.calls.filter((c) =>
+      String(c[0]).includes('format=svg'),
+    ).length;
+    expect(svgCallsBefore).toBe(0);
+
+    const findTab = (label: string) =>
+      wrapper
+        .findAll('.format-tabs .chip-btn')
+        .find((b) => b.text() === label)!;
+
+    await findTab('SVG').trigger('click');
+    await flushPromises();
+
+    // Exactly one network fetch for the SVG request; <img> uses a blob: URL from that body.
+    const svgCallsAfterFirst = fetchSpy.mock.calls.filter((c) =>
+      String(c[0]).includes('format=svg'),
+    ).length;
+    expect(svgCallsAfterFirst).toBe(1);
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+    const createdBlob = (createObjectUrlSpy.mock.calls[0] as unknown[])[0];
+    expect(createdBlob).toBeInstanceOf(Blob);
+    expect((createdBlob as Blob).type).toBe('image/svg+xml');
+    expect(wrapper.find('.svg-preview-img').attributes('src')).toBe(
+      'blob:mock-svg-1',
+    );
+
+    // Re-running the SVG request fetches once more and revokes the previous blob URL.
+    const sendBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('发送实时请求'))!;
+    await sendBtn.trigger('click');
+    await flushPromises();
+
+    const svgCallsAfterSecond = fetchSpy.mock.calls.filter((c) =>
+      String(c[0]).includes('format=svg'),
+    ).length;
+    expect(svgCallsAfterSecond).toBe(2);
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-svg-1');
+    expect(wrapper.find('.svg-preview-img').attributes('src')).toBe(
+      'blob:mock-svg-2',
+    );
+
+    // Switching away from SVG revokes the current blob URL and hides the preview image.
+    await findTab('JSON').trigger('click');
+    await flushPromises();
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-svg-2');
+    expect(wrapper.find('.svg-preview-img').exists()).toBe(false);
+
+    // Switching back to SVG and unmounting revokes the active blob URL.
+    await findTab('SVG').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.svg-preview-img').attributes('src')).toBe(
+      'blob:mock-svg-3',
+    );
+
+    wrapper.unmount();
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-svg-3');
   });
 });

@@ -64,9 +64,9 @@
       </span>
     </div>
 
-    <div v-if="format === 'svg'" class="svg-preview-box">
+    <div v-if="format === 'svg' && svgPreviewUrl" class="svg-preview-box">
       <img
-        :src="requestUrl"
+        :src="svgPreviewUrl"
         alt="Open Daily English SVG Card Preview"
         class="svg-preview-img"
       >
@@ -126,6 +126,7 @@ const endpoint = ref<string>('/api/v1/daily');
 const format = ref<OutputFormat>('json');
 const output = ref<string>('');
 const headers = ref<string[]>([]);
+const svgPreviewUrl = ref<string>('');
 const loading = ref<boolean>(false);
 const copiedCurl = ref<boolean>(false);
 
@@ -160,6 +161,13 @@ const curlPreview = computed<string>(() => {
   return `curl -i -H 'Accept: ${accept}' '${origin}${requestUrl.value}'`;
 });
 
+function revokeSvgPreviewUrl(): void {
+  if (svgPreviewUrl.value && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(svgPreviewUrl.value);
+  }
+  svgPreviewUrl.value = '';
+}
+
 async function runRequest(): Promise<void> {
   const reqSeq = ++requestSeq;
   activeController?.abort();
@@ -167,6 +175,9 @@ async function runRequest(): Promise<void> {
   activeController = controller;
   const reqFormat = format.value;
   const reqUrl = requestUrl.value;
+  if (reqFormat !== 'svg') {
+    revokeSvgPreviewUrl();
+  }
   loading.value = true;
   try {
     const resp = await fetch(reqUrl, {
@@ -190,6 +201,21 @@ async function runRequest(): Promise<void> {
       output.value = text;
     }
 
+    if (reqFormat === 'svg') {
+      revokeSvgPreviewUrl();
+      if (
+        resp.ok &&
+        text.trim().length > 0 &&
+        typeof URL.createObjectURL === 'function'
+      ) {
+        svgPreviewUrl.value = URL.createObjectURL(
+          new Blob([text], {type: 'image/svg+xml'}),
+        );
+      }
+    } else {
+      revokeSvgPreviewUrl();
+    }
+
     const collected: string[] = [`HTTP ${resp.status}`];
     for (const h of INTERESTING_HEADERS) {
       const val = resp.headers.get(h);
@@ -205,6 +231,7 @@ async function runRequest(): Promise<void> {
     if (err instanceof DOMException && err.name === 'AbortError') {
       return;
     }
+    revokeSvgPreviewUrl();
     output.value = err instanceof Error ? err.message : '请求调试接口失败';
   } finally {
     if (reqSeq === requestSeq) {
@@ -247,5 +274,6 @@ onUnmounted(() => {
   requestSeq += 1;
   activeController?.abort();
   activeController = null;
+  revokeSvgPreviewUrl();
 });
 </script>
