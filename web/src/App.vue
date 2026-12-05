@@ -303,6 +303,7 @@ let countdownTimer: number | null = null;
 let rolloverDeadlineMs: number | null = null;
 let rolloverRefreshInFlight = false;
 let rolloverRefreshPending = false;
+let dailySeq = 0;
 let lookupSeq = 0;
 
 const serverDateLabel = computed<string>(
@@ -386,18 +387,28 @@ async function loadDailyHistory(): Promise<void> {
 }
 
 async function loadDailyEdition(dateParam = ''): Promise<void> {
+  const reqSeq = ++dailySeq;
   dailyError.value = '';
   const query = dateParam ? `?date=${encodeURIComponent(dateParam)}` : '';
   try {
     const resp = await fetch(`/api/v1/daily${query}`, {
       headers: {Accept: 'application/json'},
     });
+    if (reqSeq !== dailySeq) {
+      return;
+    }
     if (!resp.ok) {
       const errBody = (await resp.json().catch(() => null)) as {detail?: string} | null;
+      if (reqSeq !== dailySeq) {
+        return;
+      }
       dailyError.value = errBody?.detail ?? `加载每日英语失败 (HTTP ${resp.status})`;
       return;
     }
     const env = (await resp.json()) as ApiEnvelope<DailyEdition>;
+    if (reqSeq !== dailySeq) {
+      return;
+    }
     dailyEdition.value = env.data;
     dailyMeta.value = env.meta;
     selectedDate.value = env.data.date;
@@ -411,8 +422,10 @@ async function loadDailyEdition(dateParam = ''): Promise<void> {
       rolloverRefreshPending = false;
     }
   } catch (err: unknown) {
-    dailyError.value =
-      err instanceof Error ? err.message : '无法连接至后端 API 服务';
+    if (reqSeq === dailySeq) {
+      dailyError.value =
+        err instanceof Error ? err.message : '无法连接至后端 API 服务';
+    }
   }
 }
 

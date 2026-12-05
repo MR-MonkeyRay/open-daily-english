@@ -77,7 +77,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onMounted, ref} from 'vue';
+import {computed, onMounted, onUnmounted, ref} from 'vue';
 import type {OutputFormat} from '../types';
 
 const ALL_FORMATS: readonly OutputFormat[] = [
@@ -129,6 +129,9 @@ const headers = ref<string[]>([]);
 const loading = ref<boolean>(false);
 const copiedCurl = ref<boolean>(false);
 
+let requestSeq = 0;
+let activeController: AbortController | null = null;
+
 const supportedFormats = computed<readonly OutputFormat[]>(() => {
   if (endpoint.value === '/api/v1/meta') {
     return META_FORMATS;
@@ -158,13 +161,26 @@ const curlPreview = computed<string>(() => {
 });
 
 async function runRequest(): Promise<void> {
+  const reqSeq = ++requestSeq;
+  activeController?.abort();
+  const controller = new AbortController();
+  activeController = controller;
+  const reqFormat = format.value;
+  const reqUrl = requestUrl.value;
   loading.value = true;
   try {
-    const resp = await fetch(requestUrl.value, {
-      headers: {Accept: FORMAT_ACCEPT_MAP[format.value]},
+    const resp = await fetch(reqUrl, {
+      headers: {Accept: FORMAT_ACCEPT_MAP[reqFormat]},
+      signal: controller.signal,
     });
+    if (reqSeq !== requestSeq) {
+      return;
+    }
     const text = await resp.text();
-    if (format.value === 'json') {
+    if (reqSeq !== requestSeq) {
+      return;
+    }
+    if (reqFormat === 'json') {
       try {
         output.value = JSON.stringify(JSON.parse(text), null, 2);
       } catch {
@@ -183,9 +199,20 @@ async function runRequest(): Promise<void> {
     }
     headers.value = collected;
   } catch (err: unknown) {
+    if (reqSeq !== requestSeq) {
+      return;
+    }
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return;
+    }
     output.value = err instanceof Error ? err.message : '请求调试接口失败';
   } finally {
-    loading.value = false;
+    if (reqSeq === requestSeq) {
+      loading.value = false;
+      if (activeController === controller) {
+        activeController = null;
+      }
+    }
   }
 }
 
@@ -214,5 +241,11 @@ async function copyCurlCommand(): Promise<void> {
 
 onMounted(() => {
   void runRequest();
+});
+
+onUnmounted(() => {
+  requestSeq += 1;
+  activeController?.abort();
+  activeController = null;
 });
 </script>

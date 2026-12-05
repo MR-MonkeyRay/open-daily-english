@@ -1003,4 +1003,210 @@ describe('App.vue integration', () => {
     expect(dailyFetchCount).toBe(1);
     expect(historyFetchCount).toBe(1);
   });
+
+  it('ignores a slow older daily edition response after switching to a newer date', async () => {
+    let resolveSlowDaily: ((resp: Response) => void) | null = null;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/meta')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_META), {
+              status: 200,
+              headers: DEFAULT_HEADERS,
+            }),
+          );
+        }
+        if (url.startsWith('/api/v1/daily/history')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                data: [
+                  MOCK_DAILY.data,
+                  {
+                    ...MOCK_DAILY.data,
+                    date: '2026-11-28',
+                    word: {...MOCK_DAILY.data.word, word: 'pragmatic'},
+                  },
+                ],
+                meta: MOCK_DAILY.meta,
+              }),
+              {status: 200, headers: DEFAULT_HEADERS},
+            ),
+          );
+        }
+        if (url.includes('date=2026-11-28')) {
+          return new Promise<Response>((resolve) => {
+            resolveSlowDaily = resolve;
+          });
+        }
+        if (url.startsWith('/api/v1/daily')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_DAILY), {
+              status: 200,
+              headers: DEFAULT_HEADERS,
+            }),
+          );
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_RANDOM_WORDS), {status: 200}),
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify(MOCK_QUOTES), {status: 200}),
+        );
+      }),
+    );
+
+    const wrapper = mount(App);
+    await flushPromises();
+
+    const dailyHeadword = () =>
+      wrapper.findAll('.word-card .headword')[0]?.text() ?? '';
+    expect(dailyHeadword()).toBe('serendipity');
+
+    // Click historical chip 2026-11-28 (slow), then click "回到今日" (fast).
+    const historyChip = wrapper
+      .findAll('.history-strip .chip-btn')
+      .find((b) => b.text() === '2026-11-28')!;
+    await historyChip.trigger('click');
+
+    const todayBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('回到今日'))!;
+    await todayBtn.trigger('click');
+    await flushPromises();
+    expect(dailyHeadword()).toBe('serendipity');
+
+    // Resolve the stale 2026-11-28 response afterwards; it must be ignored.
+    if (resolveSlowDaily !== null) {
+      (resolveSlowDaily as (resp: Response) => void)(
+        new Response(
+          JSON.stringify({
+            data: {
+              ...MOCK_DAILY.data,
+              date: '2026-11-28',
+              word: {...MOCK_DAILY.data.word, word: 'pragmatic'},
+            },
+            meta: MOCK_DAILY.meta,
+          }),
+          {status: 200, headers: DEFAULT_HEADERS},
+        ),
+      );
+    }
+    await flushPromises();
+
+    expect(dailyHeadword()).toBe('serendipity');
+    expect(
+      (wrapper.find('#daily-date-input').element as HTMLInputElement).value,
+    ).toBe('2026-11-29');
+    wrapper.unmount();
+  });
+
+  it('aborts and ignores a stale playground response when switching formats quickly', async () => {
+    let resolveSlowYaml: ((resp: Response) => void) | null = null;
+    let yamlSignal: AbortSignal | undefined;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('format=yaml')) {
+          yamlSignal = init?.signal ?? undefined;
+          return new Promise<Response>((resolve) => {
+            resolveSlowYaml = resolve;
+          });
+        }
+        if (url.includes('format=text')) {
+          return Promise.resolve(
+            new Response('serendipity — fresh text output', {
+              status: 200,
+              headers: {
+                ...DEFAULT_HEADERS,
+                'content-type': 'text/plain; charset=utf-8',
+              },
+            }),
+          );
+        }
+        if (url.startsWith('/api/v1/meta')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_META), {
+              status: 200,
+              headers: DEFAULT_HEADERS,
+            }),
+          );
+        }
+        if (url.startsWith('/api/v1/daily/history')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({data: [MOCK_DAILY.data], meta: MOCK_DAILY.meta}),
+              {status: 200, headers: DEFAULT_HEADERS},
+            ),
+          );
+        }
+        if (url.startsWith('/api/v1/daily')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_DAILY), {
+              status: 200,
+              headers: DEFAULT_HEADERS,
+            }),
+          );
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_RANDOM_WORDS), {status: 200}),
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify(MOCK_QUOTES), {status: 200}),
+        );
+      }),
+    );
+
+    const wrapper = mount(App);
+    await flushPromises();
+
+    const findTab = (label: string) =>
+      wrapper
+        .findAll('.format-tabs .chip-btn')
+        .find((b) => b.text() === label)!;
+
+    // Trigger slow YAML request, then switch immediately to TEXT.
+    await findTab('YAML').trigger('click');
+    await findTab('TEXT').trigger('click');
+    await flushPromises();
+
+    expect(yamlSignal?.aborted).toBe(true);
+    expect(wrapper.find('.code-viewer').text()).toBe(
+      'serendipity — fresh text output',
+    );
+    expect(wrapper.find('.headers-bar').text()).toContain(
+      'content-type: text/plain; charset=utf-8',
+    );
+
+    // Even if the stale YAML promise still resolves, it must not overwrite TEXT output.
+    if (resolveSlowYaml !== null) {
+      (resolveSlowYaml as (resp: Response) => void)(
+        new Response('stale: yaml-body', {
+          status: 200,
+          headers: {
+            ...DEFAULT_HEADERS,
+            'content-type': 'application/yaml; charset=utf-8',
+          },
+        }),
+      );
+    }
+    await flushPromises();
+
+    expect(wrapper.find('.code-viewer').text()).toBe(
+      'serendipity — fresh text output',
+    );
+    expect(wrapper.find('.headers-bar').text()).not.toContain(
+      'application/yaml',
+    );
+    wrapper.unmount();
+  });
 });
