@@ -73,18 +73,19 @@
         >
           <div class="edition-bar">
             <div class="edition-nav" role="group" :aria-label="t('today.dateAria')">
-              <button
-                type="button"
-                class="edition-step-btn"
-                :disabled="!selectedDate"
-                :aria-label="t('today.prevDayAria')"
-                :title="t('today.prevDayTitle')"
-                @click="stepEditionDate(-1)"
-              >
-                <AppIcon name="chevron-left" :size="15" />
-              </button>
+              <div class="edition-capsule">
+                <button
+                  type="button"
+                  class="edition-step-btn"
+                  :disabled="!selectedDate"
+                  :aria-label="t('today.prevDayAria')"
+                  :title="t('today.prevDayTitle')"
+                  @click="stepEditionDate(-1)"
+                >
+                  <AppIcon name="chevron-left" :size="15" />
+                </button>
 
-              <div ref="dateMenuRef" class="edition-date-popover-wrap">
+                <div ref="dateMenuRef" class="edition-date-popover-wrap">
                 <button
                   type="button"
                   class="edition-date-trigger"
@@ -155,15 +156,16 @@
               </div>
 
               <button
-                type="button"
-                class="edition-step-btn"
-                :disabled="!isViewingHistoryDate"
-                :aria-label="t('today.nextDayAria')"
-                :title="t('today.nextDayTitle')"
-                @click="stepEditionDate(1)"
-              >
-                <AppIcon name="chevron-right" :size="15" />
-              </button>
+                  type="button"
+                  class="edition-step-btn"
+                  :disabled="!isViewingHistoryDate"
+                  :aria-label="t('today.nextDayAria')"
+                  :title="t('today.nextDayTitle')"
+                  @click="stepEditionDate(1)"
+                >
+                  <AppIcon name="chevron-right" :size="15" />
+                </button>
+              </div>
 
               <button
                 v-if="isViewingHistoryDate"
@@ -179,6 +181,7 @@
               class="edition-rollover tabular-nums"
               :title="t('today.rolloverTooltip', {tz: serverTimezoneLabel})"
             >
+              <span class="rollover-pulse" aria-hidden="true" />
               <AppIcon name="clock" :size="13" class="rollover-icon" />
               <span class="rollover-prefix">{{ t('today.rolloverPrefix') }}</span>
               <span class="rollover-time">{{ formattedRollover }}</span>
@@ -209,10 +212,17 @@
           </div>
 
           <Transition :name="dailyTransitionName" mode="out-in">
-            <div v-if="dailyEdition" :key="`${dailyEdition.date}-${dailyEdition.word.id}`">
-              <WordCard :word="dailyEdition.word">
+            <div
+              v-if="dailyEdition"
+              :key="`${dailyEdition.date}-${dailyEdition.word.id}`"
+              class="editorial-spread"
+            >
+              <div class="spread-primary">
+                <WordCard :word="dailyEdition.word" />
+              </div>
+              <aside class="spread-companion">
                 <QuoteBox :quote="dailyEdition.quote" />
-              </WordCard>
+              </aside>
             </div>
             <div v-else-if="!dailyError" key="daily-skeleton" class="word-card skeleton-word" aria-busy="true" :aria-label="t('today.loadingAria')">
               <div class="skeleton-line skeleton-title" />
@@ -325,6 +335,31 @@
               <span v-if="activeFilterCount > 0" class="filter-count-dot tabular-nums">
                 {{ activeFilterCount }}
               </span>
+            </button>
+          </div>
+
+          <div class="cefr-rail" role="group" :aria-label="t('explore.cefrAria')">
+            <button
+              type="button"
+              class="cefr-pill"
+              :class="{'is-active': filters.cefr === ''}"
+              :aria-pressed="filters.cefr === ''"
+              @click="selectQuickCefr('')"
+            >
+              {{ t('explore.cefrAll') }}
+            </button>
+            <button
+              v-for="lvl in CEFR_LEVELS"
+              :key="lvl"
+              type="button"
+              class="cefr-pill"
+              :class="{'is-active': filters.cefr === lvl}"
+              :data-cefr="lvl"
+              :aria-pressed="filters.cefr === lvl"
+              @click="selectQuickCefr(filters.cefr === lvl ? '' : lvl)"
+            >
+              <span class="cefr-dot" aria-hidden="true" />
+              <span>{{ lvl }}</span>
             </button>
           </div>
 
@@ -450,93 +485,103 @@
             <span>{{ lookupError || prefetch.errorMessage.value }}</span>
           </div>
 
-          <Transition :name="randomTransitionName" mode="out-in">
-            <div
-              v-if="displayedRandomWord"
-              :key="`${displayedRandomWord.id}-${displayedRandomWord.word}`"
-            >
-              <WordCard :word="displayedRandomWord" />
-            </div>
-            <div
-              v-else-if="prefetch.isLoading.value"
-              key="random-skeleton"
-              class="word-card skeleton-word"
-              aria-busy="true"
-              :aria-label="t('explore.loadingAria')"
-            >
-              <div class="skeleton-line skeleton-title" />
-              <div class="skeleton-pill-row">
-                <div class="skeleton-line skeleton-pill" />
-                <div class="skeleton-line skeleton-pill" />
+          <div class="editorial-spread">
+            <div class="spread-primary">
+              <Transition :name="randomTransitionName" mode="out-in">
+                <div
+                  v-if="displayedRandomWord"
+                  :key="`${displayedRandomWord.id}-${displayedRandomWord.word}`"
+                >
+                  <WordCard :word="displayedRandomWord" />
+                </div>
+                <div
+                  v-else-if="prefetch.isLoading.value"
+                  key="random-skeleton"
+                  class="word-card skeleton-word"
+                  aria-busy="true"
+                  :aria-label="t('explore.loadingAria')"
+                >
+                  <div class="skeleton-line skeleton-title" />
+                  <div class="skeleton-pill-row">
+                    <div class="skeleton-line skeleton-pill" />
+                    <div class="skeleton-line skeleton-pill" />
+                  </div>
+                  <div class="skeleton-divider" />
+                  <div class="skeleton-line skeleton-w-85" />
+                  <div class="skeleton-line skeleton-w-70" />
+                </div>
+                <div
+                  v-else
+                  key="random-empty"
+                  class="empty-state-card"
+                >
+                  <span class="empty-state-medallion" aria-hidden="true">
+                    <AppIcon name="search" :size="20" class="empty-state-icon" />
+                  </span>
+                  <p class="empty-state-text">{{ t('explore.emptyFilter') }}</p>
+                  <button
+                    v-if="activeFilterCount > 0"
+                    type="button"
+                    class="btn btn-primary"
+                    @click="resetAllFilters"
+                  >
+                    {{ t('explore.resetFilters') }}
+                  </button>
+                </div>
+              </Transition>
+
+              <div class="explore-action-bar deck-bar">
+                <button
+                  type="button"
+                  class="btn btn-secondary deck-btn"
+                  :disabled="!canGoBackRandom"
+                  :title="t('explore.prevWordTitle')"
+                  @click="showPreviousRandomWord"
+                >
+                  <AppIcon name="arrow-left" :size="15" />
+                  <span>{{ t('explore.prevWord') }}</span>
+                  <kbd class="deck-kbd" aria-hidden="true">←</kbd>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-primary deck-btn"
+                  :disabled="prefetch.isLoading.value"
+                  :title="t('explore.nextWordTitle')"
+                  @click="showNextRandomWord"
+                >
+                  <span>{{ t('explore.nextWord') }}</span>
+                  <kbd class="deck-kbd deck-kbd-inverse" aria-hidden="true">→</kbd>
+                  <AppIcon name="arrow-right" :size="15" />
+                </button>
               </div>
-              <div class="skeleton-divider" />
-              <div class="skeleton-line skeleton-w-85" />
-              <div class="skeleton-line skeleton-w-70" />
-            </div>
-            <div
-              v-else
-              key="random-empty"
-              class="empty-state-card"
-            >
-              <AppIcon name="search" :size="22" class="empty-state-icon" />
-              <p class="empty-state-text">{{ t('explore.emptyFilter') }}</p>
-              <button
-                v-if="activeFilterCount > 0"
-                type="button"
-                class="btn btn-secondary"
-                @click="resetAllFilters"
-              >
-                {{ t('explore.resetFilters') }}
-              </button>
-            </div>
-          </Transition>
-
-          <div class="explore-action-bar">
-            <div class="btn-group">
-              <button
-                type="button"
-                class="btn btn-secondary"
-                :disabled="!canGoBackRandom"
-                :title="t('explore.prevWordTitle')"
-                @click="showPreviousRandomWord"
-              >
-                <AppIcon name="arrow-left" :size="15" />
-                <span>{{ t('explore.prevWord') }}</span>
-              </button>
-              <button
-                type="button"
-                class="btn btn-primary"
-                :disabled="prefetch.isLoading.value"
-                :title="t('explore.nextWordTitle')"
-                @click="showNextRandomWord"
-              >
-                <span>{{ t('explore.nextWord') }}</span>
-                <AppIcon name="arrow-right" :size="15" />
-              </button>
             </div>
 
-            <button
-              type="button"
-              class="btn btn-ghost"
-              :disabled="isLoadingQuote"
-              @click="loadRandomQuote"
-            >
-              <AppIcon
-                name="refresh"
-                :size="14"
-                :class="{'icon-spin': isLoadingQuote}"
-              />
-              <span>{{ t('explore.refreshQuote') }}</span>
-            </button>
+            <aside class="spread-companion">
+              <Transition name="quote-fade" mode="out-in">
+                <QuoteBox
+                  v-if="randomQuote"
+                  :key="randomQuote.en"
+                  :quote="randomQuote"
+                >
+                  <template #actions>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm quote-refresh-btn"
+                      :disabled="isLoadingQuote"
+                      @click="loadRandomQuote"
+                    >
+                      <AppIcon
+                        name="refresh"
+                        :size="14"
+                        :class="{'icon-spin': isLoadingQuote}"
+                      />
+                      <span>{{ t('explore.refreshQuote') }}</span>
+                    </button>
+                  </template>
+                </QuoteBox>
+              </Transition>
+            </aside>
           </div>
-
-          <Transition name="quote-fade" mode="out-in">
-            <QuoteBox
-              v-if="randomQuote"
-              :key="randomQuote.en"
-              :quote="randomQuote"
-            />
-          </Transition>
         </section>
 
         <!-- View 3: API Documentation -->
@@ -608,6 +653,8 @@ interface HistoryEditionItem {
   date: string;
   word: string;
 }
+
+const CEFR_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
 
 const NAV_TABS: readonly {id: ActiveView; labelKey: MessageKey; icon: IconName}[] = [
   {id: 'today', labelKey: 'nav.today', icon: 'book-open'},
@@ -1065,6 +1112,14 @@ async function applyRandomFilters(): Promise<void> {
   lookupError.value = '';
   lookupNotFoundMessage.value = '';
   await prefetch.resetWithFilters(filters);
+}
+
+function selectQuickCefr(level: string): void {
+  if (filters.cefr === level) {
+    return;
+  }
+  filters.cefr = level;
+  void applyRandomFilters();
 }
 
 function removeFilter(key: FilterKey): void {

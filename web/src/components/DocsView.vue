@@ -1,47 +1,72 @@
 <template>
   <div class="docs-layout">
     <aside class="docs-toc" :aria-label="t('docs.tocAria')">
+      <p class="toc-heading">{{ t('docs.tocAria') }}</p>
       <nav class="toc-nav">
         <a
-          v-for="item in TOC_ITEMS"
+          v-for="(item, idx) in TOC_ITEMS"
           :key="item.id"
           :href="`#${item.id}`"
           class="toc-link"
           :class="{'toc-link-active': activeSection === item.id}"
           @click.prevent="scrollToSection(item.id)"
         >
-          {{ t(item.labelKey) }}
+          <span class="toc-index tabular-nums" aria-hidden="true">{{ String(idx + 1).padStart(2, '0') }}</span>
+          <span>{{ t(item.labelKey) }}</span>
         </a>
       </nav>
+      <div class="toc-footer">
+        <a
+          class="toc-spec-link"
+          href="/openapi.yaml"
+          target="_blank"
+          rel="noopener noreferrer"
+          :title="t('docs.openapiLink')"
+        >
+          <AppIcon name="file-code" :size="13" />
+          <span>OpenAPI 3.1</span>
+          <AppIcon name="external" :size="11" />
+        </a>
+      </div>
     </aside>
 
     <div class="docs-main">
       <!-- 1. Overview & Quickstart -->
       <section id="overview" class="doc-section" aria-labelledby="doc-overview-title">
-        <div class="doc-section-head">
-          <div>
-            <h2 id="doc-overview-title" class="doc-section-title">{{ t('docs.overview.title') }}</h2>
-            <p class="doc-lead">{{ t('docs.overview.lead') }}</p>
+        <div class="docs-hero-card">
+          <div class="doc-section-head">
+            <div>
+              <h2 id="doc-overview-title" class="doc-section-title doc-hero-title">{{ t('docs.overview.title') }}</h2>
+              <p class="doc-lead">{{ t('docs.overview.lead') }}</p>
+            </div>
+            <div class="doc-pills">
+              <span class="doc-pill">
+                <AppIcon name="shield" :size="12" />
+                <span>{{ t('docs.pill.noAuth') }}</span>
+              </span>
+              <span class="doc-pill">
+                <AppIcon name="compass" :size="12" />
+                <span>{{ t('docs.pill.cors') }}</span>
+              </span>
+              <a
+                class="doc-pill doc-pill-link"
+                href="/openapi.yaml"
+                target="_blank"
+                rel="noopener noreferrer"
+                :title="t('docs.openapiLink')"
+              >
+                <span>{{ t('docs.pill.openapi') }}</span>
+                <AppIcon name="external" :size="12" />
+              </a>
+            </div>
           </div>
-          <div class="doc-pills">
-            <span class="doc-pill">{{ t('docs.pill.noAuth') }}</span>
-            <span class="doc-pill">{{ t('docs.pill.cors') }}</span>
-            <a
-              class="doc-pill doc-pill-link"
-              href="/openapi.yaml"
-              target="_blank"
-              rel="noopener noreferrer"
-              :title="t('docs.openapiLink')"
-            >
-              <span>{{ t('docs.pill.openapi') }}</span>
-              <AppIcon name="external" :size="12" />
-            </a>
-          </div>
-        </div>
 
-        <div class="baseurl-bar">
-          <span class="baseurl-label">Base URL</span>
-          <code class="baseurl-value">{{ apiOrigin }}</code>
+          <div class="baseurl-bar">
+            <span class="baseurl-label">
+              <span class="baseurl-dot" aria-hidden="true" />
+              <span>Base URL</span>
+            </span>
+            <code class="baseurl-value">{{ apiOrigin }}</code>
           <button
             type="button"
             class="btn btn-ghost btn-sm copy-btn"
@@ -54,6 +79,7 @@
             </Transition>
             <span>{{ copiedKey === 'base' ? t('docs.copied') : t('docs.copy') }}</span>
           </button>
+          </div>
         </div>
 
         <div class="code-card">
@@ -133,11 +159,16 @@
               <div class="endpoint-head-main">
                 <div class="endpoint-route-line">
                   <span class="method-badge">GET</span>
-                  <code class="endpoint-path">{{ ep.path }}</code>
+                  <code class="endpoint-path">
+                    <span class="path-prefix">/api/v1</span><template v-for="(seg, sIdx) in splitEndpointPath(ep.path)" :key="sIdx"><span v-if="seg.param" class="path-param">{{ seg.text }}</span><template v-else>{{ seg.text }}</template></template>
+                  </code>
                 </div>
                 <p class="endpoint-summary">{{ t(ep.summaryKey) }}</p>
               </div>
               <div class="endpoint-head-meta">
+                <span class="endpoint-param-badge tabular-nums">
+                  {{ formatParamCount(ep) }}
+                </span>
                 <span class="endpoint-toggle-hint">
                   {{ isEndpointOpen(ep.id) ? t('docs.ref.hideDetails') : t('docs.ref.showDetails') }}
                 </span>
@@ -258,10 +289,18 @@
                     </button>
                   </div>
 
-                  <div class="code-card sample-code-card">
+                  <div
+                    class="code-card sample-code-card"
+                    :class="getSampleTab(ep.id) === 'response' ? 'sample-code-response' : 'sample-code-request'"
+                  >
                     <div class="code-card-head">
                       <span class="code-card-label">
-                        {{ getSampleTab(ep.id) === 'request' ? 'cURL · Request' : 'HTTP 200 · JSON Response' }}
+                        <span
+                          class="code-status-dot"
+                          :class="getSampleTab(ep.id) === 'response' ? 'dot-emerald' : 'dot-blue'"
+                          aria-hidden="true"
+                        />
+                        <span>{{ getSampleTab(ep.id) === 'request' ? 'cURL · Request' : 'HTTP 200 · JSON Response' }}</span>
                       </span>
                       <button
                         type="button"
@@ -303,20 +342,20 @@
         <article class="limit-card">
           <dl class="limit-metrics limit-metrics-four">
             <div class="limit-metric">
-              <dt>{{ t('docs.limits.rateLabel') }}</dt>
+              <dt><AppIcon name="clock" :size="13" /><span>{{ t('docs.limits.rateLabel') }}</span></dt>
               <dd class="tabular-nums">25 req/s</dd>
             </div>
             <div class="limit-metric">
-              <dt>{{ t('docs.limits.burstLabel') }}</dt>
+              <dt><AppIcon name="sparkles" :size="13" /><span>{{ t('docs.limits.burstLabel') }}</span></dt>
               <dd class="tabular-nums">50</dd>
             </div>
             <div class="limit-metric">
-              <dt>{{ t('docs.limits.statusLabel') }}</dt>
-              <dd class="tabular-nums">HTTP 429</dd>
+              <dt><AppIcon name="alert" :size="13" /><span>{{ t('docs.limits.statusLabel') }}</span></dt>
+              <dd class="tabular-nums metric-danger">HTTP 429</dd>
             </div>
             <div class="limit-metric">
-              <dt>{{ t('docs.limits.headerLabel') }}</dt>
-              <dd class="tabular-nums">Retry-After</dd>
+              <dt><AppIcon name="refresh" :size="13" /><span>{{ t('docs.limits.headerLabel') }}</span></dt>
+              <dd class="tabular-nums metric-accent">Retry-After</dd>
             </div>
           </dl>
           <p class="limit-card-desc">{{ t('docs.limits.desc') }}</p>
@@ -755,6 +794,29 @@ const quickstartCode = computed<string>(() => {
   }
   return `curl -sS "${base}/api/v1/daily"\ncurl -sS "${base}/api/v1/daily.md"`;
 });
+
+function splitEndpointPath(fullPath: string): Array<{text: string; param: boolean}> {
+  const rest = fullPath.startsWith('/api/v1') ? fullPath.slice('/api/v1'.length) : fullPath;
+  const parts: Array<{text: string; param: boolean}> = [];
+  let cursor = 0;
+  for (const m of rest.matchAll(/\{[^}]+\}/g)) {
+    const idx = m.index ?? 0;
+    if (idx > cursor) {
+      parts.push({text: rest.slice(cursor, idx), param: false});
+    }
+    parts.push({text: m[0], param: true});
+    cursor = idx + m[0].length;
+  }
+  if (cursor < rest.length) {
+    parts.push({text: rest.slice(cursor), param: false});
+  }
+  return parts;
+}
+
+function formatParamCount(ep: EndpointSpec): string {
+  const total = ep.params.length + ep.commonParams.length;
+  return t('docs.ref.paramCount', {n: total});
+}
 
 function isEndpointOpen(epId: string): boolean {
   return Boolean(expandedEndpoints[epId]);

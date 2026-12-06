@@ -17,13 +17,6 @@
         </span>
       </div>
 
-      <p v-if="secondaryMetaItems.length > 0" class="word-meta-line">
-        <template v-for="(item, idx) in secondaryMetaItems" :key="item">
-          <span v-if="idx > 0" class="meta-dot" aria-hidden="true">·</span>
-          <span>{{ item }}</span>
-        </template>
-      </p>
-
       <div v-if="word.ipa?.uk || word.ipa?.us" class="ipa-row">
         <button
           v-if="word.ipa?.uk"
@@ -50,54 +43,61 @@
           <AppIcon name="volume" :size="14" />
         </button>
       </div>
+
+      <div v-if="secondaryMetaItems.length > 0" class="word-meta-stamps">
+        <span v-for="item in secondaryMetaItems" :key="item" class="meta-stamp">{{ item }}</span>
+      </div>
     </header>
 
-    <ul v-if="word.senses?.length" class="sense-list">
-      <li v-for="(sense, idx) in word.senses" :key="idx" class="sense-item">
-        <span class="sense-pos">{{ sense.pos }}</span>
-        <div class="sense-body">
-          <p v-if="sense.zh" class="sense-zh">{{ sense.zh }}</p>
-          <p v-if="sense.en" class="sense-en">{{ sense.en }}</p>
-        </div>
-      </li>
-    </ul>
-
-    <details v-if="exchangeEntries.length > 0" class="exchange-disclosure">
-      <summary class="exchange-summary">
-        <span>{{ t('word.inflections', {count: exchangeEntries.length}) }}</span>
-        <AppIcon name="chevron-down" :size="14" class="disclosure-chevron" />
-      </summary>
-      <div class="exchange-row">
-        <span v-for="[key, val] in exchangeEntries" :key="key" class="exchange-chip">
-          <span class="exchange-key">{{ formatExchangeLabel(key) }}</span>
-          <span class="exchange-val">{{ val }}</span>
-        </span>
-      </div>
-    </details>
-
-    <section v-if="word.examples?.length" class="examples-section" :aria-label="t('word.examplesAria')">
-      <h3 class="section-label">{{ t('word.examplesHeading') }}</h3>
-      <ul class="example-list">
-        <li
-          v-for="(ex, idx) in word.examples"
-          :key="idx"
-          class="example-item"
-        >
-          <p class="example-en">
-            <template v-for="(seg, sIdx) in splitHighlightedExample(ex.en)" :key="sIdx">
-              <mark v-if="seg.match" class="example-highlight">{{ seg.text }}</mark>
-              <template v-else>{{ seg.text }}</template>
-            </template>
-          </p>
-          <p class="example-zh">{{ ex.zh }}</p>
-          <p class="attribution-line" :title="formatFullAttribution(ex)">
-            {{ ex.source }}
-          </p>
+    <div class="word-body">
+      <ol v-if="word.senses?.length" class="sense-list">
+        <li v-for="(sense, idx) in word.senses" :key="idx" class="sense-item">
+          <span class="sense-index tabular-nums" aria-hidden="true">{{ String(idx + 1).padStart(2, '0') }}</span>
+          <span class="sense-pos">{{ sense.pos }}</span>
+          <div class="sense-body">
+            <p v-if="sense.zh" class="sense-zh">{{ sense.zh }}</p>
+            <p v-if="sense.en" class="sense-en">{{ sense.en }}</p>
+          </div>
         </li>
-      </ul>
-    </section>
+      </ol>
 
-    <slot />
+      <details v-if="exchangeEntries.length > 0" class="exchange-disclosure">
+        <summary class="exchange-summary">
+          <span>{{ t('word.inflections', {count: exchangeEntries.length}) }}</span>
+          <AppIcon name="chevron-down" :size="14" class="disclosure-chevron" />
+        </summary>
+        <div class="exchange-row">
+          <span v-for="[key, val] in exchangeEntries" :key="key" class="exchange-chip">
+            <span class="exchange-key">{{ formatExchangeLabel(key) }}</span>
+            <span class="exchange-val">{{ val }}</span>
+          </span>
+        </div>
+      </details>
+
+      <section v-if="word.examples?.length" class="examples-section" :aria-label="t('word.examplesAria')">
+        <h3 class="section-label">{{ t('word.examplesHeading') }}</h3>
+        <ul class="example-list">
+          <li
+            v-for="(ex, idx) in word.examples"
+            :key="idx"
+            class="example-item"
+          >
+            <p class="example-en">
+              <template v-for="(seg, sIdx) in splitHighlightedExample(ex.en)" :key="sIdx">
+                <mark v-if="seg.match" class="example-highlight">{{ seg.text }}</mark>
+                <template v-else>{{ seg.text }}</template>
+              </template>
+            </p>
+            <p class="example-zh">{{ ex.zh }}</p>
+            <p class="attribution-line" :title="formatFullAttribution(ex)">
+              {{ ex.source }}
+            </p>
+          </li>
+        </ul>
+      </section>
+
+      <slot />
+    </div>
   </article>
 </template>
 
