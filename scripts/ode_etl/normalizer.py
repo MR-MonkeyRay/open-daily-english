@@ -54,7 +54,7 @@ POS_ALIAS_MAP: dict[str, str] = {
 _HTML_TAG_RE = re.compile(r'<[^>]+>')
 _STRIP_WORD_RE = re.compile(r'[^a-zA-Z0-9]+')
 _POS_LINE_RE = re.compile(
-    r'^([a-zA-Z]{1,10}(?:\s*[&/]\s*[a-zA-Z]{1,10})?)\.\s*(.+)$'
+    r'^([a-zA-Z]{1,10}(?:\.?\s*[&/]\s*[a-zA-Z]{1,10})*)\.\s*(.+)$'
 )
 _WORD_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z'-]*[A-Za-z]|[A-Za-z]")
 
@@ -86,14 +86,14 @@ def canonicalize_pos(raw_pos: str) -> str:
     """Maps heterogeneous dictionary POS labels to canonical short codes.
 
     Args:
-        raw_pos: Raw part-of-speech token such as 'vt & vi.' or 'adjective'.
+        raw_pos: Raw part-of-speech token such as 'vt. & vi.' or 'adjective'.
 
     Returns:
         Canonical short POS code (e.g. 'n', 'v', 'adj', 'phrase').
     """
     token = raw_pos.strip().lower().rstrip('.')
     if '&' in token or '/' in token:
-        first = re.split(r'[\s&/]+', token)[0]
+        first = re.split(r'[\s&/]+', token)[0].rstrip('.')
         return POS_ALIAS_MAP.get(first, 'n')
     return POS_ALIAS_MAP.get(token, 'phrase' if ' ' in token else 'n')
 

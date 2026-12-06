@@ -62,6 +62,28 @@ def test_split_bilingual_senses_and_pos_mask() -> None:
     assert normalizer.compute_pos_mask(s[0] for s in senses) == (1 | 2)
 
 
+@pytest.mark.parametrize(
+    ('line', 'pos', 'gloss'),
+    [
+        ('vt. & vi. 改变', 'v', '改变'),
+        ('vt.& vi. 打败', 'v', '打败'),
+        ('n. & v. 计划', 'n', '计划'),
+        ('vt. & vi. & n. 移动', 'v', '移动'),
+        ('vt & vi. 移动', 'v', '移动'),
+        ('vt/vi. 走', 'v', '走'),
+        ('n. 鱼 & 薯条', 'n', '鱼 & 薯条'),
+    ],
+)
+def test_split_bilingual_senses_compound_pos_labels(line: str, pos: str, gloss: str) -> None:
+    """Verifies that dotted compound POS labels never leak into the gloss."""
+    assert normalizer.split_bilingual_senses(None, line) == [(pos, gloss, None, 'ecdict')]
+
+
+def test_canonicalize_compound_pos_uses_first_label() -> None:
+    assert normalizer.canonicalize_pos('vt. & vi.') == 'v'
+    assert normalizer.canonicalize_pos('adj. / adv.') == 'adj'
+
+
 def test_split_bilingual_senses_keeps_annotation_only_glosses() -> None:
     assert normalizer.split_bilingual_senses(None, '[网络] 旅途') == [
         ('n', '[网络] 旅途', None, 'ecdict'),
