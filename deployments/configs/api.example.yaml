@@ -4,8 +4,9 @@
 # 注意：请勿将配置值填写为 null；不需要自定义的可选配置项请保持注释状态以使用内置默认值。
 
 server:
-  # HTTP 监听网卡地址（可选示例："0.0.0.0" 监听所有网卡，"127.0.0.1" 仅限本机反代访问）
-  host: "0.0.0.0"
+  # HTTP 监听网卡地址（可选示例："127.0.0.1" 仅限本机网关反代访问，"0.0.0.0" 监听所有网卡）
+  # Compose 使用宿主机网络，"0.0.0.0" 会直接对外公开 10621，此时必须启用 security.rate_limit
+  host: "127.0.0.1"
   # HTTP 监听端口（取值范围：1–65535；默认连号规划：10620 为前端网关，10621 为后端 API）
   port: 10621
   # 每日英语零点切换与日期计算使用的 IANA 时区（默认注释即可，自动沿用容器内置 TZ=Asia/Shanghai）
@@ -21,8 +22,8 @@ server:
 
 database:
   # 外部 MySQL 8.0+ / MariaDB 10.6+ 主机地址
-  # 示例：宿主机数据库填 "host.docker.internal"，独立数据库填 "10.0.0.15" 或 "mysql.example.com"
-  host: "host.docker.internal"
+  # 示例：宿主机数据库填 "127.0.0.1"（Compose 使用宿主机网络），独立数据库填 "10.0.0.15" 或 "mysql.example.com"
+  host: "127.0.0.1"
   # 数据库服务端口（取值范围：1–65535，默认 3306）
   port: 3306
   # 已创建的数据库名称（默认 open_daily_english，需与 etl.yaml 中的库名一致）
@@ -60,8 +61,8 @@ lexicon:
 security:
   # CORS 允许的跨域来源（可选内容：默认 "*" 允许所有公共来源，或指定前端站点源如 "https://english.example.com"）
   cors_allow_origin: "*"
-  # 留空时不信任任何转发头。若要采用 web-gateway 转发的来源 IP 和请求 ID，请加入由可信服务独占的 Compose 网络子网
-  # （用 docker network inspect 查看）；切勿加入公网网段。
+  # 留空时不信任任何转发头。若要采用 web-gateway 转发的来源 IP 和请求 ID，请加入网关所在的本机回环地址
+  # "127.0.0.1/32"（Compose 使用宿主机网络，网关经 127.0.0.1 访问 API）；切勿加入公网网段。
   trusted_proxy_cidrs: []
   # 应用层单 IP 令牌桶限流（默认交由前置 Nginx 网关处理；若直接对外暴露 10621 则必须启用）
   rate_limit:

@@ -26,7 +26,7 @@
 | 访问入口 | 默认基础地址（Base URL） | 说明 |
 | :--- | :--- | :--- |
 | **Web 网关入口（推荐）** | `http://localhost:10620` | 托管门户和 `/openapi.yaml`，代理并限制 API 和探针请求 |
-| **API 服务直连入口** | `http://127.0.0.1:10621` | Compose 默认只向宿主机开放；网关通过 Compose 网络连接 `api-server` |
+| **API 服务直连入口** | `http://127.0.0.1:10621` | Compose 使用宿主机网络，API 默认只监听 `127.0.0.1`；网关经 `127.0.0.1:10621` 转发 |
 
 ### 端点速查总表
 
@@ -133,7 +133,7 @@
 ### 限流策略说明
 
 - **网关层限流（默认启用）**：`deployments/nginx/nginx.conf` 对 `/api/` 路径及三个探针配置了 `limit_req_zone`（单客户端 IP 平均 `25r/s`，瞬时突发 `burst=50 nodelay`）；超限时返回 HTTP `429`（`application/problem+json`）并附带 `Retry-After: 1` 和 `X-Request-ID`，两者均对跨域脚本暴露。
-- **应用层限流（默认关闭）**：若需对外开放 `10621`，请先在 `configs/api.yaml` 中设置 `security.rate_limit.enabled: true`。若在 `web-gateway` 后启用限流，可用 `docker network inspect` 查看由可信服务独占的 Compose 子网并加入 `security.trusted_proxy_cidrs`；切勿加入公网网段。
+- **应用层限流（默认关闭）**：若需对外开放 `10621`，请先在 `configs/api.yaml` 中设置 `security.rate_limit.enabled: true`。若在 `web-gateway` 后启用限流，请把网关所在的本机回环地址 `127.0.0.1/32` 加入 `security.trusted_proxy_cidrs`（Compose 使用宿主机网络）；切勿加入公网网段。
 - 默认按连接对端 IP 限流。对端可信时，从右向左检查 `X-Forwarded-For`，使用第一个非可信地址；整条链均可信时使用最左侧地址。遇到无效项就停止并保留上一个已确认的地址；超过 4 KiB 或 32 项时使用连接对端。始终忽略 `X-Real-IP`。
 - 应用层限流响应包含 `RateLimit-Limit`、`RateLimit-Remaining`、`RateLimit-Reset`；返回 `429` 时还包含 `Retry-After`。最多记录 8192 个 IP；容量已满时，只有最久未使用的桶空闲至少 `burst / requests_per_second` 秒才腾出位置，否则新 IP 收到 `429` 和 `Retry-After: 1`。`/livez`、`/readyz` 和 `/healthz` 不计入应用层限流。
 
@@ -159,7 +159,7 @@ Go API 的三个探针均忽略查询参数并返回 `Cache-Control: no-store`�
 
 ### 内部指标：`GET /metrics`
 
-从 Compose 宿主机抓取 `http://127.0.0.1:10621/metrics`。Compose 只把 API 端口发布到宿主机的 `127.0.0.1`；同网络中的监控容器也可直接访问 API。公网网关不代理此路径并返回 `404`。指标不受应用层限流，使用 Prometheus 文本格式 `text/plain; version=0.0.4`。
+从 Compose 宿主机抓取 `http://127.0.0.1:10621/metrics`。Compose 使用宿主机网络，API 默认只监听宿主机的 `127.0.0.1`；同样使用宿主机网络的监控容器也可直接访问。公网网关不代理此路径并返回 `404`。指标不受应用层限流，使用 Prometheus 文本格式 `text/plain; version=0.0.4`。
 
 | 指标 | 类型与含义 |
 | :--- | :--- |

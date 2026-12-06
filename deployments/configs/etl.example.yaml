@@ -5,8 +5,8 @@
 
 database:
   # 外部 MySQL 8.0+ / MariaDB 10.6+ 主机地址
-  # 示例：宿主机数据库填 "host.docker.internal"，内网数据库填 "10.0.0.15" 或 "mysql.example.com"
-  host: "host.docker.internal"
+  # 示例：宿主机数据库填 "127.0.0.1"（Compose 使用宿主机网络），内网数据库填 "10.0.0.15" 或 "mysql.example.com"
+  host: "127.0.0.1"
   # 数据库服务端口（取值范围：1–65535，默认 3306）
   port: 3306
   # 已创建的数据库名称（默认 open_daily_english，需与 api.yaml 中的库名一致）

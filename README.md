@@ -83,7 +83,7 @@ chown -R 1000:1000 data/etl
 # 3. 执行一次性词库初始化导入与完整性校验（默认 seed 模式无需外网下载，完成后自动退出）
 docker compose --profile etl run --rm etl-worker
 
-# 4. 后台启动常驻 API 服务（仅本机可直连 10621）与 Web 网关（10620）
+# 4. 后台启动常驻 API 服务（宿主机网络，默认仅监听 127.0.0.1:10621）与 Web 网关（10620）
 docker compose up -d api-server web-gateway
 ```
 
@@ -96,7 +96,7 @@ docker compose up -d api-server web-gateway
 
 ## 配置说明
 
-运行参数由 YAML 配置文件提供。字段说明见 [API 配置样例](deployments/configs/api.example.yaml)和 [ETL 配置样例](deployments/configs/etl.example.yaml)。镜像版本可用环境变量 `ODE_VERSION` 覆盖；升级时先拉取目标版本再重启服务。
+运行参数由 YAML 配置文件提供。字段说明见 [API 配置样例](deployments/configs/api.example.yaml)和 [ETL 配置样例](deployments/configs/etl.example.yaml)。所有服务使用宿主机网络（`network_mode: host`），宿主机需空出 `10620` 与 `10621` 端口，宿主机上的数据库直接以 `127.0.0.1` 访问。镜像默认使用 `latest` 标签，升级时执行 `docker compose pull` 后再 `docker compose up -d`；如需固定版本，用环境变量 `ODE_VERSION` 指定（如 `ODE_VERSION=v0.1.4`）。
 
 > **数据库密码与 TLS**：两份配置共用数据库连接、密码和 TLS 字段；连接池与超时字段仅用于 API。若通过 Docker Secrets 等文件提供密码，请设置 `password_file`，并注释掉 `password` 或将其设为空字符串。文件必须可读，且移除末尾的一个 `CRLF` 或 `LF` 后内容不能为空；其余字符（包括空格）原样保留。
 >
@@ -124,7 +124,7 @@ docker compose up -d api-server web-gateway
 
 Python 依赖的直接声明位于 `scripts/requirements.in`（运行时）和 `scripts/requirements-dev.in`（测试、Lint 与审计工具）；修改后按文件头注释用 `uv pip compile` 重新生成带哈希的 `requirements.txt` 与 `requirements-dev.txt`，不要手工编辑生成的锁文件。
 
-发布新版本时，更新 `VERSION`、Compose 的默认镜像标签、`api/openapi.yaml` 的 `info.version`，以及 `web/package.json` 和 `web/package-lock.json` 的版本。Compose 标签与 `VERSION` 保留 `v` 前缀，OpenAPI 和 npm 版本不带 `v`。运行 `build/check-version.sh` 校验 `VERSION` 与 OpenAPI、`package.json`、Compose 标签一致。
+发布新版本时，更新 `VERSION`、`api/openapi.yaml` 的 `info.version`，以及 `web/package.json` 和 `web/package-lock.json` 的版本。`VERSION` 保留 `v` 前缀，OpenAPI 和 npm 版本不带 `v`。Compose 镜像默认使用 `latest`，无需随版本修改。运行 `build/check-version.sh` 校验 `VERSION` 与 OpenAPI、`package.json` 一致，并确认 Compose 镜像均为 `${ODE_VERSION:-latest}`。
 
 ## 引用数据与合规说明
 
