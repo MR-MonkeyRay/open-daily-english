@@ -123,37 +123,25 @@ def _import_corpus(
         data_dir = cfg.etl.data_dir
         ua = cfg.etl.http_user_agent or fetcher.DEFAULT_USER_AGENT
         logging.info('Fetching upstream corpora into %s', data_dir)
-        cefrj_path = fetcher.fetch_with_etag(
-            fetcher.UPSTREAM_URLS['cefrj'],
-            data_dir / 'cefrj.csv',
-            user_agent=ua,
-        )
-        octanove_path = fetcher.fetch_with_etag(
-            fetcher.UPSTREAM_URLS['octanove_c1c2'],
-            data_dir / 'octanove_c1c2.csv',
-            user_agent=ua,
-        )
-        lemma_path = fetcher.fetch_with_etag(
-            fetcher.UPSTREAM_URLS['ecdict_lemma'],
-            data_dir / 'lemma.en.txt',
-            user_agent=ua,
-        )
-        ecdict_path = fetcher.fetch_with_etag(
-            fetcher.UPSTREAM_URLS['ecdict_mini'],
-            data_dir / 'ecdict.mini.csv',
-            user_agent=ua,
-        )
-        manythings_path = fetcher.fetch_with_etag(
-            fetcher.UPSTREAM_URLS['manythings_cmn'],
-            data_dir / 'cmn-eng.zip',
-            user_agent=ua,
-        )
+        paths = {
+            key: fetcher.fetch_upstream(
+                source,
+                data_dir,
+                user_agent=ua,
+                rolling_sha256=(
+                    cfg.etl.manythings_sha256 if key == 'manythings_cmn' else None
+                ),
+            )
+            for key, source in fetcher.UPSTREAM_MANIFEST.items()
+        }
 
-        cefr_map = fetcher.load_cefr_map(cefrj_path, octanove_path)
-        lemma_lookup = fetcher.load_lemma_lookup(lemma_path)
+        cefr_map = fetcher.load_cefr_map(paths['cefrj'], paths['octanove_c1c2'])
+        lemma_lookup = fetcher.load_lemma_lookup(paths['ecdict_lemma'])
 
         upstream_words = fetcher.iter_ecdict_csv(
-            ecdict_path, cefr_map=cefr_map, max_rows=cfg.etl.max_upstream_words
+            paths['ecdict_mini'],
+            cefr_map=cefr_map,
+            max_rows=cfg.etl.max_upstream_words,
         )
         kaikki_words: Iterable[Mapping[str, Any]] = ()
         if (
@@ -167,7 +155,7 @@ def _import_corpus(
         words = itertools.chain(upstream_words, kaikki_words, words)
         examples = itertools.chain(
             fetcher.iter_manythings_bilingual(
-                manythings_path, max_rows=cfg.etl.max_upstream_examples
+                paths['manythings_cmn'], max_rows=cfg.etl.max_upstream_examples
             ),
             examples,
         )

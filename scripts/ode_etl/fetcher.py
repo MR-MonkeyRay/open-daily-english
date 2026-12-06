@@ -7,10 +7,15 @@ from __future__ import annotations
 from collections.abc import Iterator
 from collections.abc import Mapping
 import csv
+import dataclasses
 import gzip
+import hashlib
 import io
 import json
+import logging
+import os
 import pathlib
+import tempfile
 from typing import Any
 import zipfile
 
@@ -22,48 +27,110 @@ DEFAULT_USER_AGENT = (
     '(+https://github.com/MR-MonkeyRay/open-daily-english)'
 )
 
-UPSTREAM_URLS: dict[str, str] = {
-    'ecdict_mini': 'https://raw.githubusercontent.com/skywind3000/ECDICT/master/ecdict.mini.csv',
-    'ecdict_lemma': 'https://raw.githubusercontent.com/skywind3000/ECDICT/master/lemma.en.txt',
-    'cefrj': 'https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/master/cefrj-vocabulary-profile-1.5.csv',
-    'octanove_c1c2': 'https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/master/octanove-vocabulary-profile-c1c2-1.0.csv',
-    # Official NGSL 1.2 is strictly hosted on newgeneralservicelist.com.
-    'manythings_cmn': 'https://www.manythings.org/anki/cmn-eng.zip',
+@dataclasses.dataclass(frozen=True)
+class UpstreamSource:
+    """Identifies one upstream file and, for immutable URLs, its SHA-256."""
+
+    filename: str
+    url: str
+    sha256: str | None = None
+
+
+_ECDICT_BASE = (
+    'https://raw.githubusercontent.com/skywind3000/ECDICT/'
+    '39cfb9672c0906b63569e0453c2e6abfb9ab182a'
+)
+_CEFR_BASE = (
+    'https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/'
+    'd4e45b75b38f27b30dfc5c44d8c571aec7e7092f'
+)
+UPSTREAM_MANIFEST = {
+    'ecdict_mini': UpstreamSource(
+        'ecdict.mini.csv',
+        f'{_ECDICT_BASE}/ecdict.mini.csv',
+        '6133bcc38ccfc1ed8eaf8f52a5cb567fb78f028d079647a85b4b92a99c3cf025',
+    ),
+    'ecdict_lemma': UpstreamSource(
+        'lemma.en.txt',
+        f'{_ECDICT_BASE}/lemma.en.txt',
+        'e255b097404e3e0052060e2ddf6e15a1414f577071d63d51d2ca0ce9dacee0fc',
+    ),
+    'cefrj': UpstreamSource(
+        'cefrj.csv',
+        f'{_CEFR_BASE}/cefrj-vocabulary-profile-1.5.csv',
+        'b0dd3c635f1c9a4fdf1490c7e5b7c48e8bbe55b652ad0c9860a95f98e10ae498',
+    ),
+    'octanove_c1c2': UpstreamSource(
+        'octanove_c1c2.csv',
+        f'{_CEFR_BASE}/octanove-vocabulary-profile-c1c2-1.0.csv',
+        '18c33a407f2f89f7b8de9671c6d45fe3ea0bce45e7d2d7dcaab48d73e0f7b380',
+    ),
+    'manythings_cmn': UpstreamSource(
+        'cmn-eng.zip',
+        'https://www.manythings.org/anki/cmn-eng.zip',
+    ),
 }
 
 
-def fetch_with_etag(
-    url: str,
-    dest: pathlib.Path,
+def _fingerprint(path: pathlib.Path) -> tuple[str, int]:
+    with path.open('rb') as fh:
+        return hashlib.file_digest(fh, 'sha256').hexdigest(), os.fstat(fh.fileno()).st_size
+
+
+def _log_source(source: UpstreamSource, digest: str, size: int, action: str) -> None:
+    logging.info('%s %s: sha256=%s size=%d bytes', action, source.url, digest, size)
+
+
+def fetch_upstream(
+    source: UpstreamSource,
+    data_dir: pathlib.Path,
+    *,
     timeout: float = 120.0,
     user_agent: str = DEFAULT_USER_AGENT,
+    rolling_sha256: str | None = None,
 ) -> pathlib.Path:
-    """Downloads an upstream corpus file with HTTP ETag/Last-Modified caching.
+    """Fetches a corpus file after checking the cache and verifying its digest.
 
     Args:
-        url: Remote HTTP/HTTPS URL to fetch.
-        dest: Local target path for the downloaded archive.
+        source: Manifest entry for the corpus file.
+        data_dir: Directory for downloaded corpus files and cache metadata.
         timeout: Request timeout in seconds.
+        user_agent: HTTP User-Agent sent to the upstream host.
+        rolling_sha256: Optional operator pin for a rolling source.
 
     Returns:
-        Resolved local path containing the downloaded or cached file.
+        Local path containing the downloaded or cached file.
 
     Raises:
-        httpx.HTTPError: If the upstream HTTP download fails.
+        ValueError: The observed SHA-256 does not match the expected digest.
+        httpx.HTTPError: The upstream HTTP request fails.
     """
+    dest = data_dir / source.filename
+    expected = source.sha256 or rolling_sha256
+    rolling = source.sha256 is None
+    cached = _fingerprint(dest) if expected and dest.exists() else None
+    if not rolling and cached is not None and cached[0] == expected:
+        _log_source(source, *cached, 'Cached')
+        return dest
+
     import httpx
 
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
     meta_path = dest.with_suffix(f'{dest.suffix}.etag.json')
     headers = {'User-Agent': user_agent}
-
-    if dest.exists() and meta_path.exists():
+    if (
+        rolling
+        and dest.exists()
+        and (not expected or (cached is not None and cached[0] == expected))
+        and meta_path.exists()
+    ):
         try:
             saved = json.loads(meta_path.read_text(encoding='utf-8'))
-            if saved.get('etag'):
-                headers['If-None-Match'] = saved['etag']
-            if saved.get('last_modified'):
-                headers['If-Modified-Since'] = saved['last_modified']
+            if isinstance(saved, dict) and saved.get('url') == source.url:
+                if saved.get('etag'):
+                    headers['If-None-Match'] = saved['etag']
+                if saved.get('last_modified'):
+                    headers['If-Modified-Since'] = saved['last_modified']
         except (OSError, ValueError):
             pass
 
@@ -71,24 +138,43 @@ def fetch_with_etag(
         follow_redirects=True,
         timeout=timeout,
         headers=headers,
-    ) as client, client.stream('GET', url) as resp:
-        if resp.status_code == 304 and dest.exists():
+    ) as client, client.stream('GET', source.url) as resp:
+        if resp.status_code == 304 and (
+            'If-None-Match' in headers or 'If-Modified-Since' in headers
+        ):
+            _log_source(source, *(cached or _fingerprint(dest)), 'Cached')
             return dest
         resp.raise_for_status()
-        tmp_path = dest.with_suffix(f'{dest.suffix}.part')
-        with tmp_path.open('wb') as out_fh:
-            for chunk in resp.iter_bytes(chunk_size=131072):
-                out_fh.write(chunk)
-        tmp_path.replace(dest)
-        meta_info = {
-            'url': url,
-            'etag': resp.headers.get('ETag'),
-            'last_modified': resp.headers.get('Last-Modified'),
-        }
-        meta_path.write_text(
-            json.dumps(meta_info, indent=2),
-            encoding='utf-8',
-        )
+        tmp_path = None
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode='wb', dir=data_dir, prefix=f'{dest.name}.', suffix='.part', delete=False,
+            ) as out_fh:
+                tmp_path = pathlib.Path(out_fh.name)
+                for chunk in resp.iter_bytes(chunk_size=131072):
+                    out_fh.write(chunk)
+                    digest.update(chunk)
+                    size += len(chunk)
+            observed = digest.hexdigest()
+            _log_source(source, observed, size, 'Downloaded')
+            if expected is not None and observed != expected:
+                raise ValueError(
+                    f'SHA-256 mismatch for {source.url}: expected {expected}, got {observed}'
+                )
+            tmp_path.replace(dest)
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+
+        if rolling:
+            meta_info = {
+                'url': source.url,
+                'etag': resp.headers.get('ETag'),
+                'last_modified': resp.headers.get('Last-Modified'),
+            }
+            meta_path.write_text(json.dumps(meta_info, indent=2), encoding='utf-8')
     return dest
 
 

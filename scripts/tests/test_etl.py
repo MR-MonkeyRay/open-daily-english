@@ -212,9 +212,10 @@ def test_fetcher_streaming_parsers_and_etag_cache(
         'httpx.Client',
         side_effect=lambda **kw: real_client(transport=transport, **kw),
     ):
-        p1 = fetcher.fetch_with_etag('https://example.org/sample.csv', dest_file)
+        source = fetcher.UpstreamSource(dest_file.name, 'https://example.org/sample.csv')
+        p1 = fetcher.fetch_upstream(source, dest_file.parent)
         assert p1.read_bytes() == b'cached-corpus-payload'
-        p2 = fetcher.fetch_with_etag('https://example.org/sample.csv', dest_file)
+        p2 = fetcher.fetch_upstream(source, dest_file.parent)
         assert p2.read_bytes() == b'cached-corpus-payload'
     assert len(calls) == 2
     assert calls[1].get('if-none-match') == '"v1-etag"'

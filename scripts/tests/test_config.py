@@ -107,6 +107,27 @@ def test_config_preserves_valid_values(tmp_path: pathlib.Path) -> None:
 
 
 @pytest.mark.parametrize(
+    'literal',
+    ['null', '123', '""', '"' + 'F' * 64 + '"', '"' + 'f' * 63 + '"',
+     '"' + 'f' * 64 + ' "', '"' + 'g' * 64 + '"'],
+)
+def test_config_rejects_invalid_manythings_digest(
+    tmp_path: pathlib.Path, literal: str,
+) -> None:
+    path = tmp_path / 'etl.yaml'
+    path.write_text(f'etl:\n  manythings_sha256: {literal}\n', encoding='utf-8')
+    with pytest.raises(config.ConfigError, match=r'etl\.manythings_sha256'):
+        config.load_config(path)
+
+
+def test_config_loads_manythings_digest(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / 'etl.yaml'
+    digest = 'd5' * 32
+    path.write_text(f'etl:\n  manythings_sha256: "{digest}"\n', encoding='utf-8')
+    assert config.load_config(path).etl.manythings_sha256 == digest
+
+
+@pytest.mark.parametrize(
     ('secret', 'expected'),
     [
         ('密码', '密码'),

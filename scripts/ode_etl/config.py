@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import pathlib
+import re
 import socket
 import ssl
 from typing import Any
@@ -33,6 +34,7 @@ ETL_FIELD_TYPES = {
     'max_upstream_examples': int,
     'kaikki_jsonl_path': str,
     'http_user_agent': str,
+    'manythings_sha256': str,
 }
 _TYPE_LABELS = {dict: 'a mapping', str: 'a string', int: 'an integer', bool: 'a boolean'}
 
@@ -66,6 +68,7 @@ class JobSettings:
     max_upstream_examples: int | None = None
     kaikki_jsonl_path: pathlib.Path | None = None
     http_user_agent: str | None = None
+    manythings_sha256: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -272,6 +275,10 @@ def load_config(path: pathlib.Path) -> EtlConfig:
         if limit is not None and limit <= 0:
             raise ConfigError(f'etl.{key} must be a positive integer')
 
+    manythings_sha256 = etl_raw.get('manythings_sha256')
+    if manythings_sha256 is not None and not re.fullmatch(r'[0-9a-f]{64}', manythings_sha256):
+        raise ConfigError('etl.manythings_sha256 must be 64 lowercase hexadecimal characters')
+
     job_cfg = JobSettings(
         mode=mode,
         data_dir=pathlib.Path(etl_raw.get('data_dir', '/work/data')),
@@ -285,6 +292,7 @@ def load_config(path: pathlib.Path) -> EtlConfig:
             if etl_raw.get('http_user_agent')
             else None
         ),
+        manythings_sha256=manythings_sha256,
     )
 
     return EtlConfig(database=db_cfg, etl=job_cfg)
