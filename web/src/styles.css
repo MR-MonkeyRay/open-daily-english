@@ -167,9 +167,7 @@ body {
 
 .theme-toggle-btn {
   font-family: var(--font-mono);
-  font-size: 0.8rem;
   font-weight: 600;
-  padding: 4px 12px;
   white-space: nowrap;
 }
 
@@ -227,7 +225,8 @@ body {
   margin: 0;
 }
 
-.date-controls {
+.date-controls,
+.btn-group {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
@@ -244,7 +243,8 @@ body {
   padding: 6px 10px;
 }
 
-.history-strip {
+.history-strip,
+.badge-row {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
@@ -301,13 +301,6 @@ body {
   margin: 0;
 }
 
-.badge-row {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 .meta-badge {
   background: var(--bg-subtle);
   border-radius: var(--radius-md);
@@ -323,9 +316,7 @@ body {
 }
 
 .meta-badge-cefr-inferred {
-  background: var(--bg-subtle);
   border: 1px dashed var(--border-hairline);
-  color: var(--ink-secondary);
   padding: 1px 7px;
 }
 
@@ -527,13 +518,6 @@ body {
   flex-wrap: wrap;
   gap: 10px;
   justify-content: space-between;
-}
-
-.btn-group {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .btn {
