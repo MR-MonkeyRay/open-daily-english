@@ -306,6 +306,7 @@ func (c *editionPublishConn) ExecContext(_ context.Context, query string, args [
 type editionValueRows struct {
 	columns []string
 	rows    [][]driver.Value
+	endErr  error
 }
 
 func editionRows(columns []string, rows ...[]driver.Value) *editionValueRows {
@@ -316,6 +317,9 @@ func (r *editionValueRows) Columns() []string { return r.columns }
 func (r *editionValueRows) Close() error      { return nil }
 func (r *editionValueRows) Next(dest []driver.Value) error {
 	if len(r.rows) == 0 {
+		if r.endErr != nil {
+			return r.endErr
+		}
 		return io.EOF
 	}
 	copy(dest, r.rows[0])

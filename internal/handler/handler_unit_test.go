@@ -2,6 +2,7 @@ package handler_test
 
 import (
 	"bytes"
+	stdcmp "cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -22,6 +24,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
+	"github.com/google/go-cmp/cmp"
 )
 
 type memStore struct {
@@ -29,11 +32,15 @@ type memStore struct {
 	dailyErr   error
 	dailyCalls atomic.Int32
 	histErr    error
-	wordsErr   error
-	quotesErr  error
-	lookupErr  error
-	words      map[uint32]lexicon.Word
-	quotes     map[uint32]lexicon.Quote
+	// calendarDays holds the persisted editions, oldest first.
+	calendarDays []lexicon.CalendarDay
+	calendarErr  error
+	calendarArgs []string // fromDate, toDate, maxDate of the last call.
+	wordsErr     error
+	quotesErr    error
+	lookupErr    error
+	words        map[uint32]lexicon.Word
+	quotes       map[uint32]lexicon.Quote
 }
 
 func newMemStore() *memStore {
@@ -105,6 +112,27 @@ func (m *memStore) FetchDailyHistory(_ context.Context, beforeDate string, _ int
 	}}, nil
 }
 
+func (m *memStore) FetchDailyCalendar(_ context.Context, fromDate, toDate, maxDate string) (lexicon.DailyCalendar, error) {
+	m.calendarArgs = []string{fromDate, toDate, maxDate}
+	if m.calendarErr != nil {
+		return lexicon.DailyCalendar{}, m.calendarErr
+	}
+	cal := lexicon.DailyCalendar{Days: []lexicon.CalendarDay{}}
+	for _, d := range m.calendarDays {
+		if d.Date > maxDate {
+			continue
+		}
+		if cal.FirstDate == "" {
+			cal.FirstDate = d.Date
+		}
+		cal.LastDate = d.Date
+		if d.Date >= fromDate && d.Date <= toDate {
+			cal.Days = append(cal.Days, d)
+		}
+	}
+	return cal, nil
+}
+
 func (m *memStore) FetchWordsByIDs(_ context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error) {
 	if m.wordsErr != nil {
 		return nil, m.wordsErr
@@ -153,19 +181,23 @@ func (m *memStore) SearchWords(_ context.Context, query string, limit int) ([]le
 	if m.lookupErr != nil {
 		return nil, m.lookupErr
 	}
-	q := strings.ToLower(strings.TrimSpace(query))
+	q := strings.ToLower(query)
 	if len(q) < 3 {
 		return []lexicon.Word{}, nil
 	}
 	var prefix, substr []lexicon.Word
 	for _, w := range m.words {
 		lw := strings.ToLower(w.Word)
+		w.Examples = nil // Match the search store contract.
 		if strings.HasPrefix(lw, q) {
 			prefix = append(prefix, w)
 		} else if strings.Contains(lw, q) {
 			substr = append(substr, w)
 		}
 	}
+	byID := func(a, b lexicon.Word) int { return stdcmp.Compare(a.ID, b.ID) }
+	slices.SortFunc(prefix, byID)
+	slices.SortFunc(substr, byID)
 	out := append(prefix, substr...)
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
@@ -769,70 +801,276 @@ func TestDailyCacheControl(t *testing.T) {
 	}
 }
 
-func TestWordSearchEndpoint(t *testing.T) {
-	st := newMemStore()
-	st.words[2] = lexicon.Word{ID: 2, Word: "serene", CEFR: "C1"}
-	st.words[3] = lexicon.Word{ID: 3, Word: "ephemeral", CEFR: "C2"}
-	api := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{})
-	h := api.Routes()
-
-	// Fewer than 3 letters must be rejected with 400
-	reqShort := httptest.NewRequest(http.MethodGet, "/api/v1/dictionary?q=se", nil)
-	recShort := httptest.NewRecorder()
-	h.ServeHTTP(recShort, reqShort)
-	if recShort.Code != http.StatusBadRequest {
-		t.Fatalf("short query status = %d, want 400", recShort.Code)
-	}
-
-	// 3+ letters returns matching words
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/dictionary?q=ser&limit=5", nil)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("search status = %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), `"serendipity"`) || !strings.Contains(rec.Body.String(), `"serene"`) {
-		t.Fatalf("unexpected search body: %s", rec.Body.String())
-	}
-
-	// Parameter whitelist still forbids format query param
-	recFmt := httptest.NewRecorder()
-	h.ServeHTTP(recFmt, httptest.NewRequest(http.MethodGet, "/api/v1/dictionary?q=ser&format=json", nil))
-	if recFmt.Code != http.StatusBadRequest {
-		t.Fatalf("search with format param status = %d, want 400; body=%s", recFmt.Code, recFmt.Body.String())
-	}
-
-	// Accept content negotiation: only JSON is acceptable
+func TestWordSearchValidation(t *testing.T) {
+	mux := handler.New(newMemStore(), memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
+	const queryTitle = "Invalid Query Parameter"
+	const qDetail = "q must contain at least 3 letters"
+	const limitDetail = "limit must be an integer between 1 and 20"
 	for _, tc := range []struct {
-		name       string
-		accept     string
-		wantStatus int
+		name, query, accept string
+		status              int
+		title, detail       string
 	}{
-		{name: "csv_rejected_406", accept: "text/csv", wantStatus: http.StatusNotAcceptable},
-		{name: "wildcard_ok", accept: "*/*", wantStatus: http.StatusOK},
-		{name: "json_ok", accept: "application/json", wantStatus: http.StatusOK},
-		{name: "absent_defaults_json", accept: "", wantStatus: http.StatusOK},
+		{"missing q", "", "", http.StatusBadRequest, queryTitle, qDetail},
+		{"trimmed short q", "?q=+se+", "", http.StatusBadRequest, queryTitle, qDetail},
+		{"digits and non-ASCII letters do not count", "?q=" + url.QueryEscape("  é中se7  "), "", http.StatusBadRequest, queryTitle, qDetail},
+		{"limit below range", "?q=ser&limit=0", "", http.StatusBadRequest, queryTitle, limitDetail},
+		{"limit above range", "?q=ser&limit=21", "", http.StatusBadRequest, queryTitle, limitDetail},
+		{"noninteger limit", "?q=ser&limit=1.5", "", http.StatusBadRequest, queryTitle, limitDetail},
+		{"unknown parameter", "?q=ser&unknown=1", "", http.StatusBadRequest, queryTitle, `unknown query parameter "unknown"`},
+		{"format forbidden", "?q=ser&format=json", "", http.StatusBadRequest, queryTitle, `unknown query parameter "format"`},
+		{"examples forbidden", "?q=ser&examples=true", "", http.StatusBadRequest, queryTitle, `unknown query parameter "examples"`},
+		{"invalid IPA variant", "?q=ser&ipa_variant=au", "", http.StatusBadRequest, "Invalid Projection Parameter", "ipa_variant must be us, uk, or both"},
+		{"non-JSON Accept", "?q=ser", "text/csv", http.StatusNotAcceptable, "Not Acceptable", "requested accept media type is not supported"},
+		{"JSON explicitly rejected", "?q=ser", "application/json;q=0, application/yaml", http.StatusNotAcceptable, "Not Acceptable", "requested accept media type is not supported"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := httptest.NewRequest(http.MethodGet, "/api/v1/dictionary?q=ser", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/dictionary"+tc.query, nil)
 			if tc.accept != "" {
-				r.Header.Set("Accept", tc.accept)
+				req.Header.Set("Accept", tc.accept)
 			}
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, r)
-			if w.Code != tc.wantStatus {
-				t.Fatalf("Accept=%q status = %d, want %d; body=%s", tc.accept, w.Code, tc.wantStatus, w.Body.String())
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			checkProblem(t, rec, tc.status, tc.title, tc.detail)
+		})
+	}
+}
+
+func TestWordSearchLimits(t *testing.T) {
+	st := newMemStore()
+	for id := uint32(2); id <= 21; id++ {
+		st.words[id] = lexicon.Word{ID: id, Word: fmt.Sprintf("ser-match-%d", id)}
+	}
+	st.words[22] = lexicon.Word{ID: 22, Word: "ephemeral"}
+	mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{"q=+SER+", 8},
+		{"q=ser&limit=++", 8},
+		{"q=ser&limit=+1+", 1},
+		{"q=ser&limit=20", 20},
+		{"q=nonexistent", 0},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			path := "/api/v1/dictionary?" + tc.query
+			rec := get(mux, path)
+			var body struct {
+				Data []lexicon.Word
+				Meta lexicon.ResponseMeta
 			}
-			if tc.wantStatus == http.StatusNotAcceptable {
-				checkProblem(t, w, http.StatusNotAcceptable, "Not Acceptable", "requested accept media type is not supported")
-				return
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("GET %s = (%d, %s, %v), want 200 with dictionary results", path, rec.Code, rec.Body, err)
 			}
-			if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-				t.Errorf("Accept=%q Content-Type = %q, want application/json", tc.accept, ct)
+			if body.Data == nil || len(body.Data) != tc.want || body.Meta.Count != tc.want {
+				t.Errorf("GET %s data length and meta count = (%d, %d), want a JSON array of length %d and count %d",
+					path, len(body.Data), body.Meta.Count, tc.want, tc.want)
 			}
-			if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=300" {
-				t.Errorf("Accept=%q Cache-Control = %q, want public, max-age=300", tc.accept, cc)
+			for _, word := range body.Data {
+				if !strings.HasPrefix(word.Word, "ser") {
+					t.Errorf("GET %s word = %q, want a ser-prefixed match", path, word.Word)
+				}
 			}
 		})
+	}
+}
+
+func TestWordSearchProjectionAndConditionalRequests(t *testing.T) {
+	st := newMemStore()
+	original := st.words[1]
+	substring := lexicon.Word{ID: 2, Word: "observer"}
+	st.words[2] = substring
+	clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+	mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{}).Routes()
+	const cache = "public, max-age=300"
+	const contentType = "application/json; charset=utf-8"
+	for _, tc := range []struct {
+		variant, accept string
+		ipa             lexicon.IPA
+	}{
+		{"", "", *original.IPA},
+		{"us", "application/json", lexicon.IPA{US: original.IPA.US}},
+		{"uk", "*/*", lexicon.IPA{UK: original.IPA.UK}},
+		{"both", "text/csv, application/json;q=0.5", *original.IPA},
+	} {
+		t.Run("ipa_variant="+tc.variant, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/dictionary?q=ser&ipa_variant="+tc.variant, nil)
+			if tc.accept != "" {
+				req.Header.Set("Accept", tc.accept)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			tag := rec.Header().Get("ETag")
+			if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != contentType ||
+				rec.Header().Get("Cache-Control") != cache || tag == "" {
+				t.Fatalf("GET dictionary = (%d, %v), want 200 with JSON, %q and an ETag", rec.Code, rec.Header(), cache)
+			}
+			vary := rec.Header().Values("Vary")
+			dimensions := strings.Split(strings.Join(vary, ","), ",")
+			for i := range dimensions {
+				dimensions[i] = strings.TrimSpace(dimensions[i])
+			}
+			slices.Sort(dimensions)
+			if want := []string{"Accept", "Accept-Encoding"}; !slices.Equal(dimensions, want) {
+				t.Errorf("GET dictionary Vary = %q, want %q", vary, want)
+			}
+			var body struct {
+				Data []lexicon.Word
+				Meta lexicon.ResponseMeta
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode dictionary response = %v, want nil", err)
+			}
+			want := original
+			want.IPA = &tc.ipa
+			want.Examples = nil
+			wantWords := []lexicon.Word{want, substring}
+			if diff := cmp.Diff(wantWords, body.Data); diff != "" {
+				t.Errorf("GET dictionary data = %v, want %v (-want +got):\n%s", body.Data, wantWords, diff)
+			}
+			if strings.Contains(rec.Body.String(), `"examples"`) {
+				t.Errorf("GET dictionary body = %s, want omitted examples field", rec.Body)
+			}
+			if body.Meta.Count != 2 || body.Meta.DatasetVersion != 5 || body.Meta.ServerDate != "2026-11-29" {
+				t.Errorf("GET dictionary metadata = %+v, want count 2, dataset version 5 and date 2026-11-29", body.Meta)
+			}
+
+			req.Header.Set("If-None-Match", tag)
+			cached := httptest.NewRecorder()
+			mux.ServeHTTP(cached, req)
+			if cached.Code != http.StatusNotModified || cached.Body.Len() != 0 || cached.Header().Get("Content-Type") != "" {
+				t.Errorf("conditional dictionary GET = (%d, %q, %q), want (304, empty body, no Content-Type)",
+					cached.Code, cached.Body.String(), cached.Header().Get("Content-Type"))
+			}
+			for name, want := range map[string][]string{
+				"ETag": {tag}, "Cache-Control": {cache}, "Vary": vary,
+			} {
+				if got := cached.Header().Values(name); !slices.Equal(got, want) {
+					t.Errorf("conditional dictionary GET %s = %q, want %q", name, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestWordSearchStoreError(t *testing.T) {
+	const query = "private-search-term"
+	st := newMemStore()
+	st.lookupErr = fmt.Errorf("database unavailable for %q", query)
+	mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
+	rec := get(mux, "/api/v1/dictionary?q="+query)
+	checkProblem(t, rec, http.StatusInternalServerError, "Lookup Error", "An internal error occurred.")
+	if strings.Contains(rec.Body.String(), query) {
+		t.Errorf("GET dictionary failure = %s, want no query in the problem response", rec.Body)
+	}
+}
+
+func TestEndpointValidationProblems(t *testing.T) {
+	const queryTitle = "Invalid Query Parameter"
+	const formatTitle = "Unsupported Format"
+	const acceptDetail = "requested accept media type is not supported"
+	const projectionTitle = "Invalid Projection Parameter"
+	mux := handler.New(newMemStore(), memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
+	for _, tc := range []struct {
+		path, accept  string
+		status        int
+		title, detail string
+	}{
+		{"/meta?format=csv", "", http.StatusBadRequest, formatTitle, `unsupported format parameter: "csv"`},
+		{"/daily?unknown=1", "", http.StatusBadRequest, queryTitle, `unknown query parameter "unknown"`},
+		{"/daily?format=pdf", "", http.StatusBadRequest, formatTitle, `unsupported format parameter: "pdf"`},
+		{"/daily/history?examples=false", "", http.StatusBadRequest, queryTitle, `unknown query parameter "examples"`},
+		{"/daily/history", "text/plain", http.StatusNotAcceptable, "Not Acceptable", acceptDetail},
+		{"/quotes/random?tag=wisdom", "", http.StatusBadRequest, queryTitle, `unknown query parameter "tag"`},
+		{"/quotes/random", "image/png", http.StatusNotAcceptable, "Not Acceptable", acceptDetail},
+		{"/quotes/random?min_len=-1", "", http.StatusBadRequest, "Invalid Min Length Parameter", "parameter min_len must be an integer between 0 and 1000"},
+		{"/quotes/random?max_len=1001", "", http.StatusBadRequest, "Invalid Max Length Parameter", "parameter max_len must be an integer between 0 and 1000"},
+		{"/words/random?category=wisdom", "", http.StatusBadRequest, queryTitle, `unknown query parameter "category"`},
+		{"/words/random.pdf", "", http.StatusBadRequest, formatTitle, `unsupported format parameter: ".pdf"`},
+		{"/words/random?min_len=-1", "", http.StatusBadRequest, "Invalid Min Length Parameter", "parameter min_len must be an integer between 0 and 64"},
+		{"/words/random?max_len=65", "", http.StatusBadRequest, "Invalid Max Length Parameter", "parameter max_len must be an integer between 0 and 64"},
+		{"/words/random?pos=n,VERB", "", http.StatusBadRequest, "Invalid POS Parameter", `unsupported pos "verb"`},
+		{"/words/random?cefr=c1,d1", "", http.StatusBadRequest, "Invalid CEFR Parameter", `unsupported cefr "D1"`},
+		{"/words/random?include=ipa,audio", "", http.StatusBadRequest, projectionTitle, `unsupported include field "audio"`},
+		{"/dictionary/serendipity?limit=1", "", http.StatusBadRequest, queryTitle, `unknown query parameter "limit"`},
+		{"/dictionary/serendipity.csv", "", http.StatusBadRequest, formatTitle, `unsupported format parameter: ".csv"`},
+		{"/dictionary/serendipity?examples=maybe", "", http.StatusBadRequest, projectionTitle, "examples must be true or false"},
+	} {
+		t.Run(tc.path+" "+tc.accept, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1"+tc.path, nil)
+			if tc.accept != "" {
+				req.Header.Set("Accept", tc.accept)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			checkProblem(t, rec, tc.status, tc.title, tc.detail)
+		})
+	}
+}
+
+func TestRandomWordsNormalizesFiltersAndProjectsExamples(t *testing.T) {
+	st := newMemStore()
+	st.words[2] = lexicon.Word{ID: 2, Word: "learn", CEFR: "B1"}
+	st.words[3] = lexicon.Word{ID: 3, Word: "slowly", CEFR: "B1"}
+	st.words[4] = lexicon.Word{ID: 4, Word: "explore", CEFR: "B2"}
+	snap := sampler.NewSnapshot(1, 4, 1, 0, "", []sampler.WordEntry{
+		{ID: 1, CEFR: "C1", POSMask: sampler.POSBitMap["n"]},
+		{ID: 2, CEFR: "B1", POSMask: sampler.POSBitMap["v"]},
+		{ID: 3, CEFR: "B1", POSMask: sampler.POSBitMap["adv"]},
+		{ID: 4, CEFR: "B2", POSMask: sampler.POSBitMap["v"]},
+	}, nil)
+	mux := handler.New(st, memSnapProvider{snap: snap}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
+	for _, tc := range []struct {
+		projection string
+		examples   []lexicon.Example
+	}{
+		{"include=+IPA+,,+EXAMPLES+", st.words[1].Examples},
+		{"include=ipa", nil},
+		{"include=ipa&examples=1", st.words[1].Examples},
+		{"include=ipa,examples&examples=0", nil},
+	} {
+		t.Run(tc.projection, func(t *testing.T) {
+			path := "/api/v1/words/random?pool=all&count=4&seed=fixed&pos=+N+,,+V+&cefr=+c1+,,+b1+&" + tc.projection
+			rec := get(mux, path)
+			var body struct {
+				Data []lexicon.Word
+				Meta lexicon.ResponseMeta
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("GET %s = (%d, %s, %v), want 200 with filtered words", path, rec.Code, rec.Body, err)
+			}
+			slices.SortFunc(body.Data, func(a, b lexicon.Word) int { return stdcmp.Compare(a.ID, b.ID) })
+			first := st.words[1]
+			first.Examples, first.Senses, first.Tags = tc.examples, nil, nil
+			if diff := cmp.Diff([]lexicon.Word{first, st.words[2]}, body.Data); diff != "" {
+				t.Errorf("GET %s data = %v, want the noun and verb projected (-want +got):\n%s", path, body.Data, diff)
+			}
+			if body.Meta.Count != 2 || body.Meta.Seed != "fixed" {
+				t.Errorf("GET %s metadata = %+v, want count 2 and seed fixed", path, body.Meta)
+			}
+		})
+	}
+}
+
+func TestDictionaryLookupWithoutSnapshot(t *testing.T) {
+	st := newMemStore()
+	mux := handler.New(st, memSnapProvider{}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
+	rec := get(mux, "/api/v1/dictionary/%20SERENDIPITY%20?include=zh&examples=false")
+	var body struct {
+		Data lexicon.Word
+		Meta lexicon.ResponseMeta
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("GET projected dictionary entry = (%d, %s, %v), want 200", rec.Code, rec.Body, err)
+	}
+	want := st.words[1]
+	want.IPA, want.Tags, want.Examples = nil, nil, nil
+	want.Senses = []lexicon.Sense{{POS: "n", ZH: "机缘巧合"}}
+	if diff := cmp.Diff(want, body.Data); diff != "" {
+		t.Errorf("GET projected dictionary entry = %+v, want %+v (-want +got):\n%s", body.Data, want, diff)
+	}
+	if body.Meta.DatasetVersion != 0 || body.Meta.Count != 1 {
+		t.Errorf("GET projected dictionary entry metadata = %+v, want dataset version 0 and count 1", body.Meta)
 	}
 }

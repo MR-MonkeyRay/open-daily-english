@@ -145,3 +145,23 @@ func TestProjectWord(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectWordKeepsSelectedFieldsWithoutMutatingInput(t *testing.T) {
+	in := sampleWord()
+	in.IPA.US = "/ɹɪˈzɪl.jəns/"
+	wantInput := sampleWord()
+	wantInput.IPA.US = "/ɹɪˈzɪl.jəns/"
+	include := map[string]bool{
+		"zh": true, "en": true, "ipa": true, "examples": true, "exchange": true, "tags": true,
+	}
+
+	want := wantInput
+	want.IPA = &lexicon.IPA{US: wantInput.IPA.US}
+	got := lexicon.ProjectWord(in, include, "us")
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("ProjectWord(%v, us) = %+v, want %+v (-want +got):\n%s", include, got, want, diff)
+	}
+	if diff := cmp.Diff(wantInput, in); diff != "" {
+		t.Errorf("input after ProjectWord(%v, us) = %+v, want unchanged %+v (-want +got):\n%s", include, in, wantInput, diff)
+	}
+}

@@ -1,6 +1,7 @@
 package sampler_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -25,6 +26,19 @@ func buildTestSnapshot() *sampler.Snapshot {
 		{ID: 12, Category: "perseverance", CharLen: 72},
 	}
 	return sampler.NewSnapshot(1, len(words), 10, len(quotes), "2026-11-29T00:00:00Z", words, quotes)
+}
+
+func TestWordIndexBuilderWordCount(t *testing.T) {
+	builder := sampler.NewWordIndexBuilder(10)
+	if got := builder.WordCount(); got != 0 {
+		t.Errorf("WordCount() with reserved capacity and no words = %d, want 0", got)
+	}
+	for i, w := range []sampler.WordEntry{{ID: 42, DailyEligible: true}, {ID: 85}} {
+		builder.Add(w)
+		if got, want := builder.WordCount(), i+1; got != want {
+			t.Errorf("WordCount() after Add(%+v) = %d, want %d", w, got, want)
+		}
+	}
 }
 
 func TestSampleWords(t *testing.T) {
@@ -77,6 +91,41 @@ func TestSampleWords(t *testing.T) {
 			t.Errorf("nilSnap.SampleWords() = %v, want nil", got)
 		}
 	})
+}
+
+func TestSampleWordsSparseDraw(t *testing.T) {
+	ids := []uint32{10, 20, 30, 40, 50, 60, 70, 80, 90}
+	words := make([]sampler.WordEntry, len(ids))
+	for i, id := range ids {
+		words[i] = sampler.WordEntry{ID: id}
+	}
+	snap := sampler.NewSnapshot(1, len(words), 0, 0, "", words, nil)
+	for _, tc := range []struct {
+		name string
+		seed string
+	}{
+		{name: "seeded", seed: "sparse"}, // The first two draws hit the same index.
+		{name: "unseeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := sampler.WordFilter{Count: 2, Seed: tc.seed}
+			got := snap.SampleWords(filter)
+			if len(got) != filter.Count {
+				t.Fatalf("SampleWords(%+v) = %v, want two IDs", filter, got)
+			}
+			if got[0] == got[1] || !slices.Contains(ids, got[0]) || !slices.Contains(ids, got[1]) {
+				t.Errorf("SampleWords(%+v) = %v, want two distinct IDs from %v", filter, got, ids)
+			}
+			if tc.seed != "" {
+				if again := snap.SampleWords(filter); !slices.Equal(got, again) {
+					t.Errorf("repeated SampleWords(%+v) = %v, want %v", filter, again, got)
+				}
+			}
+			if !slices.Equal(snap.AllWordIDs, ids) {
+				t.Errorf("AllWordIDs after SampleWords(%+v) = %v, want %v", filter, snap.AllWordIDs, ids)
+			}
+		})
+	}
 }
 
 func TestSampleWordsCorePool(t *testing.T) {
@@ -141,6 +190,49 @@ func TestWordIndexPreservesFiltersAndStatistics(t *testing.T) {
 	}
 }
 
+func TestSampleQuotesFiltersAndEmptyInputs(t *testing.T) {
+	snap := buildTestSnapshot()
+	for _, tc := range []struct {
+		name   string
+		snap   *sampler.Snapshot
+		filter sampler.QuoteFilter
+		want   []uint32
+	}{
+		{name: "nil_snapshot", filter: sampler.QuoteFilter{Count: 1}},
+		{
+			name: "no_quotes", snap: sampler.NewSnapshot(1, 0, 0, 0, "", nil, nil),
+			filter: sampler.QuoteFilter{Count: 1},
+		},
+		{name: "zero_count", snap: snap},
+		{
+			name: "unfiltered_draw_caps_at_pool_length", snap: snap,
+			filter: sampler.QuoteFilter{Count: 5}, want: []uint32{10, 11, 12},
+		},
+		{
+			name: "category_and_inclusive_lengths", snap: snap,
+			filter: sampler.QuoteFilter{
+				Count: 5, Categories: map[string]bool{"wisdom": true, "perseverance": true},
+				MinLen: 34, MaxLen: 72,
+			},
+			want: []uint32{10, 12},
+		},
+		{
+			name: "category_match_outside_length_range", snap: snap,
+			filter: sampler.QuoteFilter{
+				Count: 5, Categories: map[string]bool{"perseverance": true}, MaxLen: 71,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.snap.SampleQuotes(tc.filter)
+			slices.Sort(got)
+			if !cmp.Equal(got, tc.want) {
+				t.Errorf("SampleQuotes(%+v) = %#v, want %#v", tc.filter, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSampleQuotesAndPickDaily(t *testing.T) {
 	snap := buildTestSnapshot()
 
@@ -180,6 +272,54 @@ func TestSampleQuotesAndPickDaily(t *testing.T) {
 		map[uint32]string{w1: "2026-11-28"}, map[uint32]string{q1: "2026-11-28"})
 	if wRot == w1 || qRot == q1 {
 		t.Errorf("PickDaily did not rotate away from recent IDs: (%d,%d)", wRot, qRot)
+	}
+}
+
+func TestPickDailyMissingPools(t *testing.T) {
+	words := []sampler.WordEntry{{ID: 7}}
+	quotes := []sampler.QuoteEntry{{ID: 15}}
+	for _, tc := range []struct {
+		name    string
+		snap    *sampler.Snapshot
+		wordID  uint32
+		quoteID uint32
+	}{
+		{name: "nil_snapshot"},
+		{name: "empty_snapshot", snap: sampler.NewSnapshot(1, 0, 0, 0, "", nil, nil)},
+		{name: "words_only", snap: sampler.NewSnapshot(1, 1, 0, 0, "", words, nil), wordID: 7},
+		{name: "quotes_only", snap: sampler.NewSnapshot(1, 0, 0, 1, "", nil, quotes), quoteID: 15},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wordID, quoteID := tc.snap.PickDaily("salt-a", "2026-11-29", nil, nil)
+			if wordID != tc.wordID || quoteID != tc.quoteID {
+				t.Errorf("PickDaily(salt-a, 2026-11-29, nil, nil) = (%d, %d), want (%d, %d)",
+					wordID, quoteID, tc.wordID, tc.quoteID)
+			}
+		})
+	}
+}
+
+func TestPickDailyBreaksOldestTiesWithSalt(t *testing.T) {
+	snap := buildTestSnapshot()
+	words := map[uint32]string{1: "2026-11-28", 2: "2026-11-25", 3: "2026-11-25", 4: "2026-11-27"}
+	quotes := map[uint32]string{10: "2026-11-28", 11: "2026-11-25", 12: "2026-11-25"}
+	// salt-c changes only the quote pick, exercising the two independent hashes.
+	for _, tc := range []struct {
+		salt    string
+		wordID  uint32
+		quoteID uint32
+	}{
+		{salt: "salt-a", wordID: 2, quoteID: 11},
+		{salt: "salt-c", wordID: 2, quoteID: 12},
+		{salt: "salt-b", wordID: 3, quoteID: 12},
+	} {
+		t.Run(tc.salt, func(t *testing.T) {
+			wordID, quoteID := snap.PickDaily(tc.salt, "2026-11-29", words, quotes)
+			if wordID != tc.wordID || quoteID != tc.quoteID {
+				t.Errorf("PickDaily(%q, 2026-11-29, %v, %v) = (%d, %d), want (%d, %d)",
+					tc.salt, words, quotes, wordID, quoteID, tc.wordID, tc.quoteID)
+			}
+		})
 	}
 }
 

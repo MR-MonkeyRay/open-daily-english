@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/netip"
 	"os"
@@ -214,7 +215,7 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.Lexicon.DailySecretSalt) == "" {
 		return errors.New("lexicon.daily_secret_salt must not be empty")
 	}
-	if rl := c.Security.RateLimit; rl.Enabled && (rl.RequestsPerSecond <= 0 || rl.Burst < 1) {
+	if rl := c.Security.RateLimit; rl.Enabled && (!(rl.RequestsPerSecond > 0) || math.IsInf(rl.RequestsPerSecond, 1) || rl.Burst < 1) {
 		return errors.New("security.rate_limit requires positive requests_per_second and burst >= 1 when enabled")
 	}
 	var prefixes []netip.Prefix

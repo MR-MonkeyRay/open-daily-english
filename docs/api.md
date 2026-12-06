@@ -13,6 +13,7 @@
   - [服务能力与词库全局统计：`GET /api/v1/meta`](#服务能力与词库全局统计get-apiv1meta)
   - [每日双语一词与名言：`GET /api/v1/daily`](#每日双语一词与名言get-apiv1daily)
   - [近期固化每日刊期列表：`GET /api/v1/daily/history`](#近期固化每日刊期列表get-apiv1dailyhistory)
+  - [按月刊期日历：`GET /api/v1/daily/calendar`](#按月刊期日历get-apiv1dailycalendar)
   - [随机单词抽样：`GET /api/v1/words/random`](#随机单词抽样get-apiv1wordsrandom)
   - [随机双语名言抽样：`GET /api/v1/quotes/random`](#随机双语名言抽样get-apiv1quotesrandom)
   - [模糊单词搜索与输入联想：`GET /api/v1/dictionary`](#模糊单词搜索与输入联想get-apiv1dictionary)
@@ -37,6 +38,7 @@
 | `GET /api/v1/meta` | 服务版本、词库规模、服务端时区与筛选项统计 | `json`, `yaml` | 是（如 `/api/v1/meta.yaml`） |
 | `GET /api/v1/daily` | 获取当日（或指定历史日期）的双语一词与名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/daily.svg`） |
 | `GET /api/v1/daily/history` | 获取截止指定日期的近期已固化每日刊期列表 | `json`, `csv`, `xml`, `yaml`, `markdown` | 是（如 `/api/v1/daily/history.csv`） |
+| `GET /api/v1/daily/calendar` | 按月列出已固化刊期的日期、单词与首条中文释义，供日历视图使用 | `json`, `csv`, `yaml` | 是（如 `/api/v1/daily/calendar.csv`） |
 | `GET /api/v1/words/random` | 基于内存快照的多维过滤无放回随机抽词，默认使用核心词池 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/words/random.md`） |
 | `GET /api/v1/quotes/random` | 基于内存快照的无放回随机双语名言与谚语抽样 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/quotes/random.txt`） |
 | `GET /api/v1/dictionary` | 按规范化词头模糊搜索与输入联想（前缀优先、子串补足，不含例句） | 仅 `json`（按 `Accept` 协商，不支持 `?format=`） | 否 |
@@ -123,6 +125,7 @@
 | `GET /api/v1/daily?date=YYYY-MM-DD`（返回请求日期自身的落库刊期） | `public, max-age=86400, immutable` | 已落库的历史刊期可缓存 24 小时 |
 | `GET /api/v1/daily?date=YYYY-MM-DD`（回退或即时合成） | `public, max-age=60` | 短缓存，便于重新检查历史缺口或数据集更新 |
 | `GET /api/v1/daily/history` | `public, max-age=300` | 5 分钟公共缓存 |
+| `GET /api/v1/daily/calendar` | `public, max-age=300` | 5 分钟公共缓存；跨越零点后当月会新增一期，客户端可用 `If-None-Match` 重新验证 |
 | `GET /api/v1/words/random` / `quotes/random`（`seed` 未传、为空或仅含空白） | `no-store` | 每次重新抽样，结果可能重复 |
 | `GET /api/v1/words/random` / `quotes/random`（`seed` 去除首尾空白后非空） | `public, max-age=86400` | 相同种子和筛选条件只在同一数据集版本（`meta.dataset_version`）内可复现，允许缓存 24 小时 |
 | `GET /api/v1/dictionary`（模糊搜索） | `public, max-age=300` | 5 分钟公共缓存，兼顾输入联想响应速度与数据更新感知 |
@@ -275,6 +278,43 @@ JSON 响应示例（`200 OK`，仅示意结构与字段值）：
 
 ```bash
 curl -sS "http://localhost:10620/api/v1/daily/history?days=5&format=csv"
+```
+
+### 按月刊期日历：`GET /api/v1/daily/calendar`
+
+按日期升序返回 `month`（`YYYY-MM`，默认服务端当月）内已落库的刊期，每期只含日期、词头、CEFR 等级和首条中文释义，完整词卡用 `/api/v1/daily?date=` 获取。没有刊期的日期不出现在列表中，不会回退或即时合成。`first_date` 和 `last_date` 是截至服务端今日最早和最晚的已落库刊期日期，可用于限定可翻阅的月份；尚无刊期时省略。
+
+`month` 晚于服务端当月或格式不符时返回 `400`。查询当月时会先尝试补齐当日刊期。`meta.count` 为本月返回的期数。CSV 列为 `date,word,cefr,zh_def`。
+
+请求示例：
+
+```bash
+curl -sS "http://localhost:10620/api/v1/daily/calendar?month=2026-12"
+curl -sS "http://localhost:10620/api/v1/daily/calendar.csv?month=2026-11"
+```
+
+JSON 响应示例（`200 OK`，仅示意结构与字段值）：
+
+```json
+{
+  "data": {
+    "month": "2026-12",
+    "first_date": "2026-11-20",
+    "last_date": "2026-12-06",
+    "days": [
+      { "date": "2026-12-05", "word": "ephemeral", "cefr": "C2", "zh": "短暂的；瞬息的" },
+      { "date": "2026-12-06", "word": "serendipity", "cefr": "C1", "zh": "机缘巧合" }
+    ]
+  },
+  "meta": {
+    "dataset_version": 1,
+    "server_date": "2026-12-06",
+    "server_timezone": "Asia/Shanghai",
+    "utc_offset": "+08:00",
+    "count": 2,
+    "license_notice": "..."
+  }
+}
 ```
 
 ### 随机单词抽样：`GET /api/v1/words/random`

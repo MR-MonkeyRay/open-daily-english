@@ -72,7 +72,7 @@
           class="reading-stage"
           :aria-label="t('today.stageAria')"
         >
-          <div class="edition-bar">
+          <div ref="editionBarRef" class="edition-bar">
             <div class="edition-nav" role="group" :aria-label="t('today.dateAria')">
               <div class="edition-capsule">
                 <button
@@ -142,20 +142,15 @@
                       </div>
 
                       <div class="edition-popover-footer">
-                        <label class="edition-native-picker">
+                        <button
+                          type="button"
+                          class="edition-popover-action"
+                          @click="openCalendarFromMenu"
+                        >
                           <AppIcon name="calendar" :size="13" />
-                          <span>{{ t('today.pickAnyDate') }}</span>
-                          <input
-                            id="daily-date-input"
-                            :value="activeEditionDate"
-                            class="edition-hidden-date-input"
-                            type="date"
-                            :max="maxSelectableDate"
-                            :aria-label="t('today.dateAria')"
-                            @click="openNativeDatePicker"
-                            @change="onDateInputChange"
-                          >
-                        </label>
+                          <span>{{ t('today.browseCalendar') }}</span>
+                          <AppIcon name="chevron-right" :size="13" class="edition-popover-action-caret" />
+                        </button>
                       </div>
                     </div>
                   </Transition>
@@ -236,6 +231,13 @@
               :label="t('today.loadingAria')"
             />
           </Transition>
+
+          <EditionCalendar
+            ref="calendarRef"
+            :server-date="maxSelectableDate"
+            :selected-date="activeEditionDate"
+            @select="onCalendarSelect"
+          />
         </section>
 
         <!-- View 2: Explore -->
@@ -651,6 +653,7 @@ import {
   watch,
 } from 'vue';
 import AppIcon, {type IconName} from './components/AppIcon.vue';
+import EditionCalendar from './components/EditionCalendar.vue';
 import QuoteBox from './components/QuoteBox.vue';
 import WordCard from './components/WordCard.vue';
 import WordCardSkeleton from './components/WordCardSkeleton.vue';
@@ -774,6 +777,8 @@ const dateMenuOpen = ref<boolean>(false);
 const dateMenuRef = ref<HTMLElement | null>(null);
 const dateTriggerRef = ref<HTMLButtonElement | null>(null);
 const datePopoverRef = ref<HTMLElement | null>(null);
+const editionBarRef = ref<HTMLElement | null>(null);
+const calendarRef = ref<InstanceType<typeof EditionCalendar> | null>(null);
 const dailyTransitionName = ref<'card-fade' | 'word-next' | 'word-prev'>('card-fade');
 
 const filters = reactive<RandomFilterOptions>({
@@ -1225,32 +1230,6 @@ function stepEditionDate(delta: number): void {
   }
 }
 
-function onDateInputChange(event: Event): void {
-  const value = (event.target as HTMLInputElement | null)?.value ?? '';
-  closeDateMenu({restoreFocus: true});
-  if (!value || !isValidIsoDate(value) || (maxSelectableDate.value && value >= maxSelectableDate.value)) {
-    resetToToday();
-    return;
-  }
-  dailyTransitionName.value = 'card-fade';
-  selectedDate.value = value;
-  void loadDailyEdition(value);
-}
-
-function openNativeDatePicker(event: MouseEvent): void {
-  // A transparent date input only opens its calendar from the indicator icon in
-  // Chromium; `showPicker()` opens it from anywhere on the row.
-  const input = event.currentTarget as HTMLInputElement | null;
-  if (!input || typeof input.showPicker !== 'function') {
-    return;
-  }
-  try {
-    input.showPicker();
-  } catch {
-    // Unsupported, already open, or blocked (e.g. cross-origin iframe).
-  }
-}
-
 function selectHistoryDate(dateStr: string): void {
   closeDateMenu({restoreFocus: true});
   if (selectedDate.value && dateStr !== selectedDate.value) {
@@ -1260,6 +1239,32 @@ function selectHistoryDate(dateStr: string): void {
   }
   selectedDate.value = dateStr;
   void loadDailyEdition(dateStr);
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+/** Opens a calendar day's edition and brings its card into view. */
+function onCalendarSelect(dateStr: string): void {
+  const alreadyShown =
+    dateStr === activeEditionDate.value && dailyEdition.value?.date === dateStr && !dailyError.value;
+  if (!alreadyShown) {
+    selectHistoryDate(dateStr);
+  }
+  const bar = editionBarRef.value;
+  if (bar && typeof bar.scrollIntoView === 'function') {
+    bar.scrollIntoView({behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest'});
+  }
+}
+
+function openCalendarFromMenu(): void {
+  closeDateMenu();
+  void nextTick(() => calendarRef.value?.reveal());
 }
 
 function resetToToday(): void {

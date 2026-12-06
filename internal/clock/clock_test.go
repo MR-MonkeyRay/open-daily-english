@@ -75,6 +75,16 @@ func TestSecondsUntilNextMidnight(t *testing.T) {
 			now:  time.Date(2026, 11, 28, 23, 59, 59, 900_000_000, time.UTC),
 			want: 1,
 		},
+		{
+			name: "spring_forward_shortens_local_day",
+			now:  time.Date(2026, 3, 8, 0, 0, 0, 0, laLoc),
+			want: 23 * 3600,
+		},
+		{
+			name: "fall_back_lengthens_local_day",
+			now:  time.Date(2026, 11, 1, 0, 0, 0, 0, laLoc),
+			want: 25 * 3600,
+		},
 	}
 
 	for _, tc := range tests {

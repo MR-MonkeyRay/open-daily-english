@@ -314,9 +314,15 @@ func sanitizeCSVCell(s string) string {
 	}
 }
 
-func renderCSV(w http.ResponseWriter, data any) error {
+func renderCSV(w http.ResponseWriter, data any) (err error) {
 	cw := csv.NewWriter(w)
-	defer cw.Flush()
+	// Short output stays buffered until Flush, so its write error surfaces only here.
+	defer func() {
+		cw.Flush()
+		if err == nil {
+			err = cw.Error()
+		}
+	}()
 
 	writeRow := func(cols ...string) error {
 		for i, c := range cols {
@@ -356,6 +362,18 @@ func renderCSV(w http.ResponseWriter, data any) error {
 		for _, d := range v {
 			pos, zh, _ := primarySense(d.Word.Senses)
 			if err := writeRow(d.Date, d.Word.Word, d.Word.CEFR, pos, zh, d.Quote.EN, d.Quote.ZH, d.Quote.Author, d.Word.CEFRSource); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case *lexicon.DailyCalendar:
+		if v == nil {
+			return nil
+		}
+		_ = writeRow("date", "word", "cefr", "zh_def")
+		for _, d := range v.Days {
+			if err := writeRow(d.Date, d.Word, d.CEFR, d.ZH); err != nil {
 				return err
 			}
 		}
