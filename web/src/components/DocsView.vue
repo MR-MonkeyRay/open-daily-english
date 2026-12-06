@@ -231,33 +231,38 @@
                   </div>
                 </details>
 
-                <!-- Request & Response Example Panel -->
-                <div class="sample-panel">
-                  <div class="sample-panel-bar">
-                    <div class="sample-tabs" role="tablist">
-                      <button
-                        type="button"
-                        role="tab"
-                        class="code-tab"
-                        :class="{'code-tab-active': getSampleTab(ep.id) === 'request'}"
-                        :aria-selected="getSampleTab(ep.id) === 'request'"
-                        @click="selectSampleTab(ep.id, 'request')"
-                      >
-                        {{ t('docs.ref.tabRequest') }}
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        class="code-tab"
-                        :class="{'code-tab-active': getSampleTab(ep.id) === 'response'}"
-                        :aria-selected="getSampleTab(ep.id) === 'response'"
-                        @click="selectSampleTab(ep.id, 'response')"
-                      >
-                        {{ t('docs.ref.tabResponse') }}
-                      </button>
-                    </div>
+                <!-- Separated Request & Response Switcher + Code Block -->
+                <div class="sample-section">
+                  <div class="sample-switch-bar" role="tablist" :aria-label="t('docs.codeTabsAria')">
+                    <button
+                      type="button"
+                      role="tab"
+                      class="sample-switch-btn sample-switch-btn-request"
+                      :class="{'is-active': getSampleTab(ep.id) === 'request'}"
+                      :aria-selected="getSampleTab(ep.id) === 'request'"
+                      @click="selectSampleTab(ep.id, 'request')"
+                    >
+                      <AppIcon name="send" :size="14" />
+                      <span>{{ t('docs.ref.tabRequest') }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      class="sample-switch-btn sample-switch-btn-response"
+                      :class="{'is-active': getSampleTab(ep.id) === 'response'}"
+                      :aria-selected="getSampleTab(ep.id) === 'response'"
+                      @click="selectSampleTab(ep.id, 'response')"
+                    >
+                      <AppIcon name="code" :size="14" />
+                      <span>{{ t('docs.ref.tabResponse') }}</span>
+                    </button>
+                  </div>
 
-                    <div class="sample-actions">
+                  <div class="code-card sample-code-card">
+                    <div class="code-card-head">
+                      <span class="code-card-label">
+                        {{ getSampleTab(ep.id) === 'request' ? 'cURL · Request' : 'HTTP 200 · JSON Response' }}
+                      </span>
                       <button
                         type="button"
                         class="btn-code-copy"
@@ -271,14 +276,14 @@
                         <span>{{ copiedKey === `ep-${ep.id}` ? t('docs.copied') : t('docs.copy') }}</span>
                       </button>
                     </div>
-                  </div>
 
-                  <Transition name="code-swap" mode="out-in">
-                    <pre
-                      :key="`${ep.id}-${getSampleTab(ep.id)}`"
-                      class="code-viewer code-viewer-sample"
-                    ><code>{{ getActiveSampleCode(ep) }}</code></pre>
-                  </Transition>
+                    <Transition name="code-swap" mode="out-in">
+                      <pre
+                        :key="`${ep.id}-${getSampleTab(ep.id)}`"
+                        class="code-viewer code-viewer-sample"
+                      ><code>{{ getActiveSampleCode(ep) }}</code></pre>
+                    </Transition>
+                  </div>
                 </div>
               </div>
             </Transition>

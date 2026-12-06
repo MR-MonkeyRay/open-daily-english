@@ -29,15 +29,6 @@
         <div class="topbar-actions">
           <button
             type="button"
-            class="icon-btn"
-            :aria-label="t('topbar.searchAria')"
-            :title="t('topbar.searchTitle')"
-            @click="focusQuickSearch"
-          >
-            <AppIcon name="search" :size="17" />
-          </button>
-          <button
-            type="button"
             class="icon-btn locale-toggle-btn"
             :aria-label="t('topbar.localeSwitchAria')"
             :title="t('topbar.localeSwitchTitle')"
@@ -246,16 +237,23 @@
         >
           <div class="explorer-toolbar">
             <form class="search-form" @submit.prevent="lookupExactWord">
-              <div class="search-field">
+              <div ref="searchBoxRef" class="search-field">
                 <AppIcon name="search" :size="16" class="search-leading-icon" />
                 <input
                   ref="lookupInputRef"
                   v-model.trim="lookupQuery"
                   class="search-input"
                   type="search"
+                  autocomplete="off"
+                  role="combobox"
+                  :aria-expanded="suggestionsOpen && searchSuggestions.length > 0"
+                  aria-controls="explore-search-suggestions"
+                  aria-autocomplete="list"
                   :placeholder="t('explore.searchPlaceholder')"
                   :aria-label="t('explore.searchAria')"
                   @input="onLookupInput"
+                  @focus="onLookupFocus"
+                  @keydown="onLookupKeydown"
                 >
                 <kbd v-if="!lookupQuery" class="search-kbd" aria-hidden="true">/</kbd>
                 <button
@@ -267,6 +265,43 @@
                 >
                   <AppIcon name="x" :size="14" />
                 </button>
+
+                <Transition name="popover-fade">
+                  <div
+                    v-if="suggestionsOpen && (searchSuggestions.length > 0 || isSearchingSuggestions)"
+                    id="explore-search-suggestions"
+                    class="search-suggestions"
+                    role="listbox"
+                    :aria-label="t('explore.suggestionsAria')"
+                  >
+                    <div v-if="isSearchingSuggestions && searchSuggestions.length === 0" class="search-suggestion-status">
+                      {{ t('explore.searchingBtn') }}
+                    </div>
+                    <button
+                      v-for="(item, idx) in searchSuggestions"
+                      :key="item.id"
+                      type="button"
+                      role="option"
+                      class="search-suggestion-row"
+                      :class="{'is-active': idx === activeSuggestionIndex}"
+                      :aria-selected="idx === activeSuggestionIndex"
+                      @mousedown.prevent="selectSearchSuggestion(item)"
+                    >
+                      <span class="suggestion-word-wrap">
+                        <span class="suggestion-word">
+                          <template v-for="(seg, sIdx) in highlightMatchSegments(item.word, lookupQuery)" :key="sIdx">
+                            <mark v-if="seg.match" class="suggestion-mark">{{ seg.text }}</mark>
+                            <template v-else>{{ seg.text }}</template>
+                          </template>
+                        </span>
+                        <span v-if="item.cefr" class="suggestion-cefr">{{ item.cefr }}</span>
+                      </span>
+                      <span v-if="firstSenseSummary(item)" class="suggestion-sense">
+                        {{ firstSenseSummary(item) }}
+                      </span>
+                    </button>
+                  </div>
+                </Transition>
               </div>
               <button
                 type="submit"
@@ -523,7 +558,17 @@
           :aria-label="t('footer.githubAria')"
         >
           <AppIcon name="github" :size="14" />
-          <span>GitHub</span>
+          <span>open-daily-english</span>
+        </a>
+        <span class="footer-sep" aria-hidden="true">·</span>
+        <a
+          class="footer-link footer-license"
+          href="https://github.com/MR-MonkeyRay/open-daily-english/blob/main/LICENSE"
+          target="_blank"
+          rel="noopener noreferrer"
+          :aria-label="t('footer.licenseAria')"
+        >
+          GPL-3.0
         </a>
       </div>
     </footer>
@@ -593,6 +638,11 @@ const filters = reactive<RandomFilterOptions>({
 
 const filterDrawerOpen = ref<boolean>(false);
 const lookupInputRef = ref<HTMLInputElement | null>(null);
+const searchBoxRef = ref<HTMLElement | null>(null);
+const searchSuggestions = ref<LexicalWord[]>([]);
+const suggestionsOpen = ref<boolean>(false);
+const isSearchingSuggestions = ref<boolean>(false);
+const activeSuggestionIndex = ref<number>(-1);
 const randomTransitionName = ref<'card-fade' | 'word-next' | 'word-prev'>('card-fade');
 
 const prefetch = useWordPrefetchQueue(filters);
@@ -610,6 +660,8 @@ let rolloverRefreshInFlight = false;
 let rolloverRefreshPending = false;
 let dailySeq = 0;
 let lookupSeq = 0;
+let searchSuggestSeq = 0;
+let searchDebounceTimer: number | null = null;
 
 const nextThemeLabel = computed<string>(() =>
   translateThemeLabel(theme.effectiveTheme.value === 'dark' ? 'light' : 'dark'),
@@ -1047,13 +1099,169 @@ async function showNextRandomWord(): Promise<void> {
   await prefetch.nextWord();
 }
 
-function onLookupInput(): void {
-  if (!lookupQuery.value) {
-    clearLookup();
+function countAsciiLetters(text: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function highlightMatchSegments(
+  word: string,
+  query: string,
+): Array<{text: string; match: boolean}> {
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return [{text: word, match: false}];
+  }
+  const idx = word.toLowerCase().indexOf(q);
+  if (idx < 0) {
+    return [{text: word, match: false}];
+  }
+  const segments: Array<{text: string; match: boolean}> = [];
+  if (idx > 0) {
+    segments.push({text: word.slice(0, idx), match: false});
+  }
+  segments.push({text: word.slice(idx, idx + q.length), match: true});
+  if (idx + q.length < word.length) {
+    segments.push({text: word.slice(idx + q.length), match: false});
+  }
+  return segments;
+}
+
+function firstSenseSummary(word: LexicalWord): string {
+  const sense = word.senses?.[0];
+  if (!sense) {
+    return '';
+  }
+  const text = (i18n.locale.value === 'en' ? (sense.en || sense.zh) : (sense.zh || sense.en)) ?? '';
+  return sense.pos ? `${sense.pos}. ${text}` : text;
+}
+
+function closeSuggestions(): void {
+  suggestionsOpen.value = false;
+  activeSuggestionIndex.value = -1;
+}
+
+function cancelPendingSuggestionSearch(): void {
+  if (searchDebounceTimer !== null) {
+    window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+  searchSuggestSeq += 1;
+  isSearchingSuggestions.value = false;
+}
+
+async function fetchFuzzySuggestions(query: string): Promise<void> {
+  const reqSeq = ++searchSuggestSeq;
+  isSearchingSuggestions.value = true;
+  try {
+    const params = new URLSearchParams({
+      q: query,
+      limit: '8',
+    });
+    if (filters.ipaVariant && filters.ipaVariant !== 'both') {
+      params.set('ipa_variant', filters.ipaVariant);
+    }
+    const resp = await fetch(`/api/v1/dictionary?${params.toString()}`, {
+      headers: {Accept: 'application/json'},
+    });
+    if (reqSeq !== searchSuggestSeq) {
+      return;
+    }
+    if (!resp.ok) {
+      searchSuggestions.value = [];
+      closeSuggestions();
+      return;
+    }
+    const parsed = (await resp.json().catch(() => null)) as {data?: unknown} | null;
+    if (reqSeq !== searchSuggestSeq) {
+      return;
+    }
+    const items = Array.isArray(parsed?.data)
+      ? parsed.data.filter(isLexicalWord)
+      : [];
+    searchSuggestions.value = items;
+    suggestionsOpen.value = items.length > 0;
+    activeSuggestionIndex.value = -1;
+  } catch {
+    if (reqSeq === searchSuggestSeq) {
+      searchSuggestions.value = [];
+      closeSuggestions();
+    }
+  } finally {
+    if (reqSeq === searchSuggestSeq) {
+      isSearchingSuggestions.value = false;
+    }
   }
 }
 
+function onLookupInput(): void {
+  lookupNotFoundMessage.value = '';
+  lookupError.value = '';
+  if (!lookupQuery.value) {
+    clearLookup();
+    return;
+  }
+  cancelPendingSuggestionSearch();
+  if (countAsciiLetters(lookupQuery.value) < 3) {
+    searchSuggestions.value = [];
+    closeSuggestions();
+    return;
+  }
+  const snapshotQuery = lookupQuery.value;
+  searchDebounceTimer = window.setTimeout(() => {
+    searchDebounceTimer = null;
+    void fetchFuzzySuggestions(snapshotQuery);
+  }, 180);
+}
+
+function onLookupFocus(): void {
+  if (countAsciiLetters(lookupQuery.value) >= 3 && searchSuggestions.value.length > 0) {
+    suggestionsOpen.value = true;
+  }
+}
+
+function onLookupKeydown(event: KeyboardEvent): void {
+  if (!suggestionsOpen.value || searchSuggestions.value.length === 0) {
+    return;
+  }
+  const total = searchSuggestions.value.length;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    activeSuggestionIndex.value = (activeSuggestionIndex.value + 1) % total;
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    activeSuggestionIndex.value = (activeSuggestionIndex.value - 1 + total) % total;
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    closeSuggestions();
+  } else if (event.key === 'Enter' && activeSuggestionIndex.value >= 0) {
+    const picked = searchSuggestions.value[activeSuggestionIndex.value];
+    if (picked) {
+      event.preventDefault();
+      selectSearchSuggestion(picked);
+    }
+  }
+}
+
+function selectSearchSuggestion(item: LexicalWord): void {
+  cancelPendingSuggestionSearch();
+  lookupQuery.value = item.word;
+  searchSuggestions.value = [];
+  closeSuggestions();
+  lookedUpWord.value = item;
+  void lookupExactWord();
+}
+
 function clearLookup(): void {
+  cancelPendingSuggestionSearch();
+  searchSuggestions.value = [];
+  closeSuggestions();
   lookupQuery.value = '';
   lookupError.value = '';
   lookupNotFoundMessage.value = '';
@@ -1061,6 +1269,7 @@ function clearLookup(): void {
 }
 
 async function lookupExactWord(): Promise<void> {
+  closeSuggestions();
   const reqSeq = ++lookupSeq;
   const query = lookupQuery.value;
   lookupError.value = '';
@@ -1177,12 +1386,12 @@ function handleVisibilityChange(): void {
 }
 
 function handleOutsidePointerDown(event: PointerEvent): void {
-  if (!dateMenuOpen.value) {
-    return;
-  }
   const target = event.target as Node | null;
-  if (dateMenuRef.value && target && !dateMenuRef.value.contains(target)) {
+  if (dateMenuOpen.value && dateMenuRef.value && target && !dateMenuRef.value.contains(target)) {
     dateMenuOpen.value = false;
+  }
+  if (suggestionsOpen.value && searchBoxRef.value && target && !searchBoxRef.value.contains(target)) {
+    closeSuggestions();
   }
 }
 
@@ -1241,6 +1450,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  cancelPendingSuggestionSearch();
   if (countdownTimer !== null) {
     window.clearInterval(countdownTimer);
     countdownTimer = null;

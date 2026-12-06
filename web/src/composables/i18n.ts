@@ -59,7 +59,8 @@ const MESSAGES = {
 
     // Explore View
     'explore.stageAria': '词库探索',
-    'explore.searchPlaceholder': '查词，如 serendipity…',
+    'explore.searchPlaceholder': '输入单词查找（满 3 字母自动模糊匹配）…',
+    'explore.suggestionsAria': '模糊搜索候选词',
     'explore.searchAria': '精准查词输入',
     'explore.clearSearchAria': '清除搜索',
     'explore.searchBtn': '查询',
@@ -294,7 +295,8 @@ const MESSAGES = {
     'docs.err.503.action': '稍后退避重试',
 
     // Minimal Footer
-    'footer.githubAria': '访问 Open Daily English GitHub 仓库',
+    'footer.githubAria': '访问 open-daily-english GitHub 仓库',
+    'footer.licenseAria': '查看 GPL-3.0 开源协议',
   },
   en: {
     // Navigation & Topbar
@@ -339,7 +341,8 @@ const MESSAGES = {
 
     // Explore View
     'explore.stageAria': 'Dictionary Explorer',
-    'explore.searchPlaceholder': 'Look up a word, e.g. serendipity…',
+    'explore.searchPlaceholder': 'Search a word (fuzzy match at 3+ letters)…',
+    'explore.suggestionsAria': 'Fuzzy search suggestions',
     'explore.searchAria': 'Exact word lookup',
     'explore.clearSearchAria': 'Clear search',
     'explore.searchBtn': 'Look up',
@@ -574,7 +577,8 @@ const MESSAGES = {
     'docs.err.503.action': 'Retry with exponential backoff',
 
     // Minimal Footer
-    'footer.githubAria': 'Visit Open Daily English on GitHub',
+    'footer.githubAria': 'Visit open-daily-english on GitHub',
+    'footer.licenseAria': 'View GPL-3.0 License',
   },
 } as const;
 

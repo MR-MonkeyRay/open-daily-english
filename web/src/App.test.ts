@@ -259,7 +259,17 @@ describe('App.vue integration', () => {
             headers: DEFAULT_HEADERS,
           });
         }
-        if (url.startsWith('/api/v1/dictionary/')) {
+        if (url.startsWith('/api/v1/dictionary?')) {
+          const parsedUrl = new URL(url, 'http://localhost');
+          const q = (parsedUrl.searchParams.get('q') ?? '').trim().toLowerCase();
+          const pool = [MOCK_DAILY.data.word, ...MOCK_RANDOM_WORDS.data];
+          const matches = pool.filter((w) => w.word.toLowerCase().includes(q));
+          return new Response(JSON.stringify({data: matches, meta: {count: matches.length}}), {
+            status: 200,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+  if (url.startsWith('/api/v1/dictionary/')) {
           const target = decodeURIComponent(
             url.slice('/api/v1/dictionary/'.length).split('?')[0] ?? '',
           );
@@ -302,9 +312,14 @@ describe('App.vue integration', () => {
     const footer = wrapper.find('.site-footer');
     expect(footer.find('.footer-version').text()).toBe('v0.1.3');
     const footerLinks = footer.findAll('a');
-    expect(footerLinks).toHaveLength(1);
+    expect(footerLinks).toHaveLength(2);
+    expect(footerLinks[0]!.text()).toContain('open-daily-english');
     expect(footerLinks[0]!.attributes('href')).toBe(
       'https://github.com/MR-MonkeyRay/open-daily-english',
+    );
+    expect(footerLinks[1]!.text()).toContain('GPL-3.0');
+    expect(footerLinks[1]!.attributes('href')).toBe(
+      'https://github.com/MR-MonkeyRay/open-daily-english/blob/main/LICENSE',
     );
     expect(footer.text()).not.toContain('Dataset');
     expect(footer.text()).not.toContain('Meta API');
@@ -463,7 +478,7 @@ describe('App.vue integration', () => {
     expect(dailyCard.find('.code-viewer-sample').exists()).toBe(true);
 
     const respTab = dailyCard
-      .findAll('.sample-tabs .code-tab')
+      .findAll('.sample-switch-bar .sample-switch-btn')
       .find((b) => b.text().includes('200'))!;
     await respTab.trigger('click');
     await flushPromises();
@@ -744,5 +759,42 @@ describe('App.vue integration', () => {
     expect(wrapper.find('.locale-toggle-btn').text().trim()).toBe('EN');
 
     wrapper.unmount();
+  });
+
+  it('omits topbar search icon and triggers live fuzzy search only when typing 3+ letters in Explore', async () => {
+    vi.useFakeTimers();
+    try {
+      const wrapper = mount(App);
+      await flushPromises();
+
+      // Topbar no longer has a search magnifying glass button
+      expect(wrapper.findAll('.topbar-actions .icon-btn')).toHaveLength(2);
+
+      await switchView(wrapper, '词库');
+      const input = wrapper.find('.search-input');
+
+      // 2 letters: should NOT fire fuzzy search
+      await input.setValue('se');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      // 3 letters: fires debounced fuzzy search and displays dropdown suggestions
+      await input.setValue('ser');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(true);
+      expect(wrapper.find('.search-suggestions').text()).toContain('serendipity');
+
+      // Clicking a suggestion selects it and closes the dropdown
+      await wrapper.find('.search-suggestion-row').trigger('mousedown');
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+      expect(wrapper.text()).toContain('serendipity');
+
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

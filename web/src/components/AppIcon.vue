@@ -87,6 +87,14 @@
       <circle cx="12" cy="12" r="10" />
       <path d="M12 8v4M12 16h.01" />
     </template>
+    <template v-else-if="name === 'send'">
+      <path d="m22 2-7 20-4-9-9-4Z" />
+      <path d="M22 2 11 13" />
+    </template>
+    <template v-else-if="name === 'code'">
+      <polyline points="16 18 22 12 16 6" />
+      <polyline points="8 6 2 12 8 18" />
+    </template>
   </svg>
 </template>
 
@@ -112,7 +120,9 @@ export type IconName =
   | 'shield'
   | 'github'
   | 'external'
-  | 'alert';
+  | 'alert'
+  | 'send'
+  | 'code';
 
 withDefaults(
   defineProps<{
