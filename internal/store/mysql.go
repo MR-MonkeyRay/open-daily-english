@@ -381,7 +381,7 @@ func (s *MySQL) ResolveDailyEdition(
 	fallbackFrom := ""
 	if errors.Is(err, sql.ErrNoRows) {
 		if targetDate == serverToday {
-			recentW, recentQ, rErr := s.fetchRecentDailyIDs(ctx, serverToday, 365)
+			recentW, recentQ, rErr := s.fetchRecentDailyIDs(ctx, serverToday)
 			if rErr != nil {
 				return nil, "", rErr
 			}
@@ -550,31 +550,39 @@ func (s *MySQL) FetchDailyHistory(ctx context.Context, beforeDate string, days i
 	return out, nil
 }
 
-func (s *MySQL) fetchRecentDailyIDs(ctx context.Context, beforeDate string, limit int) (map[uint32]bool, map[uint32]bool, error) {
+func (s *MySQL) fetchRecentDailyIDs(ctx context.Context, beforeDate string) (map[uint32]string, map[uint32]string, error) {
 	rows, err := s.db.QueryContext(
 		ctx,
-		"SELECT word_id, quote_id FROM daily_editions WHERE edition_date < ? ORDER BY edition_date DESC LIMIT ?",
-		beforeDate, limit,
+		`SELECT edition_date, word_id, quote_id FROM daily_editions
+		 WHERE edition_date < ? AND edition_date >= DATE_SUB(?, INTERVAL 365 DAY)
+		 ORDER BY edition_date DESC`,
+		beforeDate, beforeDate,
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("query recent daily ids: %w", err)
 	}
 	defer rows.Close() //nolint:errcheck // rows.Err() is checked after iteration.
 
-	wordSet := map[uint32]bool{}
-	quoteSet := map[uint32]bool{}
+	lastWords := map[uint32]string{}
+	lastQuotes := map[uint32]string{}
 	for rows.Next() {
+		var date time.Time
 		var wID, qID uint32
-		if err := rows.Scan(&wID, &qID); err != nil {
+		if err := rows.Scan(&date, &wID, &qID); err != nil {
 			return nil, nil, fmt.Errorf("scan recent daily id: %w", err)
 		}
-		wordSet[wID] = true
-		quoteSet[qID] = true
+		seen := date.Format("2006-01-02")
+		if _, ok := lastWords[wID]; !ok {
+			lastWords[wID] = seen
+		}
+		if _, ok := lastQuotes[qID]; !ok {
+			lastQuotes[qID] = seen
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("iterate recent daily ids: %w", err)
 	}
-	return wordSet, quoteSet, nil
+	return lastWords, lastQuotes, nil
 }
 
 func buildUint32InClause(ids []uint32) (string, []any) {

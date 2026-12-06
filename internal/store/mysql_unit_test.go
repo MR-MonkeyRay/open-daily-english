@@ -99,7 +99,7 @@ func (c *editionErrorConn) QueryContext(_ context.Context, query string, _ []dri
 	case strings.Contains(query, "WHERE edition_date <= ?"), strings.Contains(query, "FROM words WHERE word = ?"):
 		return nil, c.err
 	case strings.Contains(query, "WHERE edition_date < ?"):
-		return emptyEditionRows{"word_id", "quote_id"}, nil
+		return emptyEditionRows{"edition_date", "word_id", "quote_id"}, nil
 	default:
 		return nil, fmt.Errorf("unexpected query: %s", query)
 	}
@@ -192,7 +192,7 @@ func (c *editionPublishConn) QueryContext(_ context.Context, query string, _ []d
 		return editionRows(columns, []driver.Value{c.date, c.liveWordID, c.liveWordID + 10, "UTC"}), nil
 	case strings.Contains(query, "WHERE edition_date < ?"):
 		c.recentReads++
-		return editionRows([]string{"word_id", "quote_id"}, []driver.Value{int64(3), int64(13)}), nil
+		return editionRows([]string{"edition_date", "word_id", "quote_id"}, []driver.Value{c.date.AddDate(0, 0, -1), int64(3), int64(13)}), nil
 	case strings.Contains(query, "FROM dataset_meta"):
 		c.reloads++
 		return editionRows(

@@ -2,6 +2,7 @@ package sampler_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -105,22 +106,51 @@ func TestSampleQuotesAndPickDaily(t *testing.T) {
 		t.Errorf("SampleQuotes(MinLen=500) = %v, want nil", got)
 	}
 
-	w1, q1 := snap.PickDaily("2026-11-29", "salt-a", nil, nil)
-	w2, q2 := snap.PickDaily("2026-11-29", "salt-a", nil, nil)
+	w1, q1 := snap.PickDaily("salt-a", "2026-11-29", nil, nil)
+	w2, q2 := snap.PickDaily("salt-a", "2026-11-29", nil, nil)
 	if w1 == 0 || q1 == 0 || w1 != w2 || q1 != q2 {
 		t.Errorf("PickDaily deterministic mismatch: (%d,%d) vs (%d,%d)", w1, q1, w2, q2)
 	}
 
-	// Exclude w1 and q1 to verify anti-repeat rotation; then exclude all to verify graceful fallback.
-	wRot, qRot := snap.PickDaily("2026-11-29", "salt-a", map[uint32]bool{w1: true}, map[uint32]bool{q1: true})
+	// Yesterday's entries lose to any entry not seen recently.
+	wRot, qRot := snap.PickDaily("salt-a", "2026-11-29",
+		map[uint32]string{w1: "2026-11-28"}, map[uint32]string{q1: "2026-11-28"})
 	if wRot == w1 || qRot == q1 {
 		t.Errorf("PickDaily did not rotate away from recent IDs: (%d,%d)", wRot, qRot)
 	}
+}
 
-	allRecentW := map[uint32]bool{1: true, 2: true, 3: true, 4: true}
-	allRecentQ := map[uint32]bool{10: true, 11: true, 12: true}
-	wFallback, qFallback := snap.PickDaily("2026-11-29", "salt-a", allRecentW, allRecentQ)
-	if wFallback == 0 || qFallback == 0 {
-		t.Errorf("PickDaily full-exclusion fallback returned zero IDs: (%d,%d)", wFallback, qFallback)
+func TestPickDailyExhaustedPool(t *testing.T) {
+	snap := sampler.NewSnapshot(1, 2, 0, 2, "",
+		[]sampler.WordEntry{{ID: 1, DailyEligible: true}, {ID: 2, DailyEligible: true}},
+		[]sampler.QuoteEntry{{ID: 10}, {ID: 11}},
+	)
+	words, quotes := map[uint32]string{}, map[uint32]string{}
+	var prevW, prevQ uint32
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 20 {
+		date := start.AddDate(0, 0, i).Format("2006-01-02")
+		w, q := snap.PickDaily("salt-a", date, words, quotes)
+		if w == 0 || q == 0 || w == prevW || q == prevQ {
+			t.Fatalf("PickDaily(%s) = (%d,%d), yesterday was (%d,%d)", date, w, q, prevW, prevQ)
+		}
+		words[w], quotes[q] = date, date
+		prevW, prevQ = w, q
+	}
+}
+
+func TestPickDailyPrefersUnshownThenOldest(t *testing.T) {
+	snap := sampler.NewSnapshot(1, 3, 0, 3, "",
+		[]sampler.WordEntry{{ID: 1, DailyEligible: true}, {ID: 2, DailyEligible: true}, {ID: 3, DailyEligible: true}},
+		[]sampler.QuoteEntry{{ID: 10}, {ID: 11}, {ID: 12}},
+	)
+	words := map[uint32]string{1: "2026-11-25", 2: "2026-11-28"}
+	quotes := map[uint32]string{10: "2026-11-28", 11: "2026-11-25"}
+	if w, q := snap.PickDaily("salt-a", "2026-11-29", words, quotes); w != 3 || q != 12 {
+		t.Errorf("unshown picks = (%d,%d), want (3,12)", w, q)
+	}
+	words[3], quotes[12] = "2026-11-27", "2026-11-27"
+	if w, q := snap.PickDaily("salt-a", "2026-11-29", words, quotes); w != 1 || q != 11 {
+		t.Errorf("oldest picks = (%d,%d), want (1,11)", w, q)
 	}
 }

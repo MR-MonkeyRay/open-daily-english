@@ -201,10 +201,11 @@ func (s *Snapshot) SampleQuotes(f QuoteFilter) []uint32 {
 }
 
 // PickDaily deterministically selects one eligible word ID and one quote ID from HMAC(salt, dateStr),
-// excluding IDs present in recentWords and recentQuotes whenever unshown entries remain.
+// preferring IDs absent from the recent history, then IDs with the oldest last-seen date.
+// Recent appearances are YYYY-MM-DD dates, keyed by ID.
 func (s *Snapshot) PickDaily(
 	salt, dateStr string,
-	recentWords, recentQuotes map[uint32]bool,
+	recentWords, recentQuotes map[uint32]string,
 ) (wordID uint32, quoteID uint32) {
 	if s == nil {
 		return 0, 0
@@ -215,32 +216,29 @@ func (s *Snapshot) PickDaily(
 	wHash := binary.BigEndian.Uint64(sum[0:8])
 	qHash := binary.BigEndian.Uint64(sum[8:16])
 
-	if len(s.DailyWordIDs) > 0 {
-		eligibleW := make([]uint32, 0, len(s.DailyWordIDs))
-		for _, id := range s.DailyWordIDs {
-			if !recentWords[id] {
-				eligibleW = append(eligibleW, id)
-			}
-		}
-		if len(eligibleW) == 0 {
-			eligibleW = s.DailyWordIDs
-		}
-		wordID = eligibleW[wHash%uint64(len(eligibleW))]
-	}
+	return pickLeastRecent(s.DailyWordIDs, recentWords, wHash), pickLeastRecent(s.AllQuoteIDs, recentQuotes, qHash)
+}
 
-	if len(s.Quotes) > 0 {
-		eligibleQ := make([]uint32, 0, len(s.Quotes))
-		for _, q := range s.Quotes {
-			if !recentQuotes[q.ID] {
-				eligibleQ = append(eligibleQ, q.ID)
-			}
-		}
-		if len(eligibleQ) == 0 {
-			eligibleQ = s.AllQuoteIDs
-		}
-		quoteID = eligibleQ[qHash%uint64(len(eligibleQ))]
+func pickLeastRecent(ids []uint32, lastSeen map[uint32]string, hash uint64) uint32 {
+	if len(ids) == 0 {
+		return 0
 	}
-	return wordID, quoteID
+	if len(lastSeen) == 0 {
+		return ids[hash%uint64(len(ids))]
+	}
+	candidates := make([]uint32, 0, len(ids))
+	oldest := lastSeen[ids[0]]
+	for _, id := range ids {
+		seen := lastSeen[id] // An absent ID sorts before all dates.
+		if seen < oldest {
+			oldest = seen
+			candidates = candidates[:0]
+		}
+		if seen == oldest {
+			candidates = append(candidates, id)
+		}
+	}
+	return candidates[hash%uint64(len(candidates))]
 }
 
 func matchesWord(w WordEntry, f WordFilter) bool {
