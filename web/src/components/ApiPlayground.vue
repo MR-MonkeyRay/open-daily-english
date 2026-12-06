@@ -288,7 +288,7 @@ const requestUrl = computed<string>(() => {
 
 const curlPreview = computed<string>(() => {
   const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:10620';
+    typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null' ? window.location.origin : 'http://localhost:10620';
   const accept = FORMAT_ACCEPT_MAP[format.value];
   return `curl -i -H 'Accept: ${accept}' '${origin}${requestUrl.value}'`;
 });

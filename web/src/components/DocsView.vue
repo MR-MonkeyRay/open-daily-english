@@ -362,7 +362,7 @@ const FORMAT_SPECS = [
 ] as const;
 
 const apiOrigin = computed<string>(() =>
-  typeof window !== 'undefined' ? window.location.origin : 'http://localhost:10620',
+  typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null' ? window.location.origin : 'http://localhost:10620',
 );
 
 const activeSection = ref<string>('quickstart');

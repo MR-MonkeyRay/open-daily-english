@@ -69,7 +69,6 @@
           <div class="edition-strip">
             <div class="edition-date-group">
               <label class="date-picker-wrap" :title="`选择日期（${serverTimezoneLabel}）`">
-                <AppIcon name="calendar" :size="14" class="date-picker-icon" />
                 <input
                   id="daily-date-input"
                   v-model="selectedDate"
