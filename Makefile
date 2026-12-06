@@ -23,7 +23,7 @@ test-etl:
 	PYTHONPATH=scripts $(PYTHON) -m pytest -v scripts/tests
 
 test-web:
-	cd web && $(NPM) test && $(NPM) run typecheck
+	cd web && $(NPM) run lint && $(NPM) test && $(NPM) run typecheck
 
 build-api:
 	./build/build.sh api

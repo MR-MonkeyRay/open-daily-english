@@ -15,6 +15,7 @@
   - [近期固化每日刊期列表：`GET /api/v1/daily/history`](#近期固化每日刊期列表get-apiv1dailyhistory)
   - [随机单词抽样：`GET /api/v1/words/random`](#随机单词抽样get-apiv1wordsrandom)
   - [随机双语名言抽样：`GET /api/v1/quotes/random`](#随机双语名言抽样get-apiv1quotesrandom)
+  - [模糊单词搜索与输入联想：`GET /api/v1/dictionary`](#模糊单词搜索与输入联想get-apiv1dictionary)
   - [精准单词词典查询：`GET /api/v1/dictionary/{word}`](#精准单词词典查询get-apiv1dictionaryword)
 - [错误处理与状态码速查](#错误处理与状态码速查)
 
@@ -25,7 +26,7 @@
 | 访问入口 | 默认基础地址（Base URL） | 说明 |
 | :--- | :--- | :--- |
 | **Web 网关入口（推荐）** | `http://localhost:10620` | 托管门户和 `/openapi.yaml`，代理并限制 API 和探针请求 |
-| **API 服务直连入口** | `http://127.0.0.1:10621` | Compose 默认只向宿主机开放；网关通过 Compose 网络连接 `api-server` |
+| **API 服务直连入口** | `http://127.0.0.1:10621` | Compose 使用宿主机网络，API 默认只监听 `127.0.0.1`；网关经 `127.0.0.1:10621` 转发 |
 
 ### 端点速查总表
 
@@ -38,6 +39,7 @@
 | `GET /api/v1/daily/history` | 获取截止指定日期的近期已固化每日刊期列表 | `json`, `csv`, `xml`, `yaml`, `markdown` | 是（如 `/api/v1/daily/history.csv`） |
 | `GET /api/v1/words/random` | 基于内存快照的多维过滤无放回随机抽词，默认使用核心词池 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/words/random.md`） |
 | `GET /api/v1/quotes/random` | 基于内存快照的无放回随机双语名言与谚语抽样 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/quotes/random.txt`） |
+| `GET /api/v1/dictionary` | 按规范化词头模糊搜索与输入联想（前缀优先、子串补足，不含例句） | 仅 `json`（按 `Accept` 协商，不支持 `?format=`） | 否 |
 | `GET /api/v1/dictionary/{word}` | 按词头查询双语词卡，支持规范化拼写回退 | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` | 是（如 `/api/v1/dictionary/serendipity.svg`） |
 | `GET /api/v1/words/{word}` | 已弃用的词典查询别名，`random` 保留给随机抽样 | 同词典查询 | 是 |
 
@@ -123,14 +125,15 @@
 | `GET /api/v1/daily/history` | `public, max-age=300` | 5 分钟公共缓存 |
 | `GET /api/v1/words/random` / `quotes/random`（`seed` 未传、为空或仅含空白） | `no-store` | 每次重新抽样，结果可能重复 |
 | `GET /api/v1/words/random` / `quotes/random`（`seed` 去除首尾空白后非空） | `public, max-age=86400` | 相同种子和筛选条件只在同一数据集版本（`meta.dataset_version`）内可复现，允许缓存 24 小时 |
+| `GET /api/v1/dictionary`（模糊搜索） | `public, max-age=300` | 5 分钟公共缓存，兼顾输入联想响应速度与数据更新感知 |
 | `GET /api/v1/dictionary/{word}`（命中词条，含旧别名） | `public, max-age=86400` | 单条词典释义缓存 24 小时 |
 
-每日刊期、历史列表、元数据、词典查询（含旧别名）以及传入去除首尾空白后非空的 `seed` 的随机抽样，成功时会附带 `ETag`。API 根据协商后的媒体类型和实际响应内容生成强校验标签；网关使用 Gzip 压缩时可能将其转换为弱标签。把收到的标签原样传给 `If-None-Match`；匹配时返回无响应体的 `304 Not Modified`，仍带有 `ETag`、`Cache-Control` 和 `Vary`。带倒计时的表示会随时间变化，因此标签也可能变化。错误和 `no-store` 响应不提供标签，也不返回 `304`。
+每日刊期、历史列表、元数据、词典查询（含模糊搜索与旧别名）以及传入去除首尾空白后非空的 `seed` 的随机抽样，成功时会附带 `ETag`。API 根据协商后的媒体类型和实际响应内容生成强校验标签；网关使用 Gzip 压缩时可能将其转换为弱标签。把收到的标签原样传给 `If-None-Match`；匹配时返回无响应体的 `304 Not Modified`，仍带有 `ETag`、`Cache-Control` 和 `Vary`。带倒计时的表示会随时间变化，因此标签也可能变化。错误和 `no-store` 响应不提供标签，也不返回 `304`。
 
 ### 限流策略说明
 
 - **网关层限流（默认启用）**：`deployments/nginx/nginx.conf` 对 `/api/` 路径及三个探针配置了 `limit_req_zone`（单客户端 IP 平均 `25r/s`，瞬时突发 `burst=50 nodelay`）；超限时返回 HTTP `429`（`application/problem+json`）并附带 `Retry-After: 1` 和 `X-Request-ID`，两者均对跨域脚本暴露。
-- **应用层限流（默认关闭）**：若需对外开放 `10621`，请先在 `configs/api.yaml` 中设置 `security.rate_limit.enabled: true`。若在 `web-gateway` 后启用限流，可用 `docker network inspect` 查看由可信服务独占的 Compose 子网并加入 `security.trusted_proxy_cidrs`；切勿加入公网网段。
+- **应用层限流（默认关闭）**：若需对外开放 `10621`，请先在 `configs/api.yaml` 中设置 `security.rate_limit.enabled: true`。若在 `web-gateway` 后启用限流，请把网关所在的本机回环地址 `127.0.0.1/32` 加入 `security.trusted_proxy_cidrs`（Compose 使用宿主机网络）；切勿加入公网网段。
 - 默认按连接对端 IP 限流。对端可信时，从右向左检查 `X-Forwarded-For`，使用第一个非可信地址；整条链均可信时使用最左侧地址。遇到无效项就停止并保留上一个已确认的地址；超过 4 KiB 或 32 项时使用连接对端。始终忽略 `X-Real-IP`。
 - 应用层限流响应包含 `RateLimit-Limit`、`RateLimit-Remaining`、`RateLimit-Reset`；返回 `429` 时还包含 `Retry-After`。最多记录 8192 个 IP；容量已满时，只有最久未使用的桶空闲至少 `burst / requests_per_second` 秒才腾出位置，否则新 IP 收到 `429` 和 `Retry-After: 1`。`/livez`、`/readyz` 和 `/healthz` 不计入应用层限流。
 
@@ -156,7 +159,7 @@ Go API 的三个探针均忽略查询参数并返回 `Cache-Control: no-store`�
 
 ### 内部指标：`GET /metrics`
 
-从 Compose 宿主机抓取 `http://127.0.0.1:10621/metrics`。Compose 只把 API 端口发布到宿主机的 `127.0.0.1`；同网络中的监控容器也可直接访问 API。公网网关不代理此路径并返回 `404`。指标不受应用层限流，使用 Prometheus 文本格式 `text/plain; version=0.0.4`。
+从 Compose 宿主机抓取 `http://127.0.0.1:10621/metrics`。Compose 使用宿主机网络，API 默认只监听宿主机的 `127.0.0.1`；同样使用宿主机网络的监控容器也可直接访问。公网网关不代理此路径并返回 `404`。指标不受应用层限流，使用 Prometheus 文本格式 `text/plain; version=0.0.4`。
 
 | 指标 | 类型与含义 |
 | :--- | :--- |
@@ -294,6 +297,61 @@ curl -sS "http://localhost:10620/api/v1/words/random?count=3&cefr=C1,C2&pos=n,ad
 
 ```bash
 curl -sS "http://localhost:10620/api/v1/quotes/random?count=2&category=wisdom&format=text"
+```
+
+### 模糊单词搜索与输入联想：`GET /api/v1/dictionary`
+
+面向实时输入联想的轻量模糊搜索接口，仅支持 `json` 输出（按 `Accept` 请求头协商；不支持 `?format=` 与 `.ext` 路径后缀；当非空白 `Accept` 不接受 JSON 时返回 `406 Not Acceptable`）。查询参数白名单仅允许：
+
+- `q`（必填）：搜索关键词，去除首尾空白后须包含至少 3 个 ASCII 字母（`a-z` / `A-Z`），否则返回 `400 Bad Request`。检索时仅保留 ASCII 字母与数字并转为小写，作为规范化 `stripword`（`sw`）进行匹配。
+- `limit`（可选）：最大返回条数，整数 `1–20`，默认 `8`。
+- `ipa_variant`（可选）：音标变体筛选，支持 `both`（默认）、`us`、`uk`。
+
+匹配与排序规则（按 `sw` 索引执行两段式查询并去重）：
+
+1. **前缀匹配优先**：先查询 `sw LIKE '<sw>%'`，按「规范化完全匹配（`sw = <sw>`）优先 → 柯林斯星级降序（`collins DESC`）→ 词头字符长度升序（`CHAR_LENGTH(word) ASC`）→ 词条 ID 升序（`id ASC`）」排序。
+2. **子串匹配补足**：若前缀结果不足 `limit`，再查询 `sw LIKE '%<sw>%' AND sw NOT LIKE '<sw>%'` 补齐剩余名额，按 `collins DESC`、`CHAR_LENGTH(word) ASC`、`id ASC` 排序后拼接在前缀结果之后。
+
+为控制联想查询延迟，返回词条**不包含例句（`examples`）**；无匹配项时返回空数组（HTTP `200`）。响应附带 `Cache-Control: public, max-age=300` 与强 `ETag`。
+
+请求示例：
+
+```bash
+curl -sS "http://localhost:10620/api/v1/dictionary?q=ser&limit=5&ipa_variant=us"
+```
+
+JSON 响应示例（`200 OK`）：
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "word": "serendipity",
+      "ipa": {
+        "us": "/ˌser.ənˈdɪp.ə.t̬i/"
+      },
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "senses": [
+        {
+          "pos": "n",
+          "zh": "意外发现珍奇事物的本领；机缘巧合",
+          "en": "the occurrence and development of events by chance in a happy or beneficial way",
+          "source": "kaikki+oewn"
+        }
+      ]
+    }
+  ],
+  "meta": {
+    "dataset_version": 1,
+    "server_date": "2026-11-29",
+    "server_timezone": "Asia/Shanghai",
+    "utc_offset": "+08:00",
+    "count": 1,
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
+  }
+}
 ```
 
 ### 精准单词词典查询：`GET /api/v1/dictionary/{word}`

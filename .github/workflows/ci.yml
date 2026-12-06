@@ -306,8 +306,9 @@ jobs:
 
       - name: Prepare Compose configuration
         run: |
-          # The examples already use host.docker.internal, API bind 0.0.0.0,
-          # and ETL seed mode with /work/data as its cache directory.
+          # The stack uses host networking: the examples reach the database service
+          # at 127.0.0.1:3306, bind the API to 127.0.0.1, and use ETL seed mode with
+          # /work/data as its cache directory.
           sed 's/change_me_readonly_password/api_pass_test/' configs/api.example.yaml > configs/api.yaml
           sed 's/change_me_etl_writer_password/etl_pass_test/' configs/etl.example.yaml > configs/etl.yaml
           sudo install -d -o 1000 -g 1000 -m 0755 data/etl

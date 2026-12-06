@@ -3,7 +3,8 @@
 # Copyright 2026 Open Daily English Authors
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# Checks OpenAPI, package.json, and default Compose tags against VERSION.
+# Checks OpenAPI and package.json against VERSION, and that every Compose image
+# defaults to the latest tag while staying overridable through ODE_VERSION.
 
 set -euo pipefail
 
@@ -36,18 +37,14 @@ check_version 'api/openapi.yaml info.version' "${openapi_version}"
 web_version="$(python3 -c 'import json, sys; print(json.load(sys.stdin).get("version", ""))' < web/package.json)"
 check_version 'web/package.json version' "${web_version}"
 
-# Every default image tag in the Compose file must be the release version.
-# shellcheck disable=SC2016  # The pattern matches a literal ${ODE_VERSION:-...} in the Compose file.
-compose_tags="$(sed -n 's/^[[:space:]]*image:.*:\${ODE_VERSION:-\([^}]*\)}[[:space:]]*$/\1/p' deployments/docker-compose.yml)"
+# Every Compose image tracks the latest release by default; ODE_VERSION pins one.
+# shellcheck disable=SC2016  # The pattern matches a literal ${ODE_VERSION:-latest} in the Compose file.
+compose_latest="$(grep -c '^[[:space:]]*image:.*:\${ODE_VERSION:-latest}[[:space:]]*$' deployments/docker-compose.yml || true)"
 compose_images="$(grep -c '^[[:space:]]*image:' deployments/docker-compose.yml)"
-if [[ "$(printf '%s\n' "${compose_tags}" | grep -c .)" -ne "${compose_images}" ]]; then
+if [[ "${compose_latest}" -ne "${compose_images}" ]]; then
   # shellcheck disable=SC2016  # Prints the literal Compose interpolation syntax.
-  printf 'Version mismatch: every image in deployments/docker-compose.yml must use ${ODE_VERSION:-%s}.\n' \
-    "${release_version}" >&2
+  printf 'Every image in deployments/docker-compose.yml must use ${ODE_VERSION:-latest}.\n' >&2
   exit 1
 fi
-while IFS= read -r tag; do
-  check_version 'deployments/docker-compose.yml image tag' "${tag#v}"
-done <<< "${compose_tags}"
 
-printf 'Release version %s matches OpenAPI, web/package.json and the Compose image tags.\n' "${release_version}"
+printf 'Release version %s matches OpenAPI and web/package.json; Compose images default to latest.\n' "${release_version}"

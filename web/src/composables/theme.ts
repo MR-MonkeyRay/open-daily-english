@@ -14,16 +14,10 @@ export type EffectiveTheme = 'light' | 'dark';
 /** localStorage key storing the user's explicit theme preference. */
 export const THEME_STORAGE_KEY = 'ode-theme';
 
-const THEME_LABELS: Record<EffectiveTheme, string> = {
-  light: '浅色',
-  dark: '深色',
-};
-
 /** State and actions exposed by `useTheme`. */
 export interface ThemeController {
   preference: Ref<ThemePreference>;
   effectiveTheme: ComputedRef<EffectiveTheme>;
-  themeLabel: ComputedRef<string>;
   toggleTheme: () => void;
 }
 
@@ -54,6 +48,28 @@ function writeStoredThemePreference(pref: EffectiveTheme): void {
   }
 }
 
+/**
+ * Keeps `<meta name="theme-color">` in step with an explicit theme choice.
+ * index.html ships one tag per `prefers-color-scheme`; with an explicit choice
+ * both tags take the page's canvas color, and with `system` they are restored.
+ */
+function syncThemeColorMeta(pref: ThemePreference): void {
+  const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+  if (metas.length === 0) {
+    return;
+  }
+  let color = '';
+  if (pref !== 'system' && typeof getComputedStyle === 'function') {
+    color = getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas').trim();
+  }
+  for (const meta of metas) {
+    if (meta.dataset.defaultContent === undefined) {
+      meta.dataset.defaultContent = meta.content;
+    }
+    meta.content = color || meta.dataset.defaultContent;
+  }
+}
+
 /** Applies or clears `html[data-theme]` so CSS rules match the chosen preference. */
 function applyThemeAttribute(pref: ThemePreference): void {
   if (typeof document === 'undefined') {
@@ -64,6 +80,7 @@ function applyThemeAttribute(pref: ThemePreference): void {
   } else {
     document.documentElement.removeAttribute('data-theme');
   }
+  syncThemeColorMeta(pref);
 }
 
 /** Initializes `html[data-theme]` from storage before mounting the Vue app. */
@@ -102,8 +119,6 @@ export function useTheme(): ThemeController {
     return preference.value;
   });
 
-  const themeLabel = computed<string>(() => THEME_LABELS[effectiveTheme.value]);
-
   /** Toggles directly between light and dark based on the currently active theme. */
   function toggleTheme(): void {
     const next: EffectiveTheme = effectiveTheme.value === 'dark' ? 'light' : 'dark';
@@ -133,7 +148,6 @@ export function useTheme(): ThemeController {
   return {
     preference,
     effectiveTheme,
-    themeLabel,
     toggleTheme,
   };
 }

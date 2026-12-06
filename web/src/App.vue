@@ -63,6 +63,7 @@
     </header>
 
     <main class="page-container">
+      <h1 class="sr-only">{{ pageHeading }}</h1>
       <Transition name="view-fade" mode="out-in" @after-leave="onViewAfterLeave">
         <!-- View 1: Today -->
         <section
@@ -77,7 +78,7 @@
                 <button
                   type="button"
                   class="edition-step-btn"
-                  :disabled="!selectedDate"
+                  :disabled="!activeEditionDate"
                   :aria-label="t('today.prevDayAria')"
                   :title="t('today.prevDayTitle')"
                   @click="stepEditionDate(-1)"
@@ -85,77 +86,82 @@
                   <AppIcon name="chevron-left" :size="15" />
                 </button>
 
-                <div ref="dateMenuRef" class="edition-date-popover-wrap">
-                <button
-                  type="button"
-                  class="edition-date-trigger"
-                  :class="{'is-open': dateMenuOpen}"
-                  :aria-expanded="dateMenuOpen"
-                  aria-haspopup="dialog"
-                  :title="t('today.dateTitle', {tz: serverTimezoneLabel})"
-                  @click="dateMenuOpen = !dateMenuOpen"
-                >
-                  <AppIcon name="calendar" :size="14" class="edition-cal-icon" />
-                  <span class="edition-date-label tabular-nums">{{ formattedEditionDate }}</span>
-                  <span v-if="formattedEditionWeekday" class="edition-weekday">
-                    {{ formattedEditionWeekday }}
-                  </span>
-                  <AppIcon
-                    name="chevron-down"
-                    :size="13"
-                    class="edition-caret"
+                <div ref="dateMenuRef" class="edition-date-popover-wrap" @focusout="onDateMenuFocusOut">
+                  <button
+                    ref="dateTriggerRef"
+                    type="button"
+                    class="edition-date-trigger"
                     :class="{'is-open': dateMenuOpen}"
-                  />
-                </button>
-
-                <Transition name="popover-fade">
-                  <div
-                    v-if="dateMenuOpen"
-                    class="edition-popover"
-                    role="dialog"
-                    :aria-label="t('today.historyAria')"
+                    :aria-expanded="dateMenuOpen"
+                    aria-haspopup="dialog"
+                    aria-controls="edition-date-popover"
+                    :title="t('today.dateTitle', {tz: serverTimezoneLabel})"
+                    @click="toggleDateMenu"
                   >
-                    <div v-if="historyEditions.length > 0" class="edition-popover-section">
-                      <span class="edition-popover-heading">{{ t('today.recentEditions') }}</span>
-                      <div class="edition-popover-list">
-                        <button
-                          v-for="item in historyEditions"
-                          :key="item.date"
-                          type="button"
-                          class="edition-history-row"
-                          :class="{'is-active': selectedDate === item.date}"
-                          :aria-label="t('today.viewDateAria', {date: item.date})"
-                          @click="selectHistoryDate(item.date)"
-                        >
-                          <span class="history-row-date tabular-nums">{{ formatShortDate(item.date) }}</span>
-                          <span class="history-row-word">{{ item.word || '—' }}</span>
-                          <span v-if="item.date === maxSelectableDate" class="history-row-tag">
-                            {{ t('today.todayTag') }}
-                          </span>
-                        </button>
+                    <AppIcon name="calendar" :size="14" class="edition-cal-icon" />
+                    <span class="edition-date-label tabular-nums">{{ formattedEditionDate }}</span>
+                    <span v-if="formattedEditionWeekday" class="edition-weekday">
+                      {{ formattedEditionWeekday }}
+                    </span>
+                    <AppIcon
+                      name="chevron-down"
+                      :size="13"
+                      class="edition-caret"
+                      :class="{'is-open': dateMenuOpen}"
+                    />
+                  </button>
+
+                  <Transition name="popover-fade">
+                    <div
+                      v-if="dateMenuOpen"
+                      id="edition-date-popover"
+                      ref="datePopoverRef"
+                      class="edition-popover"
+                      role="dialog"
+                      :aria-label="t('today.historyAria')"
+                    >
+                      <div v-if="historyEditions.length > 0" class="edition-popover-section">
+                        <span class="edition-popover-heading">{{ t('today.recentEditions') }}</span>
+                        <div class="edition-popover-list">
+                          <button
+                            v-for="item in historyEditions"
+                            :key="item.date"
+                            type="button"
+                            class="edition-history-row"
+                            :class="{'is-active': selectedDate === item.date}"
+                            :aria-label="t('today.viewDateAria', {date: item.date})"
+                            @click="selectHistoryDate(item.date)"
+                          >
+                            <span class="history-row-date tabular-nums">{{ formatShortDate(item.date) }}</span>
+                            <span class="history-row-word">{{ item.word || '—' }}</span>
+                            <span v-if="item.date === maxSelectableDate" class="history-row-tag">
+                              {{ t('today.todayTag') }}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div class="edition-popover-footer">
+                        <label class="edition-native-picker">
+                          <AppIcon name="calendar" :size="13" />
+                          <span>{{ t('today.pickAnyDate') }}</span>
+                          <input
+                            id="daily-date-input"
+                            :value="activeEditionDate"
+                            class="edition-hidden-date-input"
+                            type="date"
+                            :max="maxSelectableDate"
+                            :aria-label="t('today.dateAria')"
+                            @click="openNativeDatePicker"
+                            @change="onDateInputChange"
+                          >
+                        </label>
                       </div>
                     </div>
+                  </Transition>
+                </div>
 
-                    <div class="edition-popover-footer">
-                      <label class="edition-native-picker">
-                        <AppIcon name="calendar" :size="13" />
-                        <span>{{ t('today.pickAnyDate') }}</span>
-                        <input
-                          id="daily-date-input"
-                          v-model="selectedDate"
-                          class="edition-hidden-date-input"
-                          type="date"
-                          :max="maxSelectableDate"
-                          :aria-label="t('today.dateAria')"
-                          @change="onDateInputChange"
-                        >
-                      </label>
-                    </div>
-                  </div>
-                </Transition>
-              </div>
-
-              <button
+                <button
                   type="button"
                   class="edition-step-btn"
                   :disabled="!isViewingHistoryDate"
@@ -188,26 +194,26 @@
             </span>
           </div>
 
-          <div v-if="dailyError" class="alert-banner" role="alert">
+          <div v-if="dailyErrorText" class="alert-banner" role="alert">
             <AppIcon name="alert" :size="15" />
-            <span>{{ dailyError }}</span>
-            <button type="button" class="btn-link alert-retry" @click="loadDailyEdition(selectedDate)">
+            <span>{{ dailyErrorText }}</span>
+            <button type="button" class="btn-link alert-retry" @click="retryDailyEdition">
               {{ t('today.retry') }}
             </button>
           </div>
 
           <div
-            v-if="dailyMeta?.fallback_from_date"
+            v-if="dailyFallbackFrom"
             class="notice-banner"
             role="status"
           >
             <template
-              v-if="dailyEdition && dailyEdition.date !== dailyMeta.fallback_from_date"
+              v-if="dailyEdition && dailyEdition.date !== dailyFallbackFrom"
             >
-              {{ t('today.fallbackWithDate', {from: dailyMeta.fallback_from_date, to: dailyEdition.date}) }}
+              {{ t('today.fallbackWithDate', {from: dailyFallbackFrom, to: dailyEdition.date}) }}
             </template>
             <template v-else>
-              {{ t('today.fallbackLatest', {from: dailyMeta.fallback_from_date}) }}
+              {{ t('today.fallbackLatest', {from: dailyFallbackFrom}) }}
             </template>
           </div>
 
@@ -224,17 +230,11 @@
                 <QuoteBox :quote="dailyEdition.quote" />
               </aside>
             </div>
-            <div v-else-if="!dailyError" key="daily-skeleton" class="word-card skeleton-word" aria-busy="true" :aria-label="t('today.loadingAria')">
-              <div class="skeleton-line skeleton-title" />
-              <div class="skeleton-pill-row">
-                <div class="skeleton-line skeleton-pill" />
-                <div class="skeleton-line skeleton-pill" />
-              </div>
-              <div class="skeleton-divider" />
-              <div class="skeleton-line skeleton-w-85" />
-              <div class="skeleton-line skeleton-w-70" />
-              <div class="skeleton-line skeleton-w-45" />
-            </div>
+            <WordCardSkeleton
+              v-else-if="!dailyErrorText"
+              key="daily-skeleton"
+              :label="t('today.loadingAria')"
+            />
           </Transition>
         </section>
 
@@ -256,9 +256,10 @@
                   type="search"
                   autocomplete="off"
                   role="combobox"
-                  :aria-expanded="suggestionsOpen && searchSuggestions.length > 0"
+                  :aria-expanded="suggestionsListVisible"
                   aria-controls="explore-search-suggestions"
                   aria-autocomplete="list"
+                  :aria-activedescendant="activeSuggestionId"
                   :placeholder="t('explore.searchPlaceholder')"
                   :aria-label="t('explore.searchAria')"
                   @input="onLookupInput"
@@ -279,44 +280,56 @@
                 <Transition name="popover-fade">
                   <div
                     v-if="suggestionsOpen && (searchSuggestions.length > 0 || isSearchingSuggestions)"
-                    id="explore-search-suggestions"
                     class="search-suggestions"
-                    role="listbox"
-                    :aria-label="t('explore.suggestionsAria')"
                   >
-                    <div v-if="isSearchingSuggestions && searchSuggestions.length === 0" class="search-suggestion-status">
+                    <div
+                      v-if="isSearchingSuggestions && searchSuggestions.length === 0"
+                      class="search-suggestion-status"
+                      role="status"
+                    >
                       {{ t('explore.searchingBtn') }}
                     </div>
-                    <button
-                      v-for="(item, idx) in searchSuggestions"
-                      :key="item.id"
-                      type="button"
-                      role="option"
-                      class="search-suggestion-row"
-                      :class="{'is-active': idx === activeSuggestionIndex}"
-                      :aria-selected="idx === activeSuggestionIndex"
-                      @mousedown.prevent="selectSearchSuggestion(item)"
+                    <div
+                      v-else
+                      id="explore-search-suggestions"
+                      role="listbox"
+                      :aria-label="t('explore.suggestionsAria')"
                     >
-                      <span class="suggestion-word-wrap">
-                        <span class="suggestion-word">
-                          <template v-for="(seg, sIdx) in highlightMatchSegments(item.word, lookupQuery)" :key="sIdx">
-                            <mark v-if="seg.match" class="suggestion-mark">{{ seg.text }}</mark>
-                            <template v-else>{{ seg.text }}</template>
-                          </template>
+                      <button
+                        v-for="(item, idx) in searchSuggestions"
+                        :id="suggestionOptionId(idx)"
+                        :key="item.id"
+                        type="button"
+                        role="option"
+                        tabindex="-1"
+                        class="search-suggestion-row"
+                        :class="{'is-active': idx === activeSuggestionIndex}"
+                        :aria-selected="idx === activeSuggestionIndex"
+                        @mousedown.prevent
+                        @click="selectSearchSuggestion(item)"
+                      >
+                        <span class="suggestion-word-wrap">
+                          <span class="suggestion-word">
+                            <template v-for="(seg, sIdx) in highlightMatchSegments(item.word, lookupQuery)" :key="sIdx">
+                              <mark v-if="seg.match" class="suggestion-mark">{{ seg.text }}</mark>
+                              <template v-else>{{ seg.text }}</template>
+                            </template>
+                          </span>
+                          <span v-if="item.cefr" class="suggestion-cefr">{{ item.cefr }}</span>
                         </span>
-                        <span v-if="item.cefr" class="suggestion-cefr">{{ item.cefr }}</span>
-                      </span>
-                      <span v-if="firstSenseSummary(item)" class="suggestion-sense">
-                        {{ firstSenseSummary(item) }}
-                      </span>
-                    </button>
+                        <span v-if="firstSenseSummary(item)" class="suggestion-sense">
+                          {{ firstSenseSummary(item) }}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 </Transition>
               </div>
+              <!-- Stays enabled while a lookup runs: a new submit supersedes it. -->
               <button
                 type="submit"
                 class="btn btn-secondary"
-                :disabled="isLookingUp"
+                :aria-busy="isLookingUp"
               >
                 {{ isLookingUp ? t('explore.searchingBtn') : t('explore.searchBtn') }}
               </button>
@@ -368,6 +381,7 @@
               v-if="filterDrawerOpen"
               id="explore-filter-drawer"
               class="filter-drawer"
+              role="region"
               :aria-label="t('explore.filterDrawerAria')"
             >
               <div class="filter-grid">
@@ -377,7 +391,6 @@
                     id="filter-cefr"
                     v-model="filters.cefr"
                     class="control-select"
-                    :aria-label="t('explore.cefrAria')"
                     @change="applyRandomFilters"
                   >
                     <option value="">{{ t('explore.cefrAll') }}</option>
@@ -396,7 +409,6 @@
                     id="filter-pos"
                     v-model="filters.pos"
                     class="control-select"
-                    :aria-label="t('explore.posAria')"
                     @change="applyRandomFilters"
                   >
                     <option value="">{{ t('explore.posAll') }}</option>
@@ -413,7 +425,6 @@
                     id="filter-tag"
                     v-model="filters.tag"
                     class="control-select"
-                    :aria-label="t('explore.tagAria')"
                     @change="applyRandomFilters"
                   >
                     <option value="">{{ t('explore.tagAll') }}</option>
@@ -433,7 +444,6 @@
                     id="filter-ipa"
                     v-model="filters.ipaVariant"
                     class="control-select"
-                    :aria-label="t('explore.ipaAria')"
                     @change="applyRandomFilters"
                   >
                     <option value="both">{{ t('explore.ipaBoth') }}</option>
@@ -466,23 +476,23 @@
           </div>
 
           <div
-            v-if="lookupNotFoundMessage"
+            v-if="lookupNotFoundText"
             class="notice-banner notice-banner-inline"
             role="status"
           >
-            <span>{{ lookupNotFoundMessage }}</span>
+            <span>{{ lookupNotFoundText }}</span>
             <button type="button" class="btn-link" @click="clearLookup">
               {{ t('explore.clearLookupBtn') }}
             </button>
           </div>
 
           <div
-            v-else-if="prefetch.errorMessage.value || lookupError"
+            v-else-if="exploreAlertText"
             class="alert-banner"
             role="alert"
           >
             <AppIcon name="alert" :size="15" />
-            <span>{{ lookupError || prefetch.errorMessage.value }}</span>
+            <span>{{ exploreAlertText }}</span>
           </div>
 
           <div class="editorial-spread">
@@ -494,26 +504,34 @@
                 >
                   <WordCard :word="displayedRandomWord" />
                 </div>
-                <div
+                <WordCardSkeleton
                   v-else-if="prefetch.isLoading.value"
                   key="random-skeleton"
-                  class="word-card skeleton-word"
-                  aria-busy="true"
-                  :aria-label="t('explore.loadingAria')"
+                  :label="t('explore.loadingAria')"
+                />
+                <div
+                  v-else-if="prefetch.errorMessage.value"
+                  key="random-error"
+                  class="empty-state-card"
+                  role="alert"
                 >
-                  <div class="skeleton-line skeleton-title" />
-                  <div class="skeleton-pill-row">
-                    <div class="skeleton-line skeleton-pill" />
-                    <div class="skeleton-line skeleton-pill" />
-                  </div>
-                  <div class="skeleton-divider" />
-                  <div class="skeleton-line skeleton-w-85" />
-                  <div class="skeleton-line skeleton-w-70" />
+                  <span class="empty-state-medallion" aria-hidden="true">
+                    <AppIcon name="alert" :size="20" class="empty-state-icon" />
+                  </span>
+                  <p class="empty-state-text">{{ prefetch.errorMessage.value }}</p>
+                  <button
+                    type="button"
+                    class="btn btn-primary"
+                    @click="applyRandomFilters"
+                  >
+                    {{ t('today.retry') }}
+                  </button>
                 </div>
                 <div
                   v-else
                   key="random-empty"
                   class="empty-state-card"
+                  role="status"
                 >
                   <span class="empty-state-medallion" aria-hidden="true">
                     <AppIcon name="search" :size="20" class="empty-state-icon" />
@@ -545,7 +563,7 @@
                 <button
                   type="button"
                   class="btn btn-primary deck-btn"
-                  :disabled="prefetch.isLoading.value"
+                  :disabled="!canGoNextRandom"
                   :title="t('explore.nextWordTitle')"
                   @click="showNextRandomWord"
                 >
@@ -622,19 +640,29 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onMounted, onUnmounted, reactive, ref} from 'vue';
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+  watch,
+} from 'vue';
 import AppIcon, {type IconName} from './components/AppIcon.vue';
-import DocsView from './components/DocsView.vue';
 import QuoteBox from './components/QuoteBox.vue';
 import WordCard from './components/WordCard.vue';
-import {
-  initLocalePreference,
-  translateThemeLabel,
-  useI18n,
-  type MessageKey,
-} from './composables/i18n';
+import WordCardSkeleton from './components/WordCardSkeleton.vue';
+import {translateThemeLabel, useI18n, type MessageKey} from './composables/i18n';
 import {useWordPrefetchQueue} from './composables/prefetch_queue';
 import {useTheme} from './composables/theme';
+import {
+  keyedMessage,
+  rawMessage,
+  renderUiMessage,
+  type UiMessage,
+} from './composables/ui_message';
 import type {
   ApiEnvelope,
   BilingualQuote,
@@ -646,12 +674,22 @@ import type {
   TagStat,
 } from './types';
 
+// The docs view (and highlight.js with it) is only needed on the Docs tab.
+const DocsView = defineAsyncComponent(() => import('./components/DocsView.vue'));
+
 type ActiveView = 'today' | 'explore' | 'docs';
 type FilterKey = 'cefr' | 'pos' | 'tag' | 'ipaVariant';
 
 interface HistoryEditionItem {
   date: string;
   word: string;
+}
+
+interface DailyLoadOptions {
+  /** The date came from the page URL; invalid or future dates fall back to today. */
+  fromInitialUrl?: boolean;
+  /** Keep the shown card on failure (the date label is not moving). */
+  keepEditionOnFailure?: boolean;
 }
 
 const CEFR_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
@@ -662,19 +700,80 @@ const NAV_TABS: readonly {id: ActiveView; labelKey: MessageKey; icon: IconName}[
   {id: 'docs', labelKey: 'nav.docs', icon: 'file-code'},
 ];
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const JSON_HEADERS = {Accept: 'application/json'} as const;
+const SUGGESTION_DEBOUNCE_MS = 180;
+const MIN_SUGGESTION_LETTERS = 3;
+
+function isValidIsoDate(raw: string): boolean {
+  if (!ISO_DATE_RE.test(raw)) {
+    return false;
+  }
+  const [yearStr, monthStr, dayStr] = raw.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+function readInitialViewFromUrl(): ActiveView {
+  if (typeof window === 'undefined') {
+    return 'today';
+  }
+  const raw = new URLSearchParams(window.location.search).get('view');
+  if (raw === 'explore' || raw === 'docs' || raw === 'today') {
+    return raw;
+  }
+  return 'today';
+}
+
+function readInitialDateFromUrl(): {date: string; hadInvalid: boolean} {
+  if (typeof window === 'undefined') {
+    return {date: '', hadInvalid: false};
+  }
+  const raw = new URLSearchParams(window.location.search).get('date');
+  if (raw === null) {
+    return {date: '', hadInvalid: false};
+  }
+  const trimmed = raw.trim();
+  if (!isValidIsoDate(trimmed)) {
+    return {date: '', hadInvalid: true};
+  }
+  return {date: trimmed, hadInvalid: false};
+}
+
 const i18n = useI18n();
 const {t} = i18n;
 const theme = useTheme();
-const activeView = ref<ActiveView>('today');
+
+// Read deep-link state before the first render so a `?view=` link never renders
+// (and then animates away) the Today view first.
+const initialDate = readInitialDateFromUrl();
+const activeView = ref<ActiveView>(readInitialViewFromUrl());
+
 const serviceMeta = ref<ServiceMeta | null>(null);
 const dailyEdition = ref<DailyEdition | null>(null);
-const dailyMeta = ref<ResponseMeta | null>(null);
-const dailyError = ref<string>('');
-const selectedDate = ref<string>('');
+const dailyFallbackFrom = ref<string>('');
+const dailyError = ref<UiMessage | null>(null);
+const dailyServerDate = ref<string>('');
+const dailyServerTimezone = ref<string>('');
+/**
+ * The edition date the reader asked for. It stays on the requested day even
+ * when the server answers a gap with an earlier edition, so stepping forward
+ * from a gap moves past it instead of looping back.
+ */
+const selectedDate = ref<string>(initialDate.date);
 const historyEditions = ref<HistoryEditionItem[]>([]);
 const rolloverRemainingSec = ref<number>(0);
 const dateMenuOpen = ref<boolean>(false);
 const dateMenuRef = ref<HTMLElement | null>(null);
+const dateTriggerRef = ref<HTMLButtonElement | null>(null);
+const datePopoverRef = ref<HTMLElement | null>(null);
 const dailyTransitionName = ref<'card-fade' | 'word-next' | 'word-prev'>('card-fade');
 
 const filters = reactive<RandomFilterOptions>({
@@ -696,8 +795,8 @@ const randomTransitionName = ref<'card-fade' | 'word-next' | 'word-prev'>('card-
 const prefetch = useWordPrefetchQueue(filters);
 const lookedUpWord = ref<LexicalWord | null>(null);
 const lookupQuery = ref<string>('');
-const lookupError = ref<string>('');
-const lookupNotFoundMessage = ref<string>('');
+const lookupError = ref<UiMessage | null>(null);
+const lookupNotFoundQuery = ref<string>('');
 const isLookingUp = ref<boolean>(false);
 const randomQuote = ref<BilingualQuote | null>(null);
 const isLoadingQuote = ref<boolean>(false);
@@ -706,10 +805,16 @@ let countdownTimer: number | null = null;
 let rolloverDeadlineMs: number | null = null;
 let rolloverRefreshInFlight = false;
 let rolloverRefreshPending = false;
+let clockRefreshInFlight = false;
 let dailySeq = 0;
+/** Arguments of the latest daily load, so "retry" repeats exactly that request. */
+let lastDailyRequest: {dateParam: string; options: DailyLoadOptions} = {dateParam: '', options: {}};
 let lookupSeq = 0;
+let lookupAbort: AbortController | null = null;
 let searchSuggestSeq = 0;
+let searchSuggestAbort: AbortController | null = null;
 let searchDebounceTimer: number | null = null;
+let pendingSearchFocus = false;
 
 const nextThemeLabel = computed<string>(() =>
   translateThemeLabel(theme.effectiveTheme.value === 'dark' ? 'light' : 'dark'),
@@ -719,19 +824,30 @@ const themeIconName = computed<IconName>(() =>
   theme.effectiveTheme.value === 'dark' ? 'sun' : 'moon',
 );
 
+const pageHeading = computed<string>(() => {
+  const tab = NAV_TABS.find((item) => item.id === activeView.value);
+  return tab ? `Open Daily English · ${t(tab.labelKey)}` : 'Open Daily English';
+});
+
 const serviceVersion = computed<string>(
   () => serviceMeta.value?.version?.trim() ?? '',
 );
 
 const serverTimezoneLabel = computed<string>(
   () =>
-    dailyMeta.value?.server_timezone ??
-    serviceMeta.value?.server_timezone ??
+    dailyServerTimezone.value ||
+    serviceMeta.value?.server_timezone ||
     'Local',
 );
 
-const maxSelectableDate = computed<string>(
-  () => dailyMeta.value?.server_date ?? serviceMeta.value?.server_date ?? '',
+/** The newest server-local date seen from any endpoint (ISO dates sort lexically). */
+const maxSelectableDate = computed<string>(() => {
+  const candidates = [dailyServerDate.value, serviceMeta.value?.server_date ?? ''];
+  return candidates.filter(Boolean).sort().pop() ?? '';
+});
+
+const activeEditionDate = computed<string>(
+  () => selectedDate.value || maxSelectableDate.value,
 );
 
 const isViewingHistoryDate = computed<boolean>(
@@ -741,13 +857,18 @@ const isViewingHistoryDate = computed<boolean>(
     selectedDate.value !== maxSelectableDate.value,
 );
 
+const dailyErrorText = computed<string>(() => renderUiMessage(dailyError.value));
+const lookupErrorText = computed<string>(() => renderUiMessage(lookupError.value));
+const lookupNotFoundText = computed<string>(() =>
+  lookupNotFoundQuery.value ? t('explore.notFound', {query: lookupNotFoundQuery.value}) : '',
+);
+
 const formattedEditionDate = computed<string>(() => {
-  const iso = selectedDate.value || maxSelectableDate.value;
+  const iso = activeEditionDate.value;
   if (!iso || !isValidIsoDate(iso)) {
     return iso || '—';
   }
   const [y, m, d] = iso.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
   if (i18n.locale.value === 'zh-CN') {
     return `${y}年${m}月${d}日`;
   }
@@ -757,24 +878,23 @@ const formattedEditionDate = computed<string>(() => {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
-    }).format(dt);
+    }).format(new Date(Date.UTC(y, m - 1, d)));
   } catch {
     return iso;
   }
 });
 
 const formattedEditionWeekday = computed<string>(() => {
-  const iso = selectedDate.value || maxSelectableDate.value;
+  const iso = activeEditionDate.value;
   if (!iso || !isValidIsoDate(iso)) {
     return '';
   }
   const [y, m, d] = iso.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
   try {
     return new Intl.DateTimeFormat(
       i18n.locale.value === 'zh-CN' ? 'zh-CN' : 'en-US',
       {timeZone: 'UTC', weekday: 'short'},
-    ).format(dt);
+    ).format(new Date(Date.UTC(y, m - 1, d)));
   } catch {
     return '';
   }
@@ -784,11 +904,9 @@ const availableTags = computed<TagStat[]>(
   () => serviceMeta.value?.tags ?? [],
 );
 
+/** Removable chips for the non-CEFR filters (CEFR stays visible on the level rail). */
 const activeFilterChips = computed<Array<{key: FilterKey; label: string}>>(() => {
   const chips: Array<{key: FilterKey; label: string}> = [];
-  if (filters.cefr) {
-    chips.push({key: 'cefr', label: `CEFR ${filters.cefr}`});
-  }
   if (filters.pos) {
     chips.push({key: 'pos', label: t('explore.posChip', {pos: filters.pos})});
   }
@@ -804,7 +922,9 @@ const activeFilterChips = computed<Array<{key: FilterKey; label: string}>>(() =>
   return chips;
 });
 
-const activeFilterCount = computed<number>(() => activeFilterChips.value.length);
+const activeFilterCount = computed<number>(
+  () => activeFilterChips.value.length + (filters.cefr ? 1 : 0),
+);
 
 const displayedRandomWord = computed<LexicalWord | null>(
   () => lookedUpWord.value ?? prefetch.currentWord.value,
@@ -816,6 +936,28 @@ const canGoBackRandom = computed<boolean>(
     (lookedUpWord.value !== null && prefetch.currentWord.value !== null),
 );
 
+/** "Next" is pointless while loading, or when the active filters matched nothing. */
+const canGoNextRandom = computed<boolean>(
+  () => !prefetch.isLoading.value && !prefetch.isEmpty.value,
+);
+
+/** Alert-level problems; a random-word failure with no card is shown in the card slot instead. */
+const exploreAlertText = computed<string>(
+  () =>
+    lookupErrorText.value ||
+    (displayedRandomWord.value !== null ? prefetch.errorMessage.value : ''),
+);
+
+const suggestionsListVisible = computed<boolean>(
+  () => suggestionsOpen.value && searchSuggestions.value.length > 0,
+);
+
+const activeSuggestionId = computed<string | undefined>(() =>
+  suggestionsListVisible.value && activeSuggestionIndex.value >= 0
+    ? suggestionOptionId(activeSuggestionIndex.value)
+    : undefined,
+);
+
 const formattedRollover = computed<string>(() => {
   const total = Math.max(0, rolloverRemainingSec.value);
   const hrs = String(Math.floor(total / 3600)).padStart(2, '0');
@@ -824,6 +966,10 @@ const formattedRollover = computed<string>(() => {
   return `${hrs}:${mins}:${secs}`;
 });
 
+function suggestionOptionId(idx: number): string {
+  return `explore-suggestion-${idx}`;
+}
+
 function formatShortDate(isoDate: string): string {
   return isoDate.length >= 10 ? isoDate.slice(5) : isoDate;
 }
@@ -831,33 +977,21 @@ function formatShortDate(isoDate: string): string {
 function addDaysIso(isoDate: string, delta: number): string {
   const [y, m, d] = isoDate.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + delta));
-  const yy = dt.getUTCFullYear();
+  const yy = String(dt.getUTCFullYear()).padStart(4, '0');
   const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
   const dd = String(dt.getUTCDate()).padStart(2, '0');
   return `${yy}-${mm}-${dd}`;
 }
 
-function readInitialViewFromUrl(): ActiveView {
-  if (typeof window === 'undefined') {
-    return 'today';
-  }
-  const params = new URLSearchParams(window.location.search);
-  const raw = params.get('view');
-  if (raw === 'explore' || raw === 'docs' || raw === 'today') {
-    return raw;
-  }
-  return 'today';
-}
-
-function syncViewQueryParam(view: ActiveView): void {
+function replaceQueryParam(name: string, value: string | null): void {
   if (typeof window === 'undefined' || !window.history?.replaceState) {
     return;
   }
   const url = new URL(window.location.href);
-  if (view === 'today') {
-    url.searchParams.delete('view');
+  if (value) {
+    url.searchParams.set(name, value);
   } else {
-    url.searchParams.set('view', view);
+    url.searchParams.delete(name);
   }
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
   const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
@@ -866,31 +1000,62 @@ function syncViewQueryParam(view: ActiveView): void {
   }
 }
 
+function syncViewQueryParam(view: ActiveView): void {
+  replaceQueryParam('view', view === 'today' ? null : view);
+}
+
+function syncDateQueryParam(dateStr: string | null): void {
+  replaceQueryParam('date', dateStr);
+}
+
 function onViewAfterLeave(): void {
   if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-    window.scrollTo({top: 0, behavior: 'auto'});
+    // `instant`, not `auto`: `auto` would inherit the page's smooth scroll-behavior.
+    window.scrollTo({top: 0, behavior: 'instant'});
   }
 }
 
 function setView(view: ActiveView): void {
-  dateMenuOpen.value = false;
+  closeDateMenu();
+  if (view !== 'explore') {
+    pendingSearchFocus = false;
+    cancelPendingSuggestionSearch();
+    closeSuggestions();
+  }
   activeView.value = view;
   syncViewQueryParam(view);
 }
 
-function focusQuickSearch(): void {
-  setView('explore');
-  void nextTick(() => {
-    lookupInputRef.value?.focus();
-    lookupInputRef.value?.select();
-  });
+function focusSearchInput(): void {
+  lookupInputRef.value?.focus();
+  lookupInputRef.value?.select();
 }
+
+function focusQuickSearch(): void {
+  if (activeView.value === 'explore' && lookupInputRef.value) {
+    focusSearchInput();
+    return;
+  }
+  // The explore view mounts only after the out-in leave transition, so focus
+  // the input once its template ref appears instead of on the next tick.
+  pendingSearchFocus = true;
+  setView('explore');
+}
+
+watch(
+  lookupInputRef,
+  (el) => {
+    if (el && pendingSearchFocus) {
+      pendingSearchFocus = false;
+      focusSearchInput();
+    }
+  },
+  {flush: 'post'},
+);
 
 async function loadServiceMeta(): Promise<void> {
   try {
-    const resp = await fetch('/api/v1/meta', {
-      headers: {Accept: 'application/json'},
-    });
+    const resp = await fetch('/api/v1/meta', {headers: JSON_HEADERS});
     if (!resp.ok) {
       return;
     }
@@ -903,9 +1068,7 @@ async function loadServiceMeta(): Promise<void> {
 
 async function loadDailyHistory(): Promise<void> {
   try {
-    const resp = await fetch('/api/v1/daily/history?days=5', {
-      headers: {Accept: 'application/json'},
-    });
+    const resp = await fetch('/api/v1/daily/history?days=5', {headers: JSON_HEADERS});
     if (!resp.ok) {
       return;
     }
@@ -921,135 +1084,129 @@ async function loadDailyHistory(): Promise<void> {
   }
 }
 
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-function isValidIsoDate(raw: string): boolean {
-  if (!ISO_DATE_RE.test(raw)) {
-    return false;
+/**
+ * Records the server-local date and timezone from a daily response, and the
+ * next midnight when `countdown` is set. Only a revalidated `/api/v1/daily`
+ * response may set the countdown: past editions are cached for a day
+ * (`immutable`), so the seconds-to-midnight they carry can be hours stale.
+ */
+function applyServerClock(meta: ResponseMeta, options: {countdown?: boolean} = {}): void {
+  if (meta.server_date && (!dailyServerDate.value || meta.server_date >= dailyServerDate.value)) {
+    dailyServerDate.value = meta.server_date;
   }
-  const [yearStr, monthStr, dayStr] = raw.split('-');
-  const year = Number(yearStr);
-  const month = Number(monthStr);
-  const day = Number(dayStr);
-  const dt = new Date(Date.UTC(year, month - 1, day));
-  return (
-    dt.getUTCFullYear() === year &&
-    dt.getUTCMonth() === month - 1 &&
-    dt.getUTCDate() === day
-  );
+  if (meta.server_timezone) {
+    dailyServerTimezone.value = meta.server_timezone;
+  }
+  if (
+    options.countdown &&
+    typeof meta.next_rollover_in_sec === 'number' &&
+    Number.isFinite(meta.next_rollover_in_sec)
+  ) {
+    const remaining = Math.max(1, Math.floor(meta.next_rollover_in_sec));
+    rolloverDeadlineMs = Date.now() + remaining * 1000;
+    rolloverRemainingSec.value = remaining;
+    rolloverRefreshPending = false;
+  }
 }
 
-function readInitialDateFromUrl(): {date: string; hadInvalid: boolean} {
-  if (typeof window === 'undefined') {
-    return {date: '', hadInvalid: false};
+/**
+ * Shows a load failure. By default the card is cleared so another date's card is
+ * never left under the requested date; `keepEdition` keeps it when the date
+ * label is not moving (a failed midnight refresh of today's edition).
+ */
+function showDailyFailure(message: UiMessage, keepEdition = false): void {
+  dailyError.value = message;
+  if (!keepEdition) {
+    dailyEdition.value = null;
+    dailyFallbackFrom.value = '';
   }
-  const params = new URLSearchParams(window.location.search);
-  const raw = params.get('date');
-  if (raw === null) {
-    return {date: '', hadInvalid: false};
-  }
-  const trimmed = raw.trim();
-  if (!isValidIsoDate(trimmed)) {
-    return {date: '', hadInvalid: true};
-  }
-  return {date: trimmed, hadInvalid: false};
 }
 
-function syncDateQueryParam(dateStr: string | null): void {
-  if (typeof window === 'undefined' || !window.history?.replaceState) {
-    return;
-  }
-  const url = new URL(window.location.href);
-  if (dateStr) {
-    url.searchParams.set('date', dateStr);
-  } else {
-    url.searchParams.delete('date');
-  }
-  const nextUrl = `${url.pathname}${url.search}${url.hash}`;
-  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  if (nextUrl !== currentUrl) {
-    window.history.replaceState(window.history.state, '', nextUrl);
-  }
+async function reloadTodayFromInitialUrl(): Promise<void> {
+  syncDateQueryParam(null);
+  selectedDate.value = '';
+  await loadDailyEdition('');
 }
 
 async function loadDailyEdition(
   dateParam = '',
-  options: {fromInitialUrl?: boolean} = {},
+  options: DailyLoadOptions = {},
 ): Promise<void> {
   const reqSeq = ++dailySeq;
-  dailyError.value = '';
+  lastDailyRequest = {dateParam, options};
+  dailyError.value = null;
   if (
     options.fromInitialUrl &&
     dateParam &&
     maxSelectableDate.value &&
     dateParam > maxSelectableDate.value
   ) {
-    syncDateQueryParam(null);
-    await loadDailyEdition('');
+    await reloadTodayFromInitialUrl();
     return;
   }
+  // Point the URL at the requested date now, so a failed load still links to it.
+  syncDateQueryParam(dateParam && dateParam !== maxSelectableDate.value ? dateParam : null);
   const query = dateParam ? `?date=${encodeURIComponent(dateParam)}` : '';
   try {
     const resp = await fetch(`/api/v1/daily${query}`, {
-      headers: {Accept: 'application/json'},
+      headers: JSON_HEADERS,
+      // Today's response carries the live countdown; revalidate rather than reuse a cached copy.
+      ...(dateParam ? {} : {cache: 'no-cache' as RequestCache}),
     });
     if (reqSeq !== dailySeq) {
       return;
     }
     if (!resp.ok) {
       if (options.fromInitialUrl && dateParam && resp.status === 400) {
-        syncDateQueryParam(null);
-        await loadDailyEdition('');
+        await reloadTodayFromInitialUrl();
         return;
       }
       const errBody = (await resp.json().catch(() => null)) as {detail?: string} | null;
       if (reqSeq !== dailySeq) {
         return;
       }
-      dailyError.value = errBody?.detail ?? t('today.loadFailed', {status: resp.status});
+      showDailyFailure(
+        errBody?.detail
+          ? rawMessage(errBody.detail)
+          : keyedMessage('today.loadFailed', {status: resp.status}),
+        options.keepEditionOnFailure,
+      );
       return;
     }
     const env = (await resp.json()) as ApiEnvelope<DailyEdition>;
     if (reqSeq !== dailySeq) {
       return;
     }
+    applyServerClock(env.meta, {countdown: !dateParam});
     if (
       options.fromInitialUrl &&
       dateParam &&
       env.meta.server_date &&
       dateParam > env.meta.server_date
     ) {
-      syncDateQueryParam(null);
-      await loadDailyEdition('');
+      await reloadTodayFromInitialUrl();
       return;
     }
     dailyEdition.value = env.data;
-    dailyMeta.value = env.meta;
-    selectedDate.value = env.data.date;
-    if (!dateParam || env.data.date === env.meta.server_date) {
-      syncDateQueryParam(null);
-    } else {
-      syncDateQueryParam(env.data.date);
+    dailyFallbackFrom.value = env.meta.fallback_from_date ?? '';
+    selectedDate.value = dateParam || env.data.date;
+    syncDateQueryParam(!dateParam || dateParam === env.meta.server_date ? null : dateParam);
+    if (dateParam) {
+      ensureServerClock();
     }
-    if (
-      typeof env.meta.next_rollover_in_sec === 'number' &&
-      Number.isFinite(env.meta.next_rollover_in_sec)
-    ) {
-      const remaining = Math.max(1, Math.floor(env.meta.next_rollover_in_sec));
-      rolloverDeadlineMs = Date.now() + remaining * 1000;
-      rolloverRemainingSec.value = remaining;
-      rolloverRefreshPending = false;
-    }
-  } catch (err: unknown) {
+  } catch {
     if (reqSeq === dailySeq) {
-      dailyError.value =
-        err instanceof Error ? err.message : t('today.networkError');
+      showDailyFailure(keyedMessage('today.networkError'), options.keepEditionOnFailure);
     }
   }
 }
 
+function retryDailyEdition(): void {
+  void loadDailyEdition(lastDailyRequest.dateParam, lastDailyRequest.options);
+}
+
 function stepEditionDate(delta: number): void {
-  const current = selectedDate.value || maxSelectableDate.value;
+  const current = activeEditionDate.value;
   if (!current || !isValidIsoDate(current)) {
     return;
   }
@@ -1057,7 +1214,7 @@ function stepEditionDate(delta: number): void {
   if (maxSelectableDate.value && target > maxSelectableDate.value) {
     return;
   }
-  dateMenuOpen.value = false;
+  closeDateMenu();
   dailyTransitionName.value = delta < 0 ? 'word-prev' : 'word-next';
   selectedDate.value = target;
   if (maxSelectableDate.value && target === maxSelectableDate.value) {
@@ -1068,18 +1225,34 @@ function stepEditionDate(delta: number): void {
   }
 }
 
-function onDateInputChange(): void {
-  dateMenuOpen.value = false;
-  dailyTransitionName.value = 'card-fade';
-  if (!selectedDate.value) {
+function onDateInputChange(event: Event): void {
+  const value = (event.target as HTMLInputElement | null)?.value ?? '';
+  closeDateMenu({restoreFocus: true});
+  if (!value || !isValidIsoDate(value) || (maxSelectableDate.value && value >= maxSelectableDate.value)) {
     resetToToday();
     return;
   }
-  void loadDailyEdition(selectedDate.value);
+  dailyTransitionName.value = 'card-fade';
+  selectedDate.value = value;
+  void loadDailyEdition(value);
+}
+
+function openNativeDatePicker(event: MouseEvent): void {
+  // A transparent date input only opens its calendar from the indicator icon in
+  // Chromium; `showPicker()` opens it from anywhere on the row.
+  const input = event.currentTarget as HTMLInputElement | null;
+  if (!input || typeof input.showPicker !== 'function') {
+    return;
+  }
+  try {
+    input.showPicker();
+  } catch {
+    // Unsupported, already open, or blocked (e.g. cross-origin iframe).
+  }
 }
 
 function selectHistoryDate(dateStr: string): void {
-  dateMenuOpen.value = false;
+  closeDateMenu({restoreFocus: true});
   if (selectedDate.value && dateStr !== selectedDate.value) {
     dailyTransitionName.value = dateStr < selectedDate.value ? 'word-prev' : 'word-next';
   } else {
@@ -1090,11 +1263,49 @@ function selectHistoryDate(dateStr: string): void {
 }
 
 function resetToToday(): void {
-  dateMenuOpen.value = false;
+  closeDateMenu();
   dailyTransitionName.value = 'word-next';
   selectedDate.value = maxSelectableDate.value;
   syncDateQueryParam(null);
   void loadDailyEdition('');
+}
+
+function openDateMenu(): void {
+  dateMenuOpen.value = true;
+  void nextTick(() => {
+    const root = datePopoverRef.value;
+    const target =
+      root?.querySelector<HTMLElement>('.edition-history-row.is-active') ??
+      root?.querySelector<HTMLElement>('button, input');
+    target?.focus();
+  });
+}
+
+function closeDateMenu(options: {restoreFocus?: boolean} = {}): void {
+  if (!dateMenuOpen.value) {
+    return;
+  }
+  dateMenuOpen.value = false;
+  if (options.restoreFocus) {
+    void nextTick(() => dateTriggerRef.value?.focus());
+  }
+}
+
+function toggleDateMenu(): void {
+  if (dateMenuOpen.value) {
+    closeDateMenu();
+  } else {
+    openDateMenu();
+  }
+}
+
+function onDateMenuFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget as Node | null;
+  // A null target means a click on something unfocusable; the outside-pointer
+  // handler covers real outside clicks, so only close when focus moved elsewhere.
+  if (next && dateMenuRef.value && !dateMenuRef.value.contains(next)) {
+    closeDateMenu();
+  }
 }
 
 function isLexicalWord(value: unknown): value is LexicalWord {
@@ -1105,12 +1316,24 @@ function isLexicalWord(value: unknown): value is LexicalWord {
   return typeof candidate.word === 'string' && candidate.word.trim().length > 0;
 }
 
+/** Abandons any in-flight exact lookup and releases the lookup button. */
+function cancelLookupRequest(): void {
+  lookupSeq += 1;
+  lookupAbort?.abort();
+  lookupAbort = null;
+  isLookingUp.value = false;
+}
+
+function clearLookupFeedback(): void {
+  lookupError.value = null;
+  lookupNotFoundQuery.value = '';
+}
+
 async function applyRandomFilters(): Promise<void> {
   randomTransitionName.value = 'card-fade';
-  lookupSeq += 1;
+  cancelLookupRequest();
   lookedUpWord.value = null;
-  lookupError.value = '';
-  lookupNotFoundMessage.value = '';
+  clearLookupFeedback();
   await prefetch.resetWithFilters(filters);
 }
 
@@ -1141,9 +1364,8 @@ function resetAllFilters(): void {
 
 function showPreviousRandomWord(): void {
   randomTransitionName.value = 'word-prev';
-  lookupSeq += 1;
-  lookupError.value = '';
-  lookupNotFoundMessage.value = '';
+  cancelLookupRequest();
+  clearLookupFeedback();
   if (lookedUpWord.value !== null && prefetch.currentWord.value !== null) {
     lookedUpWord.value = null;
     return;
@@ -1153,11 +1375,13 @@ function showPreviousRandomWord(): void {
 }
 
 async function showNextRandomWord(): Promise<void> {
+  if (!canGoNextRandom.value) {
+    return;
+  }
   randomTransitionName.value = 'word-next';
-  lookupSeq += 1;
+  cancelLookupRequest();
   lookedUpWord.value = null;
-  lookupError.value = '';
-  lookupNotFoundMessage.value = '';
+  clearLookupFeedback();
   await prefetch.nextWord();
 }
 
@@ -1209,28 +1433,38 @@ function closeSuggestions(): void {
   activeSuggestionIndex.value = -1;
 }
 
+/** Cancels the debounce timer and aborts any in-flight suggestion request. */
 function cancelPendingSuggestionSearch(): void {
   if (searchDebounceTimer !== null) {
     window.clearTimeout(searchDebounceTimer);
     searchDebounceTimer = null;
   }
   searchSuggestSeq += 1;
+  searchSuggestAbort?.abort();
+  searchSuggestAbort = null;
   isSearchingSuggestions.value = false;
+}
+
+function ipaVariantQuery(): string {
+  return filters.ipaVariant !== 'both' ? filters.ipaVariant : '';
 }
 
 async function fetchFuzzySuggestions(query: string): Promise<void> {
   const reqSeq = ++searchSuggestSeq;
+  const controller = new AbortController();
+  searchSuggestAbort = controller;
   isSearchingSuggestions.value = true;
+  // Open now so a slow request shows the "searching" row.
+  suggestionsOpen.value = true;
   try {
-    const params = new URLSearchParams({
-      q: query,
-      limit: '8',
-    });
-    if (filters.ipaVariant && filters.ipaVariant !== 'both') {
-      params.set('ipa_variant', filters.ipaVariant);
+    const params = new URLSearchParams({q: query, limit: '8'});
+    const variant = ipaVariantQuery();
+    if (variant) {
+      params.set('ipa_variant', variant);
     }
     const resp = await fetch(`/api/v1/dictionary?${params.toString()}`, {
-      headers: {Accept: 'application/json'},
+      headers: JSON_HEADERS,
+      signal: controller.signal,
     });
     if (reqSeq !== searchSuggestSeq) {
       return;
@@ -1244,9 +1478,7 @@ async function fetchFuzzySuggestions(query: string): Promise<void> {
     if (reqSeq !== searchSuggestSeq) {
       return;
     }
-    const items = Array.isArray(parsed?.data)
-      ? parsed.data.filter(isLexicalWord)
-      : [];
+    const items = Array.isArray(parsed?.data) ? parsed.data.filter(isLexicalWord) : [];
     searchSuggestions.value = items;
     suggestionsOpen.value = items.length > 0;
     activeSuggestionIndex.value = -1;
@@ -1258,19 +1490,21 @@ async function fetchFuzzySuggestions(query: string): Promise<void> {
   } finally {
     if (reqSeq === searchSuggestSeq) {
       isSearchingSuggestions.value = false;
+      searchSuggestAbort = null;
     }
   }
 }
 
 function onLookupInput(): void {
-  lookupNotFoundMessage.value = '';
-  lookupError.value = '';
+  clearLookupFeedback();
   if (!lookupQuery.value) {
     clearLookup();
     return;
   }
+  // The in-flight result would answer a query the reader has already changed.
+  cancelLookupRequest();
   cancelPendingSuggestionSearch();
-  if (countAsciiLetters(lookupQuery.value) < 3) {
+  if (countAsciiLetters(lookupQuery.value) < MIN_SUGGESTION_LETTERS) {
     searchSuggestions.value = [];
     closeSuggestions();
     return;
@@ -1279,26 +1513,39 @@ function onLookupInput(): void {
   searchDebounceTimer = window.setTimeout(() => {
     searchDebounceTimer = null;
     void fetchFuzzySuggestions(snapshotQuery);
-  }, 180);
+  }, SUGGESTION_DEBOUNCE_MS);
 }
 
 function onLookupFocus(): void {
-  if (countAsciiLetters(lookupQuery.value) >= 3 && searchSuggestions.value.length > 0) {
+  if (
+    countAsciiLetters(lookupQuery.value) >= MIN_SUGGESTION_LETTERS &&
+    searchSuggestions.value.length > 0
+  ) {
     suggestionsOpen.value = true;
   }
 }
 
+function moveActiveSuggestion(nextIndex: number): void {
+  activeSuggestionIndex.value = nextIndex;
+  void nextTick(() => {
+    const el = document.getElementById(suggestionOptionId(nextIndex));
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({block: 'nearest'});
+    }
+  });
+}
+
 function onLookupKeydown(event: KeyboardEvent): void {
-  if (!suggestionsOpen.value || searchSuggestions.value.length === 0) {
+  if (!suggestionsListVisible.value) {
     return;
   }
   const total = searchSuggestions.value.length;
   if (event.key === 'ArrowDown') {
     event.preventDefault();
-    activeSuggestionIndex.value = (activeSuggestionIndex.value + 1) % total;
+    moveActiveSuggestion((activeSuggestionIndex.value + 1) % total);
   } else if (event.key === 'ArrowUp') {
     event.preventDefault();
-    activeSuggestionIndex.value = (activeSuggestionIndex.value - 1 + total) % total;
+    moveActiveSuggestion((activeSuggestionIndex.value - 1 + total) % total);
   } else if (event.key === 'Escape') {
     event.preventDefault();
     closeSuggestions();
@@ -1316,73 +1563,77 @@ function selectSearchSuggestion(item: LexicalWord): void {
   lookupQuery.value = item.word;
   searchSuggestions.value = [];
   closeSuggestions();
+  // Show the suggestion immediately; the exact lookup then adds examples.
   lookedUpWord.value = item;
   void lookupExactWord();
 }
 
 function clearLookup(): void {
   cancelPendingSuggestionSearch();
+  cancelLookupRequest();
   searchSuggestions.value = [];
   closeSuggestions();
   lookupQuery.value = '';
-  lookupError.value = '';
-  lookupNotFoundMessage.value = '';
+  clearLookupFeedback();
   lookedUpWord.value = null;
 }
 
 async function lookupExactWord(): Promise<void> {
+  cancelPendingSuggestionSearch();
   closeSuggestions();
-  const reqSeq = ++lookupSeq;
+  cancelLookupRequest();
+  const reqSeq = lookupSeq;
   const query = lookupQuery.value;
-  lookupError.value = '';
-  lookupNotFoundMessage.value = '';
+  clearLookupFeedback();
   if (!query) {
     lookedUpWord.value = null;
     return;
   }
   randomTransitionName.value = 'card-fade';
   isLookingUp.value = true;
+  const controller = new AbortController();
+  lookupAbort = controller;
   try {
-    const encoded = encodeURIComponent(query);
-    const resp = await fetch(`/api/v1/dictionary/${encoded}`, {
-      headers: {Accept: 'application/json'},
+    const variant = ipaVariantQuery();
+    const suffix = variant ? `?ipa_variant=${variant}` : '';
+    const resp = await fetch(`/api/v1/dictionary/${encodeURIComponent(query)}${suffix}`, {
+      headers: JSON_HEADERS,
+      signal: controller.signal,
     });
     if (reqSeq !== lookupSeq) {
       return;
     }
     if (!resp.ok) {
       if (resp.status === 404) {
-        lookupNotFoundMessage.value = t('explore.notFound', {query});
+        lookupNotFoundQuery.value = query;
         return;
       }
-      const errBody = (await resp.json().catch(() => null)) as {
-        detail?: string;
-      } | null;
+      const errBody = (await resp.json().catch(() => null)) as {detail?: string} | null;
       if (reqSeq !== lookupSeq) {
         return;
       }
-      lookupError.value =
-        errBody?.detail ?? t('explore.lookupFailedStatus', {status: resp.status});
+      lookupError.value = errBody?.detail
+        ? rawMessage(errBody.detail)
+        : keyedMessage('explore.lookupFailedStatus', {status: resp.status});
       return;
     }
-    const parsed = (await resp.json().catch(() => null)) as {
-      data?: unknown;
-    } | null;
+    const parsed = (await resp.json().catch(() => null)) as {data?: unknown} | null;
     if (reqSeq !== lookupSeq) {
       return;
     }
     if (parsed === null || !isLexicalWord(parsed.data)) {
-      lookupError.value = t('explore.lookupFailedFormat', {query});
+      lookupError.value = keyedMessage('explore.lookupFailedFormat', {query});
       return;
     }
     lookedUpWord.value = parsed.data;
-  } catch (err: unknown) {
+  } catch {
     if (reqSeq === lookupSeq) {
-      lookupError.value = err instanceof Error ? err.message : t('explore.lookupError');
+      lookupError.value = keyedMessage('explore.lookupError');
     }
   } finally {
     if (reqSeq === lookupSeq) {
       isLookingUp.value = false;
+      lookupAbort = null;
     }
   }
 }
@@ -1393,9 +1644,7 @@ async function loadRandomQuote(): Promise<void> {
   }
   isLoadingQuote.value = true;
   try {
-    const resp = await fetch('/api/v1/quotes/random?count=1', {
-      headers: {Accept: 'application/json'},
-    });
+    const resp = await fetch('/api/v1/quotes/random?count=1', {headers: JSON_HEADERS});
     if (!resp.ok) {
       return;
     }
@@ -1408,15 +1657,49 @@ async function loadRandomQuote(): Promise<void> {
   }
 }
 
+/** Refreshes only the server clock (date, timezone, next midnight), not the shown edition. */
+async function refreshServerClock(): Promise<void> {
+  try {
+    const resp = await fetch('/api/v1/daily', {headers: JSON_HEADERS, cache: 'no-cache'});
+    if (!resp.ok) {
+      return;
+    }
+    const env = (await resp.json()) as ApiEnvelope<DailyEdition>;
+    applyServerClock(env.meta, {countdown: true});
+  } catch {
+    // Retried on the next visibilitychange via rolloverRefreshPending.
+  }
+}
+
+/** Starts the countdown when only past editions have been loaded (e.g. a `?date=` link). */
+function ensureServerClock(): void {
+  if (rolloverDeadlineMs !== null || rolloverRefreshInFlight || clockRefreshInFlight) {
+    return;
+  }
+  clockRefreshInFlight = true;
+  void refreshServerClock().finally(() => {
+    clockRefreshInFlight = false;
+    if (rolloverDeadlineMs === null) {
+      rolloverRefreshPending = true;
+    }
+  });
+}
+
 function triggerRolloverRefresh(): void {
   if (rolloverRefreshInFlight) {
     return;
   }
+  // Readers on today's edition move to the new day; readers browsing an older
+  // date keep their page and only get a fresh server clock and history list.
+  const followToday = !isViewingHistoryDate.value;
   rolloverDeadlineMs = null;
   rolloverRemainingSec.value = 0;
   rolloverRefreshInFlight = true;
   rolloverRefreshPending = false;
-  void Promise.all([loadDailyEdition(''), loadDailyHistory()]).finally(() => {
+  const editionTask = followToday
+    ? loadDailyEdition('', {keepEditionOnFailure: true})
+    : refreshServerClock();
+  void Promise.all([editionTask, loadDailyHistory()]).finally(() => {
     rolloverRefreshInFlight = false;
     if (rolloverDeadlineMs === null) {
       rolloverRefreshPending = true;
@@ -1450,7 +1733,7 @@ function handleVisibilityChange(): void {
 function handleOutsidePointerDown(event: PointerEvent): void {
   const target = event.target as Node | null;
   if (dateMenuOpen.value && dateMenuRef.value && target && !dateMenuRef.value.contains(target)) {
-    dateMenuOpen.value = false;
+    closeDateMenu();
   }
   if (suggestionsOpen.value && searchBoxRef.value && target && !searchBoxRef.value.contains(target)) {
     closeSuggestions();
@@ -1459,7 +1742,7 @@ function handleOutsidePointerDown(event: PointerEvent): void {
 
 function handleGlobalKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape' && dateMenuOpen.value) {
-    dateMenuOpen.value = false;
+    closeDateMenu({restoreFocus: true});
     return;
   }
   const target = event.target as HTMLElement | null;
@@ -1478,7 +1761,7 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
     return;
   }
   if (activeView.value === 'explore') {
-    if (event.key === 'ArrowRight' && !prefetch.isLoading.value) {
+    if (event.key === 'ArrowRight' && canGoNextRandom.value) {
       event.preventDefault();
       void showNextRandomWord();
     } else if (event.key === 'ArrowLeft' && canGoBackRandom.value) {
@@ -1489,17 +1772,12 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
-  initLocalePreference();
-  activeView.value = readInitialViewFromUrl();
-  const initialDate = readInitialDateFromUrl();
   if (initialDate.hadInvalid) {
     syncDateQueryParam(null);
   }
   void Promise.all([
     loadServiceMeta(),
-    loadDailyEdition(initialDate.date, {
-      fromInitialUrl: initialDate.date.length > 0,
-    }),
+    loadDailyEdition(initialDate.date, {fromInitialUrl: initialDate.date.length > 0}),
     loadDailyHistory(),
     prefetch.resetWithFilters(filters),
     loadRandomQuote(),
@@ -1513,6 +1791,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   cancelPendingSuggestionSearch();
+  cancelLookupRequest();
   if (countdownTimer !== null) {
     window.clearInterval(countdownTimer);
     countdownTimer = null;

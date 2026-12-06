@@ -96,17 +96,6 @@ export interface ServiceMeta {
   attributions?: string[];
 }
 
-/** Supported output formats exposed by the dual-track content negotiator. */
-export type OutputFormat =
-  | 'json'
-  | 'text'
-  | 'csv'
-  | 'xml'
-  | 'yaml'
-  | 'markdown'
-  | 'svg'
-  | 'js';
-
 /** Filter state controlling random word sampling. */
 export interface RandomFilterOptions {
   cefr: string;

@@ -132,6 +132,8 @@ const props = defineProps<{
 const {t} = useI18n();
 const speakingAccent = ref<'en-GB' | 'en-US' | null>(null);
 let speakResetTimer: number | null = null;
+/** The utterance whose events may still update `speakingAccent`. */
+let activeUtterance: SpeechSynthesisUtterance | null = null;
 
 const isInferredCefr = computed<boolean>(
   () => props.word.cefr_source === 'inferred',
@@ -250,21 +252,29 @@ function speakWord(text: string, lang: 'en-GB' | 'en-US'): void {
     return;
   }
   clearSpeakTimer();
+  // cancel() fires `error`/`end` on the previous utterance asynchronously; the
+  // identity check below keeps those late events from clearing the new state.
+  activeUtterance = null;
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = lang;
   utterance.rate = 0.92;
+  activeUtterance = utterance;
   speakingAccent.value = lang;
-  utterance.onend = () => {
+  const finish = (): void => {
+    if (activeUtterance !== utterance) {
+      return;
+    }
+    activeUtterance = null;
     speakingAccent.value = null;
     clearSpeakTimer();
   };
-  utterance.onerror = () => {
-    speakingAccent.value = null;
-    clearSpeakTimer();
-  };
+  utterance.onend = finish;
+  utterance.onerror = finish;
   speakResetTimer = window.setTimeout(() => {
-    speakingAccent.value = null;
+    if (activeUtterance === utterance) {
+      speakingAccent.value = null;
+    }
     speakResetTimer = null;
   }, 2600);
   window.speechSynthesis.speak(utterance);
@@ -272,5 +282,10 @@ function speakWord(text: string, lang: 'en-GB' | 'en-US'): void {
 
 onUnmounted(() => {
   clearSpeakTimer();
+  // Stop reading a word whose card is no longer on screen.
+  if (activeUtterance !== null && typeof window !== 'undefined' && window.speechSynthesis) {
+    activeUtterance = null;
+    window.speechSynthesis.cancel();
+  }
 });
 </script>
