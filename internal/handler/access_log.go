@@ -65,7 +65,7 @@ func (w *responseStats) Write(body []byte) (int, error) {
 	return n, err
 }
 
-func (a *API) observeRequest(mux *http.ServeMux, next http.Handler) http.Handler {
+func (a *API) observeRequest(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		id := a.assignRequestID(r)
@@ -75,7 +75,7 @@ func (a *API) observeRequest(mux *http.ServeMux, next http.Handler) http.Handler
 		originalPath := r.URL.Path
 		r = withPathExtension(r.WithContext(context.WithValue(r.Context(), requestIDKey, id)))
 		stats := &responseStats{ResponseWriter: w}
-		next.ServeHTTP(stats, r)
+		a.serveRequest(stats, r, clientIP, mux)
 		status := stats.status
 		if status == 0 {
 			status = http.StatusOK

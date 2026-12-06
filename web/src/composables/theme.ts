@@ -1,5 +1,5 @@
 /**
- * @fileoverview Theme preference management (system / light / dark) persisted in localStorage.
+ * @fileoverview Theme preference management (light / dark, defaulting to system) persisted in localStorage.
  * Applies `data-theme` on `<html>` without inline scripts to stay compliant with strict CSP.
  */
 
@@ -14,30 +14,21 @@ export type EffectiveTheme = 'light' | 'dark';
 /** localStorage key storing the user's explicit theme preference. */
 export const THEME_STORAGE_KEY = 'ode-theme';
 
-const THEME_CYCLE: readonly ThemePreference[] = ['system', 'light', 'dark'];
-
-const THEME_LABELS: Record<ThemePreference, string> = {
-  system: '跟随系统',
-  light: '浅色',
-  dark: '深色',
-};
-
 /** State and actions exposed by `useTheme`. */
 export interface ThemeController {
   preference: Ref<ThemePreference>;
   effectiveTheme: ComputedRef<EffectiveTheme>;
-  themeLabel: ComputedRef<string>;
-  cycleTheme: () => void;
+  toggleTheme: () => void;
 }
 
 /** Reads the persisted theme preference, falling back to `'system'` on storage errors. */
-export function readStoredThemePreference(): ThemePreference {
+function readStoredThemePreference(): ThemePreference {
   if (typeof window === 'undefined') {
     return 'system';
   }
   try {
     const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (raw === 'light' || raw === 'dark' || raw === 'system') {
+    if (raw === 'light' || raw === 'dark') {
       return raw;
     }
     return 'system';
@@ -46,7 +37,7 @@ export function readStoredThemePreference(): ThemePreference {
   }
 }
 
-function writeStoredThemePreference(pref: ThemePreference): void {
+function writeStoredThemePreference(pref: EffectiveTheme): void {
   if (typeof window === 'undefined') {
     return;
   }
@@ -57,8 +48,30 @@ function writeStoredThemePreference(pref: ThemePreference): void {
   }
 }
 
+/**
+ * Keeps `<meta name="theme-color">` in step with an explicit theme choice.
+ * index.html ships one tag per `prefers-color-scheme`; with an explicit choice
+ * both tags take the page's canvas color, and with `system` they are restored.
+ */
+function syncThemeColorMeta(pref: ThemePreference): void {
+  const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+  if (metas.length === 0) {
+    return;
+  }
+  let color = '';
+  if (pref !== 'system' && typeof getComputedStyle === 'function') {
+    color = getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas').trim();
+  }
+  for (const meta of metas) {
+    if (meta.dataset.defaultContent === undefined) {
+      meta.dataset.defaultContent = meta.content;
+    }
+    meta.content = color || meta.dataset.defaultContent;
+  }
+}
+
 /** Applies or clears `html[data-theme]` so CSS rules match the chosen preference. */
-export function applyThemeAttribute(pref: ThemePreference): void {
+function applyThemeAttribute(pref: ThemePreference): void {
   if (typeof document === 'undefined') {
     return;
   }
@@ -67,6 +80,7 @@ export function applyThemeAttribute(pref: ThemePreference): void {
   } else {
     document.documentElement.removeAttribute('data-theme');
   }
+  syncThemeColorMeta(pref);
 }
 
 /** Initializes `html[data-theme]` from storage before mounting the Vue app. */
@@ -105,11 +119,9 @@ export function useTheme(): ThemeController {
     return preference.value;
   });
 
-  const themeLabel = computed<string>(() => THEME_LABELS[preference.value]);
-
-  function cycleTheme(): void {
-    const idx = THEME_CYCLE.indexOf(preference.value);
-    const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length] ?? 'system';
+  /** Toggles directly between light and dark based on the currently active theme. */
+  function toggleTheme(): void {
+    const next: EffectiveTheme = effectiveTheme.value === 'dark' ? 'light' : 'dark';
     preference.value = next;
     applyThemeAttribute(next);
     writeStoredThemePreference(next);
@@ -119,26 +131,23 @@ export function useTheme(): ThemeController {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return;
     }
-    try {
-      mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-      systemDark.value = mediaQuery.matches;
+    mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    systemDark.value = mediaQuery.matches;
+    if (typeof mediaQuery.addEventListener === 'function') {
       mediaQuery.addEventListener('change', onMediaChange);
-    } catch {
-      mediaQuery = null;
     }
   });
 
   onUnmounted(() => {
-    if (mediaQuery !== null) {
+    if (mediaQuery && typeof mediaQuery.removeEventListener === 'function') {
       mediaQuery.removeEventListener('change', onMediaChange);
-      mediaQuery = null;
     }
+    mediaQuery = null;
   });
 
   return {
     preference,
     effectiveTheme,
-    themeLabel,
-    cycleTheme,
+    toggleTheme,
   };
 }

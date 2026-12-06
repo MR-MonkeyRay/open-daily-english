@@ -23,6 +23,7 @@ func TestResolveAndNormalize(t *testing.T) {
 		allowed map[string]bool
 		want    string
 		wantErr error
+		wantMsg string
 	}{
 		{
 			name:   "query_format_overrides_accept",
@@ -31,11 +32,18 @@ func TestResolveAndNormalize(t *testing.T) {
 			want:   formatter.FormatYAML,
 		},
 		{
-			name:    "path_extension_overrides_accept",
-			target:  "/api/v1/daily",
+			name:    "path_extension_overrides_query_and_accept",
+			target:  "/api/v1/daily?format=yaml",
 			pathExt: ".svg",
 			accept:  "application/json",
 			want:    formatter.FormatSVG,
+		},
+		{
+			name:    "invalid_path_extension_does_not_fall_back_to_query",
+			target:  "/api/v1/daily?format=yaml",
+			pathExt: ".protobuf",
+			wantErr: formatter.ErrUnsupportedFormat,
+			wantMsg: `unsupported format parameter: ".protobuf"`,
 		},
 		{
 			name:   "weighted_accept_picks_highest_q",
@@ -78,6 +86,9 @@ func TestResolveAndNormalize(t *testing.T) {
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("Resolve(%q) error = %v, want errors.Is(_, %v)", tc.target, err, tc.wantErr)
+				}
+				if tc.wantMsg != "" && err.Error() != tc.wantMsg {
+					t.Errorf("Resolve(%q) error = %q, want %q", tc.target, err, tc.wantMsg)
 				}
 				return
 			}

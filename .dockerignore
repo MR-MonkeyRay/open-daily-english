@@ -28,7 +28,6 @@ web/*.tsbuildinfo
 web/src/**/*.test.ts
 
 # Python test suite, SQL admin templates, and bytecode caches
-__pycache__
 **/__pycache__
 *.py[cod]
 **/.pytest_cache

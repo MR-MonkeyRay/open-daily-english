@@ -4,6 +4,7 @@
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {ApiEnvelope, LexicalWord, RandomFilterOptions} from '../types';
+import {initLocalePreference, LOCALE_STORAGE_KEY} from './i18n';
 import {useWordPrefetchQueue} from './prefetch_queue';
 
 function makeWord(id: number, word: string): LexicalWord {
@@ -35,6 +36,10 @@ const DEFAULT_FILTERS: RandomFilterOptions = {
 
 describe('useWordPrefetchQueue', () => {
   beforeEach(() => {
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    Object.defineProperty(navigator, 'languages', {configurable: true, value: ['zh-CN']});
+    Object.defineProperty(navigator, 'language', {configurable: true, value: 'zh-CN'});
+    initLocalePreference();
     vi.restoreAllMocks();
   });
 
@@ -129,22 +134,40 @@ describe('useWordPrefetchQueue', () => {
     expect(pq.currentWord.value?.word).toBe('c2-mastery');
   });
 
-  it('surfaces friendly messages on empty filter match and HTTP errors', async () => {
+  it('reports an empty filter match as empty (not an error) and HTTP failures as localized errors', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
+        new Response(JSON.stringify(makeEnvelope([makeWord(1, 'kept')])), {status: 200}),
+      )
+      .mockResolvedValueOnce(
         new Response(JSON.stringify(makeEnvelope([])), {status: 200}),
       )
+      .mockResolvedValueOnce(new Response(JSON.stringify(makeEnvelope([makeWord(2, 'stale')])), {status: 200}))
       .mockResolvedValueOnce(new Response('Internal Error', {status: 500}));
     vi.stubGlobal('fetch', fetchMock);
 
     const pq = useWordPrefetchQueue(DEFAULT_FILTERS);
+    await pq.resetWithFilters(DEFAULT_FILTERS);
+    expect(pq.currentWord.value?.word).toBe('kept');
+
     await pq.resetWithFilters({...DEFAULT_FILTERS, cefr: 'C2'});
     expect(pq.currentWord.value).toBeNull();
-    expect(pq.errorMessage.value).toContain('未找到匹配单词');
+    expect(pq.isEmpty.value).toBe(true);
+    expect(pq.errorMessage.value).toBe('');
 
+    await pq.resetWithFilters({...DEFAULT_FILTERS, cefr: 'A1'});
+    expect(pq.isEmpty.value).toBe(false);
     await pq.resetWithFilters({...DEFAULT_FILTERS, cefr: 'B1'});
-    expect(pq.errorMessage.value).toContain('HTTP 500');
+    // A failed reset must not leave a word from the previous filters on screen.
+    expect(pq.currentWord.value).toBeNull();
+    expect(pq.isEmpty.value).toBe(false);
+    expect(pq.errorMessage.value).toBe('加载随机词卡失败 (HTTP 500)');
+
+    // The message is stored as a key, so it follows the UI language.
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
+    initLocalePreference();
+    expect(pq.errorMessage.value).toBe('Failed to load random words (HTTP 500)');
   });
 
   it('awaits an in-flight low-watermark refill when the queue empties', async () => {
@@ -292,5 +315,10 @@ describe('useWordPrefetchQueue', () => {
     expect(pq.errorMessage.value).toContain('HTTP 500');
     expect(pq.errorMessage.value).not.toContain('暂无匹配词条');
     expect(pq.isLoading.value).toBe(false);
+
+    // Going back to an earlier card dismisses the failed-refill error.
+    pq.previousWord();
+    expect(pq.currentWord.value?.word).toBe('word-5');
+    expect(pq.errorMessage.value).toBe('');
   });
 });

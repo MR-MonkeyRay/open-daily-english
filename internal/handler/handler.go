@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -33,6 +34,7 @@ var (
 	historyFmtSet = stringSet([]string{"json", "csv", "xml", "yaml", "markdown"})
 	metaFmtSet    = stringSet([]string{"json", "yaml"})
 	wordFmtSet    = stringSet([]string{"json", "text", "markdown", "xml", "yaml", "svg"})
+	searchFmtSet  = stringSet([]string{formatter.FormatJSON})
 	validInclude  = stringSet([]string{"ipa", "senses", "zh", "en", "examples", "exchange", "tags"})
 	extEndpoints  = map[string]bool{
 		"/api/v1/daily":         true,
@@ -62,6 +64,7 @@ type dataStore interface {
 	FetchWordsByIDs(ctx context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error)
 	FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error)
 	FetchWordByHeadword(ctx context.Context, headword string, includeExamples bool) (*lexicon.Word, error)
+	SearchWords(ctx context.Context, query string, limit int) ([]lexicon.Word, error)
 }
 
 // snapshotProvider returns the active lock-free lexical snapshot (satisfied by *store.Reloader).
@@ -146,17 +149,16 @@ func (a *API) Routes() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/quotes/random", a.handleRandomQuotes)
 
+	mux.HandleFunc("GET /api/v1/dictionary", a.handleWordSearch)
 	mux.HandleFunc("GET /api/v1/dictionary/{word}", a.handleWordLookup)
 	mux.HandleFunc("GET /api/v1/words/{word}", a.handleWordLookup)
 
-	return a.observeRequest(mux, a.withMiddlewares(mux))
+	return a.observeRequest(mux)
 }
 
 func pathExtFromContext(r *http.Request) string {
-	if v, ok := r.Context().Value(pathExtKey).(string); ok {
-		return v
-	}
-	return ""
+	ext, _ := r.Context().Value(pathExtKey).(string)
+	return ext
 }
 
 func (a *API) handleLivez(w http.ResponseWriter, _ *http.Request) {
@@ -182,7 +184,8 @@ func (a *API) handleReadyz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
-	if err := validateAllowedParams(r, "format"); err != nil {
+	query := r.URL.Query()
+	if err := validateAllowedParams(query, "format"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
 	}
@@ -237,7 +240,8 @@ func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
-	if err := validateAllowedParams(r, "date", "include", "ipa_variant", "format", "theme", "select", "examples"); err != nil {
+	query := r.URL.Query()
+	if err := validateAllowedParams(query, "date", "include", "ipa_variant", "format", "theme", "select", "examples"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
 	}
@@ -247,7 +251,7 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	includeSet, ipaVar, includeEx, err := parseProjectionParams(r, true)
+	includeSet, ipaVar, includeEx, err := parseProjectionParams(query)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Projection Parameter", err.Error())
 		return
@@ -255,11 +259,11 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 
 	now := a.clk.Now()
 	today := clock.FormatDate(now)
-	targetDate := strings.TrimSpace(r.URL.Query().Get("date"))
+	targetDate := strings.TrimSpace(query.Get("date"))
 	if targetDate == "" {
 		targetDate = today
 	} else {
-		if _, err := time.Parse("2006-01-02", targetDate); err != nil {
+		if _, err := time.Parse(time.DateOnly, targetDate); err != nil {
 			formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Date Format", "date parameter must follow YYYY-MM-DD")
 			return
 		}
@@ -289,9 +293,9 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 	ed := resolved.Edition
 	ed.Word = lexicon.ProjectWord(ed.Word, includeSet, ipaVar)
 
+	rollover := clock.SecondsUntilNextMidnight(now)
 	if targetDate == today {
-		remSec := clock.SecondsUntilNextMidnight(now)
-		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", remSec))
+		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", rollover))
 	} else if resolved.Persisted && resolved.FallbackFrom == "" && ed.Date == targetDate {
 		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
 	} else {
@@ -299,16 +303,17 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 	}
 
 	meta := a.buildMeta(now, snap.Version, 1, "", resolved.FallbackFrom)
-	meta.NextRolloverInSec = clock.SecondsUntilNextMidnight(now)
+	meta.NextRolloverInSec = rollover
 
 	renderResponse(w, r, format, lexicon.Envelope{Data: &ed, Meta: meta}, formatter.Options{
-		Selector: r.URL.Query().Get("select"),
-		Theme:    r.URL.Query().Get("theme"),
+		Selector: query.Get("select"),
+		Theme:    query.Get("theme"),
 	})
 }
 
 func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
-	if err := validateAllowedParams(r, "days", "before", "format"); err != nil {
+	query := r.URL.Query()
+	if err := validateAllowedParams(query, "days", "before", "format"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
 	}
@@ -321,17 +326,17 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 	now := a.clk.Now()
 	today := clock.FormatDate(now)
 
-	days, err := parseIntParam(r, "days", 7, 1, 30)
+	days, err := parseIntParam(query, "days", 7, 1, 30)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Days Parameter", err.Error())
 		return
 	}
 
-	before := strings.TrimSpace(r.URL.Query().Get("before"))
+	before := strings.TrimSpace(query.Get("before"))
 	if before == "" {
 		before = today
 	} else {
-		if _, err := time.Parse("2006-01-02", before); err != nil || before > today {
+		if _, err := time.Parse(time.DateOnly, before); err != nil || before > today {
 			formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Before Parameter", "before must be YYYY-MM-DD not exceeding server local date")
 			return
 		}
@@ -361,8 +366,9 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
 	if err := validateAllowedParams(
-		r,
+		query,
 		"pool", "count", "seed", "cefr", "tag", "pos", "diff",
 		"min_len", "max_len", "include", "examples", "ipa_variant",
 		"format", "theme", "select",
@@ -376,7 +382,6 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := r.URL.Query()
 	pool, specified := query["pool"]
 	if specified && (len(pool) != 1 || (pool[0] != "core" && pool[0] != "all")) {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Pool Parameter", "pool must be core or all")
@@ -384,27 +389,27 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 	}
 	coreOnly := !specified || pool[0] == "core"
 
-	count, err := parseIntParam(r, "count", 1, 1, 50)
+	count, err := parseIntParam(query, "count", 1, 1, 50)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Count Parameter", err.Error())
 		return
 	}
-	diff, err := parseIntParam(r, "diff", 0, 0, 5)
+	diff, err := parseIntParam(query, "diff", 0, 0, 5)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Diff Parameter", err.Error())
 		return
 	}
-	minLen, err := parseIntParam(r, "min_len", 0, 0, 64)
+	minLen, err := parseIntParam(query, "min_len", 0, 0, 64)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Min Length Parameter", err.Error())
 		return
 	}
-	maxLen, err := parseIntParam(r, "max_len", 0, 0, 64)
+	maxLen, err := parseIntParam(query, "max_len", 0, 0, 64)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Max Length Parameter", err.Error())
 		return
 	}
-	if minLen > 0 && maxLen > 0 && minLen > maxLen {
+	if maxLen > 0 && minLen > maxLen {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Length Range", "min_len cannot exceed max_len")
 		return
 	}
@@ -419,8 +424,8 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid CEFR Parameter", err.Error())
 		return
 	}
-	tagSet := parseCSVSet(query.Get("tag"), true)
-	includeSet, ipaVar, includeEx, err := parseProjectionParams(r, true)
+	tagSet := parseCSVSet(query.Get("tag"))
+	includeSet, ipaVar, includeEx, err := parseProjectionParams(query)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Projection Parameter", err.Error())
 		return
@@ -469,7 +474,8 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
-	if err := validateAllowedParams(r, "count", "seed", "category", "min_len", "max_len", "format", "theme", "select"); err != nil {
+	query := r.URL.Query()
+	if err := validateAllowedParams(query, "count", "seed", "category", "min_len", "max_len", "format", "theme", "select"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
 	}
@@ -479,22 +485,22 @@ func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	count, err := parseIntParam(r, "count", 1, 1, 20)
+	count, err := parseIntParam(query, "count", 1, 1, 20)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Count Parameter", err.Error())
 		return
 	}
-	minLen, err := parseIntParam(r, "min_len", 0, 0, 1000)
+	minLen, err := parseIntParam(query, "min_len", 0, 0, 1000)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Min Length Parameter", err.Error())
 		return
 	}
-	maxLen, err := parseIntParam(r, "max_len", 0, 0, 1000)
+	maxLen, err := parseIntParam(query, "max_len", 0, 0, 1000)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Max Length Parameter", err.Error())
 		return
 	}
-	if minLen > 0 && maxLen > 0 && minLen > maxLen {
+	if maxLen > 0 && minLen > maxLen {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Length Range", "min_len cannot exceed max_len")
 		return
 	}
@@ -505,8 +511,8 @@ func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	seed := strings.TrimSpace(r.URL.Query().Get("seed"))
-	cats := parseCSVSet(r.URL.Query().Get("category"), true)
+	seed := strings.TrimSpace(query.Get("seed"))
+	cats := parseCSVSet(query.Get("category"))
 	ids := snap.SampleQuotes(sampler.QuoteFilter{
 		Count:      count,
 		Seed:       seed,
@@ -530,13 +536,81 @@ func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
 	now := a.clk.Now()
 	meta := a.buildMeta(now, snap.Version, len(quotes), seed, "")
 	renderResponse(w, r, format, lexicon.Envelope{Data: quotes, Meta: meta}, formatter.Options{
-		Selector: r.URL.Query().Get("select"),
-		Theme:    r.URL.Query().Get("theme"),
+		Selector: query.Get("select"),
+		Theme:    query.Get("theme"),
 	})
 }
 
+func countASCIILetters(s string) int {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			n++
+		}
+	}
+	return n
+}
+
+func (a *API) handleWordSearch(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	if err := validateAllowedParams(query, "q", "limit", "ipa_variant"); err != nil {
+		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
+		return
+	}
+	format, err := formatter.Resolve(r, "", searchFmtSet)
+	if err != nil {
+		writeNegotiationProblem(w, err)
+		return
+	}
+
+	rawQ := strings.TrimSpace(query.Get("q"))
+	if countASCIILetters(rawQ) < 3 {
+		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", "q must contain at least 3 letters")
+		return
+	}
+
+	limit := 8
+	if rawLimit := strings.TrimSpace(query.Get("limit")); rawLimit != "" {
+		v, err := strconv.Atoi(rawLimit)
+		if err != nil || v < 1 || v > 20 {
+			formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", "limit must be an integer between 1 and 20")
+			return
+		}
+		limit = v
+	}
+
+	includeSet, ipaVar, _, err := parseProjectionParams(query)
+	if err != nil {
+		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Projection Parameter", err.Error())
+		return
+	}
+
+	items, err := a.db.SearchWords(r.Context(), rawQ, limit)
+	if err != nil {
+		writeServerError(w, r, http.StatusInternalServerError, "Lookup Error", "word search", err)
+		return
+	}
+
+	projected := make([]lexicon.Word, 0, len(items))
+	for _, item := range items {
+		projected = append(projected, lexicon.ProjectWord(item, includeSet, ipaVar))
+	}
+
+	var ver uint64
+	if snap := a.mgr.Snapshot(); snap != nil {
+		ver = snap.Version
+	}
+
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	now := a.clk.Now()
+	meta := a.buildMeta(now, ver, len(projected), "", "")
+	renderResponse(w, r, format, lexicon.Envelope{Data: projected, Meta: meta}, formatter.Options{})
+}
+
 func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
-	if err := validateAllowedParams(r, "include", "examples", "ipa_variant", "format", "theme"); err != nil {
+	query := r.URL.Query()
+	if err := validateAllowedParams(query, "include", "examples", "ipa_variant", "format", "theme"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
 	}
@@ -556,7 +630,7 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	includeSet, ipaVar, includeEx, err := parseProjectionParams(r, true)
+	includeSet, ipaVar, includeEx, err := parseProjectionParams(query)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Projection Parameter", err.Error())
 		return
@@ -582,7 +656,7 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
 	now := a.clk.Now()
 	meta := a.buildMeta(now, ver, 1, "", "")
 	renderResponse(w, r, format, lexicon.Envelope{Data: &projected, Meta: meta}, formatter.Options{
-		Theme: r.URL.Query().Get("theme"),
+		Theme: query.Get("theme"),
 	})
 }
 
@@ -599,48 +673,50 @@ func (a *API) buildMeta(now time.Time, ver uint64, count int, seed, fallback str
 	}
 }
 
-func (a *API) withMiddlewares(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", a.corsOrigin)
-		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type, If-None-Match")
-		w.Header().Set("Access-Control-Max-Age", "86400")
-		if a.limiter != nil {
-			w.Header().Set("Access-Control-Expose-Headers", "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Dataset-Version, X-Server-Timezone, X-Service-Version, ETag, X-Request-ID")
-		} else {
-			w.Header().Set("Access-Control-Expose-Headers", "X-Dataset-Version, X-Server-Timezone, X-Service-Version, ETag, X-Request-ID")
-		}
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Server-Timezone", a.clk.TimezoneName())
-		w.Header().Set("X-Service-Version", version.Current().Version)
-		if snap := a.mgr.Snapshot(); snap != nil {
-			w.Header().Set("X-Dataset-Version", strconv.FormatUint(snap.Version, 10))
-		}
+// allowedMethods lists every method the API serves, for CORS preflight and 405 responses.
+const allowedMethods = "GET, HEAD, OPTIONS"
 
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
+func (a *API) serveRequest(w http.ResponseWriter, r *http.Request, clientIP string, next http.Handler) {
+	w.Header().Set("Access-Control-Allow-Origin", a.corsOrigin)
+	w.Header().Set("Access-Control-Allow-Methods", allowedMethods)
+	w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type, If-None-Match")
+	w.Header().Set("Access-Control-Max-Age", "86400")
+	if a.limiter != nil {
+		w.Header().Set("Access-Control-Expose-Headers", "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Dataset-Version, X-Server-Timezone, X-Service-Version, ETag, X-Request-ID")
+	} else {
+		w.Header().Set("Access-Control-Expose-Headers", "X-Dataset-Version, X-Server-Timezone, X-Service-Version, ETag, X-Request-ID")
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Server-Timezone", a.clk.TimezoneName())
+	w.Header().Set("X-Service-Version", version.Current().Version)
+	if snap := a.mgr.Snapshot(); snap != nil {
+		w.Header().Set("X-Dataset-Version", strconv.FormatUint(snap.Version, 10))
+	}
+
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", allowedMethods)
+		formatter.WriteProblem(w, http.StatusMethodNotAllowed, "Method Not Allowed", "only GET, HEAD, and OPTIONS are supported")
+		return
+	}
+
+	if a.limiter != nil && !rateLimitExempt(r.URL.Path) {
+		ok, rem, retryAfter := a.limiter.allow(clientIP)
+		w.Header().Set("RateLimit-Limit", strconv.Itoa(a.limiter.burst))
+		w.Header().Set("RateLimit-Remaining", strconv.Itoa(rem))
+		reset := strconv.Itoa(max(retryAfter, 1))
+		w.Header().Set("RateLimit-Reset", reset)
+		if !ok {
+			w.Header().Set("Retry-After", reset)
+			formatter.WriteProblem(w, http.StatusTooManyRequests, "Too Many Requests", "rate limit exceeded; respect Retry-After")
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			formatter.WriteProblem(w, http.StatusMethodNotAllowed, "Method Not Allowed", "only GET, HEAD, and OPTIONS are supported")
-			return
-		}
+	}
 
-		if a.limiter != nil && !rateLimitExempt(r.URL.Path) {
-			ip := extractClientIP(r, a.trustedProxies)
-			ok, rem, retryAfter := a.limiter.allow(ip)
-			w.Header().Set("RateLimit-Limit", strconv.Itoa(a.limiter.burst))
-			w.Header().Set("RateLimit-Remaining", strconv.Itoa(rem))
-			w.Header().Set("RateLimit-Reset", strconv.Itoa(max(retryAfter, 1)))
-			if !ok {
-				w.Header().Set("Retry-After", strconv.Itoa(max(retryAfter, 1)))
-				formatter.WriteProblem(w, http.StatusTooManyRequests, "Too Many Requests", "rate limit exceeded; respect Retry-After")
-				return
-			}
-		}
-
-		next.ServeHTTP(w, r)
-	})
+	next.ServeHTTP(w, r)
 }
 
 func withPathExtension(r *http.Request) *http.Request {
@@ -662,9 +738,9 @@ func rateLimitExempt(path string) bool {
 	return false
 }
 
-func validateAllowedParams(r *http.Request, allowed ...string) error {
+func validateAllowedParams(query url.Values, allowed ...string) error {
 	allowMap := stringSet(allowed)
-	for k := range r.URL.Query() {
+	for k := range query {
 		if !allowMap[k] {
 			return fmt.Errorf("unknown query parameter %q", k)
 		}
@@ -672,8 +748,8 @@ func validateAllowedParams(r *http.Request, allowed ...string) error {
 	return nil
 }
 
-func parseIntParam(r *http.Request, name string, defVal, minVal, maxVal int) (int, error) {
-	raw := strings.TrimSpace(r.URL.Query().Get(name))
+func parseIntParam(query url.Values, name string, defVal, minVal, maxVal int) (int, error) {
+	raw := strings.TrimSpace(query.Get(name))
 	if raw == "" {
 		return defVal, nil
 	}
@@ -685,11 +761,8 @@ func parseIntParam(r *http.Request, name string, defVal, minVal, maxVal int) (in
 }
 
 func parsePOSMask(raw string) (uint16, error) {
-	if strings.TrimSpace(raw) == "" {
-		return 0, nil
-	}
 	var mask uint16
-	for _, p := range strings.Split(raw, ",") {
+	for p := range strings.SplitSeq(raw, ",") {
 		p = strings.TrimSpace(strings.ToLower(p))
 		if p == "" {
 			continue
@@ -709,7 +782,7 @@ func parseCEFRSet(raw string) (map[string]bool, error) {
 	}
 	valid := map[string]bool{"A1": true, "A2": true, "B1": true, "B2": true, "C1": true, "C2": true}
 	out := map[string]bool{}
-	for _, c := range strings.Split(raw, ",") {
+	for c := range strings.SplitSeq(raw, ",") {
 		c = strings.TrimSpace(strings.ToUpper(c))
 		if c == "" {
 			continue
@@ -722,8 +795,8 @@ func parseCEFRSet(raw string) (map[string]bool, error) {
 	return out, nil
 }
 
-func parseProjectionParams(r *http.Request, defaultExamples bool) (map[string]bool, string, bool, error) {
-	ipaVar := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("ipa_variant")))
+func parseProjectionParams(query url.Values) (map[string]bool, string, bool, error) {
+	ipaVar := strings.ToLower(strings.TrimSpace(query.Get("ipa_variant")))
 	if ipaVar == "" {
 		ipaVar = "both"
 	}
@@ -731,26 +804,22 @@ func parseProjectionParams(r *http.Request, defaultExamples bool) (map[string]bo
 		return nil, "", false, errors.New("ipa_variant must be us, uk, or both")
 	}
 
-	includeEx := defaultExamples
-	explicitExamples := false
-	if exStr := strings.TrimSpace(r.URL.Query().Get("examples")); exStr != "" {
-		explicitExamples = true
-		switch strings.ToLower(exStr) {
-		case "true", "1":
-			includeEx = true
-		case "false", "0":
-			includeEx = false
-		default:
-			return nil, "", false, errors.New("examples must be true or false")
-		}
+	var includeEx bool
+	exStr := strings.ToLower(strings.TrimSpace(query.Get("examples")))
+	switch exStr {
+	case "", "true", "1":
+		includeEx = true
+	case "false", "0":
+	default:
+		return nil, "", false, errors.New("examples must be true or false")
 	}
 
-	incRaw := strings.TrimSpace(r.URL.Query().Get("include"))
+	incRaw := strings.TrimSpace(query.Get("include"))
 	if incRaw == "" {
 		return nil, ipaVar, includeEx, nil
 	}
 	incSet := map[string]bool{}
-	for _, tok := range strings.Split(incRaw, ",") {
+	for tok := range strings.SplitSeq(incRaw, ",") {
 		tok = strings.TrimSpace(strings.ToLower(tok))
 		if tok == "" {
 			continue
@@ -760,7 +829,7 @@ func parseProjectionParams(r *http.Request, defaultExamples bool) (map[string]bo
 		}
 		incSet[tok] = true
 	}
-	if !explicitExamples {
+	if exStr == "" {
 		includeEx = incSet["examples"]
 	} else if includeEx {
 		incSet["examples"] = true
@@ -768,16 +837,13 @@ func parseProjectionParams(r *http.Request, defaultExamples bool) (map[string]bo
 	return incSet, ipaVar, includeEx, nil
 }
 
-func parseCSVSet(raw string, lower bool) map[string]bool {
+func parseCSVSet(raw string) map[string]bool {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
 	out := map[string]bool{}
-	for _, s := range strings.Split(raw, ",") {
-		s = strings.TrimSpace(s)
-		if lower {
-			s = strings.ToLower(s)
-		}
+	for s := range strings.SplitSeq(raw, ",") {
+		s = strings.ToLower(strings.TrimSpace(s))
 		if s != "" {
 			out[s] = true
 		}

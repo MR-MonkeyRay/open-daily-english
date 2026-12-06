@@ -16,7 +16,7 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// DefaultAPIPort is the sequential port assigned to the Go API server (web uses 10620).
+// DefaultAPIPort is the default HTTP port for the API server.
 const DefaultAPIPort = 10621
 
 // DefaultDailySecretSalt is the public salt used when no override is configured.
@@ -74,7 +74,6 @@ func Default() Config {
 		Server: ServerConfig{
 			Host:              "0.0.0.0",
 			Port:              DefaultAPIPort,
-			Timezone:          "",
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       10 * time.Second,
 			WriteTimeout:      15 * time.Second,
@@ -101,7 +100,6 @@ func Default() Config {
 		Security: SecurityConfig{
 			CORSAllowOrigin: "*",
 			RateLimit: RateLimitConfig{
-				Enabled:           false,
 				RequestsPerSecond: 25,
 				Burst:             50,
 			},
@@ -216,10 +214,8 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.Lexicon.DailySecretSalt) == "" {
 		return errors.New("lexicon.daily_secret_salt must not be empty")
 	}
-	if c.Security.RateLimit.Enabled {
-		if c.Security.RateLimit.RequestsPerSecond <= 0 || c.Security.RateLimit.Burst < 1 {
-			return errors.New("security.rate_limit requires positive requests_per_second and burst >= 1 when enabled")
-		}
+	if rl := c.Security.RateLimit; rl.Enabled && (rl.RequestsPerSecond <= 0 || rl.Burst < 1) {
+		return errors.New("security.rate_limit requires positive requests_per_second and burst >= 1 when enabled")
 	}
 	var prefixes []netip.Prefix
 	for _, cidr := range c.Security.TrustedProxyCIDRs {

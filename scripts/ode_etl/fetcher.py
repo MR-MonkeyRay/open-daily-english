@@ -22,10 +22,8 @@ import zipfile
 from ode_etl import normalizer
 
 # Identifies this ETL honestly to upstream hosts; never impersonate other crawlers.
-DEFAULT_USER_AGENT = (
-    'OpenDailyEnglish-ETL '
-    '(+https://github.com/MR-MonkeyRay/open-daily-english)'
-)
+DEFAULT_USER_AGENT = 'OpenDailyEnglish-ETL (+https://github.com/MR-MonkeyRay/open-daily-english)'
+
 
 @dataclasses.dataclass(frozen=True)
 class UpstreamSource:
@@ -37,8 +35,7 @@ class UpstreamSource:
 
 
 _ECDICT_BASE = (
-    'https://raw.githubusercontent.com/skywind3000/ECDICT/'
-    '39cfb9672c0906b63569e0453c2e6abfb9ab182a'
+    'https://raw.githubusercontent.com/skywind3000/ECDICT/39cfb9672c0906b63569e0453c2e6abfb9ab182a'
 )
 _CEFR_BASE = (
     'https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/'
@@ -134,11 +131,14 @@ def fetch_upstream(
         except (OSError, ValueError):
             pass
 
-    with httpx.Client(
-        follow_redirects=True,
-        timeout=timeout,
-        headers=headers,
-    ) as client, client.stream('GET', source.url) as resp:
+    with (
+        httpx.Client(
+            follow_redirects=True,
+            timeout=timeout,
+            headers=headers,
+        ) as client,
+        client.stream('GET', source.url) as resp,
+    ):
         if resp.status_code == 304 and (
             'If-None-Match' in headers or 'If-Modified-Since' in headers
         ):
@@ -150,7 +150,11 @@ def fetch_upstream(
         size = 0
         try:
             with tempfile.NamedTemporaryFile(
-                mode='wb', dir=data_dir, prefix=f'{dest.name}.', suffix='.part', delete=False,
+                mode='wb',
+                dir=data_dir,
+                prefix=f'{dest.name}.',
+                suffix='.part',
+                delete=False,
             ) as out_fh:
                 tmp_path = pathlib.Path(out_fh.name)
                 for chunk in resp.iter_bytes(chunk_size=131072):
@@ -193,10 +197,10 @@ def load_lemma_lookup(lemma_file: pathlib.Path | None) -> dict[str, str]:
     with lemma_file.open('r', encoding='utf-8', errors='replace') as fh:
         for line in fh:
             stripped = line.strip()
-            if not stripped or stripped.startswith(';') or '->' not in stripped:
+            if stripped.startswith(';') or '->' not in stripped:
                 continue
             left, right = stripped.split('->', 1)
-            stem = left.split('/')[0].strip().lower()
+            stem = left.split('/', 1)[0].strip().lower()
             if not stem:
                 continue
             for form in right.split(','):
@@ -207,7 +211,8 @@ def load_lemma_lookup(lemma_file: pathlib.Path | None) -> dict[str, str]:
 
 
 def load_cefr_map(
-    cefrj_path: pathlib.Path, octanove_path: pathlib.Path | None = None,
+    cefrj_path: pathlib.Path,
+    octanove_path: pathlib.Path | None = None,
 ) -> dict[str, tuple[str, str]]:
     """Loads CEFR-J and Octanove levels without losing their provenance.
 
@@ -233,8 +238,7 @@ def load_cefr_map(
                 for variant in hw.split('/'):
                     key = variant.strip().lower()
                     if key and (
-                        key not in mapping
-                        or level_rank[cefr] < level_rank[mapping[key][0]]
+                        key not in mapping or level_rank[cefr] < level_rank[mapping[key][0]]
                     ):
                         mapping[key] = (cefr, source)
     return mapping
@@ -279,7 +283,7 @@ def iter_ecdict_csv(
                 continue
 
             phonetic = normalizer.normalize_text(row.get('phonetic'))
-            ipa = f"/{phonetic.strip('/')}/" if phonetic else None
+            ipa = f'/{phonetic.strip("/")}/' if phonetic else None
             raw_collins = row.get('collins') or ''
             collins = int(raw_collins) if raw_collins.isdigit() else 0
             oxford = 1 if (row.get('oxford') or '').strip() == '1' else 0
@@ -287,9 +291,10 @@ def iter_ecdict_csv(
             bnc = int(raw_bnc) if raw_bnc.isdigit() else 0
             raw_frq = row.get('frq') or ''
             frq = int(raw_frq) if raw_frq.isdigit() else 0
-            ngsl_tier = resolved_ngsl.get(word.lower())
+            word_key = word.lower()
+            ngsl_tier = resolved_ngsl.get(word_key)
             tags_csv = normalizer.normalize_tags(row.get('tag'), ngsl_tier)
-            explicit = cefr_map.get(word.lower())
+            explicit = cefr_map.get(word_key)
             if explicit:
                 cefr, cefr_source = explicit
             else:
@@ -301,7 +306,7 @@ def iter_ecdict_csv(
             yield {
                 'word': word,
                 'sw': sw,
-                'word_len': min(len(word), 255),
+                'word_len': len(word),
                 'ipa_uk': ipa,
                 'ipa_us': None,
                 'cefr': cefr,
@@ -327,7 +332,7 @@ def iter_kaikki_jsonl(
         max_rows: Optional maximum yielded entry count.
 
     Yields:
-        Normalized lexical records containing UK/US IPA and bilingual glosses.
+        Normalized lexical records with available pronunciations and glosses.
     """
     import orjson
 
@@ -344,7 +349,7 @@ def iter_kaikki_jsonl(
                 continue
             word = (obj.get('word') or '').strip()
             sw = normalizer.strip_word(word)
-            if not word or not sw or len(word) > 96:
+            if not sw or len(word) > 96:
                 continue
 
             pos = normalizer.canonicalize_pos(obj.get('pos') or 'n')
@@ -387,7 +392,7 @@ def iter_kaikki_jsonl(
             yield {
                 'word': word,
                 'sw': sw,
-                'word_len': min(len(word), 255),
+                'word_len': len(word),
                 'ipa_uk': ipa_uk,
                 'ipa_us': ipa_us,
                 'cefr': None,
@@ -402,7 +407,7 @@ def iter_kaikki_jsonl(
                     (
                         pos,
                         '；'.join(zh_glosses[:5]) if zh_glosses else None,
-                        '; '.join(en_glosses[:3]) if en_glosses else None,
+                        '; '.join(en_glosses) if en_glosses else None,
                         'kaikki',
                     )
                 ],
@@ -433,9 +438,7 @@ def iter_manythings_bilingual(
                 continue
             en_text = normalizer.normalize_text(parts[0])
             zh_text = normalizer.normalize_text(parts[1])
-            raw_attr = (
-                normalizer.normalize_text(parts[2]) if len(parts) >= 3 else ''
-            )
+            raw_attr = normalizer.normalize_text(parts[2]) if len(parts) >= 3 else ''
             _, score = normalizer.score_example_sentence(en_text, zh_text)
             if score == 0:
                 continue
@@ -443,11 +446,7 @@ def iter_manythings_bilingual(
             if digest in seen:
                 continue
             seen.add(digest)
-            attribution = (
-                raw_attr
-                if raw_attr
-                else 'Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR'
-            )
+            attribution = raw_attr or 'Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR'
             yield {
                 'source_key': f'manythings:{digest[:24]}',
                 'en': en_text,
@@ -460,14 +459,17 @@ def iter_manythings_bilingual(
 
     if path.suffix == '.zip':
         with zipfile.ZipFile(path, 'r') as zf:
-            txt_names = [
-                n
-                for n in zf.namelist()
-                if n.endswith('.txt') and 'about' not in n.lower()
-            ]
-            if not txt_names:
+            txt_name = next(
+                (
+                    name
+                    for name in zf.namelist()
+                    if name.endswith('.txt') and 'about' not in name.lower()
+                ),
+                None,
+            )
+            if txt_name is None:
                 return
-            with zf.open(txt_names[0], 'r') as raw_fh:
+            with zf.open(txt_name, 'r') as raw_fh:
                 wrapper = io.TextIOWrapper(
                     raw_fh,
                     encoding='utf-8',

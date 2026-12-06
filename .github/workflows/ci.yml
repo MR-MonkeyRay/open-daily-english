@@ -173,6 +173,8 @@ jobs:
 
       - run: ruff check scripts
 
+      - run: ruff format --check scripts
+
   frontend-ci:
     name: Frontend Lint, Tests & Production Build
     runs-on: ubuntu-latest
@@ -272,6 +274,28 @@ jobs:
           docker build -f build/package/Dockerfile.web -t "$registry/web-gateway:$ODE_VERSION" .
           docker build -f build/package/Dockerfile.etl -t "$registry/etl-worker:$ODE_VERSION" .
 
+      - name: Verify api-server binary architecture for each image platform
+        working-directory: .
+        run: |
+          set -euo pipefail
+          # The builder stage runs on the build host and cross-compiles, so this
+          # needs no QEMU; it checks the binary that each published platform gets.
+          declare -A expected=([amd64]='x86-64' [arm64]='ARM aarch64')
+          for arch in amd64 arm64; do
+            tag="ode-api-builder:${arch}"
+            docker buildx build --platform "linux/${arch}" --target builder --load \
+              -f build/package/Dockerfile.api -t "${tag}" .
+            cid="$(docker create "${tag}")"
+            docker cp "${cid}:/out/api-server" "${RUNNER_TEMP}/api-server-${arch}"
+            docker rm "${cid}" >/dev/null
+            info="$(file -b "${RUNNER_TEMP}/api-server-${arch}")"
+            echo "linux/${arch}: ${info}"
+            if [[ "${info}" != *"${expected[${arch}]}"* ]]; then
+              echo "::error::linux/${arch} image would ship a binary built for another architecture: ${info}"
+              exit 1
+            fi
+          done
+
       - name: Apply deployment grants
         env:
           DB_CONTAINER: ${{ job.services.database.id }}
@@ -282,8 +306,9 @@ jobs:
 
       - name: Prepare Compose configuration
         run: |
-          # The examples already use host.docker.internal, API bind 0.0.0.0,
-          # and ETL seed mode with /work/data as its cache directory.
+          # The stack uses host networking: the examples reach the database service
+          # at 127.0.0.1:3306, bind the API to 127.0.0.1, and use ETL seed mode with
+          # /work/data as its cache directory.
           sed 's/change_me_readonly_password/api_pass_test/' configs/api.example.yaml > configs/api.yaml
           sed 's/change_me_etl_writer_password/etl_pass_test/' configs/etl.example.yaml > configs/etl.yaml
           sudo install -d -o 1000 -g 1000 -m 0755 data/etl

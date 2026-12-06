@@ -3,12 +3,6 @@
 
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 
-ARG TARGETOS=linux
-ARG TARGETARCH=amd64
-ARG VERSION
-ARG GIT_COMMIT=unknown
-ARG BUILD_TIME=unknown
-
 WORKDIR /src
 RUN apk add --no-cache ca-certificates tzdata
 
@@ -18,6 +12,17 @@ RUN go mod download
 COPY VERSION ./
 COPY cmd ./cmd
 COPY internal ./internal
+
+# Declared after the dependency layers so every target platform shares them.
+# The builder runs on the build host and cross-compiles for the requested
+# --platform. TARGETOS and TARGETARCH must stay without defaults: a default here
+# overrides the value BuildKit injects and would put an amd64 binary into the
+# linux/arm64 image.
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION
+ARG GIT_COMMIT=unknown
+ARG BUILD_TIME=unknown
 
 RUN ver="${VERSION:-$(tr -d '[:space:]' < VERSION)}" \
     && CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build \

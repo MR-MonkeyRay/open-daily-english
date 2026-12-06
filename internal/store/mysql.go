@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
+	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 )
@@ -52,7 +53,7 @@ func (s *MySQL) Ping(ctx context.Context) error {
 	return nil
 }
 
-// FetchDatasetVersion queries the current monotonic version from dataset_meta.
+// FetchDatasetVersion returns zero if dataset_meta has no version row.
 func (s *MySQL) FetchDatasetVersion(ctx context.Context) (uint64, error) {
 	var ver uint64
 	err := s.db.QueryRowContext(ctx, "SELECT version FROM dataset_meta WHERE id = 1").Scan(&ver)
@@ -315,6 +316,88 @@ func (s *MySQL) FetchWordByHeadword(ctx context.Context, query string, includeEx
 	return &items[0], nil
 }
 
+// SearchWords performs case-insensitive prefix and substring matching against
+// the normalized stripword index, prioritizing exact and prefix hits followed
+// by Collins frequency and shorter headwords.
+func (s *MySQL) SearchWords(ctx context.Context, query string, limit int) ([]lexicon.Word, error) {
+	sw := strings.ToLower(nonAlphaNumRe.ReplaceAllString(query, ""))
+	if len(sw) < 3 {
+		return []lexicon.Word{}, nil
+	}
+	if limit <= 0 {
+		limit = 8
+	}
+	if limit > 20 {
+		limit = 20
+	}
+
+	prefixRows, err := s.db.QueryContext(
+		ctx,
+		`SELECT id FROM words
+		 WHERE sw LIKE ?
+		 ORDER BY (sw = ?) DESC, collins DESC, CHAR_LENGTH(word) ASC, id ASC
+		 LIMIT ?`,
+		sw+"%", sw, limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("search words prefix: %w", err)
+	}
+	ids := make([]uint32, 0, limit)
+	seen := make(map[uint32]struct{}, limit)
+	for prefixRows.Next() {
+		var id uint32
+		if err := prefixRows.Scan(&id); err != nil {
+			_ = prefixRows.Close()
+			return nil, fmt.Errorf("scan prefix word id: %w", err)
+		}
+		if _, dup := seen[id]; !dup {
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+	if err := prefixRows.Err(); err != nil {
+		_ = prefixRows.Close()
+		return nil, fmt.Errorf("iterate prefix word ids: %w", err)
+	}
+	_ = prefixRows.Close()
+
+	if len(ids) < limit {
+		remaining := limit - len(ids)
+		subRows, err := s.db.QueryContext(
+			ctx,
+			`SELECT id FROM words
+			 WHERE sw LIKE ? AND sw NOT LIKE ?
+			 ORDER BY collins DESC, CHAR_LENGTH(word) ASC, id ASC
+			 LIMIT ?`,
+			"%"+sw+"%", sw+"%", remaining,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("search words substring: %w", err)
+		}
+		for subRows.Next() {
+			var id uint32
+			if err := subRows.Scan(&id); err != nil {
+				_ = subRows.Close()
+				return nil, fmt.Errorf("scan substring word id: %w", err)
+			}
+			if _, dup := seen[id]; !dup {
+				seen[id] = struct{}{}
+				ids = append(ids, id)
+			}
+		}
+		if err := subRows.Err(); err != nil {
+			_ = subRows.Close()
+			return nil, fmt.Errorf("iterate substring word ids: %w", err)
+		}
+		_ = subRows.Close()
+	}
+
+	if len(ids) == 0 {
+		return []lexicon.Word{}, nil
+	}
+	return s.FetchWordsByIDs(ctx, ids, false)
+}
+
 // FetchQuotesByIDs loads Quote records by primary key while preserving input order.
 func (s *MySQL) FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error) {
 	if len(ids) == 0 {
@@ -366,17 +449,14 @@ func (s *MySQL) ResolveDailyEdition(
 	snap *sampler.Snapshot,
 	includeExamples bool,
 ) (lexicon.DailyResolution, error) {
+	const editionQuery = "SELECT edition_date, word_id, quote_id, server_tz FROM daily_editions WHERE edition_date = ?"
 	var (
 		edDate  time.Time
 		wordID  uint32
 		quoteID uint32
 		tzSaved string
 	)
-	err := s.db.QueryRowContext(
-		ctx,
-		"SELECT edition_date, word_id, quote_id, server_tz FROM daily_editions WHERE edition_date = ?",
-		targetDate,
-	).Scan(&edDate, &wordID, &quoteID, &tzSaved)
+	err := s.db.QueryRowContext(ctx, editionQuery, targetDate).Scan(&edDate, &wordID, &quoteID, &tzSaved)
 
 	fallbackFrom := ""
 	persisted := true
@@ -402,11 +482,7 @@ func (s *MySQL) ResolveDailyEdition(
 				); err != nil {
 					return fmt.Errorf("insert daily edition: %w", err)
 				}
-				err := s.db.QueryRowContext(
-					ctx,
-					"SELECT edition_date, word_id, quote_id, server_tz FROM daily_editions WHERE edition_date = ?",
-					serverToday,
-				).Scan(&edDate, &wordID, &quoteID, &tzSaved)
+				err := s.db.QueryRowContext(ctx, editionQuery, serverToday).Scan(&edDate, &wordID, &quoteID, &tzSaved)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return fmt.Errorf("read materialized daily edition: %w", err)
 				}
@@ -434,7 +510,7 @@ func (s *MySQL) ResolveDailyEdition(
 				targetDate,
 			).Scan(&edDate, &wordID, &quoteID, &tzSaved)
 			if fbErr == nil {
-				resolvedDate := edDate.Format("2006-01-02")
+				resolvedDate := clock.FormatDate(edDate)
 				if resolvedDate != targetDate {
 					fallbackFrom = targetDate
 					targetDate = resolvedDate
@@ -453,7 +529,7 @@ func (s *MySQL) ResolveDailyEdition(
 	} else if err != nil {
 		return lexicon.DailyResolution{}, fmt.Errorf("query daily_editions: %w", err)
 	} else {
-		targetDate = edDate.Format("2006-01-02")
+		targetDate = clock.FormatDate(edDate)
 	}
 
 	words, err := s.FetchWordsByIDs(ctx, []uint32{wordID}, includeExamples)
@@ -505,7 +581,7 @@ func (s *MySQL) FetchDailyHistory(ctx context.Context, beforeDate string, days i
 		if err := rows.Scan(&dt, &r.wordID, &r.quoteID, &r.tz); err != nil {
 			return nil, fmt.Errorf("scan daily history row: %w", err)
 		}
-		r.dateStr = dt.Format("2006-01-02")
+		r.dateStr = clock.FormatDate(dt)
 		raws = append(raws, r)
 		wordIDs = append(wordIDs, r.wordID)
 		quoteIDs = append(quoteIDs, r.quoteID)
@@ -572,7 +648,7 @@ func (s *MySQL) fetchRecentDailyIDs(ctx context.Context, beforeDate string) (map
 		if err := rows.Scan(&date, &wID, &qID); err != nil {
 			return nil, nil, fmt.Errorf("scan recent daily id: %w", err)
 		}
-		seen := date.Format("2006-01-02")
+		seen := clock.FormatDate(date)
 		if _, ok := lastWords[wID]; !ok {
 			lastWords[wID] = seen
 		}
@@ -589,13 +665,11 @@ func (s *MySQL) fetchRecentDailyIDs(ctx context.Context, beforeDate string) (map
 func buildUint32InClause(ids []uint32) (string, []any) {
 	seen := make(map[uint32]bool, len(ids))
 	uniq := make([]any, 0, len(ids))
-	holders := make([]string, 0, len(ids))
 	for _, id := range ids {
 		if !seen[id] {
 			seen[id] = true
 			uniq = append(uniq, id)
-			holders = append(holders, "?")
 		}
 	}
-	return strings.Join(holders, ","), uniq
+	return strings.TrimSuffix(strings.Repeat("?,", len(uniq)), ","), uniq
 }

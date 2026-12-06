@@ -3,7 +3,8 @@
  */
 
 import {mount} from '@vue/test-utils';
-import {describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {initLocalePreference, LOCALE_STORAGE_KEY} from '../composables/i18n';
 import type {LexicalWord} from '../types';
 import WordCard from './WordCard.vue';
 
@@ -18,6 +19,13 @@ function makeWord(overrides: Partial<LexicalWord> = {}): LexicalWord {
 }
 
 describe('WordCard.vue', () => {
+  beforeEach(() => {
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    Object.defineProperty(navigator, 'languages', {configurable: true, value: ['zh-CN']});
+    Object.defineProperty(navigator, 'language', {configurable: true, value: 'zh-CN'});
+    initLocalePreference();
+  });
+
   it('marks inferred CEFR levels visibly with tooltip and screen-reader explanation', () => {
     const wrapper = mount(WordCard, {
       props: {
@@ -60,6 +68,81 @@ describe('WordCard.vue', () => {
       expect(badge.find('.sr-only').exists()).toBe(false);
       wrapper.unmount();
     }
+  });
+
+  describe('pronunciation', () => {
+    interface FakeUtterance {
+      text: string;
+      lang: string;
+      rate: number;
+      onend: (() => void) | null;
+      onerror: (() => void) | null;
+    }
+    const spoken: FakeUtterance[] = [];
+    const cancelSpy = vi.fn();
+    const originalSpeech = Object.getOwnPropertyDescriptor(window, 'speechSynthesis');
+
+    beforeEach(() => {
+      spoken.length = 0;
+      cancelSpy.mockClear();
+      vi.stubGlobal(
+        'SpeechSynthesisUtterance',
+        class {
+          text: string;
+          lang = '';
+          rate = 1;
+          onend: (() => void) | null = null;
+          onerror: (() => void) | null = null;
+          constructor(text: string) {
+            this.text = text;
+          }
+        },
+      );
+      Object.defineProperty(window, 'speechSynthesis', {
+        configurable: true,
+        value: {speak: (u: FakeUtterance) => spoken.push(u), cancel: cancelSpy},
+      });
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      if (originalSpeech) {
+        Object.defineProperty(window, 'speechSynthesis', originalSpeech);
+      } else {
+        Reflect.deleteProperty(window, 'speechSynthesis');
+      }
+    });
+
+    it('keeps the new accent highlighted when the cancelled utterance reports a late error', async () => {
+      const wrapper = mount(WordCard, {
+        props: {word: makeWord({ipa: {uk: '/rɪˈzɪl.i.ənt/', us: '/rɪˈzɪl.jənt/'}})},
+      });
+      const [ukBtn, usBtn] = wrapper.findAll('.ipa-btn');
+      await ukBtn!.trigger('click');
+      await usBtn!.trigger('click');
+      expect(spoken).toHaveLength(2);
+
+      // speechSynthesis.cancel() reports `interrupted` on the first utterance afterwards.
+      spoken[0]!.onerror?.();
+      await wrapper.vm.$nextTick();
+      expect(usBtn!.classes()).toContain('is-speaking');
+      expect(ukBtn!.classes()).not.toContain('is-speaking');
+
+      spoken[1]!.onend?.();
+      await wrapper.vm.$nextTick();
+      expect(usBtn!.classes()).not.toContain('is-speaking');
+      wrapper.unmount();
+    });
+
+    it('stops speaking when the card unmounts mid-utterance', async () => {
+      const wrapper = mount(WordCard, {
+        props: {word: makeWord({ipa: {uk: '/a/', us: '/b/'}})},
+      });
+      await wrapper.find('.ipa-btn').trigger('click');
+      cancelSpy.mockClear();
+      wrapper.unmount();
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('keeps the CEFR badge unchanged when cefr_source is absent', () => {

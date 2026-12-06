@@ -17,6 +17,13 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 )
 
+func TestBuildUint32InClause(t *testing.T) {
+	placeholders, args := buildUint32InClause([]uint32{4, 2, 4, 1, 2})
+	if placeholders != "?,?,?" || !slices.Equal(args, []any{uint32(4), uint32(2), uint32(1)}) {
+		t.Errorf("buildUint32InClause = (%q, %v), want three placeholders and IDs 4, 2, 1", placeholders, args)
+	}
+}
+
 func TestResolveDailyEditionPropagatesDBErrors(t *testing.T) {
 	dbErr := errors.New("daily editions operation denied")
 	snap := sampler.NewSnapshot(

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Multi-stage Dockerfile for the Vue 3 SPA + rootless Nginx gateway (port 10620, user 1000:1000).
+# Builds the Vue SPA and serves it from a non-root Nginx gateway.
 
 FROM --platform=$BUILDPLATFORM node:26-alpine AS builder
 

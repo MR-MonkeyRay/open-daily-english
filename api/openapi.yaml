@@ -1,20 +1,29 @@
 openapi: 3.1.0
 info:
   title: Open Daily English Public API
-  version: 0.1.2
-  summary: Auth-free bilingual (EN/ZH) Daily English, Random Lexicon & Multi-Format Public API
+  version: 0.1.4
   description: |
-    Public, zero-authentication REST API for **Open Daily English (开放每日英语)**.
-    Supports dual-track content negotiation (`?format=` / `.ext` suffix > HTTP `Accept` header)
-    across 8 output representations (`json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js`),
-    always emitting `Vary: Accept` (with gateway throttling or opt-in `RateLimit-*` headers).
+    Unauthenticated bilingual (EN/ZH) dictionary and daily English API.
+    The Go API accepts GET and HEAD, returns 204 for OPTIONS (CORS preflight),
+    and returns 405 with `Allow: GET, HEAD, OPTIONS` for other methods. Nginx can throttle requests before they
+    reach Go, including requests that would return 204 or 405.
+    Go business endpoints reject unknown query parameter names. They prefer the
+    path format suffix over a nonempty `?format=`, then consult `Accept`.
+    A missing or blank `Accept` defaults to JSON when neither override applies.
+    Format values are case-insensitive and allow a leading dot (e.g. `.YML`).
+    Rendered Go responses vary by Accept; cacheable ones also vary by
+    Accept-Encoding. Go probes ignore query parameters, return plain JSON on
+    success, and return Problem Details on readiness failure.
   license:
     name: GPL-3.0-only
     url: https://www.gnu.org/licenses/gpl-3.0.html
+externalDocs:
+  description: API guide, negotiation aliases, caching, and examples
+  url: https://github.com/MR-MonkeyRay/open-daily-english/blob/main/docs/api.md
 servers:
   - url: http://localhost:10620
     description: Web Gateway (Nginx with upstream rate limiting)
-  - url: http://localhost:10621
+  - url: http://127.0.0.1:10621
     description: Direct Go API Server
 paths:
   /livez:
@@ -32,6 +41,9 @@ paths:
                 properties:
                   status:
                     const: ok
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+          description: Liveness probe throttled by Nginx; Go does not rate-limit probes.
 
   /readyz:
     get:
@@ -50,8 +62,7 @@ paths:
                 required: [status, version, dataset_version, server_timezone]
                 properties:
                   status:
-                    type: string
-                    example: ok
+                    const: ok
                   version:
                     type: string
                     example: vX.Y.Z
@@ -61,8 +72,12 @@ paths:
                   server_timezone:
                     type: string
                     example: Asia/Shanghai
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+          description: Readiness probe throttled by Nginx; Go does not rate-limit probes.
         '503':
           $ref: '#/components/responses/ProblemResponse'
+          description: Database ping failed or the dataset snapshot is not loaded.
 
   /healthz:
     get:
@@ -77,24 +92,36 @@ paths:
       parameters:
         - name: format
           in: query
+          description: Accepted formats are json and yaml (alias yml).
           schema:
             type: string
-            enum: [json, yaml]
+        - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
           description: Service capability metadata
-          headers:
+          headers: &cacheableHeaders
             Vary:
               schema:
                 type: string
-                example: Accept
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MetaEnvelope'
-            application/yaml:
+                example: Accept, Accept-Encoding
+            ETag:
               schema:
                 type: string
+          content:
+            application/json: &metaRepresentation
+              schema:
+                $ref: '#/components/schemas/MetaEnvelope'
+            application/yaml: *metaRepresentation
+        '304':
+          $ref: '#/components/responses/NotModifiedResponse'
+        '400':
+          $ref: '#/components/responses/ProblemResponse'
+        '406':
+          $ref: '#/components/responses/ProblemResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+        '503':
+          $ref: '#/components/responses/ProblemResponse'
 
   /api/v1/daily:
     get:
@@ -103,7 +130,7 @@ paths:
       parameters:
         - name: date
           in: query
-          description: Historical date in YYYY-MM-DD (must not exceed server local date)
+          description: Historical date (defaults to the server’s local date; future dates are rejected)
           schema:
             type: string
             format: date
@@ -113,51 +140,45 @@ paths:
         - $ref: '#/components/parameters/IpaVariantParam'
         - $ref: '#/components/parameters/ThemeParam'
         - $ref: '#/components/parameters/SelectParam'
+        - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
           description: Daily edition rendered in negotiated format
-          headers:
-            Vary:
-              schema:
-                type: string
-                example: Accept
+          headers: *cacheableHeaders
           content:
-            application/json:
+            application/json: &dailyRepresentation
               schema:
                 $ref: '#/components/schemas/DailyEnvelope'
-            text/plain:
+            text/plain: &encodedText
               schema:
                 type: string
-            text/csv:
-              schema:
-                type: string
-            application/xml:
-              schema:
-                type: string
-            application/yaml:
-              schema:
-                type: string
-            text/markdown:
-              schema:
-                type: string
-            image/svg+xml:
-              schema:
-                type: string
-            application/javascript:
-              schema:
-                type: string
+            text/csv: *encodedText
+            application/xml: *encodedText
+            application/yaml: *dailyRepresentation
+            text/markdown: *encodedText
+            image/svg+xml: *encodedText
+            application/javascript: *encodedText
+        '304':
+          $ref: '#/components/responses/NotModifiedResponse'
         '400':
           $ref: '#/components/responses/ProblemResponse'
         '406':
+          $ref: '#/components/responses/ProblemResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+        '500':
+          $ref: '#/components/responses/ProblemResponse'
+        '503':
           $ref: '#/components/responses/ProblemResponse'
 
   /api/v1/daily/history:
     get:
       operationId: getDailyHistory
-      summary: Recent materialized daily editions up to server local date
+      summary: Recent persisted editions, newest first
       parameters:
         - name: days
           in: query
+          description: Maximum number of editions to return, not a date range.
           schema:
             type: integer
             minimum: 1
@@ -165,21 +186,40 @@ paths:
             default: 7
         - name: before
           in: query
+          description: Inclusive cutoff date (defaults to the server’s local date; future dates are rejected)
           schema:
             type: string
             format: date
         - name: format
           in: query
+          description: Accepted formats are json, csv, xml, yaml (yml), and markdown (md).
           schema:
             type: string
-            enum: [json, csv, xml, yaml, markdown]
+        - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
           description: Ordered list of daily editions
+          headers: *cacheableHeaders
           content:
-            application/json:
+            application/json: &historyRepresentation
               schema:
                 $ref: '#/components/schemas/DailyHistoryEnvelope'
+            text/csv: *encodedText
+            application/xml: *encodedText
+            application/yaml: *historyRepresentation
+            text/markdown: *encodedText
+        '304':
+          $ref: '#/components/responses/NotModifiedResponse'
+        '400':
+          $ref: '#/components/responses/ProblemResponse'
+        '406':
+          $ref: '#/components/responses/ProblemResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+        '500':
+          $ref: '#/components/responses/ProblemResponse'
+        '503':
+          $ref: '#/components/responses/ProblemResponse'
 
   /api/v1/words/random:
     get:
@@ -195,6 +235,7 @@ paths:
             default: core
         - name: count
           in: query
+          description: Maximum number of results; fewer may match.
           schema:
             type: integer
             minimum: 1
@@ -217,41 +258,86 @@ paths:
             type: string
         - name: tag
           in: query
-          description: Comma-separated corpus tags (e.g. core,cet4,cet6,ielts,toefl,gre)
+          description: Comma-separated corpus tags (e.g. cet4,ielts,gre) or NGSL tiers (e.g. ngsl,nawl,bsl)
           schema:
             type: string
         - name: diff
           in: query
+          description: >
+            0 disables this filter. CEFR takes precedence (A1=1, A2=2, B1=3,
+            B2=4, C1/C2=5). Without a recognized CEFR level, Collins ≥4 maps
+            to 2, Collins 3 to 3, and other ratings to 4.
           schema:
             type: integer
             minimum: 0
             maximum: 5
+            default: 0
         - name: min_len
           in: query
+          description: Minimum headword length in characters; 0 disables the bound
           schema:
             type: integer
             minimum: 0
             maximum: 64
+            default: 0
         - name: max_len
           in: query
+          description: >
+            Maximum headword length in characters; 0 disables the bound.
+            If both bounds are positive, max_len must be at least min_len.
           schema:
             type: integer
             minimum: 0
             maximum: 64
+            default: 0
         - $ref: '#/components/parameters/FormatParam'
         - $ref: '#/components/parameters/IncludeParam'
         - $ref: '#/components/parameters/ExamplesParam'
         - $ref: '#/components/parameters/IpaVariantParam'
         - $ref: '#/components/parameters/ThemeParam'
         - $ref: '#/components/parameters/SelectParam'
+        - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
           description: Sampled lexical entries
+          headers: &randomHeaders
+            Vary:
+              description: >
+                Go responses vary by Accept and, when the trimmed seed is
+                nonempty, also by Accept-Encoding.
+              schema:
+                type: string
+              examples:
+                unseeded:
+                  value: Accept
+                seeded:
+                  value: Accept, Accept-Encoding
+            ETag:
+              description: Returned only when the trimmed seed is nonempty.
+              schema:
+                type: string
           content:
-            application/json:
+            application/json: &wordsRepresentation
               schema:
                 $ref: '#/components/schemas/WordsEnvelope'
+            text/plain: *encodedText
+            text/csv: *encodedText
+            application/xml: *encodedText
+            application/yaml: *wordsRepresentation
+            text/markdown: *encodedText
+            image/svg+xml: *encodedText
+            application/javascript: *encodedText
+        '304':
+          $ref: '#/components/responses/NotModifiedResponse'
         '400':
+          $ref: '#/components/responses/ProblemResponse'
+        '406':
+          $ref: '#/components/responses/ProblemResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+        '500':
+          $ref: '#/components/responses/ProblemResponse'
+        '503':
           $ref: '#/components/responses/ProblemResponse'
 
   /api/v1/quotes/random:
@@ -261,6 +347,7 @@ paths:
       parameters:
         - name: count
           in: query
+          description: Maximum number of results; fewer may match.
           schema:
             type: integer
             minimum: 1
@@ -268,68 +355,175 @@ paths:
             default: 1
         - name: seed
           in: query
+          description: Reproduce a draw with the same dataset version and filters
           schema:
             type: string
         - name: category
           in: query
+          description: Comma-separated categories listed by /api/v1/meta
           schema:
             type: string
         - name: min_len
           in: query
+          description: Minimum English quote length in characters; 0 disables the bound
           schema:
             type: integer
             minimum: 0
             maximum: 1000
+            default: 0
         - name: max_len
           in: query
+          description: >
+            Maximum English quote length in characters; 0 disables the bound.
+            If both bounds are positive, max_len must be at least min_len.
           schema:
             type: integer
             minimum: 0
             maximum: 1000
+            default: 0
         - $ref: '#/components/parameters/FormatParam'
         - $ref: '#/components/parameters/ThemeParam'
         - $ref: '#/components/parameters/SelectParam'
+        - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
           description: Sampled bilingual quotes
+          headers: *randomHeaders
+          content:
+            application/json: &quotesRepresentation
+              schema:
+                $ref: '#/components/schemas/QuotesEnvelope'
+            text/plain: *encodedText
+            text/csv: *encodedText
+            application/xml: *encodedText
+            application/yaml: *quotesRepresentation
+            text/markdown: *encodedText
+            image/svg+xml: *encodedText
+            application/javascript: *encodedText
+        '304':
+          $ref: '#/components/responses/NotModifiedResponse'
+        '400':
+          $ref: '#/components/responses/ProblemResponse'
+        '406':
+          $ref: '#/components/responses/ProblemResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+        '500':
+          $ref: '#/components/responses/ProblemResponse'
+        '503':
+          $ref: '#/components/responses/ProblemResponse'
+
+  /api/v1/dictionary:
+    get:
+      operationId: searchWords
+      summary: Fuzzy dictionary search for autocomplete suggestions
+      description: >
+        Matches words case-insensitively against the normalized alphanumeric
+        stripword (sw), prioritizing exact and prefix hits first and filling
+        remaining slots with substring hits (ordered by higher Collins rating,
+        shorter headword, and lower ID). Only JSON output is supported via
+        Accept negotiation; ?format= and path extensions are not accepted.
+        Returned word entries omit example sentences to keep autocomplete fast.
+        Responses include Cache-Control: public, max-age=300 and ETag.
+      parameters:
+        - name: q
+          in: query
+          description: Search query; trimmed value must contain at least 3 ASCII letters (a-z, A-Z).
+          required: true
+          schema:
+            type: string
+            minLength: 3
+        - name: limit
+          in: query
+          description: Maximum number of matching word entries to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 8
+        - $ref: '#/components/parameters/IpaVariantParam'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Matching lexical entries without example sentences (Cache-Control is public, max-age=300)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: public, max-age=300
+            Vary:
+              schema:
+                type: string
+                example: Accept, Accept-Encoding
+            ETag:
+              schema:
+                type: string
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/QuotesEnvelope'
+                $ref: '#/components/schemas/WordsEnvelope'
+        '304':
+          $ref: '#/components/responses/NotModifiedResponse'
+        '400':
+          $ref: '#/components/responses/ProblemResponse'
+        '406':
+          $ref: '#/components/responses/ProblemResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+        '500':
+          $ref: '#/components/responses/ProblemResponse'
 
   /api/v1/dictionary/{word}:
     get:
       operationId: getWordByHeadword
-      summary: Exact headword dictionary lookup (supports optional .svg/.md/.yaml suffix)
+      summary: Dictionary lookup by headword (supports optional .svg/.md/.yaml suffix)
       description: >
-        Matches the headword with exact capitalization first (for example,
-        Polish and polish can match different entries). If there is no exact
-        match, the query is stripped to ASCII letters and digits and lowercased
-        for a stripword lookup, ranked by Collins rating descending and then
-        ID ascending. Accent-insensitive equality is no longer guaranteed. Use this path to look up the word random.
+        Matches the headword using the installed column collation before
+        falling back to a normalized stripword. The fresh schema and migration
+        001 use utf8mb4_bin. Unrecognized suffixes are kept as part of the
+        headword; recognized formats this endpoint does not support return
+        400. Use this path to look up the word random.
       parameters: &dictionaryParameters
         - name: word
           in: path
+          description: URL-encoded headword
           required: true
           schema:
             type: string
         - name: format
           in: query
+          description: Accepted formats are json, text (txt, plain), markdown (md), xml, yaml (yml), and svg.
           schema:
             type: string
-            enum: [json, text, markdown, xml, yaml, svg]
         - $ref: '#/components/parameters/IncludeParam'
         - $ref: '#/components/parameters/ExamplesParam'
         - $ref: '#/components/parameters/IpaVariantParam'
         - $ref: '#/components/parameters/ThemeParam'
+        - $ref: '#/components/parameters/IfNoneMatch'
       responses: &dictionaryResponses
         '200':
           description: Matched lexical card
+          headers: *cacheableHeaders
           content:
-            application/json:
+            application/json: &wordRepresentation
               schema:
                 $ref: '#/components/schemas/SingleWordEnvelope'
+            text/plain: *encodedText
+            application/xml: *encodedText
+            application/yaml: *wordRepresentation
+            text/markdown: *encodedText
+            image/svg+xml: *encodedText
+        '304':
+          $ref: '#/components/responses/NotModifiedResponse'
+        '400':
+          $ref: '#/components/responses/ProblemResponse'
         '404':
+          $ref: '#/components/responses/ProblemResponse'
+        '406':
+          $ref: '#/components/responses/ProblemResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+        '500':
           $ref: '#/components/responses/ProblemResponse'
 
   /api/v1/words/{word}:
@@ -348,22 +542,33 @@ components:
     FormatParam:
       name: format
       in: query
-      description: Explicit output format override (highest priority over Accept header)
+      description: >
+        Override Accept when no path format suffix was supplied. Accepted formats
+        are json, text (txt, plain), csv, xml, yaml (yml), markdown (md), svg,
+        and js (javascript).
       schema:
         type: string
-        enum: [json, text, csv, xml, yaml, markdown, svg, js]
     IncludeParam:
       name: include
       in: query
-      description: Comma-separated projection fields (ipa,senses,zh,en,examples,exchange,tags)
+      description: >
+        Comma-separated projection fields (ipa,senses,zh,en,examples,exchange,tags).
+        Omit for all fields. Does not suppress id, word, or any available CEFR
+        level, CEFR source, Collins rating, Oxford 3000 flag, or NGSL tier.
       schema:
         type: string
     ExamplesParam:
       name: examples
       in: query
+      description: >
+        Load up to three example sentences for each word. An explicit value
+        overrides the include projection. If omitted, examples are included
+        unless a projection excludes them.
       schema:
-        type: boolean
-        default: true
+        anyOf:
+          - type: boolean
+          - type: integer
+            enum: [0, 1]
     IpaVariantParam:
       name: ipa_variant
       in: query
@@ -374,19 +579,55 @@ components:
     ThemeParam:
       name: theme
       in: query
-      description: Visual theme for SVG card output
+      description: SVG card theme. Only dark (case-insensitive) selects the dark theme; other values use light.
       schema:
         type: string
-        enum: [light, dark]
         default: light
+        examples: [light, dark]
     SelectParam:
       name: select
       in: query
-      description: CSS selector target when rendering format=js DOM embed snippet
+      description: CSS selector for the JavaScript widget’s target element
+      schema:
+        type: string
+        default: .open-daily-english
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      description: Return 304 if the selected cacheable representation matches this validator.
       schema:
         type: string
 
   responses:
+    NotModifiedResponse:
+      description: Selected representation is unchanged (no response body).
+      headers:
+        ETag:
+          schema:
+            type: string
+        Cache-Control:
+          schema:
+            type: string
+        Vary:
+          schema:
+            type: string
+            example: Accept, Accept-Encoding
+    RateLimitedResponse:
+      description: >
+        Request throttled by Nginx or, on non-exempt routes with application
+        limiting enabled, by Go. Nginx-generated 429s carry Retry-After and
+        X-Request-ID, both exposed to cross-origin scripts, but not the other
+        API response headers.
+      headers:
+        Retry-After:
+          description: Seconds to wait. Nginx always sets this to 1.
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
     ProblemResponse:
       description: RFC 9457 Problem Details error response
       content:
@@ -537,12 +778,19 @@ components:
           type: string
         next_rollover_in_sec:
           type: integer
+          minimum: 1
+          description: Seconds until the next local midnight; returned by daily lookup, including historical requests.
         count:
           type: integer
+          minimum: 1
+          description: Number of entries returned; omitted when zero or for service metadata.
         seed:
           type: string
+          description: Trimmed seed of a seeded random draw.
         fallback_from_date:
           type: string
+          format: date
+          description: Original historical date when an earlier persisted edition was returned.
         license_notice:
           type: string
 
@@ -603,5 +851,60 @@ components:
       properties:
         data:
           type: object
+          required: [
+            service, version, dataset_version, word_count, example_count,
+            quote_count, updated_at, server_date, server_timezone, utc_offset,
+            formats, cefr_levels, pos_list, tags, quote_categories, attributions
+          ]
+          properties:
+            service:
+              type: string
+            version:
+              type: string
+              description: Running API version.
+            dataset_version:
+              type: integer
+            word_count:
+              type: integer
+            example_count:
+              type: integer
+            quote_count:
+              type: integer
+            updated_at:
+              type: string
+              description: Dataset update timestamp in RFC 3339, or an empty string if unavailable.
+            server_date:
+              type: string
+              format: date
+            server_timezone:
+              type: string
+            utc_offset:
+              type: string
+            formats:
+              type: array
+              description: Formats supported across the API; individual endpoints may accept fewer.
+              items:
+                type: string
+            cefr_levels: &filterStats
+              type: array
+              items:
+                $ref: '#/components/schemas/FilterStat'
+            pos_list: *filterStats
+            tags: *filterStats
+            quote_categories: *filterStats
+            attributions:
+              type: array
+              items:
+                type: string
         meta:
           $ref: '#/components/schemas/ResponseMeta'
+
+    FilterStat:
+      type: object
+      description: Filter value and the number of entries counted for it.
+      required: [name, count]
+      properties:
+        name:
+          type: string
+        count:
+          type: integer

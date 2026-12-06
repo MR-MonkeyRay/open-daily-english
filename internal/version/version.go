@@ -66,11 +66,7 @@ var cachedInfo = sync.OnceValue(func() Info {
 			switch s.Key {
 			case "vcs.revision":
 				if commit == "unknown" && s.Value != "" {
-					if len(s.Value) > 12 {
-						commit = s.Value[:12]
-					} else {
-						commit = s.Value
-					}
+					commit = s.Value[:min(len(s.Value), 12)]
 				}
 			case "vcs.time":
 				if built == "unknown" && s.Value != "" {

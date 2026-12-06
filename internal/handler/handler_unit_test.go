@@ -149,6 +149,30 @@ func (m *memStore) FetchWordByHeadword(_ context.Context, hw string, includeExam
 	return nil, nil
 }
 
+func (m *memStore) SearchWords(_ context.Context, query string, limit int) ([]lexicon.Word, error) {
+	if m.lookupErr != nil {
+		return nil, m.lookupErr
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	if len(q) < 3 {
+		return []lexicon.Word{}, nil
+	}
+	var prefix, substr []lexicon.Word
+	for _, w := range m.words {
+		lw := strings.ToLower(w.Word)
+		if strings.HasPrefix(lw, q) {
+			prefix = append(prefix, w)
+		} else if strings.Contains(lw, q) {
+			substr = append(substr, w)
+		}
+	}
+	out := append(prefix, substr...)
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 type memSnapProvider struct {
 	snap           *sampler.Snapshot
 	reloadFailures uint64
@@ -251,6 +275,9 @@ func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
 		mux.ServeHTTP(postRec, postReq)
 		if postRec.Code != http.StatusMethodNotAllowed {
 			t.Errorf("POST status = %d, want 405", postRec.Code)
+		}
+		if got := postRec.Header().Get("Allow"); got != "GET, HEAD, OPTIONS" {
+			t.Errorf("POST Allow = %q, want %q", got, "GET, HEAD, OPTIONS")
 		}
 	})
 
@@ -739,5 +766,73 @@ func TestDailyCacheControl(t *testing.T) {
 		if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusOK || got != tc.cacheControl {
 			t.Errorf("date %s = status %d, Cache-Control %q; want 200, %q", tc.date, rec.Code, got, tc.cacheControl)
 		}
+	}
+}
+
+func TestWordSearchEndpoint(t *testing.T) {
+	st := newMemStore()
+	st.words[2] = lexicon.Word{ID: 2, Word: "serene", CEFR: "C1"}
+	st.words[3] = lexicon.Word{ID: 3, Word: "ephemeral", CEFR: "C2"}
+	api := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{})
+	h := api.Routes()
+
+	// Fewer than 3 letters must be rejected with 400
+	reqShort := httptest.NewRequest(http.MethodGet, "/api/v1/dictionary?q=se", nil)
+	recShort := httptest.NewRecorder()
+	h.ServeHTTP(recShort, reqShort)
+	if recShort.Code != http.StatusBadRequest {
+		t.Fatalf("short query status = %d, want 400", recShort.Code)
+	}
+
+	// 3+ letters returns matching words
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/dictionary?q=ser&limit=5", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"serendipity"`) || !strings.Contains(rec.Body.String(), `"serene"`) {
+		t.Fatalf("unexpected search body: %s", rec.Body.String())
+	}
+
+	// Parameter whitelist still forbids format query param
+	recFmt := httptest.NewRecorder()
+	h.ServeHTTP(recFmt, httptest.NewRequest(http.MethodGet, "/api/v1/dictionary?q=ser&format=json", nil))
+	if recFmt.Code != http.StatusBadRequest {
+		t.Fatalf("search with format param status = %d, want 400; body=%s", recFmt.Code, recFmt.Body.String())
+	}
+
+	// Accept content negotiation: only JSON is acceptable
+	for _, tc := range []struct {
+		name       string
+		accept     string
+		wantStatus int
+	}{
+		{name: "csv_rejected_406", accept: "text/csv", wantStatus: http.StatusNotAcceptable},
+		{name: "wildcard_ok", accept: "*/*", wantStatus: http.StatusOK},
+		{name: "json_ok", accept: "application/json", wantStatus: http.StatusOK},
+		{name: "absent_defaults_json", accept: "", wantStatus: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/api/v1/dictionary?q=ser", nil)
+			if tc.accept != "" {
+				r.Header.Set("Accept", tc.accept)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tc.wantStatus {
+				t.Fatalf("Accept=%q status = %d, want %d; body=%s", tc.accept, w.Code, tc.wantStatus, w.Body.String())
+			}
+			if tc.wantStatus == http.StatusNotAcceptable {
+				checkProblem(t, w, http.StatusNotAcceptable, "Not Acceptable", "requested accept media type is not supported")
+				return
+			}
+			if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+				t.Errorf("Accept=%q Content-Type = %q, want application/json", tc.accept, ct)
+			}
+			if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=300" {
+				t.Errorf("Accept=%q Cache-Control = %q, want public, max-age=300", tc.accept, cc)
+			}
+		})
 	}
 }

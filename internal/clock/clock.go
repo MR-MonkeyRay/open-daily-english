@@ -47,7 +47,7 @@ func (h *Host) TimezoneName() string {
 
 // FormatDate formats t as an ISO-8601 calendar date (YYYY-MM-DD) in t's location.
 func FormatDate(t time.Time) string {
-	return t.Format("2006-01-02")
+	return t.Format(time.DateOnly)
 }
 
 // FormatUTCOffset formats t's timezone offset as "+HH:MM" or "-HH:MM".
@@ -67,11 +67,7 @@ func FormatUTCOffset(t time.Time) string {
 func SecondsUntilNextMidnight(now time.Time) int {
 	y, m, d := now.Date()
 	nextMidnight := time.Date(y, m, d+1, 0, 0, 0, 0, now.Location())
-	sec := int(nextMidnight.Sub(now).Seconds())
-	if sec < 1 {
-		return 1
-	}
-	return sec
+	return max(1, int(nextMidnight.Sub(now).Seconds()))
 }
 
 func detectTimezoneName(loc *time.Location) string {

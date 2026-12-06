@@ -149,6 +149,12 @@ build_release_packages() {
 
 #######################################
 # Builds (and optionally pushes) container images using build/package Dockerfiles.
+# IMAGE_PLATFORMS is a comma-separated platform list. With PUSH_IMAGES=true it
+# defaults to linux/amd64,linux/arm64 and the multi-arch images are pushed;
+# otherwise it defaults to the host platform and the images are loaded into the
+# local Docker image store. Building a platform other than the host's needs QEMU
+# (binfmt), and a multi-platform build needs a docker-container builder
+# (`docker buildx create --use`) or the containerd image store.
 #######################################
 build_container_images() {
   local ver
@@ -156,10 +162,21 @@ build_container_images() {
   local build_time
   local registry="${IMAGE_REGISTRY:-${DEFAULT_REGISTRY}}"
   local push_flag="${PUSH_IMAGES:-false}"
+  local platforms="${IMAGE_PLATFORMS:-}"
 
   ver="$(resolve_version)"
   commit="$(resolve_commit)"
   build_time="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+
+  local -a output_args=(--load)
+  if [[ "${push_flag}" == "true" ]]; then
+    output_args=(--push)
+    platforms="${platforms:-linux/amd64,linux/arm64}"
+  fi
+  local -a platform_args=()
+  if [[ -n "${platforms}" ]]; then
+    platform_args=(--platform "${platforms}")
+  fi
 
   local -a services=("api-server:Dockerfile.api" "web-gateway:Dockerfile.web" "etl-worker:Dockerfile.etl")
   local entry
@@ -169,8 +186,11 @@ build_container_images() {
     local img_ver="${registry}/${svc}:${ver}"
     local img_latest="${registry}/${svc}:latest"
 
-    echo "[build] Building container image ${img_ver} via build/package/${df}..."
-    docker build \
+    echo "[build] Building container image ${img_ver} (${platforms:-host platform}) via build/package/${df}..."
+    # The ${arr[@]+...} form keeps an empty array safe under `set -u` in Bash 3.2.
+    docker buildx build \
+      ${platform_args[@]+"${platform_args[@]}"} \
+      "${output_args[@]}" \
       -f "${REPO_ROOT}/build/package/${df}" \
       --build-arg "VERSION=${ver}" \
       --build-arg "GIT_COMMIT=${commit}" \
@@ -178,11 +198,6 @@ build_container_images() {
       -t "${img_ver}" \
       -t "${img_latest}" \
       "${REPO_ROOT}"
-
-    if [[ "${push_flag}" == "true" ]]; then
-      docker push "${img_ver}"
-      docker push "${img_latest}"
-    fi
   done
 }
 

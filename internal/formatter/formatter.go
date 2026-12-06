@@ -79,25 +79,20 @@ func Normalize(raw string) (string, bool) {
 	}
 }
 
-// Resolve selects the output format using dual-track precedence:
-//  1. Explicit path extension (.svg, .csv, ...) or ?format= query parameter.
-//  2. HTTP Accept header content negotiation (RFC 9110 quality weights).
-//  3. Default FormatJSON.
+// Resolve selects the output format in this order: path extension, ?format=
+// query parameter, weighted Accept header, then JSON if Accept is absent.
 //
 // Resolve returns ErrUnsupportedFormat on invalid explicit format parameters and
 // ErrNotAcceptable when an explicit Accept header matches none of allowed.
 func Resolve(r *http.Request, pathExt string, allowed map[string]bool) (string, error) {
-	if pathExt != "" {
-		f, ok := Normalize(pathExt)
-		if !ok || (len(allowed) > 0 && !allowed[f]) {
-			return "", fmt.Errorf("%w: %q", ErrUnsupportedFormat, pathExt)
-		}
-		return f, nil
+	explicit := pathExt
+	if explicit == "" {
+		explicit = r.URL.Query().Get("format")
 	}
-	if q := r.URL.Query().Get("format"); q != "" {
-		f, ok := Normalize(q)
+	if explicit != "" {
+		f, ok := Normalize(explicit)
 		if !ok || (len(allowed) > 0 && !allowed[f]) {
-			return "", fmt.Errorf("%w: %q", ErrUnsupportedFormat, q)
+			return "", fmt.Errorf("%w: %q", ErrUnsupportedFormat, explicit)
 		}
 		return f, nil
 	}
@@ -110,7 +105,7 @@ func Resolve(r *http.Request, pathExt string, allowed map[string]bool) (string, 
 	bestFormat := ""
 	bestQ := -1.0
 
-	for _, part := range strings.Split(accept, ",") {
+	for part := range strings.SplitSeq(accept, ",") {
 		segments := strings.Split(part, ";")
 		media := strings.ToLower(strings.TrimSpace(segments[0]))
 		q := 1.0
@@ -211,12 +206,12 @@ func Render(w http.ResponseWriter, format string, env lexicon.Envelope, opts Opt
 
 	case FormatMarkdown:
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-		_, err := w.Write([]byte(renderMarkdown(env)))
+		_, err := w.Write([]byte(renderMarkdown(env.Data)))
 		return err
 
 	case FormatSVG:
 		w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
-		_, err := w.Write([]byte(renderSVGCard(env, opts.Theme)))
+		_, err := w.Write([]byte(renderSVGCard(env.Data, opts.Theme)))
 		return err
 
 	case FormatJS:
@@ -324,11 +319,10 @@ func renderCSV(w http.ResponseWriter, data any) error {
 	defer cw.Flush()
 
 	writeRow := func(cols ...string) error {
-		safe := make([]string, len(cols))
 		for i, c := range cols {
-			safe[i] = sanitizeCSVCell(c)
+			cols[i] = sanitizeCSVCell(c)
 		}
-		return cw.Write(safe)
+		return cw.Write(cols)
 	}
 
 	writeWordsCSV := func(words []lexicon.Word) error {
@@ -382,7 +376,7 @@ func renderCSV(w http.ResponseWriter, data any) error {
 	case []lexicon.Quote:
 		_ = writeRow("id", "en", "zh", "author", "category", "attribution")
 		for _, q := range v {
-			if err := writeRow(fmt.Sprintf("%d", q.ID), q.EN, q.ZH, q.Author, q.Category, q.Attribution); err != nil {
+			if err := writeRow(strconv.FormatUint(uint64(q.ID), 10), q.EN, q.ZH, q.Author, q.Category, q.Attribution); err != nil {
 				return err
 			}
 		}
@@ -391,9 +385,9 @@ func renderCSV(w http.ResponseWriter, data any) error {
 	return nil
 }
 
-func renderMarkdown(env lexicon.Envelope) string {
+func renderMarkdown(data any) string {
 	var b strings.Builder
-	switch v := env.Data.(type) {
+	switch v := data.(type) {
 	case *lexicon.DailyEdition:
 		if v != nil {
 			writeDailyMarkdown(&b, *v)
@@ -456,17 +450,16 @@ func formatCEFR(w lexicon.Word) string {
 	return w.CEFR
 }
 
-func renderSVGCard(env lexicon.Envelope, theme string) string {
-	isDark := strings.EqualFold(theme, "dark")
+func renderSVGCard(data any, theme string) string {
 	bg, border, ink, sub, accent, badgeBg := "#ffffff", "#cbd5e1", "#0f172a", "#475569", "#0d9488", "#f1f5f9"
-	if isDark {
+	if strings.EqualFold(theme, "dark") {
 		bg, border, ink, sub, accent, badgeBg = "#0f172a", "#334155", "#f8fafc", "#94a3b8", "#2dd4bf", "#1e293b"
 	}
 
 	title, phonetic, badge, line1, line2, footer := "Open Daily English", "", "", "", "", "open-daily-english"
 	var cefrSource string
 
-	switch v := env.Data.(type) {
+	switch v := data.(type) {
 	case *lexicon.DailyEdition:
 		if v != nil {
 			title = v.Word.Word
@@ -523,6 +516,7 @@ func renderSVGCard(env lexicon.Envelope, theme string) string {
   <text x="480" y="84" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" fill="%s">%s</text>`,
 			sub, html.EscapeString(cefrSource))
 	}
+	escapedTitle := html.EscapeString(title)
 	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="560" height="210" viewBox="0 0 560 210" role="img" aria-label="%s">
   <rect x="1" y="1" width="558" height="208" rx="14" fill="%s" stroke="%s" stroke-width="1.5"/>
   <rect x="24" y="24" width="4" height="34" rx="2" fill="%s"/>
@@ -535,9 +529,9 @@ func renderSVGCard(env lexicon.Envelope, theme string) string {
   <line x1="24" y1="168" x2="536" y2="168" stroke="%s" stroke-width="1"/>
   <text x="24" y="190" font-family="system-ui, -apple-system, sans-serif" font-size="11.5" fill="%s">%s</text>
 </svg>`,
-		html.EscapeString(title),
+		escapedTitle,
 		bg, border, accent,
-		ink, html.EscapeString(title),
+		ink, escapedTitle,
 		sub, html.EscapeString(phonetic),
 		badgeBg, accent, html.EscapeString(strings.Trim(badge, " ·")), sourceLabel,
 		ink, html.EscapeString(line1),
@@ -556,8 +550,8 @@ func renderJSEmbed(data any, selector string) string {
 	txtJSON, _ := json.Marshal(text)
 	return fmt.Sprintf(
 		"(function(){var el=document.querySelector(%s);if(el){el.textContent=%s;}})();\n",
-		string(selJSON),
-		string(txtJSON),
+		selJSON,
+		txtJSON,
 	)
 }
 
