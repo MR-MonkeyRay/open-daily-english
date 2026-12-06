@@ -644,3 +644,28 @@ func TestDictionaryAndLegacyRoutes(t *testing.T) {
 		})
 	}
 }
+
+func TestProbesWithNoSnapshot(t *testing.T) {
+	st := newMemStore()
+	var pings atomic.Int32
+	st.ping = func(context.Context) error { pings.Add(1); return nil }
+	mux := handler.New(st, memSnapProvider{}, fakeClock{tz: "UTC"}, handler.Options{
+		RateLimitEnabled: true, RateLimitRPS: 1, RateLimitBurst: 1,
+	}).Routes()
+	get(mux, "/api/v1/meta") // Exhaust the application bucket.
+	live := get(mux, "/livez")
+	if live.Code != http.StatusOK || live.Body.String() != "{\"status\":\"ok\"}\n" ||
+		live.Header().Get("Cache-Control") != "no-store" || live.Header().Get("RateLimit-Limit") != "" || pings.Load() != 0 {
+		t.Fatalf("/livez = (%d, %s, %v), pings = %d", live.Code, live.Body, live.Header(), pings.Load())
+	}
+	for _, probe := range []string{"/readyz", "/healthz"} {
+		rec := get(mux, probe)
+		checkProblem(t, rec, http.StatusServiceUnavailable, "Snapshot Not Ready", "The service is temporarily unavailable.")
+		if got := rec.Header().Get("RateLimit-Limit"); got != "" {
+			t.Errorf("%s RateLimit-Limit = %q, want empty", probe, got)
+		}
+	}
+	if got := pings.Load(); got != 1 {
+		t.Errorf("readiness probes made %d pings, want 1 shared ping", got)
+	}
+}

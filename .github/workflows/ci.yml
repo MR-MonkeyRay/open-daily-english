@@ -308,7 +308,12 @@ jobs:
                   assert response.geturl() == url, f'{path}: unexpected redirect to {response.geturl()}'
                   return response.headers, response.read()
 
-          get('/healthz')
+          _, body = get('/livez')
+          assert json.loads(body)['status'] == 'ok', 'livez: expected ok'
+          for probe in ('/readyz', '/healthz'):
+              _, body = get(probe)
+              ready = json.loads(body)
+              assert ready['status'] == 'ok' and ready['dataset_version'] >= 1, f'{probe}: expected loaded dataset'
           headers, body = get('/api/v1/daily')
           assert headers.get_content_type() == 'application/json', 'daily: expected JSON'
           word = json.loads(body)['data']['word']['word']

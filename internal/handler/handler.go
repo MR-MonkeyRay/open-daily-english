@@ -126,7 +126,9 @@ func New(
 func (a *API) Routes() http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /healthz", a.handleHealthz)
+	mux.HandleFunc("GET /livez", a.handleLivez)
+	mux.HandleFunc("GET /readyz", a.handleReadyz)
+	mux.HandleFunc("GET /healthz", a.handleReadyz)
 	mux.HandleFunc("GET /api/v1/meta", a.handleMeta)
 
 	mux.HandleFunc("GET /api/v1/daily", a.handleDaily)
@@ -149,20 +151,26 @@ func pathExtFromContext(r *http.Request) string {
 	return ""
 }
 
-func (a *API) handleHealthz(w http.ResponseWriter, r *http.Request) {
+func (a *API) handleLivez(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = fmt.Fprintln(w, `{"status":"ok"}`)
+}
+
+func (a *API) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	if !a.databaseReady(r.Context()) {
 		// The shared probe has its own failure log; waiters only write a response.
 		writeServerError(w, http.StatusServiceUnavailable, "Database Unavailable", healthProbeOp, nil)
 		return
 	}
 	snap := a.mgr.Snapshot()
-	var ver uint64
-	if snap != nil {
-		ver = snap.Version
+	if snap == nil {
+		writeServerError(w, http.StatusServiceUnavailable, "Snapshot Not Ready", "snapshot readiness", nil)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = fmt.Fprintf(w, `{"status":"ok","version":%q,"dataset_version":%d,"server_timezone":%q}`+"\n", version.Current().Version, ver, a.clk.TimezoneName())
+	_, _ = fmt.Fprintf(w, `{"status":"ok","version":%q,"dataset_version":%d,"server_timezone":%q}`+"\n", version.Current().Version, snap.Version, a.clk.TimezoneName())
 }
 
 func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
@@ -606,7 +614,7 @@ func (a *API) withMiddlewares(next http.Handler) http.Handler {
 			return
 		}
 
-		if a.limiter != nil && r.URL.Path != "/healthz" {
+		if a.limiter != nil && !rateLimitExempt(r.URL.Path) {
 			ip := extractClientIP(r, a.trustedProxies)
 			ok, rem, retryAfter := a.limiter.allow(ip)
 			w.Header().Set("RateLimit-Limit", strconv.Itoa(a.limiter.burst))
@@ -631,6 +639,14 @@ func (a *API) withMiddlewares(next http.Handler) http.Handler {
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+func rateLimitExempt(path string) bool {
+	switch path {
+	case "/livez", "/readyz", "/healthz":
+		return true
+	}
+	return false
 }
 
 func validateAllowedParams(r *http.Request, allowed ...string) error {

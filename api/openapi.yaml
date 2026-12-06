@@ -17,14 +17,30 @@ servers:
   - url: http://localhost:10621
     description: Direct Go API Server
 paths:
-  /healthz:
+  /livez:
     get:
-      operationId: getHealthz
-      summary: Liveness and database connectivity probe
+      operationId: getLivez
+      summary: Process liveness probe independent of the database
+      responses:
+        '200':
+          description: API process is serving requests (Cache-Control is no-store)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    const: ok
+
+  /readyz:
+    get:
+      operationId: getReadyz
+      summary: Readiness probe for database connectivity and a loaded dataset
       description: >
         Concurrent requests share a database probe with a 2-second timeout.
         The server reuses its result for 1 second; responses remain Cache-Control: no-store.
-      responses:
+      responses: &readinessResponses
         '200':
           description: Healthy API server and active dataset version
           content:
@@ -47,6 +63,12 @@ paths:
                     example: Asia/Shanghai
         '503':
           $ref: '#/components/responses/ProblemResponse'
+
+  /healthz:
+    get:
+      operationId: getHealthz
+      summary: Backward-compatible alias for the readiness probe
+      responses: *readinessResponses
 
   /api/v1/meta:
     get:

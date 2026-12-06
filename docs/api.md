@@ -8,7 +8,7 @@
 - [双轨内容协商与输出格式](#双轨内容协商与输出格式)
 - [公共响应信封、响应头与缓存限流](#公共响应信封响应头与缓存限流)
 - [端点详细参考](#端点详细参考)
-  - [存活与数据库健康探针：`GET /healthz`](#存活与数据库健康探针get-healthz)
+  - [存活与就绪探针](#存活与就绪探针)
   - [服务能力与词库全局统计：`GET /api/v1/meta`](#服务能力与词库全局统计get-apiv1meta)
   - [每日双语一词与名言：`GET /api/v1/daily`](#每日双语一词与名言get-apiv1daily)
   - [近期固化每日刊期列表：`GET /api/v1/daily/history`](#近期固化每日刊期列表get-apiv1dailyhistory)
@@ -30,7 +30,8 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 
 | 端点路径 | 功能说明 | 允许的输出格式 | 支持 `.ext` 路径后缀 |
 | :--- | :--- | :--- | :--- |
-| `GET /healthz` | 进程存活与外部 MySQL 连通性探针 | 固定 `json`（不包裹信封） | 否 |
+| `GET /livez` | 进程存活探针，不访问数据库 | 固定 `json`（不包裹信封） | 否 |
+| `GET /readyz`（别名 `/healthz`） | 检查 MySQL 连通性和词库快照是否已加载 | 固定 `json`（不包裹信封） | 否 |
 | `GET /api/v1/meta` | 服务版本、词库规模、服务端时区与筛选项统计 | `json`, `yaml` | 是（如 `/api/v1/meta.yaml`） |
 | `GET /api/v1/daily` | 获取当日（或指定历史日期）的双语一词与名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/daily.svg`） |
 | `GET /api/v1/daily/history` | 获取截止指定日期的近期已固化每日刊期列表 | `json`, `csv`, `xml`, `yaml`, `markdown` | 是（如 `/api/v1/daily/history.csv`） |
@@ -84,7 +85,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 
 ### 标准响应信封（`Envelope`）
 
-除 `/healthz` 及非结构化纯视图格式（`text`、`csv`、`markdown`、`svg`、`js`）外，`json`、`yaml` 与 `xml` 格式均采用顶层 `{data, meta}` 信封结构：
+除探针（`/livez`、`/readyz`、`/healthz`）及非结构化纯视图格式（`text`、`csv`、`markdown`、`svg`、`js`）外，`json`、`yaml` 与 `xml` 格式均采用顶层 `{data, meta}` 信封结构：
 
 ```json
 {
@@ -129,7 +130,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 
 | 接口场景 | `Cache-Control` 响应头 | 设计说明 |
 | :--- | :--- | :--- |
-| `GET /healthz` 及所有 `4xx`/`5xx` 错误响应 | `no-store` | 健康状态与异常结果禁止任何中间层缓存 |
+| 存活与就绪探针及所有 `4xx`/`5xx` 错误响应 | `no-store` | 健康状态与异常结果禁止任何中间层缓存 |
 | `GET /api/v1/meta` | `public, max-age=60` | 60 秒短缓存，兼顾高频访问性能与热更新感知 |
 | `GET /api/v1/daily`（当日刊期） | `public, max-age=<next_rollover_in_sec>` | 动态精确对齐至服务端本地午夜 `00:00:00` 准时失效 |
 | `GET /api/v1/daily?date=YYYY-MM-DD`（历史日期） | `public, max-age=86400, immutable` | 历史刊期恒定不变，启用 24 小时强缓存与 `immutable` |
@@ -140,30 +141,26 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 
 ### 限流策略说明
 
-- **网关层限流（默认启用）**：`deployments/nginx/nginx.conf` 对 `/api/` 路径配置了 `limit_req_zone`（单客户端 IP 平均 `25r/s`，瞬时突发 `burst=50 nodelay`）；超限时返回 HTTP `429`（`application/problem+json`）并附带 `Retry-After: 1`（`/healthz` 不计入限流）。
+- **网关层限流（默认启用）**：`deployments/nginx/nginx.conf` 对 `/api/` 路径及三个探针配置了 `limit_req_zone`（单客户端 IP 平均 `25r/s`，瞬时突发 `burst=50 nodelay`）；超限时返回 HTTP `429`（`application/problem+json`）并附带 `Retry-After: 1`。
 - **应用层限流（默认关闭）**：若需对外开放 `10621`，请先在 `configs/api.yaml` 中设置 `security.rate_limit.enabled: true`。若在 `web-gateway` 后启用限流，可用 `docker network inspect` 查看由可信服务独占的 Compose 子网并加入 `security.trusted_proxy_cidrs`；切勿加入公网网段。
 - 默认按连接对端 IP 限流。对端可信时，从右向左检查 `X-Forwarded-For`，使用第一个非可信地址；整条链均可信时使用最左侧地址。遇到无效项就停止并保留上一个已确认的地址；超过 4 KiB 或 32 项时使用连接对端。始终忽略 `X-Real-IP`。
-- 应用层限流响应包含 `RateLimit-Limit`、`RateLimit-Remaining`、`RateLimit-Reset`；返回 `429` 时还包含 `Retry-After`。最多记录 8192 个 IP；容量已满时，只有最久未使用的桶空闲至少 `burst / requests_per_second` 秒才腾出位置，否则新 IP 收到 `429` 和 `Retry-After: 1`。`/healthz` 不计入限流。
+- 应用层限流响应包含 `RateLimit-Limit`、`RateLimit-Remaining`、`RateLimit-Reset`；返回 `429` 时还包含 `Retry-After`。最多记录 8192 个 IP；容量已满时，只有最久未使用的桶空闲至少 `burst / requests_per_second` 秒才腾出位置，否则新 IP 收到 `429` 和 `Retry-After: 1`。`/livez`、`/readyz` 和 `/healthz` 不计入应用层限流。
 
 ## 端点详细参考
 
 > **严格参数白名单提示**：所有 `/api/v1/*` 端点均对 Query 参数名执行区分大小写的白名单校验，传入未在下表列出的未知参数名（如 `?foo=1`）将直接返回 `400 Invalid Query Parameter`。
 
-### 存活与数据库健康探针：`GET /healthz`
+### 存活与就绪探针
 
-通过数据库 `Ping` 检测连通性，成功时返回当前服务版本、活跃词库快照版本及服务端时区。每次探测最多等待 2 秒；并发请求共享同一次探测，成功或失败的结果均在进程内复用 1 秒。HTTP 响应仍为 `Cache-Control: no-store`。
+- `GET /livez` 只检查 API 进程是否正在响应请求，不访问数据库，成功时返回 `{"status":"ok"}`。
+- `GET /readyz` 检查 MySQL 是否可达且词库快照是否已加载。数据库探测最多等待 2 秒；并发请求共享探测，成功或失败的结果均在进程内复用 1 秒。如果条件未满足，返回 `503 Service Unavailable`，响应不暴露内部错误详情。
+- `GET /healthz` 是 `/readyz` 的兼容别名。
 
-```bash
-curl -sS http://localhost:10620/healthz
-```
-
-响应示例（`200 OK`）：
+三个探针的响应均为 `Cache-Control: no-store`。就绪探针成功时的响应示例（`200 OK`）：
 
 ```json
 {"status":"ok","version":"vX.Y.Z","dataset_version":1,"server_timezone":"Asia/Shanghai"}
 ```
-
-当外部 MySQL 不可达或连接超时时返回 `503 Service Unavailable`（`application/problem+json`）。
 
 ### 服务能力与词库全局统计：`GET /api/v1/meta`
 

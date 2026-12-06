@@ -21,7 +21,7 @@
 
 系统由三组职责正交的组件与用户自备的外部 MySQL 8.0+ / MariaDB 10.6+ 数据库组成：
 
-1. **`web-gateway`（Nginx 1.30 + Vue 3 SPA，端口 `10620`）**：对外统一入口，负责静态门户分发、`/openapi.yaml` 暴露、Gzip 压缩与前置单 IP `25r/s` 突发限流，并将 `/api/` 与 `/healthz` 反向代理至后端服务。
+1. **`web-gateway`（Nginx 1.30 + Vue 3 SPA，端口 `10620`）**：对外统一入口，负责静态门户分发、`/openapi.yaml` 暴露、Gzip 压缩与前置单 IP `25r/s` 突发限流，并将 `/api/` 与三个探针（`/livez`、`/readyz`、`/healthz`） 反向代理至后端服务。
 2. **`api-server`（Go 1.27，端口 `10621`）**：7×24 无状态接口服务，使用最小权限数据库账号（`ode_api_ro`：全库 `SELECT` + 仅 `daily_editions` 单表 `INSERT`）提供高并发查询与多格式渲染。
 3. **`etl-worker`（Python 3.15，按需运行）**：离线语料拉取、NFKC 归一化、CEFR 等级对齐、双语例句优选与暂存表原子切换批处理任务（Compose `profiles: ["etl"]`），校验通过后即刻退出。同一数据库同时只允许一个 ETL 运行；`seed` 和 `incremental` 保留本次未更新的数据，`full` 移除本次未写入的数据，但保留历史刊期引用的词条、释义和名言。导入期间数据库需预留约一份语料表大小的额外磁盘空间。
 
@@ -91,7 +91,7 @@ docker compose up -d api-server web-gateway
 
 - **双语门户与 8 格式实时调试台**：`http://localhost:10620/`
 - **OpenAPI 3.1 接口规范文件**：`http://localhost:10620/openapi.yaml`
-- **健康检查探针**：`http://localhost:10620/healthz`（或在宿主机直连 `http://127.0.0.1:10621/healthz`）
+- **健康检查探针**：网关 `http://localhost:10620/livez` 检查 API 进程存活，`http://localhost:10620/readyz` 检查数据库和快照就绪（兼容别名 `/healthz`）；也可从宿主机直连 API 的 `127.0.0.1:10621`。
 
 ## 配置说明
 
@@ -114,7 +114,8 @@ docker compose up -d api-server web-gateway
 
 | 端点路径 | 功能简述 | 支持的输出格式 |
 | :--- | :--- | :--- |
-| `GET /healthz` | 服务存活与数据库连接探针 | `json` |
+| `GET /livez` | API 进程存活探针，不访问数据库 | `json` |
+| `GET /readyz`（别名 `/healthz`） | 数据库可达且词库快照已加载 | `json` |
 | `GET /api/v1/meta` | 服务版本、词库规模、时区与筛选项枚举统计 | `json`, `yaml` |
 | `GET /api/v1/daily` | 获取今日（或 `?date=YYYY-MM-DD`）双语一词与每日名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
 | `GET /api/v1/daily/history` | 获取近期已固化的每日刊期列表（`?days=7&before=...`） | `json`, `csv`, `xml`, `yaml`, `markdown` |

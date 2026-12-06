@@ -38,6 +38,6 @@ USER 1000:1000
 EXPOSE 10620
 
 HEALTHCHECK --interval=20s --timeout=3s --retries=3 \
-    CMD wget -qO- http://127.0.0.1:10620/healthz >/dev/null || exit 1
+    CMD wget -qO- http://127.0.0.1:10620/index.html >/dev/null || exit 1
 
 ENTRYPOINT ["nginx", "-g", "daemon off;"]
