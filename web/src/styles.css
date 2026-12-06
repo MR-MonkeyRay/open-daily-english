@@ -2198,6 +2198,10 @@ html[data-theme='dark'] .filter-count-dot {
   margin: 0;
 }
 
+.limit-metrics-four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .limit-metric {
   background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
@@ -2508,8 +2512,9 @@ html[data-theme='dark'] .filter-count-dot {
     width: 100%;
   }
 
-  .limit-metrics {
-    grid-template-columns: minmax(0, 1fr);
+  .limit-metrics,
+  .limit-metrics-four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .endpoint-card-head,

@@ -352,10 +352,12 @@ describe('App.vue integration', () => {
     expect(window.location.search).toBe('?view=docs');
     expect(wrapper.text()).toContain('API 快速上手');
     expect(wrapper.text()).toContain('端点详细参考');
-    expect(wrapper.text()).toContain('服务端限速与缓存策略');
+    expect(wrapper.text()).toContain('限速与缓存策略');
     expect(wrapper.text()).toContain('25 req/s');
-    expect(wrapper.text()).toContain('burst=50 nodelay');
     expect(wrapper.text()).toContain('Retry-After');
+    expect(wrapper.text()).not.toContain('/livez');
+    expect(wrapper.text()).not.toContain('/readyz');
+    expect(wrapper.text()).not.toContain('configs/api.yaml');
     expect(wrapper.text()).not.toContain('徽章与挂件');
     expect(wrapper.text()).not.toContain('实时调试');
     expect(wrapper.find('#playground').exists()).toBe(false);

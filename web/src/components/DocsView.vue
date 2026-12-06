@@ -125,7 +125,7 @@
                 </td>
                 <td class="col-desc">{{ t(ep.summaryKey) }}</td>
                 <td class="col-formats tabular-nums">
-                  {{ ep.formatsCount > 0 ? t('docs.formatsCount', {n: ep.formatsCount}) : 'JSON' }}
+                  {{ t('docs.formatsCount', {n: ep.formatsCount}) }}
                 </td>
                 <td class="col-cache">
                   <code class="cache-pill">{{ ep.cacheBadge }}</code>
@@ -175,9 +175,7 @@
                 <p class="endpoint-summary">{{ t(ep.summaryKey) }}</p>
               </div>
               <div class="endpoint-head-meta">
-                <span class="meta-pill">
-                  {{ ep.supportsExt ? t('docs.ref.extSuffix') : t('docs.ref.noExtSuffix') }}
-                </span>
+                <span class="meta-pill">{{ t('docs.ref.extSuffix') }}</span>
                 <code class="cache-pill">{{ ep.cacheBadge }}</code>
               </div>
             </header>
@@ -219,9 +217,6 @@
                   </tbody>
                 </table>
               </div>
-              <p v-else-if="ep.commonParams.length === 0" class="endpoint-empty-params">
-                {{ t('docs.ref.noParams') }}
-              </p>
 
               <!-- Collapsible common parameters -->
               <details v-if="ep.commonParams.length > 0" class="common-params-details">
@@ -382,7 +377,7 @@
         </div>
       </section>
 
-      <!-- 5. Server Rate Limiting & Caching -->
+      <!-- 5. Rate Limiting & Caching (Consumer-focused) -->
       <section id="limits" class="doc-section" aria-labelledby="doc-limits-title">
         <div class="doc-section-head">
           <div>
@@ -391,56 +386,27 @@
           </div>
         </div>
 
-        <div class="limits-grid">
-          <article class="limit-card">
-            <div class="limit-card-head">
-              <h3 class="limit-card-title">{{ t('docs.limits.gwTitle') }}</h3>
-              <span class="status-pill status-pill-active">{{ t('docs.limits.gwBadge') }}</span>
+        <article class="limit-card">
+          <dl class="limit-metrics limit-metrics-four">
+            <div class="limit-metric">
+              <dt>{{ t('docs.limits.rateLabel') }}</dt>
+              <dd class="tabular-nums">25 req/s</dd>
             </div>
-            <dl class="limit-metrics">
-              <div class="limit-metric">
-                <dt>{{ t('docs.limits.gwRateLabel') }}</dt>
-                <dd class="tabular-nums">25 req/s</dd>
-              </div>
-              <div class="limit-metric">
-                <dt>{{ t('docs.limits.gwBurstLabel') }}</dt>
-                <dd class="tabular-nums">burst=50 nodelay</dd>
-              </div>
-              <div class="limit-metric">
-                <dt>{{ t('docs.limits.gwZoneLabel') }}</dt>
-                <dd class="tabular-nums">{{ t('docs.limits.gwZoneVal') }}</dd>
-              </div>
-            </dl>
-            <p class="limit-card-desc">{{ t('docs.limits.gwDesc') }}</p>
-          </article>
-
-          <article class="limit-card">
-            <div class="limit-card-head">
-              <h3 class="limit-card-title">{{ t('docs.limits.appTitle') }}</h3>
-              <span class="status-pill status-pill-optional">{{ t('docs.limits.appBadge') }}</span>
+            <div class="limit-metric">
+              <dt>{{ t('docs.limits.burstLabel') }}</dt>
+              <dd class="tabular-nums">50</dd>
             </div>
-            <dl class="limit-metrics">
-              <div class="limit-metric">
-                <dt>{{ t('docs.limits.appRateLabel') }}</dt>
-                <dd class="tabular-nums">25 r/s · burst 50</dd>
-              </div>
-              <div class="limit-metric">
-                <dt>{{ t('docs.limits.appCapLabel') }}</dt>
-                <dd class="tabular-nums">{{ t('docs.limits.appCapVal') }}</dd>
-              </div>
-              <div class="limit-metric">
-                <dt>{{ t('docs.limits.appHeaderLabel') }}</dt>
-                <dd class="tabular-nums">RateLimit-*</dd>
-              </div>
-            </dl>
-            <p class="limit-card-desc">{{ t('docs.limits.appDesc') }}</p>
-          </article>
-        </div>
-
-        <div class="doc-callout doc-callout-warning">
-          <AppIcon name="alert" :size="15" class="callout-icon" />
-          <span>{{ t('docs.limits.probeCallout') }}</span>
-        </div>
+            <div class="limit-metric">
+              <dt>{{ t('docs.limits.statusLabel') }}</dt>
+              <dd class="tabular-nums">HTTP 429</dd>
+            </div>
+            <div class="limit-metric">
+              <dt>{{ t('docs.limits.headerLabel') }}</dt>
+              <dd class="tabular-nums">Retry-After</dd>
+            </div>
+          </dl>
+          <p class="limit-card-desc">{{ t('docs.limits.desc') }}</p>
+        </article>
 
         <details class="limit-sample-details">
           <summary class="common-params-summary">
@@ -567,7 +533,6 @@ interface EndpointSpec {
   path: string;
   summaryKey: MessageKey;
   formatsCount: number;
-  supportsExt: boolean;
   cacheBadge: string;
   noteKey?: MessageKey;
   params: readonly ParamSpec[];
@@ -650,7 +615,6 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     path: '/api/v1/daily',
     summaryKey: 'docs.ep.daily',
     formatsCount: 8,
-    supportsExt: true,
     cacheBadge: 'midnight / 24h',
     params: [
       {name: 'date', type: 'YYYY-MM-DD', defaultVal: 'today', descKey: 'docs.p.date'},
@@ -702,7 +666,6 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     path: '/api/v1/daily/history',
     summaryKey: 'docs.ep.history',
     formatsCount: 5,
-    supportsExt: true,
     cacheBadge: 'max-age=300',
     params: [
       {name: 'days', type: 'int 1–30', defaultVal: '7', descKey: 'docs.p.days'},
@@ -727,7 +690,6 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     path: '/api/v1/words/random',
     summaryKey: 'docs.ep.randomWords',
     formatsCount: 8,
-    supportsExt: true,
     cacheBadge: 'no-store / 24h',
     params: [
       {name: 'pool', type: 'core | all', defaultVal: 'core', descKey: 'docs.p.pool'},
@@ -770,7 +732,6 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     path: '/api/v1/quotes/random',
     summaryKey: 'docs.ep.randomQuotes',
     formatsCount: 8,
-    supportsExt: true,
     cacheBadge: 'no-store / 24h',
     params: [
       {name: 'count', type: 'int 1–20', defaultVal: '1', descKey: 'docs.p.countQuotes'},
@@ -807,7 +768,6 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     path: '/api/v1/dictionary/{word}',
     summaryKey: 'docs.ep.dictionary',
     formatsCount: 6,
-    supportsExt: true,
     cacheBadge: 'max-age=86400',
     noteKey: 'docs.ref.deprecatedAlias',
     params: [
@@ -841,7 +801,6 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     path: '/api/v1/meta',
     summaryKey: 'docs.ep.meta',
     formatsCount: 2,
-    supportsExt: true,
     cacheBadge: 'max-age=60',
     params: [
       {name: 'format', type: 'json | yaml', defaultVal: 'json', descKey: 'docs.p.formatMeta'},
@@ -863,26 +822,6 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "supported_formats": ["json", "text", "csv", "xml", "yaml", "markdown", "svg", "js"]
   },
   "meta": { "dataset_version": 1, "server_date": "2026-12-06" }
-}`,
-  },
-  {
-    id: 'ep-probes',
-    path: '/livez · /readyz',
-    summaryKey: 'docs.ep.probes',
-    formatsCount: 0,
-    supportsExt: false,
-    cacheBadge: 'no-store',
-    noteKey: 'docs.ref.probesNote',
-    params: [],
-    commonParams: [],
-    compactPath: '/readyz',
-    requestTemplate: (base) =>
-      `curl -sS "${base}/livez"\ncurl -sS "${base}/readyz"`,
-    responseJson: `{
-  "status": "ok",
-  "version": "v0.1.3",
-  "dataset_version": 1,
-  "server_timezone": "Asia/Shanghai"
 }`,
   },
 ];
@@ -909,7 +848,6 @@ const CACHE_ROWS: ReadonlyArray<{
   policy: string;
   noteKey: MessageKey;
 }> = [
-  {sceneKey: 'docs.cache.s1', policy: 'no-store', noteKey: 'docs.cache.n1'},
   {sceneKey: 'docs.cache.s2', policy: 'public, max-age=60', noteKey: 'docs.cache.n2'},
   {sceneKey: 'docs.cache.s3', policy: 'public, max-age=<rollover>', noteKey: 'docs.cache.n3'},
   {sceneKey: 'docs.cache.s4', policy: 'public, max-age=86400, immutable', noteKey: 'docs.cache.n4'},
@@ -932,22 +870,20 @@ const ERROR_ROWS: ReadonlyArray<{
   {code: 405, tone: 'warn', title: 'Method Not Allowed', triggerKey: 'docs.err.405.trigger', actionKey: 'docs.err.405.action'},
   {code: 406, tone: 'warn', title: 'Not Acceptable', triggerKey: 'docs.err.406.trigger', actionKey: 'docs.err.406.action'},
   {code: 429, tone: 'danger', title: 'Too Many Requests', triggerKey: 'docs.err.429.trigger', actionKey: 'docs.err.429.action'},
-  {code: 500, tone: 'danger', title: 'Daily Resolution / Lookup Error', triggerKey: 'docs.err.500.trigger', actionKey: 'docs.err.500.action'},
-  {code: 503, tone: 'danger', title: 'Database Unavailable / Snapshot Not Ready', triggerKey: 'docs.err.503.trigger', actionKey: 'docs.err.503.action'},
+  {code: 500, tone: 'danger', title: 'Internal Server Error', triggerKey: 'docs.err.500.trigger', actionKey: 'docs.err.500.action'},
+  {code: 503, tone: 'danger', title: 'Service Unavailable', triggerKey: 'docs.err.503.trigger', actionKey: 'docs.err.503.action'},
 ];
 
 const RATE_LIMIT_429_SAMPLE = `HTTP/1.1 429 Too Many Requests
 Content-Type: application/problem+json
 Retry-After: 1
 X-Request-ID: 8f3b2c9a1d4e7f0a
-Access-Control-Allow-Origin: *
-Access-Control-Expose-Headers: Retry-After, X-Request-ID
 
 {
   "type": "about:blank",
   "title": "Too Many Requests",
   "status": 429,
-  "detail": "rate limit exceeded at gateway; respect Retry-After"
+  "detail": "rate limit exceeded; respect Retry-After"
 }`;
 
 const PROBLEM_DETAILS_SAMPLE = `{
