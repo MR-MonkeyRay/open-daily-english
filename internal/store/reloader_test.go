@@ -2,7 +2,9 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
@@ -20,7 +22,7 @@ func TestReloaderFollowsVersionResetAndIgnoresMissingMarker(t *testing.T) {
 	clk := stubClock{now: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), tz: "UTC"}
 	st := &stubSnapshotStore{snap: newSnap(5), dbVersion: 5}
 	rel := store.NewReloader(st, clk, "salt", time.Hour)
-	ctx := context.Background()
+	ctx := t.Context()
 	if err := rel.Init(ctx); err != nil {
 		t.Fatalf("Reloader.Init() unexpected error: %v", err)
 	}
@@ -50,3 +52,84 @@ func TestReloaderFollowsVersionResetAndIgnoresMissingMarker(t *testing.T) {
 		t.Error("CheckAndReloadOnce() = true for unchanged v1, want false")
 	}
 }
+
+func TestReloaderSkipsMaterializationWithIncompleteSnapshot(t *testing.T) {
+	words := []sampler.WordEntry{{ID: 1, DailyEligible: true}}
+	quotes := []sampler.QuoteEntry{{ID: 2}}
+	for _, tc := range []struct {
+		name   string
+		words  []sampler.WordEntry
+		quotes []sampler.QuoteEntry
+	}{
+		{"no words", nil, quotes},
+		{"no quotes", words, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := sampler.NewSnapshot(1, len(tc.words), 0, len(tc.quotes), "", tc.words, tc.quotes)
+			st := &stubSnapshotStore{snap: snap, dbVersion: snap.Version}
+			rel := store.NewReloader(st, stubClock{tz: "UTC"}, "salt", time.Hour)
+			if !rel.CheckAndReloadOnce(t.Context()) || rel.Snapshot() != snap || len(st.dailyCalls) != 0 {
+				t.Errorf("CheckAndReloadOnce(%s) did not install snapshot without materialization; active=%p, want %p; materializations=%d, want 0", tc.name, rel.Snapshot(), snap, len(st.dailyCalls))
+			}
+		})
+	}
+}
+
+func TestReloaderPollsAndMaterializesMidnight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		newSnapshot := func(version uint64) *sampler.Snapshot {
+			return sampler.NewSnapshot(version, 1, 0, 1, "",
+				[]sampler.WordEntry{{ID: 1, DailyEligible: true}}, []sampler.QuoteEntry{{ID: 2}})
+		}
+		v1, v2 := newSnapshot(1), newSnapshot(2)
+		st := &stubSnapshotStore{snap: v1, dbVersion: 1, dailyErr: errors.New("materialization unavailable")}
+		clk := runningClock{
+			stubClock: stubClock{now: time.Date(2026, 12, 1, 23, 59, 59, 0, time.UTC), tz: "UTC"},
+			started:   time.Now(),
+		}
+		rel := store.NewReloader(st, clk, "test-salt", 2*time.Second)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		if err := rel.Init(ctx); err != nil {
+			t.Fatalf("Init() = %v, want nil despite materialization error", err)
+		}
+		checkMaterialization(t, st.materializations(), 1, "2026-12-01", v1)
+		rel.Start(ctx)
+		synctest.Wait()
+		time.Sleep(1500 * time.Millisecond) // Advance only the bubble's clock past midnight.
+		synctest.Wait()
+		checkMaterialization(t, st.materializations(), 2, "2026-12-02", v1)
+
+		st.setSnapshot(v2, 2)
+		time.Sleep(600 * time.Millisecond)
+		synctest.Wait()
+		if got := rel.Snapshot(); got != v2 {
+			t.Errorf("Snapshot() after poll = %p, want version 2 (%p)", got, v2)
+		}
+		checkMaterialization(t, st.materializations(), 3, "2026-12-02", v2)
+		if got := rel.SnapshotReloadFailures(); got != 0 {
+			t.Errorf("SnapshotReloadFailures() after materialization errors = %d, want 0", got)
+		}
+
+		cancel()
+		synctest.Wait()
+	})
+}
+
+func checkMaterialization(t *testing.T, calls []materialization, count int, day string, snap *sampler.Snapshot) {
+	t.Helper()
+	if len(calls) != count {
+		t.Fatalf("materialization calls = %d, want %d", len(calls), count)
+	}
+	want := materialization{day, day, "UTC", "test-salt", snap, false}
+	if got := calls[count-1]; got != want {
+		t.Errorf("last materialization = %+v, want %+v", got, want)
+	}
+}
+
+type runningClock struct {
+	stubClock
+	started time.Time
+}
+
+func (c runningClock) Now() time.Time { return c.now.Add(time.Since(c.started)) }

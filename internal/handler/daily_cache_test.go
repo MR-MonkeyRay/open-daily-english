@@ -1,11 +1,14 @@
 package handler_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
@@ -114,5 +117,102 @@ func TestDailyCacheEvictsOldKeys(t *testing.T) {
 	get(mux, "/api/v1/daily?date=2026-12-07")
 	if got := st.dailyCalls.Load(); got != 34 {
 		t.Errorf("oldest key was not evicted: %d store calls", got)
+	}
+}
+
+type pausingDailyStore struct {
+	*memStore
+	started chan struct{}
+	release chan struct{}
+}
+
+func (st pausingDailyStore) ResolveDailyEdition(
+	ctx context.Context,
+	targetDate, today, tz, salt string,
+	snap *sampler.Snapshot,
+	includeExamples bool,
+) (lexicon.DailyResolution, error) {
+	res, err := st.memStore.ResolveDailyEdition(ctx, targetDate, today, tz, salt, snap, includeExamples)
+	if st.dailyCalls.Load() == 1 {
+		close(st.started)
+		<-st.release
+		res.Edition.Word.Word = "first"
+	}
+	return res, err
+}
+
+func TestDailyCacheConcurrentResolution(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		reload     bool
+		newVersion uint64
+	}{
+		{"overlapping requests for the same key", false, 5},
+		{"old request finishes after a reload", true, 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				st := pausingDailyStore{
+					memStore: newMemStore(),
+					started:  make(chan struct{}),
+					release:  make(chan struct{}),
+				}
+				release := sync.OnceFunc(func() { close(st.release) })
+				defer release()
+				provider := &changingSnapshot{}
+				provider.Store(buildMemSnapshot())
+				clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+				mux := handler.New(st, provider, clk, handler.Options{}).Routes()
+
+				const path = "/api/v1/daily"
+				inFlight := make(chan *httptest.ResponseRecorder, 1)
+				go func() { inFlight <- get(mux, path) }()
+				synctest.Wait()
+				select {
+				case <-st.started:
+				default:
+					t.Fatalf("GET %s did not reach the store, want a paused store call", path)
+				}
+				if tc.reload {
+					provider.Store(sampler.NewSnapshot(tc.newVersion, 1, 1, 1, "", nil, nil))
+				}
+				next := make(chan *httptest.ResponseRecorder, 1)
+				go func() { next <- get(mux, path) }()
+				synctest.Wait()
+				var second *httptest.ResponseRecorder
+				select {
+				case second = <-next:
+				default:
+					t.Fatalf("second GET %s blocked, want it to resolve before the first finishes", path)
+				}
+				release()
+				first := <-inFlight
+				cached := get(mux, path)
+
+				check := func(name string, rec *httptest.ResponseRecorder, wantWord string, wantVersion uint64) {
+					t.Helper()
+					if rec.Code != http.StatusOK {
+						t.Fatalf("GET %s (%s) = %d: %s, want 200", path, name, rec.Code, rec.Body)
+					}
+					var env struct {
+						Data lexicon.DailyEdition
+						Meta lexicon.ResponseMeta
+					}
+					if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+						t.Fatalf("json.Unmarshal(%q) = %v, want nil", rec.Body.String(), err)
+					}
+					if env.Data.Word.Word != wantWord || env.Meta.DatasetVersion != wantVersion {
+						t.Errorf("GET %s (%s) = (%q, version %d), want (%q, version %d)",
+							path, name, env.Data.Word.Word, env.Meta.DatasetVersion, wantWord, wantVersion)
+					}
+				}
+				check("in-flight", first, "first", 5)
+				check("second", second, "serendipity", tc.newVersion)
+				check("cached", cached, "serendipity", tc.newVersion)
+				if got := st.dailyCalls.Load(); got != 2 {
+					t.Errorf("ResolveDailyEdition calls = %d, want 2", got)
+				}
+			})
+		})
 	}
 }

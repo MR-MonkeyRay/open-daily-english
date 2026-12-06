@@ -314,9 +314,15 @@ func sanitizeCSVCell(s string) string {
 	}
 }
 
-func renderCSV(w http.ResponseWriter, data any) error {
+func renderCSV(w http.ResponseWriter, data any) (err error) {
 	cw := csv.NewWriter(w)
-	defer cw.Flush()
+	// Short output stays buffered until Flush, so its write error surfaces only here.
+	defer func() {
+		cw.Flush()
+		if err == nil {
+			err = cw.Error()
+		}
+	}()
 
 	writeRow := func(cols ...string) error {
 		for i, c := range cols {

@@ -140,3 +140,38 @@ func TestIPLimiterCapacityAndLRU(t *testing.T) {
 		}
 	})
 }
+
+func TestNewIPLimiterDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		rps       float64
+		burst     int
+		wantBurst int
+		refill    time.Duration
+	}{
+		{"zero values", 0, 0, 50, 40 * time.Millisecond},
+		{"negative rate only", -1, 1, 1, 40 * time.Millisecond},
+		{"negative burst only", 2, -1, 50, 500 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				lim := newIPLimiter(tc.rps, tc.burst)
+				const client = "198.51.100.1"
+				for i := 1; i <= tc.wantBurst; i++ {
+					wantRemaining := tc.wantBurst - i
+					if ok, remaining, retry := lim.allow(client); !ok || remaining != wantRemaining || retry != 1 {
+						t.Fatalf("allow(%q) on call %d = (%v, %d, %d), want (true, %d, 1)", client, i, ok, remaining, retry, wantRemaining)
+					}
+				}
+				time.Sleep(tc.refill - time.Nanosecond)
+				if ok, remaining, retry := lim.allow(client); ok || remaining != 0 || retry != 1 {
+					t.Errorf("allow(%q) before refill = (%v, %d, %d), want (false, 0, 1)", client, ok, remaining, retry)
+				}
+				time.Sleep(2 * time.Nanosecond)
+				if ok, remaining, retry := lim.allow(client); !ok || remaining != 0 || retry != 1 {
+					t.Errorf("allow(%q) after refill = (%v, %d, %d), want (true, 0, 1)", client, ok, remaining, retry)
+				}
+			})
+		})
+	}
+}

@@ -14,7 +14,38 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 )
 
-func TestResolveAndNormalize(t *testing.T) {
+func TestNormalize(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{input: "JSON", want: formatter.FormatJSON},
+		{input: " text ", want: formatter.FormatText},
+		{input: ".TXT", want: formatter.FormatText},
+		{input: "plain", want: formatter.FormatText},
+		{input: ".CSV", want: formatter.FormatCSV},
+		{input: "xml", want: formatter.FormatXML},
+		{input: "yaml", want: formatter.FormatYAML},
+		{input: ".YML", want: formatter.FormatYAML},
+		{input: "markdown", want: formatter.FormatMarkdown},
+		{input: ".MD", want: formatter.FormatMarkdown},
+		{input: "svg", want: formatter.FormatSVG},
+		{input: "js", want: formatter.FormatJS},
+		{input: " JavaScript ", want: formatter.FormatJS},
+		{input: ".protobuf"},
+		{input: " . "},
+	}
+	for _, tc := range tests {
+		t.Run(tc.input, func(t *testing.T) {
+			got, ok := formatter.Normalize(tc.input)
+			if wantOK := tc.want != ""; got != tc.want || ok != wantOK {
+				t.Errorf("Normalize(%q) = (%q, %t), want (%q, %t)", tc.input, got, ok, tc.want, wantOK)
+			}
+		})
+	}
+}
+
+func TestResolve(t *testing.T) {
 	tests := []struct {
 		name    string
 		target  string
@@ -58,6 +89,54 @@ func TestResolveAndNormalize(t *testing.T) {
 			want:   formatter.FormatJSON,
 		},
 		{
+			name:   "blank_accept_and_empty_format_default_to_json",
+			target: "/api/v1/daily?format=",
+			accept: " \t ",
+			want:   formatter.FormatJSON,
+		},
+		{
+			name:   "invalid_weights_and_zero_are_skipped",
+			target: "/api/v1/daily",
+			accept: "image/svg+xml;q=bogus, application/json;q=-0.1, text/csv;q=1.1, text/xml;q=0, TEXT/PLAIN; charset=UTF-8; Q = 0.4",
+			want:   formatter.FormatText,
+		},
+		{
+			name:   "allowed_formats_filter_weighted_choices",
+			target: "/api/v1/daily",
+			accept: "text/csv, text/yaml;q=0.7, application/json;q=0.7",
+			allowed: map[string]bool{
+				formatter.FormatJSON: true,
+				formatter.FormatYAML: true,
+			},
+			want: formatter.FormatYAML,
+		},
+		{
+			name:   "zero_weight_does_not_exclude_wildcard",
+			target: "/api/v1/daily",
+			accept: "application/json;q=0, */*;q=1",
+			want:   formatter.FormatJSON,
+		},
+		{
+			name:   "svg_accept",
+			target: "/api/v1/daily",
+			accept: "image/svg+xml",
+			want:   formatter.FormatSVG,
+		},
+		{
+			name:   "javascript_accept",
+			target: "/api/v1/daily",
+			accept: "application/javascript",
+			want:   formatter.FormatJS,
+		},
+		{
+			name:    "all_supported_representations_excluded",
+			target:  "/api/v1/daily",
+			accept:  "application/json;q=0, text/plain",
+			allowed: map[string]bool{formatter.FormatJSON: true},
+			wantErr: formatter.ErrNotAcceptable,
+			wantMsg: "requested accept media type is not supported",
+		},
+		{
 			name:    "disallowed_format_on_endpoint_returns_unsupported",
 			target:  "/api/v1/meta?format=svg",
 			allowed: map[string]bool{"json": true, "yaml": true},
@@ -83,20 +162,14 @@ func TestResolveAndNormalize(t *testing.T) {
 				req.Header.Set("Accept", tc.accept)
 			}
 			got, err := formatter.Resolve(req, tc.pathExt, tc.allowed)
-			if tc.wantErr != nil {
-				if !errors.Is(err, tc.wantErr) {
-					t.Fatalf("Resolve(%q) error = %v, want errors.Is(_, %v)", tc.target, err, tc.wantErr)
-				}
-				if tc.wantMsg != "" && err.Error() != tc.wantMsg {
-					t.Errorf("Resolve(%q) error = %q, want %q", tc.target, err, tc.wantMsg)
-				}
-				return
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Resolve(%q, %q, Accept=%q) error = %v, want %v", tc.target, tc.pathExt, tc.accept, err, tc.wantErr)
 			}
-			if err != nil {
-				t.Fatalf("Resolve(%q) unexpected error: %v", tc.target, err)
+			if tc.wantMsg != "" && err.Error() != tc.wantMsg {
+				t.Errorf("Resolve(%q, %q, Accept=%q) error = %q, want %q", tc.target, tc.pathExt, tc.accept, err, tc.wantMsg)
 			}
 			if got != tc.want {
-				t.Errorf("Resolve(%q) = %q, want %q", tc.target, got, tc.want)
+				t.Errorf("Resolve(%q, %q, Accept=%q) = %q, want %q", tc.target, tc.pathExt, tc.accept, got, tc.want)
 			}
 		})
 	}

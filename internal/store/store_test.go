@@ -3,9 +3,8 @@ package store_test
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,15 +23,39 @@ type stubClock struct {
 func (s stubClock) Now() time.Time       { return s.now }
 func (s stubClock) TimezoneName() string { return s.tz }
 
+// stubSnapshotStore is safe to read from reloader goroutines. Tests that change
+// it while those goroutines run must use setSnapshot and materializations.
 type stubSnapshotStore struct {
+	mu         sync.Mutex
 	snap       *sampler.Snapshot
 	dbVersion  uint64
 	loadErr    error
 	versionErr error
-	dailyCalls int
+	dailyErr   error
+	dailyCalls []materialization
+}
+
+type materialization struct {
+	target, today, tz, salt string
+	snapshot                *sampler.Snapshot
+	examples                bool
+}
+
+func (s *stubSnapshotStore) setSnapshot(snap *sampler.Snapshot, version uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.snap, s.dbVersion = snap, version
+}
+
+func (s *stubSnapshotStore) materializations() []materialization {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.dailyCalls)
 }
 
 func (s *stubSnapshotStore) LoadSnapshot(context.Context) (*sampler.Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.loadErr != nil {
 		return nil, s.loadErr
 	}
@@ -40,6 +63,8 @@ func (s *stubSnapshotStore) LoadSnapshot(context.Context) (*sampler.Snapshot, er
 }
 
 func (s *stubSnapshotStore) FetchDatasetVersion(context.Context) (uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.versionErr != nil {
 		return 0, s.versionErr
 	}
@@ -48,11 +73,16 @@ func (s *stubSnapshotStore) FetchDatasetVersion(context.Context) (uint64, error)
 
 func (s *stubSnapshotStore) ResolveDailyEdition(
 	_ context.Context,
-	targetDate, _, serverTZ, _ string,
-	_ *sampler.Snapshot,
-	_ bool,
+	targetDate, todayDate, serverTZ, salt string,
+	snap *sampler.Snapshot,
+	examples bool,
 ) (lexicon.DailyResolution, error) {
-	s.dailyCalls++
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dailyCalls = append(s.dailyCalls, materialization{targetDate, todayDate, serverTZ, salt, snap, examples})
+	if s.dailyErr != nil {
+		return lexicon.DailyResolution{}, s.dailyErr
+	}
 	return lexicon.DailyResolution{Edition: lexicon.DailyEdition{Date: targetDate, ServerTZ: serverTZ}, Persisted: true}, nil
 }
 
@@ -78,8 +108,7 @@ func TestReloaderLifecycleAndErrorResilience(t *testing.T) {
 	st := &stubSnapshotStore{snap: snapV1, dbVersion: 1}
 	rel := store.NewReloader(st, clk, "salt", 50*time.Millisecond)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	// Init error handling when LoadSnapshot fails.
 	st.loadErr = errors.New("db offline")
@@ -94,8 +123,8 @@ func TestReloaderLifecycleAndErrorResilience(t *testing.T) {
 	if got := rel.Snapshot().Version; got != 1 {
 		t.Errorf("Snapshot().Version = %d, want 1", got)
 	}
-	if st.dailyCalls != 1 {
-		t.Errorf("dailyCalls after Init = %d, want 1", st.dailyCalls)
+	if len(st.dailyCalls) != 1 {
+		t.Errorf("dailyCalls after Init = %d, want 1", len(st.dailyCalls))
 	}
 
 	// Unchanged version is a no-op.
@@ -133,30 +162,11 @@ func TestReloaderLifecycleAndErrorResilience(t *testing.T) {
 	if got := rel.SnapshotReloadFailures(); got != 2 {
 		t.Errorf("SnapshotReloadFailures() = %d, want 2", got)
 	}
-
-	// Start and cleanly stop background goroutines.
-	rel.Start(ctx)
-	cancel()
 }
 
 func TestMySQLStoreLiveQueries(t *testing.T) {
-	port := os.Getenv("TEST_MYSQL_PORT")
-	if port == "" {
-		t.Skip("TEST_MYSQL_PORT not set; skipping live MySQL store test")
-	}
-
-	dsn := fmt.Sprintf("ode_api_ro:api_pass_test@tcp(127.0.0.1:%s)/open_daily_english?charset=utf8mb4&parseTime=true&loc=UTC", port)
-	db, err := store.NewMySQL(dsn, 10, 5, 0)
-	if err != nil {
-		t.Fatalf("store.NewMySQL() failed: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Errorf("db.Close() failed: %v", err)
-		}
-	})
-
-	ctx := context.Background()
+	db := openLiveStore(t)
+	ctx := t.Context()
 	if err := db.Ping(ctx); err != nil {
 		t.Fatalf("db.Ping() failed: %v", err)
 	}

@@ -1,0 +1,234 @@
+package store_test
+
+import (
+	"cmp"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	gocmp "github.com/google/go-cmp/cmp"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
+)
+
+func openLiveStore(t *testing.T) *store.MySQL {
+	t.Helper()
+	port := os.Getenv("TEST_MYSQL_PORT")
+	if port == "" {
+		t.Skip("TEST_MYSQL_PORT not set; skipping live MySQL store test")
+	}
+	dsn := fmt.Sprintf("ode_api_ro:api_pass_test@tcp(127.0.0.1:%s)/open_daily_english?charset=utf8mb4&parseTime=true&loc=UTC", port)
+	db, err := store.NewMySQL(dsn, 10, 5, 0)
+	if err != nil {
+		t.Fatalf("NewMySQL(live DSN) error = %v, want nil", err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("Close() = %v, want nil", err)
+		}
+	})
+	return db
+}
+
+func liveSnapshot(t *testing.T, db *store.MySQL) *sampler.Snapshot {
+	t.Helper()
+	snap, err := db.LoadSnapshot(t.Context())
+	if err != nil {
+		t.Fatalf("LoadSnapshot() error = %v, want nil", err)
+	}
+	return snap
+}
+
+func liveWords(t *testing.T, db *store.MySQL) []lexicon.Word {
+	t.Helper()
+	snap := liveSnapshot(t, db)
+	words, err := db.FetchWordsByIDs(t.Context(), snap.AllWordIDs, true)
+	if err != nil || len(words) == 0 || len(words) != len(snap.AllWordIDs) {
+		t.Fatalf("FetchWordsByIDs(snapshot word IDs, true) = (%d words, %v), want %d seeded words", len(words), err, len(snap.AllWordIDs))
+	}
+	return words
+}
+
+// The seed ETL computes sw from the ASCII letters and digits in each headword.
+func seedStripword(word string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case 'a' <= r && r <= 'z', '0' <= r && r <= '9':
+			return r
+		case 'A' <= r && r <= 'Z':
+			return r + ('a' - 'A')
+		default:
+			return -1
+		}
+	}, word)
+}
+
+func TestMySQLSearchWordsLiveRanking(t *testing.T) {
+	db := openLiveStore(t)
+	words := liveWords(t, db)
+	for _, tc := range []struct {
+		name, input, normalized string
+		limit, wantLimit        int
+		minMatches              int
+	}{
+		// The seed has exact "serendipity", mixed "res" hits,
+		// and Collins, length, and ID tie-breaks in "per", "ent", and "ous".
+		{"exact", "serendipity", "serendipity", 8, 8, 1},
+		{"prefix and substring", "res", "res", 8, 8, 2},
+		{"prefix Collins order", "per", "per", 8, 8, 2},
+		{"Collins and length", "ent", "ent", 8, 8, 6},
+		{"ID tie", "ous", "ous", 8, 8, 3},
+		{"normalized and limited", "  E-%N_T! ", "ent", 2, 2, 6},
+		{"normalized exact without examples", " SEREN%_DIPITY! ", "serendipity", 1, 1, 1},
+		{"missing", "odezznomatch987654321", "odezznomatch987654321", 8, 8, 0},
+		{"too short after normalization", " A_%b! ", "", 8, 8, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := rankedSeedMatches(words, tc.normalized)
+			if len(want) < tc.minMatches || tc.minMatches == 0 && len(want) != 0 {
+				t.Fatalf("seed matches for %q = %d, want at least %d (zero for no-match cases)", tc.normalized, len(want), tc.minMatches)
+			}
+			want = want[:min(len(want), tc.wantLimit)]
+			got, err := db.SearchWords(t.Context(), tc.input, tc.limit)
+			if err != nil {
+				t.Fatalf("SearchWords(%q, %d) error = %v, want nil", tc.input, tc.limit, err)
+			}
+			if diff := gocmp.Diff(want, got); diff != "" {
+				t.Errorf("SearchWords(%q, %d) differs (-want +got):\n%s", tc.input, tc.limit, diff)
+			}
+		})
+	}
+}
+
+func rankedSeedMatches(words []lexicon.Word, query string) []lexicon.Word {
+	type match struct {
+		word  lexicon.Word
+		group int
+	}
+	var matches []match
+	if query != "" {
+		for _, word := range words {
+			sw := seedStripword(word.Word)
+			group := 2
+			switch {
+			case sw == query:
+				group = 0
+			case strings.HasPrefix(sw, query):
+				group = 1
+			case !strings.Contains(sw, query):
+				continue
+			}
+			word.Examples = nil
+			matches = append(matches, match{word, group})
+		}
+	}
+	slices.SortFunc(matches, func(a, b match) int {
+		if order := cmp.Compare(a.group, b.group); order != 0 {
+			return order
+		}
+		if order := cmp.Compare(b.word.Collins, a.word.Collins); order != 0 {
+			return order
+		}
+		if order := cmp.Compare(utf8.RuneCountInString(a.word.Word), utf8.RuneCountInString(b.word.Word)); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.word.ID, b.word.ID)
+	})
+	out := make([]lexicon.Word, 0, len(matches))
+	for _, m := range matches {
+		out = append(out, m.word)
+	}
+	return out
+}
+
+func TestMySQLFetchWordByHeadwordLiveFallbacks(t *testing.T) {
+	db := openLiveStore(t)
+	words := liveWords(t, db)
+	var exact, uppercase, fallback *lexicon.Word
+	for _, word := range words {
+		if word.Word == "serendipity" {
+			exact = &word
+		}
+		if word.Word == "SERENDIPITY" {
+			uppercase = &word
+		}
+		if seedStripword(word.Word) == "serendipity" &&
+			(fallback == nil || word.Collins > fallback.Collins || word.Collins == fallback.Collins && word.ID < fallback.ID) {
+			fallback = &word
+		}
+	}
+	if exact == nil || fallback == nil {
+		t.Fatal("seed headword serendipity is missing")
+	}
+	if len(exact.Examples) == 0 {
+		t.Fatal("seed examples for serendipity are missing")
+	}
+	withoutExamples := *fallback
+	withoutExamples.Examples = nil
+	if uppercase == nil {
+		uppercase = &withoutExamples
+	}
+	uppercase.Examples = nil
+	for _, tc := range []struct {
+		query    string
+		examples bool
+		want     *lexicon.Word
+	}{
+		{"serendipity", true, exact},
+		{"SERENDIPITY", false, uppercase},
+		{"  SeRen-DIP%_ITY! ", false, &withoutExamples},
+		{"!%_?", true, nil},
+		{" odezznomatch987654321! ", false, nil},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			got, err := db.FetchWordByHeadword(t.Context(), tc.query, tc.examples)
+			if diff := gocmp.Diff(tc.want, got); err != nil || diff != "" {
+				t.Errorf("FetchWordByHeadword(%q, %t) = %v, want expected word (-want +got):\n%s", tc.query, tc.examples, err, diff)
+			}
+		})
+	}
+}
+
+func TestMySQLFetchDatasetVersionLive(t *testing.T) {
+	db := openLiveStore(t)
+	snap := liveSnapshot(t, db)
+	if snap.Version == 0 {
+		t.Fatal("LoadSnapshot().Version = 0, want positive seed version")
+	}
+	if got, err := db.FetchDatasetVersion(t.Context()); err != nil || got != snap.Version {
+		t.Errorf("FetchDatasetVersion() = (%d, %v), want (%d, nil)", got, err, snap.Version)
+	}
+}
+
+func TestMySQLFetchDailyHistoryLiveOrderingAndLimit(t *testing.T) {
+	db := openLiveStore(t)
+	snap := liveSnapshot(t, db)
+	editions := make(map[string]lexicon.DailyEdition)
+	for _, date := range []string{"2017-12-30", "2017-12-28", "2017-12-31", "2017-12-29"} {
+		resolved, err := db.ResolveDailyEdition(t.Context(), date, date, "UTC", "store-history-test", snap, true)
+		if err != nil || !resolved.Persisted || resolved.Edition.Date != date {
+			t.Fatalf("ResolveDailyEdition(%q) = (%+v, %v), want persisted edition on that date", date, resolved, err)
+		}
+		editions[date] = resolved.Edition
+	}
+
+	for _, tc := range []struct {
+		before string
+		limit  int
+		want   []lexicon.DailyEdition
+	}{
+		{"2017-12-30", 2, []lexicon.DailyEdition{editions["2017-12-30"], editions["2017-12-29"]}},
+		{"2017-12-29", 1, []lexicon.DailyEdition{editions["2017-12-29"]}},
+		{"2017-12-31", 0, []lexicon.DailyEdition{}},
+	} {
+		got, err := db.FetchDailyHistory(t.Context(), tc.before, tc.limit)
+		if diff := gocmp.Diff(tc.want, got); err != nil || diff != "" {
+			t.Errorf("FetchDailyHistory(%q, %d) = %v, want expected editions (-want +got):\n%s", tc.before, tc.limit, err, diff)
+		}
+	}
+}
