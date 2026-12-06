@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -163,6 +164,57 @@ func buildMemSnapshot() *sampler.Snapshot {
 		[]sampler.WordEntry{{ID: 1, WordLen: 11, Collins: 3, CEFR: "C1", POSMask: 1, Tags: []string{"ielts"}, DailyEligible: true}},
 		[]sampler.QuoteEntry{{ID: 10, Category: "wisdom", CharLen: 24}},
 	)
+}
+
+func TestRandomWordsPool(t *testing.T) {
+	st := newMemStore()
+	st.words[2] = lexicon.Word{ID: 2, Word: "hobbledehoy", CEFR: "C2"}
+	snap := sampler.NewSnapshot(1, 2, 0, 0, "", []sampler.WordEntry{
+		{ID: 1, CEFR: "C1", DailyEligible: true},
+		{ID: 2, CEFR: "C2"},
+	}, nil)
+	clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+	router := handler.New(st, memSnapProvider{snap: snap}, clk, handler.Options{}).Routes()
+	for _, tc := range []struct {
+		query string
+		ids   []uint32
+	}{
+		{"", []uint32{1}},
+		{"&pool=core", []uint32{1}},
+		{"&pool=all", []uint32{1, 2}},
+		{"&cefr=C2", nil},
+		{"&pool=all&cefr=C2", []uint32{2}},
+		{"&pool=other", nil},
+		{"&pool=", nil},
+		{"&pool=core&pool=all", nil},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			path := "/api/v1/words/random?count=50&seed=test" + tc.query
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			switch tc.query {
+			case "&pool=other", "&pool=", "&pool=core&pool=all":
+				var problem lexicon.ProblemDetails
+				if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil || rec.Code != http.StatusBadRequest ||
+					problem.Title != "Invalid Pool Parameter" || problem.Type != "about:blank" {
+					t.Fatalf("GET %s = (%d, %s), want 400 pool problem", path, rec.Code, rec.Body)
+				}
+			default:
+				var response struct{ Data []lexicon.Word }
+				if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || rec.Code != http.StatusOK || response.Data == nil {
+					t.Fatalf("GET %s = (%d, %s), want 200 with a word array", path, rec.Code, rec.Body)
+				}
+				ids := make([]uint32, 0, len(response.Data))
+				for _, word := range response.Data {
+					ids = append(ids, word.ID)
+				}
+				slices.Sort(ids)
+				if !slices.Equal(ids, tc.ids) {
+					t.Errorf("GET %s IDs = %v, want %v", path, ids, tc.ids)
+				}
+			}
+		})
+	}
 }
 
 func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {

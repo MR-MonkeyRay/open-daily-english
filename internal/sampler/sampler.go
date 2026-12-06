@@ -46,14 +46,15 @@ type QuoteEntry struct {
 
 // WordFilter defines multi-dimensional random word sampling constraints.
 type WordFilter struct {
-	Count   int
-	Seed    string
-	CEFRs   map[string]bool
-	Tags    map[string]bool
-	POSMask uint16
-	Diff    int // 0 = unset, 1..5
-	MinLen  int
-	MaxLen  int
+	CoreOnly bool // Limit sampling to daily-eligible words, when there are any.
+	Count    int
+	Seed     string
+	CEFRs    map[string]bool
+	Tags     map[string]bool
+	POSMask  uint16
+	Diff     int // 0 = unset, 1..5
+	MinLen   int
+	MaxLen   int
 }
 
 // QuoteFilter defines random quote sampling constraints.
@@ -154,14 +155,19 @@ func (s *Snapshot) SampleWords(f WordFilter) []uint32 {
 	if s == nil || len(s.Words) == 0 || f.Count <= 0 {
 		return nil
 	}
+	pool := s.AllWordIDs
+	if f.CoreOnly {
+		pool = s.DailyWordIDs
+	}
 	hasFilter := len(f.CEFRs) > 0 || len(f.Tags) > 0 || f.POSMask != 0 || f.Diff > 0 || f.MinLen > 0 || f.MaxLen > 0
 	if !hasFilter {
-		return pickUniform(s.AllWordIDs, f.Count, f.Seed)
+		return pickUniform(pool, f.Count, f.Seed)
 	}
 
 	candidates := make([]uint32, 0, 256)
+	restrictToEligible := len(pool) < len(s.AllWordIDs)
 	for _, w := range s.Words {
-		if matchesWord(w, f) {
+		if (!restrictToEligible || w.DailyEligible) && matchesWord(w, f) {
 			candidates = append(candidates, w.ID)
 		}
 	}

@@ -78,6 +78,34 @@ func TestSampleWords(t *testing.T) {
 	})
 }
 
+func TestSampleWordsCorePool(t *testing.T) {
+	snap := buildTestSnapshot()
+	f := sampler.WordFilter{CoreOnly: true, Count: 50, Seed: "core"}
+	got := snap.SampleWords(f)
+	if len(got) != 4 {
+		t.Fatalf("SampleWords(core) = %v, want four eligible words", got)
+	}
+	for _, id := range got {
+		if id > 4 {
+			t.Errorf("SampleWords(core) returned ineligible ID %d", id)
+		}
+	}
+	if diff := cmp.Diff(got, snap.SampleWords(f)); diff != "" {
+		t.Errorf("Seeded core results changed (-first +second):\n%s", diff)
+	}
+
+	noCore := sampler.NewSnapshot(1, 2, 0, 0, "", []sampler.WordEntry{
+		{ID: 10, CEFR: "A1"}, {ID: 11, CEFR: "B2"},
+	}, nil)
+	if got := noCore.SampleWords(f); len(got) != 2 {
+		t.Errorf("SampleWords(core) with no eligible words = %v, want both words", got)
+	}
+	f.CEFRs = map[string]bool{"B2": true}
+	if diff := cmp.Diff([]uint32{11}, noCore.SampleWords(f)); diff != "" {
+		t.Errorf("Filtered fallback mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestSampleQuotesAndPickDaily(t *testing.T) {
 	snap := buildTestSnapshot()
 

@@ -363,7 +363,7 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 	if err := validateAllowedParams(
 		r,
-		"count", "seed", "cefr", "tag", "pos", "diff",
+		"pool", "count", "seed", "cefr", "tag", "pos", "diff",
 		"min_len", "max_len", "include", "examples", "ipa_variant",
 		"format", "theme", "select",
 	); err != nil {
@@ -375,6 +375,14 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+
+	query := r.URL.Query()
+	pool, specified := query["pool"]
+	if specified && (len(pool) != 1 || (pool[0] != "core" && pool[0] != "all")) {
+		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Pool Parameter", "pool must be core or all")
+		return
+	}
+	coreOnly := !specified || pool[0] == "core"
 
 	count, err := parseIntParam(r, "count", 1, 1, 50)
 	if err != nil {
@@ -401,17 +409,17 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	posMask, err := parsePOSMask(r.URL.Query().Get("pos"))
+	posMask, err := parsePOSMask(query.Get("pos"))
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid POS Parameter", err.Error())
 		return
 	}
-	cefrSet, err := parseCEFRSet(r.URL.Query().Get("cefr"))
+	cefrSet, err := parseCEFRSet(query.Get("cefr"))
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid CEFR Parameter", err.Error())
 		return
 	}
-	tagSet := parseCSVSet(r.URL.Query().Get("tag"), true)
+	tagSet := parseCSVSet(query.Get("tag"), true)
 	includeSet, ipaVar, includeEx, err := parseProjectionParams(r, true)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Projection Parameter", err.Error())
@@ -424,16 +432,17 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	seed := strings.TrimSpace(r.URL.Query().Get("seed"))
+	seed := strings.TrimSpace(query.Get("seed"))
 	ids := snap.SampleWords(sampler.WordFilter{
-		Count:   count,
-		Seed:    seed,
-		CEFRs:   cefrSet,
-		Tags:    tagSet,
-		POSMask: posMask,
-		Diff:    diff,
-		MinLen:  minLen,
-		MaxLen:  maxLen,
+		CoreOnly: coreOnly,
+		Count:    count,
+		Seed:     seed,
+		CEFRs:    cefrSet,
+		Tags:     tagSet,
+		POSMask:  posMask,
+		Diff:     diff,
+		MinLen:   minLen,
+		MaxLen:   maxLen,
 	})
 
 	words, err := a.db.FetchWordsByIDs(r.Context(), ids, includeEx)
@@ -454,8 +463,8 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 	now := a.clk.Now()
 	meta := a.buildMeta(now, snap.Version, len(words), seed, "")
 	renderResponse(w, r, format, lexicon.Envelope{Data: words, Meta: meta}, formatter.Options{
-		Selector: r.URL.Query().Get("select"),
-		Theme:    r.URL.Query().Get("theme"),
+		Selector: query.Get("select"),
+		Theme:    query.Get("theme"),
 	})
 }
 

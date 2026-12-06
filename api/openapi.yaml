@@ -186,6 +186,13 @@ paths:
       operationId: getRandomWords
       summary: Uniform filtered random bilingual word cards from the in-memory snapshot
       parameters:
+        - name: pool
+          in: query
+          description: Sample from daily-eligible words (or all words if none are eligible), or explicitly sample the full dictionary.
+          schema:
+            type: string
+            enum: [core, all]
+            default: core
         - name: count
           in: query
           schema:
@@ -195,7 +202,7 @@ paths:
             default: 1
         - name: seed
           in: query
-          description: Optional deterministic PRNG seed for reproducible sampling
+          description: Reproduce a draw with the same dataset version, pool, and filters
           schema:
             type: string
         - name: cefr

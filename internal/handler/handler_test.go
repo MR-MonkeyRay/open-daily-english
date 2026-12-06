@@ -137,7 +137,7 @@ func TestLiveEndToEndAndHotSwap(t *testing.T) {
 	}
 
 	t.Run("random_words_unseeded_no_store", func(t *testing.T) {
-		resp, err := http.Get(srv.URL + "/api/v1/words/random?count=5&cefr=B2,C1")
+		resp, err := http.Get(srv.URL + "/api/v1/words/random?pool=all&count=5&cefr=B2,C1")
 		if err != nil {
 			t.Fatalf("http.Get(/api/v1/words/random) failed: %v", err)
 		}

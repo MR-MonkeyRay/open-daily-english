@@ -36,7 +36,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 | `GET /api/v1/meta` | 服务版本、词库规模、服务端时区与筛选项统计 | `json`, `yaml` | 是（如 `/api/v1/meta.yaml`） |
 | `GET /api/v1/daily` | 获取当日（或指定历史日期）的双语一词与名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/daily.svg`） |
 | `GET /api/v1/daily/history` | 获取截止指定日期的近期已固化每日刊期列表 | `json`, `csv`, `xml`, `yaml`, `markdown` | 是（如 `/api/v1/daily/history.csv`） |
-| `GET /api/v1/words/random` | 基于内存快照的多维过滤无放回随机抽词 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/words/random.md`） |
+| `GET /api/v1/words/random` | 基于内存快照的多维过滤无放回随机抽词，默认使用核心词池 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/words/random.md`） |
 | `GET /api/v1/quotes/random` | 基于内存快照的无放回随机双语名言与谚语抽样 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/quotes/random.txt`） |
 | `GET /api/v1/dictionary/{word}` | 按词头或词干（stripword）精准查询双语词卡 | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` | 是（如 `/api/v1/dictionary/resilience.svg`） |
 | `GET /api/v1/words/{word}` | 已弃用的词典查询别名，`random` 保留给随机抽样 | 同词典查询 | 是 |
@@ -313,12 +313,13 @@ curl -sS "http://localhost:10620/api/v1/daily/history?days=5&format=csv"
 
 ### 随机单词抽样：`GET /api/v1/words/random`
 
-在进程内存不可变词库快照（`sampler.Snapshot`）上执行无放回均匀随机抽样，完全不触发慢速 SQL `ORDER BY RAND()`。同一维度内多值（逗号分隔）按 **OR** 匹配，跨维度条件按 **AND** 取交集；若交集为空则返回空数组 `[]`（HTTP `200`）。
+默认从可入选每日刊期的核心词池中均匀、无放回地抽词。若当前词库没有可入选每日刊期的词条，核心词池使用全词库。客户端若要恢复原来的全词库抽样，请传 `pool=all`。筛选只在选定词池内进行：同一维度内的多个值（逗号分隔）按 **OR** 匹配，跨维度按 **AND** 取交集；没有匹配时返回空数组 `[]`（HTTP `200`），不会换池。
 
 | 参数名 | 位置 | 类型 | 必填 / 默认值 | 取值范围与行为说明 |
 | :--- | :--- | :--- | :--- | :--- |
+| `pool` | Query | `string` | 否（默认 `core`） | `core`（核心词池）或 `all`（全词库） |
 | `count` | Query | `integer` | 否（默认 `1`） | 抽取词条数量，取值范围 `1`–`50`（候选池不足时返回全部匹配项） |
-| `seed` | Query | `string` | 否（默认真随机） | 任意非空字符串种子（基于 `ChaCha8` 流密码 PRNG 在同一数据集版本内复现抽样结果） |
+| `seed` | Query | `string` | 否（默认真随机） | 任意非空字符串种子（基于 `ChaCha8` 流密码 PRNG 在同一数据集版本、词池及筛选条件下复现抽样结果） |
 | `cefr` | Query | `string` | 否（默认不限） | 逗号分隔的 CEFR 等级过滤：`A1`, `A2`, `B1`, `B2`, `C1`, `C2` |
 | `pos` | Query | `string` | 否（默认不限） | 逗号分隔的词性过滤：`n`, `v`, `adj`, `adv`, `prep`, `pron`, `conj`, `interj`, `phrase` |
 | `tag` | Query | `string` | 否（默认不限） | 逗号分隔的词书或核心词表标签（如 `cet4`, `cet6`, `ielts`, `toefl`, `gre`, `kaoyan`, `zk`, `gk`, `ngsl`, `nawl`, `bsl`；可通过 `/api/v1/meta` 查询实时列表） |
@@ -399,7 +400,7 @@ curl -sS "http://localhost:10620/api/v1/dictionary/resilience.svg?theme=light"
 
 | HTTP 状态码 | 典型 `title` | 触发条件 | 客户端处理建议 |
 | :--- | :--- | :--- | :--- |
-| `400 Bad Request` | `Invalid Query Parameter` / `Unsupported Format` / `Future Date Forbidden` / `Invalid Count Parameter` / `Invalid CEFR Parameter` / `Invalid POS Parameter` / `Invalid Projection Parameter` | 传入未知参数名、显式请求的 `?format=` 或 `.ext` 后缀不受支持、日期超前于服务端今日、数值越界或枚举非法 | 根据 `detail` 提示修正查询参数后重试 |
+| `400 Bad Request` | `Invalid Query Parameter` / `Unsupported Format` / `Future Date Forbidden` / `Invalid Count Parameter` / `Invalid CEFR Parameter` / `Invalid Pool Parameter` / `Invalid POS Parameter` / `Invalid Projection Parameter` | 传入未知参数名、显式请求的 `?format=` 或 `.ext` 后缀不受支持、日期超前于服务端今日、数值越界或枚举非法 | 根据 `detail` 提示修正查询参数后重试 |
 | `404 Not Found` | `Word Not Found` | `/api/v1/dictionary/{word}` 未在词库中匹配到目标单词，或访问了不存在的路由路径 | 检查单词拼写与请求路径 |
 | `405 Method Not Allowed` | `Method Not Allowed` | 使用了 `POST`、`PUT`、`DELETE`、`PATCH` 等非只读方法（响应附带 `Allow: GET, HEAD, OPTIONS`） | 改用 `GET` 或 `HEAD` 请求 |
 | `406 Not Acceptable` | `Not Acceptable` | 客户端请求头 `Accept` 显式指定了当前端点不支持的媒体类型（如 `Accept: image/png`） | 改用受支持的 `Accept` 类型或移除该请求头 |
