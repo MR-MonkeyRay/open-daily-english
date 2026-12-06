@@ -1,36 +1,44 @@
 <template>
-  <section class="surface-panel" aria-labelledby="playground-heading">
-    <div class="panel-header">
-      <div class="panel-title-group">
-        <p class="panel-kicker">Dual-Track Content Negotiation · 8 种输出格式</p>
-        <h2 id="playground-heading" class="panel-title">
-          多格式公共 API 实时调试台
-        </h2>
+  <section class="playground-card" aria-labelledby="playground-heading">
+    <div class="playground-head">
+      <div class="playground-title-wrap">
+        <h3 id="playground-heading" class="doc-section-title">实时调试</h3>
       </div>
-      <div class="playground-controls">
-        <div class="field-group">
-          <label class="field-label" for="pg-endpoint">API 端点</label>
-          <select
-            id="pg-endpoint"
-            v-model="endpoint"
-            class="control-select"
-            @change="onEndpointChange"
-          >
-            <option value="/api/v1/daily">GET /api/v1/daily (今日英语)</option>
-            <option value="/api/v1/dictionary/serendipity">GET /api/v1/dictionary/serendipity (精准查词)</option>
-            <option value="/api/v1/words/random">GET /api/v1/words/random (随机单词)</option>
-            <option value="/api/v1/quotes/random">GET /api/v1/quotes/random (随机名言)</option>
-            <option value="/api/v1/daily/history">GET /api/v1/daily/history (历史刊期)</option>
-            <option value="/api/v1/meta">GET /api/v1/meta (数据集元数据)</option>
-          </select>
-        </div>
+
+      <div class="playground-request-bar">
+        <span class="method-badge">GET</span>
+        <select
+          id="pg-endpoint"
+          v-model="endpoint"
+          class="control-select pg-endpoint-select"
+          aria-label="选择 API 端点"
+          @change="onEndpointChange"
+        >
+          <option value="/api/v1/daily">/api/v1/daily · 今日英语</option>
+          <option value="/api/v1/dictionary/serendipity">/api/v1/dictionary/{word} · 精准查词</option>
+          <option value="/api/v1/words/random">/api/v1/words/random · 随机单词</option>
+          <option value="/api/v1/quotes/random">/api/v1/quotes/random · 随机名言</option>
+          <option value="/api/v1/daily/history">/api/v1/daily/history · 历史刊期</option>
+          <option value="/api/v1/meta">/api/v1/meta · 元数据</option>
+        </select>
+
+        <input
+          v-if="isDictionaryEndpoint"
+          v-model.trim="dictionaryWord"
+          type="text"
+          class="control-input pg-word-input"
+          placeholder="serendipity"
+          aria-label="查询词头"
+          @keydown.enter.prevent="runRequest"
+        >
+
         <button
           type="button"
-          class="btn btn-primary"
+          class="btn btn-primary pg-send-btn"
           :disabled="loading"
           @click="runRequest"
         >
-          {{ loading ? '请求中...' : '发送实时请求' }}
+          {{ loading ? '请求中…' : '发送' }}
         </button>
       </div>
     </div>
@@ -43,8 +51,8 @@
         :ref="(el) => setTabButtonRef(fmt, el)"
         type="button"
         role="tab"
-        class="chip-btn"
-        :class="{'chip-btn-active': format === fmt}"
+        class="format-tab"
+        :class="{'format-tab-active': format === fmt}"
         :aria-selected="format === fmt"
         aria-controls="pg-response-panel"
         :tabindex="format === fmt ? 0 : -1"
@@ -59,15 +67,21 @@
       <code class="curl-text">{{ curlPreview }}</code>
       <button
         type="button"
-        class="btn btn-secondary"
+        class="btn btn-ghost btn-sm copy-btn"
+        :aria-label="copiedCurl ? '已复制 cURL 命令' : '复制 cURL 命令'"
         @click="copyCurlCommand"
       >
-        {{ copiedCurl ? '已复制' : '复制 cURL' }}
+        <Transition name="icon-swap" mode="out-in">
+          <AppIcon v-if="copiedCurl" key="ok" name="check" :size="14" class="icon-success" />
+          <AppIcon v-else key="copy" name="copy" :size="14" />
+        </Transition>
+        <span>{{ copiedCurl ? '已复制' : '复制' }}</span>
       </button>
     </div>
 
     <div v-if="copyError" class="alert-banner" role="alert">
-      {{ copyError }}
+      <AppIcon name="alert" :size="15" />
+      <span>{{ copyError }}</span>
     </div>
 
     <div
@@ -77,21 +91,63 @@
       :aria-labelledby="`pg-tab-${format}`"
       tabindex="0"
     >
-      <div v-if="headers.length > 0" class="headers-bar">
-        <span v-for="hdr in headers" :key="hdr" class="status-pill">
-          {{ hdr }}
-        </span>
-      </div>
+      <div v-if="statusBadge || contentTypeHeader || extraHeaders.length > 0" class="response-meta-bar">
+        <div class="response-meta-primary">
+          <span
+            v-if="statusBadge"
+            class="status-pill tabular-nums"
+            :class="isErrorStatus ? 'status-pill-danger' : 'status-pill-success'"
+          >
+            {{ statusBadge }}
+          </span>
+          <span v-if="contentTypeHeader" class="response-mime">
+            {{ contentTypeHeader }}
+          </span>
+        </div>
 
-      <div v-if="format === 'svg' && svgPreviewUrl" class="svg-preview-box">
-        <img
-          :src="svgPreviewUrl"
-          alt="Open Daily English SVG Card Preview"
-          class="svg-preview-img"
+        <button
+          v-if="extraHeaders.length > 0"
+          type="button"
+          class="btn-link headers-toggle"
+          :aria-expanded="headersExpanded"
+          @click="headersExpanded = !headersExpanded"
         >
+          <span>Headers ({{ extraHeaders.length }})</span>
+          <AppIcon
+            name="chevron-down"
+            :size="14"
+            class="toggle-chevron"
+            :class="{'is-rotated': headersExpanded}"
+          />
+        </button>
       </div>
 
-      <pre class="code-viewer"><code>{{ output }}</code></pre>
+      <Transition name="drawer-slide">
+        <div v-if="headersExpanded && extraHeaders.length > 0" class="headers-drawer">
+          <span v-for="hdr in extraHeaders" :key="hdr" class="header-chip">
+            {{ hdr }}
+          </span>
+        </div>
+      </Transition>
+
+      <div v-if="loading && !output" class="skeleton-code" aria-busy="true" aria-label="加载响应内容">
+        <div class="skeleton-line skeleton-w-45" />
+        <div class="skeleton-line skeleton-w-85" />
+        <div class="skeleton-line skeleton-w-70" />
+        <div class="skeleton-line skeleton-w-55" />
+      </div>
+
+      <template v-else>
+        <div v-if="format === 'svg' && svgPreviewUrl" class="svg-preview-box">
+          <img
+            :src="svgPreviewUrl"
+            alt="Open Daily English SVG Card Preview"
+            class="svg-preview-img"
+          >
+        </div>
+
+        <pre class="code-viewer"><code>{{ output }}</code></pre>
+      </template>
     </div>
   </section>
 </template>
@@ -100,6 +156,7 @@
 import {computed, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance} from 'vue';
 import type {EffectiveTheme} from '../composables/theme';
 import type {OutputFormat} from '../types';
+import AppIcon from './AppIcon.vue';
 
 const ALL_FORMATS: readonly OutputFormat[] = [
   'json',
@@ -155,16 +212,22 @@ const INTERESTING_HEADERS: readonly string[] = [
 const props = withDefaults(
   defineProps<{
     effectiveTheme?: EffectiveTheme;
+    initialEndpoint?: string;
   }>(),
   {
     effectiveTheme: 'light',
+    initialEndpoint: '/api/v1/daily',
   },
 );
 
-const endpoint = ref<string>('/api/v1/daily');
+const endpoint = ref<string>(props.initialEndpoint || '/api/v1/daily');
+const dictionaryWord = ref<string>('serendipity');
 const format = ref<OutputFormat>('json');
 const output = ref<string>('');
-const headers = ref<string[]>([]);
+const statusCode = ref<number | null>(null);
+const contentTypeHeader = ref<string>('');
+const extraHeaders = ref<string[]>([]);
+const headersExpanded = ref<boolean>(false);
 const svgPreviewUrl = ref<string>('');
 const loading = ref<boolean>(false);
 const copiedCurl = ref<boolean>(false);
@@ -176,6 +239,18 @@ let activeController: AbortController | null = null;
 let copiedResetTimer: number | null = null;
 let isUnmounted = false;
 
+const isDictionaryEndpoint = computed<boolean>(() =>
+  endpoint.value.startsWith('/api/v1/dictionary/'),
+);
+
+const statusBadge = computed<string>(() =>
+  statusCode.value !== null ? `HTTP ${statusCode.value}` : '',
+);
+
+const isErrorStatus = computed<boolean>(
+  () => statusCode.value !== null && statusCode.value >= 400,
+);
+
 const supportedFormats = computed<readonly OutputFormat[]>(() => {
   if (endpoint.value === '/api/v1/meta') {
     return META_FORMATS;
@@ -183,10 +258,18 @@ const supportedFormats = computed<readonly OutputFormat[]>(() => {
   if (endpoint.value === '/api/v1/daily/history') {
     return HISTORY_FORMATS;
   }
-  if (endpoint.value.startsWith('/api/v1/dictionary/')) {
+  if (isDictionaryEndpoint.value) {
     return DICTIONARY_FORMATS;
   }
   return ALL_FORMATS;
+});
+
+const resolvedEndpointPath = computed<string>(() => {
+  if (isDictionaryEndpoint.value) {
+    const word = dictionaryWord.value.trim() || 'serendipity';
+    return `/api/v1/dictionary/${encodeURIComponent(word)}`;
+  }
+  return endpoint.value;
 });
 
 const requestUrl = computed<string>(() => {
@@ -200,7 +283,7 @@ const requestUrl = computed<string>(() => {
   if (format.value === 'svg' && props.effectiveTheme === 'dark') {
     params.set('theme', 'dark');
   }
-  return `${endpoint.value}?${params.toString()}`;
+  return `${resolvedEndpointPath.value}?${params.toString()}`;
 });
 
 const curlPreview = computed<string>(() => {
@@ -265,14 +348,19 @@ async function runRequest(): Promise<void> {
       revokeSvgPreviewUrl();
     }
 
-    const collected: string[] = [`HTTP ${resp.status}`];
+    statusCode.value = resp.status;
+    contentTypeHeader.value = resp.headers.get('content-type') ?? '';
+    const collected: string[] = [];
     for (const h of INTERESTING_HEADERS) {
+      if (h === 'content-type') {
+        continue;
+      }
       const val = resp.headers.get(h);
       if (val !== null) {
         collected.push(`${h}: ${val}`);
       }
     }
-    headers.value = collected;
+    extraHeaders.value = collected;
   } catch (err: unknown) {
     if (reqSeq !== requestSeq) {
       return;
@@ -281,7 +369,10 @@ async function runRequest(): Promise<void> {
       return;
     }
     revokeSvgPreviewUrl();
-    output.value = err instanceof Error ? err.message : '请求调试接口失败';
+    statusCode.value = null;
+    contentTypeHeader.value = '';
+    extraHeaders.value = [];
+    output.value = err instanceof Error ? err.message : '请求失败，请重试';
   } finally {
     if (reqSeq === requestSeq) {
       loading.value = false;
@@ -364,7 +455,7 @@ async function copyCurlCommand(): Promise<void> {
     typeof navigator.clipboard.writeText !== 'function'
   ) {
     copiedCurl.value = false;
-    copyError.value = '复制失败，请手动复制命令。';
+    copyError.value = '复制失败，请手动复制';
     return;
   }
   try {
@@ -382,7 +473,7 @@ async function copyCurlCommand(): Promise<void> {
       return;
     }
     copiedCurl.value = false;
-    copyError.value = '复制失败，请手动复制命令。';
+    copyError.value = '复制失败，请手动复制';
   }
 }
 
@@ -391,6 +482,16 @@ watch(
   () => {
     if (format.value === 'svg') {
       void runRequest();
+    }
+  },
+);
+
+watch(
+  () => props.initialEndpoint,
+  (next) => {
+    if (next && next !== endpoint.value) {
+      endpoint.value = next;
+      onEndpointChange();
     }
   },
 );
