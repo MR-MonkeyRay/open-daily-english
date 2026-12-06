@@ -206,18 +206,21 @@ def load_lemma_lookup(lemma_file: pathlib.Path | None) -> dict[str, str]:
     return lookup
 
 
-def load_cefr_map(*csv_files: pathlib.Path) -> dict[str, str]:
-    """Loads CEFR-J (A1-B2) and Octanove (C1-C2) headword -> CEFR level mapping.
+def load_cefr_map(
+    cefrj_path: pathlib.Path, octanove_path: pathlib.Path | None = None,
+) -> dict[str, tuple[str, str]]:
+    """Loads CEFR-J and Octanove levels without losing their provenance.
 
     Args:
-        *csv_files: Paths to CEFR CSV wordlists.
+        cefrj_path: Path to the CEFR-J vocabulary profile.
+        octanove_path: Optional path to the Octanove vocabulary profile.
 
     Returns:
-        Dictionary mapping lowercase headwords to their lowest CEFR level.
+        Lowercase headwords mapped to (lowest CEFR level, source). CEFR-J wins ties.
     """
     level_rank = {'A1': 1, 'A2': 2, 'B1': 3, 'B2': 4, 'C1': 5, 'C2': 6}
-    mapping: dict[str, str] = {}
-    for path in csv_files:
+    mapping: dict[str, tuple[str, str]] = {}
+    for path, source in ((cefrj_path, 'cefrj'), (octanove_path, 'octanove')):
         if not path or not path.exists():
             continue
         with path.open('r', encoding='utf-8', errors='replace') as fh:
@@ -231,15 +234,15 @@ def load_cefr_map(*csv_files: pathlib.Path) -> dict[str, str]:
                     key = variant.strip().lower()
                     if key and (
                         key not in mapping
-                        or level_rank[cefr] < level_rank[mapping[key]]
+                        or level_rank[cefr] < level_rank[mapping[key][0]]
                     ):
-                        mapping[key] = cefr
+                        mapping[key] = (cefr, source)
     return mapping
 
 
 def iter_ecdict_csv(
     csv_path: pathlib.Path,
-    cefr_map: Mapping[str, str],
+    cefr_map: Mapping[str, tuple[str, str]],
     ngsl_map: Mapping[str, str] | None = None,
     max_rows: int | None = None,
 ) -> Iterator[dict[str, Any]]:
@@ -247,7 +250,7 @@ def iter_ecdict_csv(
 
     Args:
         csv_path: Path to `ecdict.csv` or `ecdict.mini.csv`.
-        cefr_map: Preloaded headword -> CEFR level lookup map.
+        cefr_map: Preloaded headword -> (CEFR level, source) lookup map.
         ngsl_map: Optional headword -> NGSL tier lookup map.
         max_rows: Optional row cap for bounded ingestion.
 
@@ -286,13 +289,12 @@ def iter_ecdict_csv(
             frq = int(raw_frq) if raw_frq.isdigit() else 0
             ngsl_tier = resolved_ngsl.get(word.lower())
             tags_csv = normalizer.normalize_tags(row.get('tag'), ngsl_tier)
-            cefr = normalizer.infer_cefr_level(
-                cefr_map.get(word.lower()),
-                bnc,
-                frq,
-                collins,
-                tags_csv,
-            )
+            explicit = cefr_map.get(word.lower())
+            if explicit:
+                cefr, cefr_source = explicit
+            else:
+                cefr = normalizer.infer_cefr_level(None, bnc, frq, collins, tags_csv)
+                cefr_source = 'inferred' if cefr else None
             exchange = normalizer.parse_ecdict_exchange(row.get('exchange'))
             pos_mask = normalizer.compute_pos_mask(s[0] for s in senses)
 
@@ -303,6 +305,7 @@ def iter_ecdict_csv(
                 'ipa_uk': ipa,
                 'ipa_us': None,
                 'cefr': cefr,
+                'cefr_source': cefr_source,
                 'ngsl_tier': ngsl_tier,
                 'collins': collins,
                 'oxford_3000': oxford,
@@ -388,6 +391,7 @@ def iter_kaikki_jsonl(
                 'ipa_uk': ipa_uk,
                 'ipa_us': ipa_us,
                 'cefr': None,
+                'cefr_source': None,
                 'ngsl_tier': None,
                 'collins': 0,
                 'oxford_3000': 0,

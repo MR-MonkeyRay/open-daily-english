@@ -109,3 +109,22 @@ def test_interrupted_download_removes_partial(tmp_path: pathlib.Path) -> None:
         fetcher.fetch_upstream(source, tmp_path)
 
     assert not list(tmp_path.iterdir())
+
+
+def test_ecdict_attributes_inferred_and_unknown_levels(tmp_path: pathlib.Path) -> None:
+    corpus = tmp_path / 'ecdict.csv'
+    corpus.write_text(
+        'word,definition,tag,bnc\n'
+        'arcane,understood by few,gre,25000\n'
+        'ranked,based on rank,,1400\n'
+        'unranked,without a rank,,0\n',
+        encoding='utf-8',
+    )
+    assert {
+        row['word']: (row['cefr'], row['cefr_source'])
+        for row in fetcher.iter_ecdict_csv(corpus, {'arcane': ('C1', 'octanove')})
+    } == {
+        'arcane': ('C1', 'octanove'),
+        'ranked': ('B1', 'inferred'),
+        'unranked': (None, None),
+    }

@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS open_daily_english.daily_editions (
 
 -- 1. 离线批处理专用读写账号（仅供按需运行的 etl-worker 使用，对应 configs/etl.yaml）
 CREATE USER IF NOT EXISTS 'ode_etl_rw'@'%' IDENTIFIED BY 'CHANGE_ME_STRONG_ETL_PASSWORD';
+-- 迁移 004 查询 information_schema 并执行 ALTER TABLE（MySQL 还要求 CREATE、INSERT）；
+-- 原子换表也需要暂存表和旧表上的权限，因此下列授权限定到目标库而非单张表。
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER
   ON open_daily_english.* TO 'ode_etl_rw'@'%';
 

@@ -161,6 +161,8 @@ Python 依赖的直接声明位于 `scripts/requirements.in`（运行时）和 `
 | **English Wikiquote** | Wikiquote Contributors | [en.wikiquote.org](https://en.wikiquote.org/wiki/Main_Page) | `CC-BY-SA-4.0` | 内置种子名言中标注 `wikiquote` 的条目（英文原文与出处，逐条标注 `CC-BY-SA-4.0`）；当前没有自动抓取流程 |
 | **Open Daily English Curated Seed Corpus** | Open Daily English Authors & Classical Public Domain Works | 仓库内置 [`scripts/ode_etl/seed_corpus.py`](scripts/ode_etl/seed_corpus.py) | 逐条标注：自编例句 `CC0-1.0`；Wikiquote 名言 `CC-BY-SA-4.0`；公有领域文献与 Tatoeba 谚语 `CC0-1.0`；词条释义随其上游（ECDICT / Kaikki / OEWN）许可 | 提供零外网依赖冷启动词库（含现代工程技术词汇、自编双语例句及名言格言） |
 
+词条的 `words.cefr_source` 记录难度等级的来源：`cefrj` 为 CEFR-J，`octanove` 为 Octanove，`curated` 为种子词库人工分级，`inferred` 为按词频、柯林斯星级与考试标签推断。未分级的词条为 `NULL`；旧库迁移后，ETL 会在重新导入词条时补上可确定的来源。
+
 ### 合规校验机制与明确排除的数据源
 
 `scripts/schema.sql` 与 `ode_etl/publisher.py`（`verify_database`）在数据库层和发布层双重强制校验 `examples` 与 `daily_quotes` 表每行记录的 `attribution` 及 `license` 非空。同时，为确保全量词库可合法开源再分发与商用部署，项目明确**排除**以下存在版权缺陷、非商用（`NC`）限制或已停更的数据集：

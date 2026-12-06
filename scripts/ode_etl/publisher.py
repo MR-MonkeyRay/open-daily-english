@@ -174,6 +174,16 @@ def apply_pending_migrations(
             WHERE TABLE_SCHEMA = DATABASE()
               AND TABLE_NAME = 'words' AND COLUMN_NAME = 'rand_key'
             """),
+        ('004_add_cefr_source.sql', """
+            SELECT TABLE_NAME
+            FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'words'
+              AND NOT EXISTS (
+                  SELECT 1 FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA = DATABASE()
+                    AND TABLE_NAME = 'words' AND COLUMN_NAME = 'cefr_source'
+              )
+            """),
     )
     for filename, probe in migrations:
         with conn.cursor() as cur:
@@ -222,15 +232,16 @@ def upsert_words_and_senses(
     """
     word_sql = f"""
         INSERT INTO {tables.words} (
-            word, sw, word_len, ipa_uk, ipa_us, cefr, ngsl_tier,
+            word, sw, word_len, ipa_uk, ipa_us, cefr, cefr_source, ngsl_tier,
             collins, oxford_3000, pos_mask, tag_csv, exchange_json
         ) VALUES (
-            %s, %s, %s, %s, %s, %s, %s,
+            %s, %s, %s, %s, %s, %s, %s, %s,
             %s, %s, %s, %s, %s
         )
         ON DUPLICATE KEY UPDATE
             ipa_uk = COALESCE(VALUES(ipa_uk), ipa_uk),
             ipa_us = COALESCE(VALUES(ipa_us), ipa_us),
+            cefr_source = IF(VALUES(cefr) IS NULL, cefr_source, VALUES(cefr_source)),
             cefr = COALESCE(VALUES(cefr), cefr),
             ngsl_tier = COALESCE(VALUES(ngsl_tier), ngsl_tier),
             collins = GREATEST(collins, VALUES(collins)),
@@ -262,6 +273,7 @@ def upsert_words_and_senses(
             pos_mask = rec.get('pos_mask') or normalizer.compute_pos_mask(
                 s[0] for s in senses
             )
+            cefr = rec.get('cefr')
             word_params.append(
                 (
                     word,
@@ -269,7 +281,8 @@ def upsert_words_and_senses(
                     min(len(word), 255),
                     rec.get('ipa_uk'),
                     rec.get('ipa_us'),
-                    rec.get('cefr'),
+                    cefr,
+                    rec.get('cefr_source') if cefr is not None else None,
                     rec.get('ngsl_tier'),
                     rec.get('collins', 0),
                     rec.get('oxford_3000', 0),

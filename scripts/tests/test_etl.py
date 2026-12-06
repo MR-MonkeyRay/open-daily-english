@@ -29,6 +29,7 @@ _SCHEMA_PATH = pathlib.Path(run_etl.__file__).resolve().with_name('schema.sql')
 _HEADWORD_MIGRATION_PATH = (
     _SCHEMA_PATH.parent / 'migrations' / '001_case_sensitive_headwords.sql'
 )
+_CEFR_MIGRATION_PATH = _SCHEMA_PATH.parent / 'migrations' / '004_add_cefr_source.sql'
 _DATABASE_TARGET_STATEMENT = re.compile(
     r'(?:^|;)\s*(?:CREATE\s+(?:DATABASE|SCHEMA)|USE)\b',
     re.IGNORECASE | re.MULTILINE,
@@ -145,8 +146,18 @@ def test_fetcher_streaming_parsers_and_etag_cache(
 
     cefr_csv = tmp_path / 'cefr.csv'
     cefr_csv.write_text('headword,CEFR\nresilience,C1\nresilience,B2\n', encoding='utf-8')
-    cefr_map = fetcher.load_cefr_map(cefr_csv)
-    assert cefr_map['resilience'] == 'B2'
+    octanove_csv = tmp_path / 'octanove.csv'
+    octanove_csv.write_text(
+        'headword,CEFR\nresilience,C1\nchallenging,C1\nobscure/arcane,C2\n',
+        encoding='utf-8',
+    )
+    cefr_map = fetcher.load_cefr_map(cefr_csv, octanove_csv)
+    assert cefr_map == {
+        'resilience': ('B2', 'cefrj'),
+        'challenging': ('C1', 'octanove'),
+        'obscure': ('C2', 'octanove'),
+        'arcane': ('C2', 'octanove'),
+    }
 
     # 2. ECDICT CSV streaming parser
     ecdict_csv = tmp_path / 'ecdict.csv'
@@ -157,7 +168,7 @@ def test_fetcher_streaming_parsers_and_etag_cache(
     )
     ec_items = list(fetcher.iter_ecdict_csv(ecdict_csv, cefr_map=cefr_map))
     assert len(ec_items) == 1
-    assert ec_items[0]['cefr'] == 'B2'
+    assert (ec_items[0]['cefr'], ec_items[0]['cefr_source']) == ('B2', 'cefrj')
     assert ec_items[0]['oxford_3000'] == 1
     assert ec_items[0]['ipa_uk'] == '/rɪˈzɪljəns/'
     assert ec_items[0]['ipa_us'] is None
@@ -186,6 +197,7 @@ def test_fetcher_streaming_parsers_and_etag_cache(
     assert kk_items[0]['word'] == 'ephemeral'
     assert kk_items[0]['ipa_uk'] == '/ɪˈfɛm.ə.ɹəl/'
     assert kk_items[0]['ipa_us'] == '/əˈfɛm.ɚ.əl/'
+    assert (kk_items[0]['cefr'], kk_items[0]['cefr_source']) == (None, None)
     assert kk_items[0]['senses'][0][1] == '短暂的'
 
     # 4. ManyThings cmn-eng.zip parser with attribution preservation
@@ -309,7 +321,7 @@ def test_etl_headword_collation_preflight(
         {'collation_name': collation} if collation and collation != 'utf8mb4_bin'
         else None
     )
-    cursor.fetchone.side_effect = [{'acquired': 1}, pending, None, None]
+    cursor.fetchone.side_effect = [{'acquired': 1}, pending, None, None, None]
     monkeypatch.setattr(publisher, 'connect_mysql', lambda **_: conn)
     publish = mock.Mock(return_value={})
     monkeypatch.setattr(publisher, 'publish_corpus', publish)
@@ -379,6 +391,7 @@ def test_legacy_sampling_migrations(
         None,
         {'TABLE_NAME': 'word_random_buckets'} if buckets else None,
         {'COLUMN_NAME': 'rand_key'} if columns else None,
+        None,
     ]
     apply = mock.Mock()
     monkeypatch.setattr(publisher, 'apply_schema', apply)
@@ -390,6 +403,32 @@ def test_legacy_sampling_migrations(
     else:
         publisher.apply_pending_migrations(conn, _SCHEMA_PATH.parent, init_schema=init_schema)
         assert [call.args[1].name[:3] for call in apply.call_args_list] == expected
+
+
+@pytest.mark.parametrize(
+    ('init_schema', 'pending'), [(True, True), (True, False), (False, True), (False, False)],
+)
+def test_cefr_source_migration_preflight(
+    init_schema: bool, pending: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchone.side_effect = [None, None, None, {'TABLE_NAME': 'words'} if pending else None]
+    apply = mock.Mock()
+    monkeypatch.setattr(publisher, 'apply_schema', apply)
+    if pending and not init_schema:
+        with pytest.raises(RuntimeError, match=r'scripts/migrations/004_add_cefr_source\.sql'):
+            publisher.apply_pending_migrations(conn, _SCHEMA_PATH.parent, init_schema=False)
+    else:
+        publisher.apply_pending_migrations(conn, _SCHEMA_PATH.parent, init_schema=init_schema)
+    if pending and init_schema:
+        apply.assert_called_once_with(conn, _CEFR_MIGRATION_PATH)
+    else:
+        apply.assert_not_called()
+
+    probe = cur.execute.call_args.args[0]
+    assert "TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'words'" in probe
+    assert "COLUMN_NAME = 'cefr_source'" in probe
 
 
 def test_etl_lock_held_fails_before_any_write(
@@ -540,6 +579,25 @@ def test_upsert_attaches_senses_to_trimmed_case_distinct_headwords() -> None:
     ]
     assert records[0]['word'] == ' Polish '
     conn.commit.assert_called_once()
+
+
+def test_word_upsert_carries_cefr_and_source_together() -> None:
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    curated = seed_corpus.SEED_WORDS[0]
+    cur.fetchall.return_value = [{'word': curated['word'], 'id': 42}]
+    records = [
+        {'word': curated['word'], 'cefr': 'A2', 'cefr_source': 'cefrj'},
+        curated,
+        {'word': curated['word'], 'cefr': None, 'cefr_source': None},
+    ]
+
+    assert publisher.upsert_words_and_senses(conn, records) == 3
+    sql, params = cur.executemany.call_args_list[0].args
+    assert 'ipa_us, cefr, cefr_source, ngsl_tier' in sql
+    assert [row[5:7] for row in params] == [
+        ('A2', 'cefrj'), (curated['cefr'], 'curated'), (None, None),
+    ]
 
 
 def test_upsert_rolls_back_when_headword_id_is_missing() -> None:
@@ -709,8 +767,11 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
     ) as rw_conn, contextlib.closing(
         publisher.connect_mysql(host, port, ro_user, ro_pass, db)
     ) as ro_conn:
-        # Re-create the old schema shape so the CLI must apply both migrations.
+        # Re-create the old schema shape and the recovery tables from an interrupted swap.
         with rw_conn.cursor() as cur:
+            cur.execute('ALTER TABLE words DROP COLUMN cefr_source')
+            for table in ('words', 'word_senses', 'daily_quotes'):
+                cur.execute(f'CREATE TABLE {table}_old LIKE {table}')
             cur.execute(
                 'CREATE TABLE word_random_buckets ('
                 'bucket_key VARCHAR(32), seq_no INT, word_id INT)'
@@ -723,9 +784,26 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
             )
         rw_conn.commit()
 
-        with mock.patch.multiple(
+        publish_corpus = publisher.publish_corpus
+
+        def check_migrated_words(conn: connections.Connection, **kwargs) -> dict[str, int]:
+            # Observe the actual CLI migration before staging writes any data.
+            with conn.cursor() as cur:
+                cur.execute(
+                    'SELECT cefr, cefr_source FROM words WHERE word = %s', (seed_ipa['word'],),
+                )
+                assert cur.fetchone() == {'cefr': seed_ipa['cefr'], 'cefr_source': None}
+                cur.execute('SELECT cefr_source FROM words_old LIMIT 1')
+            # The standalone migration is also safe to rerun with the restricted account.
+            publisher.apply_schema(conn, _CEFR_MIGRATION_PATH)
+            return publish_corpus(conn, **kwargs)
+
+        with mock.patch.object(
+            publisher, 'publish_corpus', side_effect=check_migrated_words,
+        ), mock.patch.multiple(
             seed_corpus,
             SEED_WORDS=[
+                {**seed_ipa, 'cefr': 'A1', 'cefr_source': 'cefrj'},
                 *seed_corpus.SEED_WORDS, *_CASE_DISTINCT_WORDS, late_word, duplicate_without_us,
             ],
             SEED_EXAMPLES=[*seed_corpus.SEED_EXAMPLES, retired_example],
@@ -743,8 +821,18 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
             return ids
 
         with ro_conn.cursor() as cur:
-            cur.execute('SELECT ipa_uk, ipa_us FROM words WHERE word = %s', (seed_ipa['word'],))
-            assert cur.fetchone() == {'ipa_uk': '/test/', 'ipa_us': seed_ipa['ipa_us']}
+            cur.execute(
+                'SELECT ipa_uk, ipa_us, cefr, cefr_source FROM words WHERE word = %s',
+                (seed_ipa['word'],),
+            )
+            assert cur.fetchone() == {
+                'ipa_uk': '/test/',
+                'ipa_us': seed_ipa['ipa_us'],
+                'cefr': seed_ipa['cefr'],
+                'cefr_source': 'curated',
+            }
+            cur.execute('SELECT cefr, cefr_source FROM words WHERE word = %s', (late_word['word'],))
+            assert cur.fetchone() == {'cefr': None, 'cefr_source': None}
         ro_conn.commit()
 
         original_ids = word_ids()
