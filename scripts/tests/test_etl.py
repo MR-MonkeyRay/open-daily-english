@@ -31,6 +31,7 @@ _HEADWORD_MIGRATION_PATH = (
     _SCHEMA_PATH.parent / 'migrations' / '001_case_sensitive_headwords.sql'
 )
 _CEFR_MIGRATION_PATH = _SCHEMA_PATH.parent / 'migrations' / '004_add_cefr_source.sql'
+_SYNSET_MIGRATION_PATH = _SCHEMA_PATH.parent / 'migrations' / '005_drop_sense_synset_id.sql'
 _DATABASE_TARGET_STATEMENT = re.compile(
     r'(?:^|;)\s*(?:CREATE\s+(?:DATABASE|SCHEMA)|USE)\b',
     re.IGNORECASE | re.MULTILINE,
@@ -337,7 +338,7 @@ def test_etl_headword_collation_preflight(
         {'collation_name': collation} if collation and collation != 'utf8mb4_bin'
         else None
     )
-    cursor.fetchone.side_effect = [{'acquired': 1}, pending, None, None, None]
+    cursor.fetchone.side_effect = [{'acquired': 1}, pending, None, None, None, None]
     monkeypatch.setattr(publisher, 'connect_mysql', lambda **_: conn)
     publish = mock.Mock(return_value={})
     monkeypatch.setattr(publisher, 'publish_corpus', publish)
@@ -408,6 +409,7 @@ def test_legacy_sampling_migrations(
         {'TABLE_NAME': 'word_random_buckets'} if buckets else None,
         {'COLUMN_NAME': 'rand_key'} if columns else None,
         None,
+        None,
     ]
     apply = mock.Mock()
     monkeypatch.setattr(publisher, 'apply_schema', apply)
@@ -421,30 +423,45 @@ def test_legacy_sampling_migrations(
         assert [call.args[1].name[:3] for call in apply.call_args_list] == expected
 
 
-@pytest.mark.parametrize(
-    ('init_schema', 'pending'), [(True, True), (True, False), (False, True), (False, False)],
-)
-def test_cefr_source_migration_preflight(
-    init_schema: bool, pending: bool, monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize('init_schema', [True, False])
+@pytest.mark.parametrize('cefr_pending', [True, False])
+@pytest.mark.parametrize('synset_pending', [True, False])
+def test_cefr_source_and_synset_migration_preflight(
+    init_schema: bool,
+    cefr_pending: bool,
+    synset_pending: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     conn = mock.MagicMock()
     cur = conn.cursor.return_value.__enter__.return_value
-    cur.fetchone.side_effect = [None, None, None, {'TABLE_NAME': 'words'} if pending else None]
+    cur.fetchone.side_effect = [
+        None, None, None,
+        {'TABLE_NAME': 'words'} if cefr_pending else None,
+        {'COLUMN_NAME': 'synset_id'} if synset_pending else None,
+    ]
+    expected = []
+    if cefr_pending:
+        expected.append(_CEFR_MIGRATION_PATH)
+    if synset_pending:
+        expected.append(_SYNSET_MIGRATION_PATH)
     apply = mock.Mock()
     monkeypatch.setattr(publisher, 'apply_schema', apply)
-    if pending and not init_schema:
-        with pytest.raises(RuntimeError, match=r'scripts/migrations/004_add_cefr_source\.sql'):
+    if expected and not init_schema:
+        migration_ref = f'scripts/migrations/{expected[0].name}'
+        with pytest.raises(RuntimeError, match=re.escape(migration_ref)):
             publisher.apply_pending_migrations(conn, _SCHEMA_PATH.parent, init_schema=False)
+        apply.assert_not_called()
     else:
         publisher.apply_pending_migrations(conn, _SCHEMA_PATH.parent, init_schema=init_schema)
-    if pending and init_schema:
-        apply.assert_called_once_with(conn, _CEFR_MIGRATION_PATH)
-    else:
-        apply.assert_not_called()
+        assert apply.call_args_list == [mock.call(conn, path) for path in expected]
 
-    probe = cur.execute.call_args.args[0]
-    assert "TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'words'" in probe
-    assert "COLUMN_NAME = 'cefr_source'" in probe
+    probes = [call.args[0] for call in cur.execute.call_args_list]
+    assert "TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'words'" in probes[3]
+    assert "COLUMN_NAME = 'cefr_source'" in probes[3]
+    if init_schema or not cefr_pending:
+        assert 'FROM information_schema.COLUMNS' in probes[4]
+        assert 'TABLE_SCHEMA = DATABASE()' in probes[4]
+        assert "TABLE_NAME = 'word_senses' AND COLUMN_NAME = 'synset_id'" in probes[4]
 
 
 def test_etl_lock_held_fails_before_any_write(
@@ -618,10 +635,12 @@ def test_upsert_attaches_senses_to_trimmed_case_distinct_headwords() -> None:
     ]
     assert 'INSERT INTO words_staging' in word_call.args[0]
     assert 'INSERT INTO word_senses_staging' in sense_call.args[0]
+    assert 'synset_id' not in sense_call.args[0]
+    assert sense_call.args[0].count('%s') == 6
     assert cursor.execute.call_args.args[1] == ['Polish', 'polish']
     assert sense_call.args[1] == [
-        (42, 'adj', '波兰的', 'of Poland', None, 'curated', 0),
-        (41, 'v', '擦亮', 'make shiny', None, 'curated', 0),
+        (42, 'adj', '波兰的', 'of Poland', 'curated', 0),
+        (41, 'v', '擦亮', 'make shiny', 'curated', 0),
     ]
     assert records[0]['word'] == ' Polish '
     conn.commit.assert_called_once()
@@ -873,6 +892,7 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
         # Re-create the old schema shape and the recovery tables from an interrupted swap.
         with rw_conn.cursor() as cur:
             cur.execute('ALTER TABLE words DROP COLUMN cefr_source')
+            cur.execute('ALTER TABLE word_senses ADD COLUMN synset_id VARCHAR(32) AFTER en_def')
             for table in ('words', 'word_senses', 'daily_quotes'):
                 cur.execute(f'CREATE TABLE {table}_old LIKE {table}')
             cur.execute(
@@ -889,7 +909,7 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
 
         publish_corpus = publisher.publish_corpus
 
-        def check_migrated_words(conn: connections.Connection, **kwargs) -> dict[str, int]:
+        def check_migrated_schema(conn: connections.Connection, **kwargs) -> dict[str, int]:
             # Observe the actual CLI migration before staging writes any data.
             with conn.cursor() as cur:
                 cur.execute(
@@ -897,12 +917,20 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
                 )
                 assert cur.fetchone() == {'cefr': seed_ipa['cefr'], 'cefr_source': None}
                 cur.execute('SELECT cefr_source FROM words_old LIMIT 1')
-            # The standalone migration is also safe to rerun with the restricted account.
+                cur.execute(
+                    'SELECT COLUMN_NAME FROM information_schema.COLUMNS '
+                    'WHERE TABLE_SCHEMA = DATABASE() '
+                    "AND TABLE_NAME IN ('word_senses', 'word_senses_old') "
+                    "AND COLUMN_NAME = 'synset_id'"
+                )
+                assert cur.fetchone() is None
+            # Standalone migrations are safe to rerun with the restricted account.
             publisher.apply_schema(conn, _CEFR_MIGRATION_PATH)
+            publisher.apply_schema(conn, _SYNSET_MIGRATION_PATH)
             return publish_corpus(conn, **kwargs)
 
         with mock.patch.object(
-            publisher, 'publish_corpus', side_effect=check_migrated_words,
+            publisher, 'publish_corpus', side_effect=check_migrated_schema,
         ), mock.patch.multiple(
             seed_corpus,
             SEED_WORDS=[
@@ -940,6 +968,7 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
 
         original_ids = word_ids()
         assert original_ids['Polish'] != original_ids['polish']
+        publisher.apply_schema(rw_conn, _SYNSET_MIGRATION_PATH)
         assert run_etl.main(args) == 0
         assert word_ids() == original_ids
         assert run_etl.main([*args, '--verify-only']) == 0

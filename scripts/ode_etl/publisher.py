@@ -188,6 +188,12 @@ def apply_pending_migrations(
                     AND TABLE_NAME = 'words' AND COLUMN_NAME = 'cefr_source'
               )
             """),
+        ('005_drop_sense_synset_id.sql', """
+            SELECT COLUMN_NAME
+            FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'word_senses' AND COLUMN_NAME = 'synset_id'
+            """),
     )
     for filename, probe in migrations:
         with conn.cursor() as cur:
@@ -256,8 +262,8 @@ def upsert_words_and_senses(
     """
     sense_sql = f"""
         INSERT INTO {tables.senses} (
-            word_id, pos, zh_def, en_def, synset_id, source, sort_order
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+            word_id, pos, zh_def, en_def, source, sort_order
+        ) VALUES (%s, %s, %s, %s, %s, %s)
         ON DUPLICATE KEY UPDATE
             zh_def = COALESCE(VALUES(zh_def), zh_def),
             en_def = COALESCE(VALUES(en_def), en_def),
@@ -317,11 +323,8 @@ def upsert_words_and_senses(
                             f'Could not resolve headword ID for {word!r}'
                         )
                     for order_idx, sense in enumerate(rec.get('senses') or []):
-                        pos, zh_def, en_def, src = sense[:4]
-                        synset_id = sense[4] if len(sense) > 4 else None
-                        sense_params.append(
-                            (wid, pos, zh_def, en_def, synset_id, src, order_idx)
-                        )
+                        pos, zh_def, en_def, src = sense
+                        sense_params.append((wid, pos, zh_def, en_def, src, order_idx))
                 if sense_params:
                     cur.executemany(sense_sql, sense_params)
             conn.commit()

@@ -64,7 +64,7 @@ mysql -h "$MYSQL_HOST" -P 3306 -u root -p --database="$DB_NAME" < scripts/schema
 
 如果旧版 ETL 将数据误写入 `open_daily_english`，这些数据仍留在原库；如需在目标库中使用，请另行迁移。
 
-**升级旧库：** 先备份数据库，再在维护窗口运行 ETL。默认 `etl.init_schema: true` 会按顺序应用所需迁移；设为 `false` 时，须先在目标库按顺序手动执行 ETL 提示的迁移，否则 ETL 会拒绝导入：[`001_case_sensitive_headwords.sql`](scripts/migrations/001_case_sensitive_headwords.sql) 使词头区分大小写，[`002_drop_random_buckets.sql`](scripts/migrations/002_drop_random_buckets.sql) 删除旧 SQL 分桶表，[`003_drop_unused_word_columns.sql`](scripts/migrations/003_drop_unused_word_columns.sql) 删除未使用的 `rand_key`、`bnc_rank`、`frq_rank` 及相关索引，[`004_add_cefr_source.sql`](scripts/migrations/004_add_cefr_source.sql) 增加难度等级来源字段。应用 `001` 后请重新导入受影响的语料，恢复此前因大小写冲突而丢失的释义。
+**升级旧库：** 先备份数据库，再在维护窗口运行 ETL。默认 `etl.init_schema: true` 会按顺序应用所需迁移；设为 `false` 时，须先在目标库按顺序手动执行 ETL 提示的迁移，否则 ETL 会拒绝导入：[`001_case_sensitive_headwords.sql`](scripts/migrations/001_case_sensitive_headwords.sql) 使词头区分大小写，[`002_drop_random_buckets.sql`](scripts/migrations/002_drop_random_buckets.sql) 删除旧 SQL 分桶表，[`003_drop_unused_word_columns.sql`](scripts/migrations/003_drop_unused_word_columns.sql) 删除未使用的 `rand_key`、`bnc_rank`、`frq_rank` 及相关索引，[`004_add_cefr_source.sql`](scripts/migrations/004_add_cefr_source.sql) 增加难度等级来源字段，[`005_drop_sense_synset_id.sql`](scripts/migrations/005_drop_sense_synset_id.sql) 删除释义表中未使用的 `synset_id` 字段。应用 `001` 后请重新导入受影响的语料，恢复此前因大小写冲突而丢失的释义。
 
 ### 启动容器服务（`deployments/` 自包含部署）
 
@@ -136,7 +136,7 @@ Python 依赖的直接声明位于 `scripts/requirements.in`（运行时）和 `
 | :--- | :--- | :--- | :--- | :--- |
 | **ECDICT (`ecdict.csv` & `lemma.en.txt`)** | skywind3000（韦易笑） | [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT) | `MIT` | `incremental`/`full` 模式使用固定提交 `39cfb96` 的文件并校验 SHA-256，导入所有有效词条（包括专有名词、短语和罕见词），提供英汉释义、以英式为主的音标（仅写入英式字段）、柯林斯星级、牛津 3000 标记、考试标签、词形变化及词干还原表 |
 | **Kaikki.org English Wiktionary Data** | Tatu Ylönen & Wiktionary Contributors（基于 [wiktextract](https://github.com/tatuylonen/wiktextract) 提取） | [Kaikki.org Raw Dictionary Data](https://kaikki.org/dictionary/rawdata.html) | 数据 `CC-BY-SA-4.0`（兼容 `GFDL`）<br>提取工具 `MIT` | 提取英式（RP）与美式（GA）双音标 IPA、结构化英文义项及中文译词（支持 `full` 模式离线 JSONL 流式导入与种子融合） |
-| **Open English WordNet (OEWN) 2025+** | Global WordNet Association | [en-word.net](https://en-word.net/downloads) · [globalwordnet/english-wordnet](https://github.com/globalwordnet/english-wordnet) | `CC-BY-4.0` | 内置种子词库英文释义的整理来源（种子词义 `source` 标注 `+oewn`）；当前没有自动导入流程，`synset_id` 列暂未填充 |
+| **Open English WordNet (OEWN) 2025+** | Global WordNet Association | [en-word.net](https://en-word.net/downloads) · [globalwordnet/english-wordnet](https://github.com/globalwordnet/english-wordnet) | `CC-BY-4.0` | 内置种子词库英文释义的整理来源（种子词义 `source` 标注 `+oewn`）；当前没有自动导入流程 |
 | **CEFR-J Vocabulary Profile v1.5** | 东京外国语大学投野由纪夫研究室（Tono Lab, TUFS） | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | Tono Lab 免费学术与商用署名许可 | `incremental`/`full` 模式使用固定提交 `d4e45b7` 的文件并校验 SHA-256，提供核心词汇 `A1`–`B2` 难度等级映射 |
 | **Octanove Vocabulary Profile C1/C2 v1.0** | Octanove Labs | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | `CC-BY-SA-4.0` | `incremental`/`full` 模式使用固定提交 `d4e45b7` 的文件并校验 SHA-256，提供高阶学术与专业词汇 `C1`–`C2` 难度等级映射 |
 | **New General Service List (NGSL) 1.2** | Charles Browne, Brent Culligan & Joseph Phillips | [newgeneralservicelist.com](https://www.newgeneralservicelist.com/new-general-service-list) | `CC-BY-SA-4.0` | 内置种子词库 `ngsl_tier` 分层标注（`NGSL` / `NGSL_SPOKEN` / `NAWL` / `TSL` / `BSL`）的来源；在线模式尚未拉取 NGSL 词表 |

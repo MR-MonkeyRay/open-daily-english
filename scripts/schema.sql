@@ -38,7 +38,6 @@ CREATE TABLE IF NOT EXISTS word_senses (
     pos         VARCHAR(16) NOT NULL COMMENT 'Canonical POS tag: n, v, adj, adv, prep, pron, conj, interj, phrase',
     zh_def      TEXT DEFAULT NULL,
     en_def      TEXT DEFAULT NULL,
-    synset_id   VARCHAR(32) DEFAULT NULL,
     source      VARCHAR(32) NOT NULL COMMENT 'ecdict | kaikki | oewn | cow | curated',
     sort_order  TINYINT UNSIGNED NOT NULL DEFAULT 0,
     UNIQUE KEY uk_word_pos_order (word_id, pos, sort_order),
