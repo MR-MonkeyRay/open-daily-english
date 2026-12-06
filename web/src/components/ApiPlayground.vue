@@ -17,6 +17,7 @@
             @change="onEndpointChange"
           >
             <option value="/api/v1/daily">GET /api/v1/daily (今日英语)</option>
+            <option value="/api/v1/dictionary/serendipity">GET /api/v1/dictionary/serendipity (精准查词)</option>
             <option value="/api/v1/words/random">GET /api/v1/words/random (随机单词)</option>
             <option value="/api/v1/quotes/random">GET /api/v1/quotes/random (随机名言)</option>
             <option value="/api/v1/daily/history">GET /api/v1/daily/history (历史刊期)</option>
@@ -111,6 +112,15 @@ const ALL_FORMATS: readonly OutputFormat[] = [
   'js',
 ];
 
+const DICTIONARY_FORMATS: readonly OutputFormat[] = [
+  'json',
+  'text',
+  'xml',
+  'yaml',
+  'markdown',
+  'svg',
+];
+
 const HISTORY_FORMATS: readonly OutputFormat[] = [
   'json',
   'csv',
@@ -172,6 +182,9 @@ const supportedFormats = computed<readonly OutputFormat[]>(() => {
   }
   if (endpoint.value === '/api/v1/daily/history') {
     return HISTORY_FORMATS;
+  }
+  if (endpoint.value.startsWith('/api/v1/dictionary/')) {
+    return DICTIONARY_FORMATS;
   }
   return ALL_FORMATS;
 });

@@ -264,7 +264,7 @@ describe('App.vue integration', () => {
             headers: DEFAULT_HEADERS,
           });
         }
-        if (url.startsWith('/api/v1/words/ephemeral')) {
+        if (url.startsWith('/api/v1/dictionary/ephemeral')) {
           return new Response(
             JSON.stringify({
               data: {
@@ -273,6 +273,35 @@ describe('App.vue integration', () => {
                 cefr: 'C2',
                 senses: [{pos: 'adj', zh: '短暂的', en: 'short-lived'}],
               },
+              meta: MOCK_DAILY.meta,
+            }),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        if (url.startsWith('/api/v1/dictionary/random')) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                id: 304,
+                word: 'random',
+                cefr: 'B2',
+                senses: [
+                  {
+                    pos: 'adj',
+                    zh: '随机的；任意的',
+                    en: 'made or happening without method or conscious decision',
+                  },
+                ],
+              },
+              meta: MOCK_DAILY.meta,
+            }),
+            {status: 200, headers: DEFAULT_HEADERS},
+          );
+        }
+        if (url.startsWith('/api/v1/dictionary/serendipity')) {
+          return new Response(
+            JSON.stringify({
+              data: MOCK_DAILY.data.word,
               meta: MOCK_DAILY.meta,
             }),
             {status: 200, headers: DEFAULT_HEADERS},
@@ -610,8 +639,49 @@ describe('App.vue integration', () => {
     await flushPromises();
 
     const calledUrls = fetchSpy.mock.calls.map((c) => String(c[0]));
-    expect(calledUrls).toContain('/api/v1/words/Polish');
-    expect(calledUrls).not.toContain('/api/v1/words/polish');
+    expect(calledUrls).toContain('/api/v1/dictionary/Polish');
+    expect(calledUrls).not.toContain('/api/v1/dictionary/polish');
+    wrapper.unmount();
+  });
+
+  it('looks up "random" through /api/v1/dictionary/random and renders the word card', async () => {
+    const fetchSpy = vi.mocked(globalThis.fetch);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    const searchInput = wrapper.find('input[type="search"]');
+    await searchInput.setValue('random');
+    await wrapper.find('form.lookup-bar').trigger('submit');
+    await flushPromises();
+
+    const calledUrls = fetchSpy.mock.calls.map((c) => String(c[0]));
+    expect(calledUrls).toContain('/api/v1/dictionary/random');
+    expect(wrapper.findAll('.word-card .headword')[1]?.text()).toBe('random');
+    expect(wrapper.text()).toContain('随机的；任意的');
+    expect(wrapper.find('.alert-banner').exists()).toBe(false);
+
+    // Playground exposes /api/v1/dictionary/serendipity with the 6 dictionary formats.
+    const endpointSelect = wrapper.find('#pg-endpoint');
+    await endpointSelect.setValue('/api/v1/dictionary/serendipity');
+    await endpointSelect.trigger('change');
+    await flushPromises();
+
+    const formatLabels = wrapper
+      .findAll('.format-tabs [role="tab"]')
+      .map((b) => b.text());
+    expect(formatLabels).toEqual([
+      'JSON',
+      'TEXT',
+      'XML',
+      'YAML',
+      'MARKDOWN',
+      'SVG',
+    ]);
+    expect(
+      fetchSpy.mock.calls.some(
+        (c) => String(c[0]) === '/api/v1/dictionary/serendipity?format=json',
+      ),
+    ).toBe(true);
     wrapper.unmount();
   });
 
@@ -713,7 +783,15 @@ describe('App.vue integration', () => {
             }),
           );
         }
-        if (url === '/api/v1/words/serendipity.svg') {
+        if (url === '/api/v1/dictionary/malformed') {
+          return Promise.resolve(
+            new Response(JSON.stringify(MOCK_RANDOM_WORDS), {
+              status: 200,
+              headers: DEFAULT_HEADERS,
+            }),
+          );
+        }
+        if (url === '/api/v1/dictionary/serendipity.svg') {
           return Promise.resolve(
             new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
               status: 200,
@@ -721,7 +799,7 @@ describe('App.vue integration', () => {
             }),
           );
         }
-        if (url === '/api/v1/words/ratelimited') {
+        if (url === '/api/v1/dictionary/ratelimited') {
           return Promise.resolve(
             new Response(
               JSON.stringify({
@@ -733,7 +811,7 @@ describe('App.vue integration', () => {
             ),
           );
         }
-        if (url === '/api/v1/words/slowword') {
+        if (url === '/api/v1/dictionary/slowword') {
           return new Promise<Response>((resolve) => {
             resolveSlowLookup = resolve;
           });
@@ -753,11 +831,11 @@ describe('App.vue integration', () => {
 
     expect(randomHeadword()).toBe('resilience');
 
-    // Looking up "random" hits /api/v1/words/random (array payload) -> guarded, never blanks card.
-    await searchInput.setValue('random');
+    // Malformed array payload from lookup endpoint -> guarded, never blanks card.
+    await searchInput.setValue('malformed');
     await wrapper.find('form.lookup-bar').trigger('submit');
     await flushPromises();
-    expect(wrapper.text()).toContain('暂无法精准查询 “random”');
+    expect(wrapper.text()).toContain('暂无法精准查询 “malformed”');
     expect(randomHeadword()).toBe('resilience');
 
     // Extension-suffixed lookup returning 200 SVG -> friendly error instead of raw SyntaxError.
