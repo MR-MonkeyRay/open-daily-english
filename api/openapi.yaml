@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Open Daily English Public API
-  version: 0.1.4
+  version: 0.1.5
   description: |
     Unauthenticated bilingual (EN/ZH) dictionary and daily English API.
     The Go API accepts GET and HEAD, returns 204 for OPTIONS (CORS preflight),
