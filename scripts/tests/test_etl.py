@@ -30,6 +30,8 @@ _SCHEMA_PATH = pathlib.Path(run_etl.__file__).resolve().with_name('schema.sql')
 _HEADWORD_MIGRATION_PATH = _SCHEMA_PATH.parent / 'migrations' / '001_case_sensitive_headwords.sql'
 _CEFR_MIGRATION_PATH = _SCHEMA_PATH.parent / 'migrations' / '004_add_cefr_source.sql'
 _SYNSET_MIGRATION_PATH = _SCHEMA_PATH.parent / 'migrations' / '005_drop_sense_synset_id.sql'
+# Editions the live database test writes; it removes them first so it can run again.
+_LIVE_TEST_EDITION_DATES = ('2026-11-27', '2026-11-28')
 _DATABASE_TARGET_STATEMENT = re.compile(
     r'(?:^|;)\s*(?:CREATE\s+(?:DATABASE|SCHEMA)|USE)\b',
     re.IGNORECASE | re.MULTILINE,
@@ -981,6 +983,12 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
     ):
         # Re-create the old schema shape and the recovery tables from an interrupted swap.
         with rw_conn.cursor() as cur:
+            # Drop this test's own editions from an earlier run; they would keep
+            # the words and quotes it expects a full import to prune.
+            cur.execute(
+                'DELETE FROM daily_editions WHERE edition_date IN (%s, %s)',
+                _LIVE_TEST_EDITION_DATES,
+            )
             cur.execute('ALTER TABLE words DROP COLUMN cefr_source')
             cur.execute('ALTER TABLE word_senses ADD COLUMN synset_id VARCHAR(32) AFTER en_def')
             for table in ('words', 'word_senses', 'daily_quotes'):
@@ -1102,7 +1110,7 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
                 )
             ro_conn.commit()
 
-        insert_edition('2026-11-27', original_ids['Polish'], legacy_quote_id)
+        insert_edition(_LIVE_TEST_EDITION_DATES[0], original_ids['Polish'], legacy_quote_id)
         with pytest.raises(err.OperationalError), ro_conn.cursor() as cur:
             cur.execute('DELETE FROM words WHERE id = %s', (original_ids['Polish'],))
         ro_conn.rollback()
@@ -1126,7 +1134,7 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
                     (original_ids['lateword'],),
                 )
                 assert cur.fetchone()['n'] == 0
-            insert_edition('2026-11-28', original_ids['lateword'], late_quote_id)
+            insert_edition(_LIVE_TEST_EDITION_DATES[1], original_ids['lateword'], late_quote_id)
             return atomic_publish(conn, source_tag)
 
         before_full = publisher.verify_database(rw_conn)
