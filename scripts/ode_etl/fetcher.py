@@ -22,10 +22,8 @@ import zipfile
 from ode_etl import normalizer
 
 # Identifies this ETL honestly to upstream hosts; never impersonate other crawlers.
-DEFAULT_USER_AGENT = (
-    'OpenDailyEnglish-ETL '
-    '(+https://github.com/MR-MonkeyRay/open-daily-english)'
-)
+DEFAULT_USER_AGENT = 'OpenDailyEnglish-ETL (+https://github.com/MR-MonkeyRay/open-daily-english)'
+
 
 @dataclasses.dataclass(frozen=True)
 class UpstreamSource:
@@ -37,8 +35,7 @@ class UpstreamSource:
 
 
 _ECDICT_BASE = (
-    'https://raw.githubusercontent.com/skywind3000/ECDICT/'
-    '39cfb9672c0906b63569e0453c2e6abfb9ab182a'
+    'https://raw.githubusercontent.com/skywind3000/ECDICT/39cfb9672c0906b63569e0453c2e6abfb9ab182a'
 )
 _CEFR_BASE = (
     'https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/'
@@ -134,11 +131,14 @@ def fetch_upstream(
         except (OSError, ValueError):
             pass
 
-    with httpx.Client(
-        follow_redirects=True,
-        timeout=timeout,
-        headers=headers,
-    ) as client, client.stream('GET', source.url) as resp:
+    with (
+        httpx.Client(
+            follow_redirects=True,
+            timeout=timeout,
+            headers=headers,
+        ) as client,
+        client.stream('GET', source.url) as resp,
+    ):
         if resp.status_code == 304 and (
             'If-None-Match' in headers or 'If-Modified-Since' in headers
         ):
@@ -150,7 +150,11 @@ def fetch_upstream(
         size = 0
         try:
             with tempfile.NamedTemporaryFile(
-                mode='wb', dir=data_dir, prefix=f'{dest.name}.', suffix='.part', delete=False,
+                mode='wb',
+                dir=data_dir,
+                prefix=f'{dest.name}.',
+                suffix='.part',
+                delete=False,
             ) as out_fh:
                 tmp_path = pathlib.Path(out_fh.name)
                 for chunk in resp.iter_bytes(chunk_size=131072):
@@ -207,7 +211,8 @@ def load_lemma_lookup(lemma_file: pathlib.Path | None) -> dict[str, str]:
 
 
 def load_cefr_map(
-    cefrj_path: pathlib.Path, octanove_path: pathlib.Path | None = None,
+    cefrj_path: pathlib.Path,
+    octanove_path: pathlib.Path | None = None,
 ) -> dict[str, tuple[str, str]]:
     """Loads CEFR-J and Octanove levels without losing their provenance.
 
@@ -233,8 +238,7 @@ def load_cefr_map(
                 for variant in hw.split('/'):
                     key = variant.strip().lower()
                     if key and (
-                        key not in mapping
-                        or level_rank[cefr] < level_rank[mapping[key][0]]
+                        key not in mapping or level_rank[cefr] < level_rank[mapping[key][0]]
                     ):
                         mapping[key] = (cefr, source)
     return mapping
@@ -279,7 +283,7 @@ def iter_ecdict_csv(
                 continue
 
             phonetic = normalizer.normalize_text(row.get('phonetic'))
-            ipa = f"/{phonetic.strip('/')}/" if phonetic else None
+            ipa = f'/{phonetic.strip("/")}/' if phonetic else None
             raw_collins = row.get('collins') or ''
             collins = int(raw_collins) if raw_collins.isdigit() else 0
             oxford = 1 if (row.get('oxford') or '').strip() == '1' else 0
@@ -434,9 +438,7 @@ def iter_manythings_bilingual(
                 continue
             en_text = normalizer.normalize_text(parts[0])
             zh_text = normalizer.normalize_text(parts[1])
-            raw_attr = (
-                normalizer.normalize_text(parts[2]) if len(parts) >= 3 else ''
-            )
+            raw_attr = normalizer.normalize_text(parts[2]) if len(parts) >= 3 else ''
             _, score = normalizer.score_example_sentence(en_text, zh_text)
             if score == 0:
                 continue

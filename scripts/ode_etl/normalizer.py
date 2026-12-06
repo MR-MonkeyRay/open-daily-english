@@ -53,9 +53,7 @@ POS_ALIAS_MAP: dict[str, str] = {
 
 _HTML_TAG_RE = re.compile(r'<[^>]+>')
 _STRIP_WORD_RE = re.compile(r'[^a-zA-Z0-9]+')
-_POS_LINE_RE = re.compile(
-    r'^([a-zA-Z]{1,10}(?:\.?\s*[&/]\s*[a-zA-Z]{1,10})*)\.\s*(.+)$'
-)
+_POS_LINE_RE = re.compile(r'^([a-zA-Z]{1,10}(?:\.?\s*[&/]\s*[a-zA-Z]{1,10})*)\.\s*(.+)$')
 _WORD_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z'-]*[A-Za-z]|[A-Za-z]")
 
 
@@ -238,26 +236,11 @@ def infer_cefr_level(
 
     if 'zk' in tag_set or (0 < best_rank <= 1000) or collins == 5:
         return 'A1' if 0 < best_rank <= 500 else 'A2'
-    if (
-        'gk' in tag_set
-        or 'cet4' in tag_set
-        or (1000 < best_rank <= 3500)
-        or collins == 4
-    ):
+    if 'gk' in tag_set or 'cet4' in tag_set or (1000 < best_rank <= 3500) or collins == 4:
         return 'B1'
-    if (
-        'cet6' in tag_set
-        or 'kaoyan' in tag_set
-        or (3500 < best_rank <= 8000)
-        or collins == 3
-    ):
+    if 'cet6' in tag_set or 'kaoyan' in tag_set or (3500 < best_rank <= 8000) or collins == 3:
         return 'B2'
-    if (
-        'ielts' in tag_set
-        or 'toefl' in tag_set
-        or (8000 < best_rank <= 16000)
-        or collins == 2
-    ):
+    if 'ielts' in tag_set or 'toefl' in tag_set or (8000 < best_rank <= 16000) or collins == 2:
         return 'C1'
     if 'gre' in tag_set or (16000 < best_rank <= 35000) or collins == 1:
         return 'C2'
@@ -295,11 +278,7 @@ def tokenize_and_lemmatize(
         elif low_tok.endswith('es') and len(low_tok) > 4:
             matched.add(low_tok[:-2])
             matched.add(low_tok[:-1])
-        elif (
-            low_tok.endswith('s')
-            and not low_tok.endswith('ss')
-            and len(low_tok) > 3
-        ):
+        elif low_tok.endswith('s') and not low_tok.endswith('ss') and len(low_tok) > 3:
             matched.add(low_tok[:-1])
         elif low_tok.endswith('ing') and len(low_tok) > 5:
             matched.add(low_tok[:-3])

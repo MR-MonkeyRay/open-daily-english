@@ -23,14 +23,18 @@ _URL = 'https://example.org/corpus.csv'
 def _mock_http(handler):
     client = httpx.Client
     return mock.patch.object(
-        httpx, 'Client', side_effect=lambda **kw: client(
-            transport=httpx.MockTransport(handler), **kw,
+        httpx,
+        'Client',
+        side_effect=lambda **kw: client(
+            transport=httpx.MockTransport(handler),
+            **kw,
         ),
     )
 
 
 def test_valid_immutable_cache_skips_http(
-    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     source = fetcher.UpstreamSource('corpus.csv', _URL, _SHA256)
     dest = tmp_path / source.filename
@@ -45,7 +49,9 @@ def test_valid_immutable_cache_skips_http(
 
 @pytest.mark.parametrize('rolling', [False, True])
 def test_digest_mismatch_keeps_prior_cache_and_removes_partial(
-    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture, rolling: bool,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    rolling: bool,
 ) -> None:
     source = fetcher.UpstreamSource('corpus.csv', _URL, None if rolling else _SHA256)
     dest = tmp_path / source.filename
@@ -73,7 +79,8 @@ def test_digest_mismatch_keeps_prior_cache_and_removes_partial(
 
 @pytest.mark.parametrize('rolling', [False, True])
 def test_fetch_replaces_stale_cache_with_verified_content(
-    tmp_path: pathlib.Path, rolling: bool,
+    tmp_path: pathlib.Path,
+    rolling: bool,
 ) -> None:
     source = fetcher.UpstreamSource('corpus.csv', _URL, None if rolling else _SHA256)
     dest = tmp_path / source.filename
@@ -139,9 +146,9 @@ def test_ecdict_preserves_headword_length_at_the_parser_limit(tmp_path: pathlib.
         encoding='utf-8',
     )
 
-    assert [
-        (row['word'], row['word_len']) for row in fetcher.iter_ecdict_csv(corpus, {})
-    ] == [(longest, 96)]
+    assert [(row['word'], row['word_len']) for row in fetcher.iter_ecdict_csv(corpus, {})] == [
+        (longest, 96)
+    ]
 
 
 def test_manythings_zip_reads_only_the_first_corpus_member(tmp_path: pathlib.Path) -> None:

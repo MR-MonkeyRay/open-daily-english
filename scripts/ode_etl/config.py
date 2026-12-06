@@ -75,9 +75,7 @@ class JobSettings:
 class EtlConfig:
     """Top-level validated YAML configuration for `etl-worker`."""
 
-    database: DatabaseSettings = dataclasses.field(
-        default_factory=DatabaseSettings
-    )
+    database: DatabaseSettings = dataclasses.field(default_factory=DatabaseSettings)
     etl: JobSettings = dataclasses.field(default_factory=JobSettings)
 
 
@@ -114,8 +112,7 @@ def _validate_section(
         expected = field_types[key]
         if type(value) is not expected:
             raise ConfigError(
-                f'{prefix}{key} must be {_TYPE_LABELS[expected]}, '
-                f'got {type(value).__name__}'
+                f'{prefix}{key} must be {_TYPE_LABELS[expected]}, got {type(value).__name__}'
             )
 
 
@@ -123,15 +120,11 @@ def _load_password(password: str, password_file: str) -> str:
     if not password_file:
         return password
     if password:
-        raise ConfigError(
-            'database.password and database.password_file cannot both be set'
-        )
+        raise ConfigError('database.password and database.password_file cannot both be set')
     try:
         password = pathlib.Path(password_file).read_bytes().decode('utf-8')
     except (OSError, ValueError) as exc:
-        raise ConfigError(
-            f'Cannot read database.password_file {password_file!r}'
-        ) from exc
+        raise ConfigError(f'Cannot read database.password_file {password_file!r}') from exc
     if password.endswith('\r\n'):
         password = password[:-2]
     elif password.endswith('\n'):
@@ -173,24 +166,19 @@ def _load_tls(tls_raw: dict[str, Any]) -> ssl.SSLContext | None:
     mode = tls_raw.get('mode', 'disabled')
     if mode not in {'disabled', 'skip-verify', 'verify-full'}:
         raise ConfigError(
-            f'Invalid database.tls.mode {mode!r}: '
-            'use disabled, skip-verify, or verify-full'
+            f'Invalid database.tls.mode {mode!r}: use disabled, skip-verify, or verify-full'
         )
     if mode != 'verify-full':
         for key in ('ca_file', 'server_name'):
             if key in tls_raw:
-                raise ConfigError(
-                    f'database.tls.{key} requires database.tls.mode verify-full'
-                )
+                raise ConfigError(f'database.tls.{key} requires database.tls.mode verify-full')
     if mode == 'disabled':
         return None
 
     server_name = tls_raw.get('server_name')
     # PyMySQL supplies the connection host to wrap_socket by default.
     context = (
-        _ServerNameContext(server_name)
-        if server_name
-        else ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        _ServerNameContext(server_name) if server_name else ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     )
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     if mode == 'skip-verify':
@@ -206,9 +194,7 @@ def _load_tls(tls_raw: dict[str, Any]) -> ssl.SSLContext | None:
                     f'Cannot load PEM certificates from database.tls.ca_file {ca_file!r}'
                 ) from exc
             if not context.cert_store_stats()['x509']:
-                raise ConfigError(
-                    f'database.tls.ca_file {ca_file!r} contains no PEM certificates'
-                )
+                raise ConfigError(f'database.tls.ca_file {ca_file!r} contains no PEM certificates')
         else:
             context.load_default_certs()
     return context
@@ -260,9 +246,7 @@ def load_config(path: pathlib.Path) -> EtlConfig:
 
     mode = etl_raw.get('mode', 'seed').strip()
     if mode not in VALID_MODES:
-        raise ConfigError(
-            f'Unsupported etl.mode {mode!r}; expected {sorted(VALID_MODES)}'
-        )
+        raise ConfigError(f'Unsupported etl.mode {mode!r}; expected {sorted(VALID_MODES)}')
 
     kaikki_raw = etl_raw.get('kaikki_jsonl_path')
     user_agent = etl_raw.get('http_user_agent')

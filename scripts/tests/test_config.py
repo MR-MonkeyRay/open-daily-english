@@ -50,9 +50,7 @@ def test_config_requires_yaml_types(
 ) -> None:
     path = tmp_path / 'etl.yaml'
     path.write_text(f'{section}:\n  {key}: {literal}\n', encoding='utf-8')
-    with pytest.raises(
-        config.ConfigError, match=re.escape(f'{section}.{key} must be {error}')
-    ):
+    with pytest.raises(config.ConfigError, match=re.escape(f'{section}.{key} must be {error}')):
         config.load_config(path)
 
 
@@ -108,11 +106,19 @@ def test_config_preserves_valid_values(tmp_path: pathlib.Path) -> None:
 
 @pytest.mark.parametrize(
     'literal',
-    ['null', '123', '""', '"' + 'F' * 64 + '"', '"' + 'f' * 63 + '"',
-     '"' + 'f' * 64 + ' "', '"' + 'g' * 64 + '"'],
+    [
+        'null',
+        '123',
+        '""',
+        '"' + 'F' * 64 + '"',
+        '"' + 'f' * 63 + '"',
+        '"' + 'f' * 64 + ' "',
+        '"' + 'g' * 64 + '"',
+    ],
 )
 def test_config_rejects_invalid_manythings_digest(
-    tmp_path: pathlib.Path, literal: str,
+    tmp_path: pathlib.Path,
+    literal: str,
 ) -> None:
     path = tmp_path / 'etl.yaml'
     path.write_text(f'etl:\n  manythings_sha256: {literal}\n', encoding='utf-8')
@@ -268,15 +274,12 @@ def ca_pem() -> bytes:
     return certificate.public_bytes(serialization.Encoding.PEM)
 
 
-def test_tls_loads_only_configured_ca(
-    tmp_path: pathlib.Path, ca_pem: bytes
-) -> None:
+def test_tls_loads_only_configured_ca(tmp_path: pathlib.Path, ca_pem: bytes) -> None:
     ca_file = tmp_path / 'ca.pem'
     ca_file.write_bytes(ca_pem)
     path = tmp_path / 'etl.yaml'
     path.write_text(
-        'database:\n  tls:\n    mode: verify-full\n'
-        f'    ca_file: {json.dumps(str(ca_file))}\n',
+        f'database:\n  tls:\n    mode: verify-full\n    ca_file: {json.dumps(str(ca_file))}\n',
         encoding='utf-8',
     )
 
@@ -289,16 +292,13 @@ def test_tls_loads_only_configured_ca(
 
 
 @pytest.mark.parametrize('content', [b'not a PEM certificate', b'', None])
-def test_tls_rejects_unusable_ca_file(
-    tmp_path: pathlib.Path, content: bytes | None
-) -> None:
+def test_tls_rejects_unusable_ca_file(tmp_path: pathlib.Path, content: bytes | None) -> None:
     ca_file = tmp_path / 'ca.pem'
     if content is not None:
         ca_file.write_bytes(content)
     path = tmp_path / 'etl.yaml'
     path.write_text(
-        'database:\n  tls:\n    mode: verify-full\n'
-        f'    ca_file: {json.dumps(str(ca_file))}\n',
+        f'database:\n  tls:\n    mode: verify-full\n    ca_file: {json.dumps(str(ca_file))}\n',
         encoding='utf-8',
     )
 
