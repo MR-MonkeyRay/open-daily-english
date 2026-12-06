@@ -1,5 +1,4 @@
 # syntax=docker/dockerfile:1
-# Run-to-completion Dockerfile for the Python 3.15 etl-worker job (user 1000:1000).
 
 FROM python:3.15-slim
 
