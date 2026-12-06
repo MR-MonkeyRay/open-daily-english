@@ -71,6 +71,17 @@ def test_exchange_and_lemmatization() -> None:
     assert 'serendipity' in tokens
 
 
+def test_suffix_guesses_only_apply_without_headword_or_lemma() -> None:
+    tokens = normalizer.tokenize_and_lemmatize(
+        'News evening during series cats went running.',
+        {'went': 'go', 'running': 'run'},
+        {'news', 'evening', 'during', 'series', 'cat', 'go', 'run'},
+    )
+    assert tokens == {
+        'news', 'evening', 'during', 'series', 'cats', 'cat', 'went', 'go', 'running', 'run',
+    }
+
+
 def test_cefr_inference_and_sentence_scoring() -> None:
     """Verifies CEFR inference and pedagogical sentence length scoring."""
     tags = normalizer.normalize_tags('gk cet4', 'NGSL')
@@ -592,6 +603,34 @@ def test_example_alignment_prefers_lowercase_then_unique_variant(
         (word_id, example_id)
         for word_id, example_id, _ in cur.executemany.call_args.args[1]
     } == {(3, 21), (4, 21)}
+
+
+def test_example_alignment_refreshes_links_with_headwords_and_exchange() -> None:
+    conn = mock.MagicMock()
+    stream = conn.cursor.return_value.__enter__.return_value
+    words = [
+        'News', 'new', 'evening', 'even', 'during', 'dur', 'dure', 'series', 'sery',
+        'cat', 'go', 'run', 'runn', 'runne',
+    ]
+    ids = {word: index for index, word in enumerate(words, start=1)}
+    stream.__iter__.return_value = [
+        {'word': word, 'id': wid, 'exchange_json': '{"i":"running"}' if word == 'run' else None}
+        for word, wid in ids.items()
+    ]
+    stream.fetchall.return_value = [{'source_key': 'sample', 'id': 21}]
+    example = {
+        **seed_corpus.SEED_EXAMPLES[0],
+        'source_key': 'sample',
+        'en': 'The news that evening: during the series, cats went running.',
+    }
+    assert publisher.upsert_examples_and_align(conn, [example], {'went': 'go'}) == (1, 7)
+    assert stream.execute.call_args == mock.call(
+        'DELETE FROM word_example_map_staging WHERE example_id IN (%s)', [21],
+    )
+    assert {
+        (word_id, example_id)
+        for word_id, example_id, _ in stream.executemany.call_args.args[1]
+    } == {(ids[word], 21) for word in ('News', 'evening', 'during', 'series', 'cat', 'go', 'run')}
 
 
 @pytest.mark.parametrize(('responses', 'message'), [

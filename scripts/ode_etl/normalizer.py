@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from collections.abc import Mapping
+from collections.abc import Set
 import hashlib
 import re
 import unicodedata
@@ -281,12 +282,14 @@ def infer_cefr_level(
 def tokenize_and_lemmatize(
     sentence: str,
     lemma_lookup: Mapping[str, str],
+    known_headwords: Set[str] = frozenset(),
 ) -> set[str]:
     """Extracts English tokens and maps inflected forms to canonical headwords.
 
     Args:
         sentence: English example sentence text.
         lemma_lookup: Mapping of inflected surface form -> base lemma.
+        known_headwords: Lowercase spellings that should not be guessed at.
 
     Returns:
         Set of matched lowercase surface forms and resolved base lemmas.
@@ -299,6 +302,9 @@ def tokenize_and_lemmatize(
         matched.add(low_tok)
         if low_tok in lemma_lookup:
             matched.add(lemma_lookup[low_tok])
+            continue
+        if low_tok in known_headwords:
+            continue
         if low_tok.endswith('ies') and len(low_tok) > 4:
             matched.add(f'{low_tok[:-3]}y')
         elif low_tok.endswith('es') and len(low_tok) > 4:

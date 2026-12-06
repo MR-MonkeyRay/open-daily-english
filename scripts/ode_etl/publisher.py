@@ -381,6 +381,8 @@ def upsert_examples_and_align(
                 except (TypeError, ValueError):
                     pass
 
+    known_headwords = lowercase_ids.keys() | variant_ids.keys()
+
     ex_sql = f"""
         INSERT INTO {tables.examples} (
             source_key, en_text, zh_text, word_count,
@@ -440,11 +442,21 @@ def upsert_examples_and_align(
                 tokens = normalizer.tokenize_and_lemmatize(
                     item['en'],
                     dynamic_lemma,
+                    known_headwords,
                 )
                 for tok in tokens:
                     wid = lowercase_ids.get(tok) or variant_ids.get(tok)
                     if wid:
                         links.append((wid, ex_id, score))
+            if ex_id_by_key:
+                # Replace prior alignments for refreshed examples, including guesses
+                # that are no longer valid with the current headwords and lemmas.
+                ids = list(ex_id_by_key.values())
+                placeholders = ','.join(['%s'] * len(ids))
+                cur.execute(
+                    f'DELETE FROM {tables.example_map} WHERE example_id IN ({placeholders})',
+                    ids,
+                )
             if links:
                 cur.executemany(map_sql, links)
         conn.commit()
