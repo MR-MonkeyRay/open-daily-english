@@ -149,10 +149,13 @@ func (m *memStore) FetchWordByHeadword(_ context.Context, hw string, includeExam
 }
 
 type memSnapProvider struct {
-	snap *sampler.Snapshot
+	snap           *sampler.Snapshot
+	reloadFailures uint64
 }
 
 func (p memSnapProvider) Snapshot() *sampler.Snapshot { return p.snap }
+
+func (p memSnapProvider) SnapshotReloadFailures() uint64 { return p.reloadFailures }
 
 func buildMemSnapshot() *sampler.Snapshot {
 	return sampler.NewSnapshot(

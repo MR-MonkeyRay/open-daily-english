@@ -92,6 +92,7 @@ docker compose up -d api-server web-gateway
 - **双语门户与 8 格式实时调试台**：`http://localhost:10620/`
 - **OpenAPI 3.1 接口规范文件**：`http://localhost:10620/openapi.yaml`
 - **健康检查探针**：网关 `http://localhost:10620/livez` 检查 API 进程存活，`http://localhost:10620/readyz` 检查数据库和快照就绪（兼容别名 `/healthz`）；也可从宿主机直连 API 的 `127.0.0.1:10621`。
+- **内部 Prometheus 指标**：从 Compose 宿主机抓取 `http://127.0.0.1:10621/metrics`。API 端口仅发布到 `127.0.0.1`，公网网关不转发此路径。
 
 ## 配置说明
 

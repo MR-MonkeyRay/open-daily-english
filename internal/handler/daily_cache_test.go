@@ -19,6 +19,8 @@ type changingSnapshot struct {
 
 func (p *changingSnapshot) Snapshot() *sampler.Snapshot { return p.Load() }
 
+func (*changingSnapshot) SnapshotReloadFailures() uint64 { return 0 }
+
 func TestDailyCacheKeysAndProjection(t *testing.T) {
 	st := newMemStore()
 	clk := &fakeClock{now: time.Date(2026, 11, 29, 23, 59, 59, 0, time.UTC), tz: "UTC"}

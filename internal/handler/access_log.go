@@ -96,9 +96,11 @@ func (a *API) observeRequest(mux *http.ServeMux, next http.Handler) http.Handler
 		if !ok {
 			route = "unmatched" // ServeMux can return a raw redirect path as its pattern.
 		}
+		elapsed := time.Since(start)
+		a.metrics.observe(route, r.Method, status, elapsed)
 		slog.InfoContext(r.Context(), "HTTP request",
 			"method", r.Method, "path", originalPath, "route", route, "status", status,
-			"response_bytes", bodyBytes, "duration_ms", float64(time.Since(start))/float64(time.Millisecond),
+			"response_bytes", bodyBytes, "duration_ms", float64(elapsed)/float64(time.Millisecond),
 			"request_id", id, "client_ip", clientIP)
 	})
 }

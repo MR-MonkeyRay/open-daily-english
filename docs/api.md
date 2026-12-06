@@ -9,6 +9,7 @@
 - [公共响应信封、响应头与缓存限流](#公共响应信封响应头与缓存限流)
 - [端点详细参考](#端点详细参考)
   - [存活与就绪探针](#存活与就绪探针)
+  - [内部指标：`GET /metrics`](#内部指标get-metrics)
   - [服务能力与词库全局统计：`GET /api/v1/meta`](#服务能力与词库全局统计get-apiv1meta)
   - [每日双语一词与名言：`GET /api/v1/daily`](#每日双语一词与名言get-apiv1daily)
   - [近期固化每日刊期列表：`GET /api/v1/daily/history`](#近期固化每日刊期列表get-apiv1dailyhistory)
@@ -168,6 +169,23 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 ```json
 {"status":"ok","version":"vX.Y.Z","dataset_version":1,"server_timezone":"Asia/Shanghai"}
 ```
+
+### 内部指标：`GET /metrics`
+
+从 Compose 宿主机抓取 `http://127.0.0.1:10621/metrics`。Compose 只把 API 端口发布到宿主机的 `127.0.0.1`；同网络中的监控容器也可直接访问 API。公网网关不代理此路径并返回 `404`。指标不受应用层限流，使用 Prometheus 文本格式 `text/plain; version=0.0.4`。
+
+| 指标 | 类型与含义 |
+| :--- | :--- |
+| `ode_http_requests_total` | 计数器；按路由模板（`route`）、方法（`method`）和状态码（`status`）统计已完成的 API 请求 |
+| `ode_http_request_duration_seconds` | 直方图；按路由模板统计耗时（秒） |
+| `ode_dataset_version` | 量表；当前已加载的数据集版本，未加载时为 0 |
+| `ode_snapshot_reload_failures_total` | 计数器；数据集版本检查或快照重载失败次数 |
+| `ode_readiness_probe_failures_total` | 计数器；`/readyz` 和 `/healthz` 返回 `503` 的次数 |
+| `ode_rate_limited_requests_total` | 计数器；应用层限流拒绝的请求数，不含 Nginx 拒绝的请求 |
+| `go_goroutines` | 量表；存活 goroutine 数 |
+| `go_memstats_heap_inuse_bytes` | 量表；活跃 Go 堆内存跨度占用的字节数 |
+
+未匹配的请求归入 `route="unmatched"`，非标准 HTTP 方法归入 `method="OTHER"`；标签中不含原始 URL。
 
 ### 服务能力与词库全局统计：`GET /api/v1/meta`
 

@@ -67,6 +67,7 @@ type dataStore interface {
 // snapshotProvider returns the active lock-free lexical snapshot (satisfied by *store.Reloader).
 type snapshotProvider interface {
 	Snapshot() *sampler.Snapshot
+	SnapshotReloadFailures() uint64
 }
 
 // Options configures security, CORS, and optional application-level rate limiting on API.
@@ -90,6 +91,7 @@ type API struct {
 	limiter        *ipLimiter
 	health         healthState
 	dailyCache     dailyCache
+	metrics        apiMetrics
 }
 
 // New constructs an API handler wired to db, mgr, clk, and opts.
@@ -120,6 +122,10 @@ func New(
 		corsOrigin:     corsOrigin,
 		trustedProxies: opts.TrustedProxyPrefixes,
 		limiter:        lim,
+		metrics: apiMetrics{
+			requests:  make(map[requestSeries]uint64),
+			durations: make(map[string]*durationHistogram),
+		},
 	}
 }
 
@@ -127,6 +133,7 @@ func New(
 func (a *API) Routes() http.Handler {
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("GET /metrics", a.handleMetrics)
 	mux.HandleFunc("GET /livez", a.handleLivez)
 	mux.HandleFunc("GET /readyz", a.handleReadyz)
 	mux.HandleFunc("GET /healthz", a.handleReadyz)
@@ -640,7 +647,7 @@ func withPathExtension(r *http.Request) *http.Request {
 
 func rateLimitExempt(path string) bool {
 	switch path {
-	case "/livez", "/readyz", "/healthz":
+	case "/livez", "/readyz", "/healthz", "/metrics":
 		return true
 	}
 	return false

@@ -31,11 +31,12 @@ type snapshotStore interface {
 
 // Reloader coordinates lock-free atomic.Pointer[sampler.Snapshot] swaps driven by dataset_meta.version.
 type Reloader struct {
-	db           snapshotStore
-	clk          clockSource
-	salt         string
-	pollInterval time.Duration
-	snapPtr      atomic.Pointer[sampler.Snapshot]
+	db             snapshotStore
+	clk            clockSource
+	salt           string
+	pollInterval   time.Duration
+	snapPtr        atomic.Pointer[sampler.Snapshot]
+	reloadFailures atomic.Uint64
 }
 
 // NewReloader constructs a Reloader without starting background goroutines.
@@ -71,6 +72,11 @@ func (r *Reloader) Snapshot() *sampler.Snapshot {
 	return r.snapPtr.Load()
 }
 
+// SnapshotReloadFailures returns the number of failed version checks or reloads.
+func (r *Reloader) SnapshotReloadFailures() uint64 {
+	return r.reloadFailures.Load()
+}
+
 // Start launches background version polling and local-midnight rollover goroutines bound to ctx.
 func (r *Reloader) Start(ctx context.Context) {
 	go r.pollLoop(ctx)
@@ -92,6 +98,7 @@ func (r *Reloader) CheckAndReloadOnce(ctx context.Context) bool {
 	dbVer, err := r.db.FetchDatasetVersion(checkCtx)
 	cancel()
 	if err != nil {
+		r.reloadFailures.Add(1)
 		slog.WarnContext(ctx, "Dataset version poll failed", "error", err)
 		return false
 	}
@@ -103,6 +110,7 @@ func (r *Reloader) CheckAndReloadOnce(ctx context.Context) bool {
 	nextSnap, err := r.db.LoadSnapshot(loadCtx)
 	loadCancel()
 	if err != nil {
+		r.reloadFailures.Add(1)
 		slog.ErrorContext(ctx, "Snapshot reload failed", "target_version", dbVer, "error", err)
 		return false
 	}

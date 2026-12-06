@@ -129,6 +129,10 @@ func TestReloaderLifecycleAndErrorResilience(t *testing.T) {
 		t.Errorf("Snapshot().Version = %d, want 2", got)
 	}
 
+	if got := rel.SnapshotReloadFailures(); got != 2 {
+		t.Errorf("SnapshotReloadFailures() = %d, want 2", got)
+	}
+
 	// Start and cleanly stop background goroutines.
 	rel.Start(ctx)
 	cancel()
