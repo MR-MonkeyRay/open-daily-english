@@ -26,8 +26,7 @@ var POSBitMap = map[string]uint16{
 }
 
 // WordEntry holds the filter attributes used to build a snapshot.
-// CEFR and NGSLTier are the database enum values. NewSnapshot stores
-// the filter attributes in a compact, immutable index.
+// CEFR and NGSLTier are the database enum values.
 type WordEntry struct {
 	ID            uint32
 	WordLen       uint8
@@ -157,7 +156,7 @@ func (b *WordIndexBuilder) Add(w WordEntry) {
 	s.AllWordIDs = append(s.AllWordIDs, w.ID)
 
 	entry := wordIndexEntry{
-		id: w.ID, wordLen: w.WordLen, posMask: w.POSMask, diff: uint8(diffTier(w)),
+		id: w.ID, wordLen: w.WordLen, posMask: w.POSMask, diff: diffTier(w),
 		cefr:     intern(strings.ToUpper(w.CEFR), b.cefrIDs, &s.cefrNames),
 		ngsl:     intern(strings.ToLower(w.NGSLTier), b.ngslIDs, &s.ngslNames),
 		tagStart: uint32(len(s.tagIDs)), tagCount: uint16(len(w.Tags)),
@@ -287,9 +286,6 @@ func (s *Snapshot) SampleQuotes(f QuoteFilter) []uint32 {
 		}
 		candidates = append(candidates, q.ID)
 	}
-	if len(candidates) == 0 {
-		return nil
-	}
 	return pickUniform(candidates, f.Count, f.Seed)
 }
 
@@ -386,7 +382,7 @@ func (m *wordMatcher) matches(w wordIndexEntry, tagIDs []uint32) bool {
 	return false
 }
 
-func diffTier(w WordEntry) int {
+func diffTier(w WordEntry) uint8 {
 	switch w.CEFR {
 	case "A1":
 		return 1

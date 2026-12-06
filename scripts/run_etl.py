@@ -26,7 +26,6 @@ from ode_etl import seed_corpus
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    """Parses command-line flags for the batch ETL job."""
     parser = argparse.ArgumentParser(
         description='Open Daily English batch ETL worker (YAML-configured)'
     )
@@ -39,7 +38,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         '--mode',
         choices=['seed', 'incremental', 'full'],
-        default=None,
         help='Optional CLI override for etl.mode in YAML.',
     )
     parser.add_argument(
@@ -94,9 +92,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         with publisher.etl_lock(conn):
-            publisher.apply_pending_migrations(
-                conn, scripts_dir, init_schema=cfg.etl.init_schema
-            )
+            publisher.apply_pending_migrations(conn, scripts_dir, init_schema=cfg.etl.init_schema)
             if cfg.etl.init_schema:
                 logging.info('Applying idempotent schema from %s', schema_path)
                 publisher.apply_schema(conn, schema_path)
@@ -128,9 +124,7 @@ def _import_corpus(
                 source,
                 data_dir,
                 user_agent=ua,
-                rolling_sha256=(
-                    cfg.etl.manythings_sha256 if key == 'manythings_cmn' else None
-                ),
+                rolling_sha256=(cfg.etl.manythings_sha256 if key == 'manythings_cmn' else None),
             )
             for key, source in fetcher.UPSTREAM_MANIFEST.items()
         }
@@ -144,11 +138,7 @@ def _import_corpus(
             max_rows=cfg.etl.max_upstream_words,
         )
         kaikki_words: Iterable[Mapping[str, Any]] = ()
-        if (
-            mode == 'full'
-            and cfg.etl.kaikki_jsonl_path
-            and cfg.etl.kaikki_jsonl_path.exists()
-        ):
+        if mode == 'full' and cfg.etl.kaikki_jsonl_path and cfg.etl.kaikki_jsonl_path.exists():
             kaikki_words = fetcher.iter_kaikki_jsonl(
                 cfg.etl.kaikki_jsonl_path, max_rows=cfg.etl.max_upstream_words
             )
@@ -161,8 +151,12 @@ def _import_corpus(
         )
 
     return publisher.publish_corpus(
-        conn, mode=mode, words=words, examples=examples,
-        quotes=seed_corpus.SEED_QUOTES, lemma_lookup=lemma_lookup,
+        conn,
+        mode=mode,
+        words=words,
+        examples=examples,
+        quotes=seed_corpus.SEED_QUOTES,
+        lemma_lookup=lemma_lookup,
     )
 
 

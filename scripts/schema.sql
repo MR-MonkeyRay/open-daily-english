@@ -38,7 +38,6 @@ CREATE TABLE IF NOT EXISTS word_senses (
     pos         VARCHAR(16) NOT NULL COMMENT 'Canonical POS tag: n, v, adj, adv, prep, pron, conj, interj, phrase',
     zh_def      TEXT DEFAULT NULL,
     en_def      TEXT DEFAULT NULL,
-    synset_id   VARCHAR(32) DEFAULT NULL,
     source      VARCHAR(32) NOT NULL COMMENT 'ecdict | kaikki | oewn | cow | curated',
     sort_order  TINYINT UNSIGNED NOT NULL DEFAULT 0,
     UNIQUE KEY uk_word_pos_order (word_id, pos, sort_order),
@@ -86,7 +85,7 @@ CREATE TABLE IF NOT EXISTS daily_quotes (
     KEY idx_category (category)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 6. Server-Local-Timezone Materialized Daily Editions (Immutable History)
+-- 6. Materialized Daily Editions (API Server Timezone, Immutable History)
 CREATE TABLE IF NOT EXISTS daily_editions (
     edition_date DATE NOT NULL PRIMARY KEY COMMENT 'Server host local date YYYY-MM-DD',
     word_id      INT UNSIGNED NOT NULL,

@@ -8,6 +8,7 @@ import hashlib
 import json
 import pathlib
 from unittest import mock
+import zipfile
 
 import httpx
 import pytest
@@ -22,14 +23,18 @@ _URL = 'https://example.org/corpus.csv'
 def _mock_http(handler):
     client = httpx.Client
     return mock.patch.object(
-        httpx, 'Client', side_effect=lambda **kw: client(
-            transport=httpx.MockTransport(handler), **kw,
+        httpx,
+        'Client',
+        side_effect=lambda **kw: client(
+            transport=httpx.MockTransport(handler),
+            **kw,
         ),
     )
 
 
 def test_valid_immutable_cache_skips_http(
-    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     source = fetcher.UpstreamSource('corpus.csv', _URL, _SHA256)
     dest = tmp_path / source.filename
@@ -44,7 +49,9 @@ def test_valid_immutable_cache_skips_http(
 
 @pytest.mark.parametrize('rolling', [False, True])
 def test_digest_mismatch_keeps_prior_cache_and_removes_partial(
-    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture, rolling: bool,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    rolling: bool,
 ) -> None:
     source = fetcher.UpstreamSource('corpus.csv', _URL, None if rolling else _SHA256)
     dest = tmp_path / source.filename
@@ -72,7 +79,8 @@ def test_digest_mismatch_keeps_prior_cache_and_removes_partial(
 
 @pytest.mark.parametrize('rolling', [False, True])
 def test_fetch_replaces_stale_cache_with_verified_content(
-    tmp_path: pathlib.Path, rolling: bool,
+    tmp_path: pathlib.Path,
+    rolling: bool,
 ) -> None:
     source = fetcher.UpstreamSource('corpus.csv', _URL, None if rolling else _SHA256)
     dest = tmp_path / source.filename
@@ -128,3 +136,30 @@ def test_ecdict_attributes_inferred_and_unknown_levels(tmp_path: pathlib.Path) -
         'ranked': ('B1', 'inferred'),
         'unranked': (None, None),
     }
+
+
+def test_ecdict_preserves_headword_length_at_the_parser_limit(tmp_path: pathlib.Path) -> None:
+    corpus = tmp_path / 'ecdict.csv'
+    longest = 'x' * 96
+    corpus.write_text(
+        f'word,definition\n{longest},valid definition\n{longest}x,too long\n',
+        encoding='utf-8',
+    )
+
+    assert [(row['word'], row['word_len']) for row in fetcher.iter_ecdict_csv(corpus, {})] == [
+        (longest, 96)
+    ]
+
+
+def test_manythings_zip_reads_only_the_first_corpus_member(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / 'cmn-eng.zip'
+    with zipfile.ZipFile(path, 'w') as archive:
+        archive.writestr('_ABOUT.txt', 'Read me')
+    assert list(fetcher.iter_manythings_bilingual(path)) == []
+
+    with zipfile.ZipFile(path, 'a') as archive:
+        archive.writestr('first.txt', 'These are the first examples.\t这是第一组例句。')
+        archive.writestr('second.txt', 'These are the second examples.\t这是第二组例句。')
+    records = list(fetcher.iter_manythings_bilingual(path))
+    assert [record['en'] for record in records] == ['These are the first examples.']
+    assert records[0]['attribution'] == 'Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR'

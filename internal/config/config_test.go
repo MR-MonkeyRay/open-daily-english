@@ -88,9 +88,7 @@ func TestLoadTrustedProxyCIDRs(t *testing.T) {
 			if tc.cidrs != "" {
 				body = "security:\n  trusted_proxy_cidrs: " + tc.cidrs + "\n"
 			}
-			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-				t.Fatalf("os.WriteFile() failed: %v", err)
-			}
+			writeTestFile(t, path, []byte(body))
 			cfg, err := config.Load(path)
 			if tc.invalid != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.invalid) ||
@@ -138,7 +136,7 @@ security:
 			wantErr: false,
 		},
 		{
-			name:    "comment_only_file_uses_defaults",
+			name:    "comment_and_host_override",
 			yaml:    "# 全部使用默认配置\nserver:\n  host: \"127.0.0.1\"\n",
 			wantErr: false,
 		},
@@ -228,9 +226,7 @@ security:
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			tmp := filepath.Join(t.TempDir(), "api.yaml")
-			if err := os.WriteFile(tmp, []byte(tc.yaml), 0o600); err != nil {
-				t.Fatalf("os.WriteFile() failed: %v", err)
-			}
+			writeTestFile(t, tmp, []byte(tc.yaml))
 			cfg, err := config.Load(tmp)
 			if tc.wantErr {
 				if err == nil {
@@ -259,9 +255,7 @@ func FuzzLoad(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		path := filepath.Join(t.TempDir(), "api.yaml")
-		if err := os.WriteFile(path, data, 0o600); err != nil {
-			t.Fatalf("write fuzz config: %v", err)
-		}
+		writeTestFile(t, path, data)
 		cfg, err := config.Load(path)
 		if err == nil {
 			if err := cfg.Validate(); err != nil {

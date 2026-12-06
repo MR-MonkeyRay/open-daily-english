@@ -49,13 +49,36 @@ POS_ALIAS_MAP: dict[str, str] = {
     'phrase': 'phrase',
     'idiom': 'phrase',
     'proverb': 'phrase',
+    # Labels found in the pinned ECDICT release and Kaikki data.
+    'ad': 'adv',
+    'aux': 'v',
+    'vbl': 'v',
+    'pp': 'v',
+    'imp': 'v',
+    'p': 'v',
+    'pret': 'v',
+    'superl': 'adj',
+    'exclam': 'interj',
+    'intj': 'interj',
+    'phr': 'phrase',
+    'st': 'phrase',
+    'pr': 'phrase',
+    # ECDICT labels without a canonical tag keep the noun default.
+    'abbr': 'n',
+    'pl': 'n',
+    'num': 'n',
+    'art': 'n',
+    'pref': 'n',
+    'suf': 'n',
+    'suff': 'n',
+    'comb': 'n',
+    'un': 'n',
+    'na': 'n',
 }
 
 _HTML_TAG_RE = re.compile(r'<[^>]+>')
 _STRIP_WORD_RE = re.compile(r'[^a-zA-Z0-9]+')
-_POS_LINE_RE = re.compile(
-    r'^([a-zA-Z]{1,10}(?:\s*[&/]\s*[a-zA-Z]{1,10})?)\.\s*(.+)$'
-)
+_POS_LINE_RE = re.compile(r'^([a-zA-Z]{1,10}(?:\.?\s*[&/]\s*[a-zA-Z]{1,10})*)\.\s*(.+)$')
 _WORD_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z'-]*[A-Za-z]|[A-Za-z]")
 
 
@@ -72,21 +95,19 @@ def strip_word(word: str) -> str:
 
 
 def normalize_text(text: str | None) -> str:
-    """Applies Unicode NFKC normalization, strips HTML tags, and cleans spaces.
-
-    Args:
-        text: Raw input text or None.
-
-    Returns:
-        Normalized multiline string with collapsed internal spaces.
-    """
+    """Applies NFKC, strips HTML tags, and keeps nonempty lines with collapsed spaces."""
     if not text:
         return ''
     cleaned = unicodedata.normalize('NFKC', text)
     cleaned = cleaned.replace('\\n', '\n').replace('\\r', '')
     cleaned = _HTML_TAG_RE.sub('', cleaned)
-    lines = [' '.join(line.split()) for line in cleaned.splitlines()]
-    return '\n'.join(line for line in lines if line).strip()
+    lines = (' '.join(line.split()) for line in cleaned.splitlines())
+    return '\n'.join(line for line in lines if line)
+
+
+def _first_pos_label(raw_pos: str) -> str:
+    """Returns the first label of a compound POS such as 'vt. & vi.', without its dot."""
+    return re.split(r'[\s&/]+', raw_pos.strip().lower())[0].rstrip('.')
 
 
 def canonicalize_pos(raw_pos: str) -> str:
@@ -100,8 +121,7 @@ def canonicalize_pos(raw_pos: str) -> str:
     """
     token = raw_pos.strip().lower().rstrip('.')
     if '&' in token or '/' in token:
-        first = re.split(r'[\s&/]+', token)[0]
-        return POS_ALIAS_MAP.get(first, 'n')
+        return POS_ALIAS_MAP.get(_first_pos_label(token), 'n')
     return POS_ALIAS_MAP.get(token, 'phrase' if ' ' in token else 'n')
 
 
@@ -122,14 +142,7 @@ def compute_pos_mask(pos_iterable: Iterable[str]) -> int:
 
 
 def parse_ecdict_exchange(exchange_raw: str | None) -> dict[str, str]:
-    """Parses an ECDICT slash-delimited morphological exchange string.
-
-    Args:
-        exchange_raw: Raw exchange string such as 'p:went/d:gone'.
-
-    Returns:
-        Mapping from inflection key ('p', 'd', 'i', '3', 'r', 't', 's') to form.
-    """
+    """Parses an ECDICT exchange string such as 'p:went/d:gone' into inflections."""
     if not exchange_raw:
         return {}
     result: dict[str, str] = {}
@@ -170,9 +183,13 @@ def split_bilingual_senses(
             if line.startswith('[') and ']' in line:
                 continue
             match = _POS_LINE_RE.match(line)
-            if match:
+            if match and _first_pos_label(match.group(1)) in POS_ALIAS_MAP:
                 pos = canonicalize_pos(match.group(1))
                 gloss = match.group(2).strip()
+            elif match:
+                # An unknown leading word such as "etc." or "e.g." stays in the gloss.
+                pos = 'n'
+                gloss = line.strip()
             else:
                 pos = 'phrase' if ' ' in line and len(line) < 25 else 'n'
                 gloss = line.strip()
@@ -194,8 +211,7 @@ def split_bilingual_senses(
     for pos in pos_order:
         zh_joined = '；'.join(zh_by_pos.get(pos, [])) or None
         en_joined = '; '.join(en_by_pos.get(pos, [])) or None
-        if zh_joined or en_joined:
-            senses.append((pos, zh_joined, en_joined, source))
+        senses.append((pos, zh_joined, en_joined, source))
     return senses
 
 
@@ -243,36 +259,21 @@ def infer_cefr_level(
     Returns:
         CEFR level ('A1'..'C2') or None if unclassifiable.
     """
-    valid_levels = {'A1', 'A2', 'B1', 'B2', 'C1', 'C2'}
-    if explicit_cefr and explicit_cefr.upper() in valid_levels:
-        return explicit_cefr.upper()
+    if explicit_cefr:
+        level = explicit_cefr.upper()
+        if level in {'A1', 'A2', 'B1', 'B2', 'C1', 'C2'}:
+            return level
 
-    ranks = [r for r in (bnc_rank, frq_rank) if r > 0]
-    best_rank = min(ranks, default=0)
-    tag_set = set((tags_csv or '').split(',')) if tags_csv else set()
+    best_rank = min((rank for rank in (bnc_rank, frq_rank) if rank > 0), default=0)
+    tag_set = set(tags_csv.split(',')) if tags_csv else set()
 
     if 'zk' in tag_set or (0 < best_rank <= 1000) or collins == 5:
         return 'A1' if 0 < best_rank <= 500 else 'A2'
-    if (
-        'gk' in tag_set
-        or 'cet4' in tag_set
-        or (1000 < best_rank <= 3500)
-        or collins == 4
-    ):
+    if 'gk' in tag_set or 'cet4' in tag_set or (1000 < best_rank <= 3500) or collins == 4:
         return 'B1'
-    if (
-        'cet6' in tag_set
-        or 'kaoyan' in tag_set
-        or (3500 < best_rank <= 8000)
-        or collins == 3
-    ):
+    if 'cet6' in tag_set or 'kaoyan' in tag_set or (3500 < best_rank <= 8000) or collins == 3:
         return 'B2'
-    if (
-        'ielts' in tag_set
-        or 'toefl' in tag_set
-        or (8000 < best_rank <= 16000)
-        or collins == 2
-    ):
+    if 'ielts' in tag_set or 'toefl' in tag_set or (8000 < best_rank <= 16000) or collins == 2:
         return 'C1'
     if 'gre' in tag_set or (16000 < best_rank <= 35000) or collins == 1:
         return 'C2'
@@ -310,11 +311,7 @@ def tokenize_and_lemmatize(
         elif low_tok.endswith('es') and len(low_tok) > 4:
             matched.add(low_tok[:-2])
             matched.add(low_tok[:-1])
-        elif (
-            low_tok.endswith('s')
-            and not low_tok.endswith('ss')
-            and len(low_tok) > 3
-        ):
+        elif low_tok.endswith('s') and not low_tok.endswith('ss') and len(low_tok) > 3:
             matched.add(low_tok[:-1])
         elif low_tok.endswith('ing') and len(low_tok) > 5:
             matched.add(low_tok[:-3])
@@ -347,16 +344,9 @@ def score_example_sentence(en_text: str, zh_text: str) -> tuple[int, int]:
         score = 55
     if en_text[0].isupper() and en_text[-1] in '.!?':
         score += 8
-    return min(word_count, 255), min(score, 100)
+    return word_count, score
 
 
 def sha1_hex(text: str) -> str:
-    """Returns deterministic SHA-1 hex digest of normalized lowercase text.
-
-    Args:
-        text: Input string to hash.
-
-    Returns:
-        40-character lowercase hexadecimal SHA-1 digest.
-    """
+    """Returns the SHA-1 hex digest after trimming and lowercasing the text."""
     return hashlib.sha1(text.strip().lower().encode('utf-8')).hexdigest()

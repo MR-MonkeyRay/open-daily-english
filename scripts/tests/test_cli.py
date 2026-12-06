@@ -17,9 +17,7 @@ import run_etl
 
 
 @pytest.mark.parametrize('verify_only', [False, True])
-def test_cli_runs_without_upstream_dependencies(
-    tmp_path: pathlib.Path, verify_only: bool
-) -> None:
+def test_cli_runs_without_upstream_dependencies(tmp_path: pathlib.Path, verify_only: bool) -> None:
     config_path = tmp_path / 'etl.yaml'
     mode = 'full' if verify_only else 'seed'
     config_path.write_text(
@@ -69,14 +67,15 @@ else:
     )
 
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == (
-        {'status': 'OK'} if verify_only else {'word_count': 1}
-    )
+    assert json.loads(result.stdout) == ({'status': 'OK'} if verify_only else {'word_count': 1})
 
 
 @pytest.mark.parametrize(('mode', 'limit'), [('incremental', None), ('full', 1)])
 def test_upstream_modes_import_full_ecdict(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, mode: str, limit: int | None,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    limit: int | None,
 ) -> None:
     csv_path = tmp_path / 'ecdict.csv'
     csv_path.write_text(
@@ -108,8 +107,9 @@ def test_upstream_modes_import_full_ecdict(
     assert sources['ecdict.csv'].sha256 == (
         'd1ecbdf9ee2b920afb6f430ca6b6bb9f559588cf0dff86e04bd255f9390843cc'
     )
-    upstream = list(publish.call_args.kwargs['words'])[:-len(run_etl.seed_corpus.SEED_WORDS)]
+    upstream = list(publish.call_args.kwargs['words'])[: -len(run_etl.seed_corpus.SEED_WORDS)]
     assert [word['word'] for word in upstream] == [
-        'not a learner headword', 'also unranked',
+        'not a learner headword',
+        'also unranked',
     ][:limit]
     assert all(word['cefr'] is None and word['cefr_source'] is None for word in upstream)

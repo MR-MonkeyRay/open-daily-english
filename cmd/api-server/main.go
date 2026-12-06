@@ -81,14 +81,14 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	}()
 
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	if err := db.Ping(pingCtx); err != nil {
-		cancel()
+	err = db.Ping(pingCtx)
+	cancel()
+	if err != nil {
 		return fmt.Errorf(
 			"database ping (%s:%d/%s): %w",
 			cfg.Database.Host, cfg.Database.Port, cfg.Database.Name, err,
 		)
 	}
-	cancel()
 
 	mgr := store.NewReloader(db, clk, cfg.Lexicon.DailySecretSalt, cfg.Lexicon.ReloadPollInterval)
 	if err := mgr.Init(ctx); err != nil {
@@ -120,12 +120,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		slog.InfoContext(ctx, "Starting API server",
 			"version", verInfo.Version,
 			"commit", verInfo.GitCommit,
-			"listen_addr", cfg.Server.ListenAddr(),
+			"listen_addr", srv.Addr,
 			"timezone", clk.TimezoneName(),
 			"rate_limit", cfg.Security.RateLimit.Enabled,
 			"reload_poll_interval", cfg.Lexicon.ReloadPollInterval.String(),
 		)
-		if serveErr := srv.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		if serveErr := srv.ListenAndServe(); !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("http server: %w", serveErr)
 		}
 		close(errCh)
@@ -133,10 +133,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 
 	select {
 	case serveErr := <-errCh:
-		if serveErr != nil {
-			return serveErr
-		}
-		return nil
+		return serveErr
 	case <-ctx.Done():
 		slog.Info("Shutting down API server")
 		shutCtx, shutCancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)

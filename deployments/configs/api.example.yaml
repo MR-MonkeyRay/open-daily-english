@@ -27,7 +27,7 @@ database:
   port: 3306
   # 已创建的数据库名称（默认 open_daily_english，需与 etl.yaml 中的库名一致）
   name: "open_daily_english"
-  # 最小权限账号（仅授予词库表 SELECT 与 daily_editions 表 INSERT 权限，详见 scripts/grants.example.sql）
+  # 最小权限账号（仅授予本库 SELECT 与 daily_editions 表 INSERT 权限，详见 scripts/grants.example.sql）
   user: "ode_api_ro"
   # 数据库账号密码
   password: "change_me_readonly_password"
@@ -52,7 +52,7 @@ database:
   write_timeout: 5s
 
 lexicon:
-  # 每日词卡确定性抽样的哈希盐值（非空字符串；相同日期与盐值生成固定刊期，示例："prod-ode-salt-v1"）
+  # 每日词卡确定性抽样的哈希盐值（非空字符串；相同日期与盐值生成固定刊期，更换后不影响已落库的刊期，示例："prod-ode-salt-v1"）
   daily_secret_salt: "open-daily-english-v1"
   # 后台轮询 dataset_meta.version 检测词库零停机热更新的间隔（最小 100ms，示例：30s、60s、5m）
   reload_poll_interval: 60s

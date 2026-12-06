@@ -3,7 +3,7 @@
 # Copyright 2026 Open Daily English Authors
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# Checks that the OpenAPI and npm release versions match the root VERSION file.
+# Checks OpenAPI, package.json, and default Compose tags against VERSION.
 
 set -euo pipefail
 

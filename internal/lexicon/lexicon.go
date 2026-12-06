@@ -130,16 +130,15 @@ func ProjectWord(w Word, include map[string]bool, ipaVariant string) Word {
 		}
 		if !include["senses"] && !include["zh"] && !include["en"] {
 			out.Senses = nil
-		} else if len(out.Senses) > 0 && (include["zh"] != include["en"]) {
+		} else if !include["senses"] && len(out.Senses) > 0 && include["zh"] != include["en"] {
 			trimmed := make([]Sense, len(out.Senses))
 			for i, s := range out.Senses {
-				trimmed[i] = Sense{POS: s.POS, Source: s.Source}
-				if include["zh"] || include["senses"] {
-					trimmed[i].ZH = s.ZH
+				if include["zh"] {
+					s.EN = ""
+				} else {
+					s.ZH = ""
 				}
-				if include["en"] || include["senses"] {
-					trimmed[i].EN = s.EN
-				}
+				trimmed[i] = s
 			}
 			out.Senses = trimmed
 		}

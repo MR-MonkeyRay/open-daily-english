@@ -28,10 +28,7 @@ SEED_WORDS: list[dict[str, Any]] = [
             (
                 'n',
                 '意外发现珍奇事物的本领；机缘巧合',
-                (
-                    'the occurrence and development of events by chance in a '
-                    'happy or beneficial way'
-                ),
+                'the occurrence and development of events by chance in a happy or beneficial way',
                 'kaikki+oewn',
             ),
         ],
@@ -197,10 +194,7 @@ SEED_WORDS: list[dict[str, Any]] = [
             (
                 'adj',
                 '模棱两可的；含糊不清的；有歧义的',
-                (
-                    'open to more than one interpretation; not having one '
-                    'obvious meaning'
-                ),
+                'open to more than one interpretation; not having one obvious meaning',
                 'ecdict+oewn',
             ),
         ],
@@ -293,10 +287,7 @@ SEED_WORDS: list[dict[str, Any]] = [
             (
                 'n',
                 '势头；冲力；动量；发展契机',
-                (
-                    'the impetus gained by a moving object; the driving force '
-                    'gained by a process'
-                ),
+                'the impetus gained by a moving object; the driving force gained by a process',
                 'ecdict+oewn',
             ),
         ],
@@ -361,10 +352,7 @@ SEED_WORDS: list[dict[str, Any]] = [
             (
                 'n',
                 '基准；参照标准；基准测试',
-                (
-                    'a standard or point of reference against which things '
-                    'may be compared'
-                ),
+                'a standard or point of reference against which things may be compared',
                 'kaikki+oewn',
             ),
             (
@@ -507,10 +495,7 @@ SEED_WORDS: list[dict[str, Any]] = [
             (
                 'v',
                 '精心安排；统筹编排；把……改编成管弦乐',
-                (
-                    'plan or coordinate the elements of a situation to '
-                    'produce a desired effect'
-                ),
+                'plan or coordinate the elements of a situation to produce a desired effect',
                 'kaikki+oewn',
             ),
         ],
@@ -555,10 +540,7 @@ SEED_WORDS: list[dict[str, Any]] = [
             (
                 'v',
                 '坚持不懈；锲而不舍',
-                (
-                    'continue in a course of action even in the face of '
-                    'difficulty'
-                ),
+                'continue in a course of action even in the face of difficulty',
                 'ecdict+oewn',
             ),
         ],
@@ -578,10 +560,7 @@ SEED_WORDS: list[dict[str, Any]] = [
             (
                 'n',
                 '视角；观点；远景；透视法',
-                (
-                    'a particular attitude toward or way of regarding '
-                    'something; a point of view'
-                ),
+                'a particular attitude toward or way of regarding something; a point of view',
                 'ecdict+oewn',
             ),
         ],
@@ -631,10 +610,7 @@ SEED_WORDS: list[dict[str, Any]] = [
             (
                 'v',
                 '培养（品质、习惯或关系）；耕作；栽培',
-                (
-                    'try to acquire or develop a quality or skill; prepare '
-                    'and use land for crops'
-                ),
+                'try to acquire or develop a quality or skill; prepare and use land for crops',
                 'ecdict+oewn',
             ),
         ],
@@ -654,10 +630,7 @@ SEED_WORDS: list[dict[str, Any]] = [
             (
                 'adj',
                 '简明的；言简意赅的',
-                (
-                    'giving a lot of information clearly and in a few words; '
-                    'brief but comprehensive'
-                ),
+                'giving a lot of information clearly and in a few words; brief but comprehensive',
                 'ecdict+oewn',
             ),
         ],
@@ -677,10 +650,7 @@ SEED_WORDS: list[dict[str, Any]] = [
             (
                 'n',
                 '综合；结合体；（化学或生物）合成',
-                (
-                    'the combination of components or elements to form a '
-                    'connected whole'
-                ),
+                'the combination of components or elements to form a connected whole',
                 'ecdict+oewn',
             ),
         ],
@@ -754,10 +724,7 @@ SEED_WORDS: list[dict[str, Any]] = [
             (
                 'v',
                 '发现；找到；了解到',
-                (
-                    'find unexpectedly or during a search; become aware of a '
-                    'fact or situation'
-                ),
+                'find unexpectedly or during a search; become aware of a fact or situation',
                 'ecdict+oewn',
             ),
         ],
@@ -777,10 +744,7 @@ SEED_WORDS: list[dict[str, Any]] = [
             (
                 'n',
                 '地平线；眼界；见识；视野范围',
-                (
-                    'the line at which earth and sky appear to meet; the '
-                    'limit of mental perception'
-                ),
+                'the line at which earth and sky appear to meet; the limit of mental perception',
                 'ecdict+oewn',
             ),
         ],
@@ -800,10 +764,7 @@ SEED_WORDS: list[dict[str, Any]] = [
             (
                 'n',
                 '和谐；融洽；和声',
-                (
-                    'the quality of forming a pleasing and consistent whole; '
-                    'agreement or concord'
-                ),
+                'the quality of forming a pleasing and consistent whole; agreement or concord',
                 'ecdict+oewn',
             ),
         ],
@@ -858,10 +819,7 @@ SEED_WORDS: list[dict[str, Any]] = [
 SEED_EXAMPLES: list[dict[str, str]] = [
     {
         'source_key': 'tatoeba_cc0:001',
-        'en': (
-            'Finding that rare bilingual edition in a tiny bookstore was pure '
-            'serendipity.'
-        ),
+        'en': ('Finding that rare bilingual edition in a tiny bookstore was pure serendipity.'),
         'zh': '在一家小书店里淘到那本罕见的双语版纯属机缘巧合。',
         'source': 'curated_cc0',
         'ref_id': 'cc0-001',
@@ -870,10 +828,7 @@ SEED_EXAMPLES: list[dict[str, str]] = [
     },
     {
         'source_key': 'tatoeba_cc0:002',
-        'en': (
-            'Resilient communities adapt quickly and rebuild stronger after '
-            'unexpected storms.'
-        ),
+        'en': ('Resilient communities adapt quickly and rebuild stronger after unexpected storms.'),
         'zh': '充满韧性的社区能够迅速适应，并在突如其来的风暴后重建得更加稳固。',
         'source': 'curated_cc0',
         'ref_id': 'cc0-002',
@@ -883,8 +838,7 @@ SEED_EXAMPLES: list[dict[str, str]] = [
     {
         'source_key': 'tatoeba_cc0:003',
         'en': (
-            'Smartphones have become so ubiquitous that we rarely notice how '
-            'much we rely on them.'
+            'Smartphones have become so ubiquitous that we rarely notice how much we rely on them.'
         ),
         'zh': '智能手机已经变得如此无处不在，以至于我们很少意识到自己有多依赖它们。',
         'source': 'curated_cc0',
@@ -894,10 +848,7 @@ SEED_EXAMPLES: list[dict[str, str]] = [
     },
     {
         'source_key': 'tatoeba_cc0:004',
-        'en': (
-            'Cherry blossoms remind us how precious and ephemeral spring '
-            'beauty can be.'
-        ),
+        'en': ('Cherry blossoms remind us how precious and ephemeral spring beauty can be.'),
         'zh': '樱花提醒着我们，春日的绚烂是多么珍贵而又转瞬即逝。',
         'source': 'curated_cc0',
         'ref_id': 'cc0-004',
@@ -918,10 +869,7 @@ SEED_EXAMPLES: list[dict[str, str]] = [
     },
     {
         'source_key': 'tatoeba_cc0:006',
-        'en': (
-            'Her meticulous notes made reviewing the entire semester '
-            'effortless.'
-        ),
+        'en': ('Her meticulous notes made reviewing the entire semester effortless.'),
         'zh': '她严谨细致的笔记让复习整个学期的课程变得毫不费力。',
         'source': 'curated_cc0',
         'ref_id': 'cc0-006',
@@ -930,10 +878,7 @@ SEED_EXAMPLES: list[dict[str, str]] = [
     },
     {
         'source_key': 'tatoeba_cc0:007',
-        'en': (
-            'An eloquent speaker knows when a brief pause says more than a '
-            'hundred words.'
-        ),
+        'en': ('An eloquent speaker knows when a brief pause says more than a hundred words.'),
         'zh': '雄辩的演讲者深知，有时片刻的停顿胜过千言万语。',
         'source': 'curated_cc0',
         'ref_id': 'cc0-007',
@@ -967,8 +912,7 @@ SEED_EXAMPLES: list[dict[str, str]] = [
     {
         'source_key': 'tatoeba_cc0:010',
         'en': (
-            'A short walk in fresh air can alleviate mental fatigue during '
-            'long study sessions.'
+            'A short walk in fresh air can alleviate mental fatigue during long study sessions.'
         ),
         'zh': '在长时间学习间隙到新鲜空气中散步片刻，能有效缓解大脑疲劳。',
         'source': 'curated_cc0',
@@ -1015,8 +959,7 @@ SEED_EXAMPLES: list[dict[str, str]] = [
     {
         'source_key': 'tatoeba_cc0:014',
         'en': (
-            'Reading authentic materials broadens your horizon and deepens '
-            'cultural perspective.'
+            'Reading authentic materials broadens your horizon and deepens cultural perspective.'
         ),
         'zh': '阅读地道原版材料能够拓宽你的眼界，并深化文化视角。',
         'source': 'curated_cc0',
@@ -1087,8 +1030,7 @@ SEED_EXAMPLES: list[dict[str, str]] = [
     {
         'source_key': 'tatoeba_cc0:020',
         'en': (
-            'Those who persevere through the quiet plateau eventually cross '
-            'the fluency threshold.'
+            'Those who persevere through the quiet plateau eventually cross the fluency threshold.'
         ),
         'zh': '在沉寂的瓶颈期里坚持不懈的人，终将跨过流利表达的临界门槛。',
         'source': 'curated_cc0',
@@ -1122,10 +1064,7 @@ SEED_EXAMPLES: list[dict[str, str]] = [
     },
     {
         'source_key': 'tatoeba_cc0:023',
-        'en': (
-            'Every long journey begins with the courage to take one '
-            'deliberate step forward.'
-        ),
+        'en': ('Every long journey begins with the courage to take one deliberate step forward.'),
         'zh': '每一段漫长的旅程，都始于勇敢而笃定地迈出第一步。',
         'source': 'curated_cc0',
         'ref_id': 'cc0-023',
@@ -1235,10 +1174,7 @@ SEED_QUOTES: list[dict[str, str]] = [
         'license': 'CC0-1.0',
     },
     {
-        'en': (
-            'We are what we repeatedly do. Excellence, then, is not an act, '
-            'but a habit.'
-        ),
+        'en': ('We are what we repeatedly do. Excellence, then, is not an act, but a habit.'),
         'zh': '我们重复做的事造就了我们。因此，卓越不是一次行为，而是一种习惯。',
         'author': 'Will Durant',
         'category': 'wisdom',
