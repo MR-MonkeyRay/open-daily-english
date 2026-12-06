@@ -173,6 +173,8 @@ jobs:
 
       - run: ruff check scripts
 
+      - run: ruff format --check scripts
+
   frontend-ci:
     name: Frontend Lint, Tests & Production Build
     runs-on: ubuntu-latest
