@@ -21,7 +21,7 @@
 
 系统由三组职责正交的组件与用户自备的外部 MySQL 8.0+ / MariaDB 10.6+ 数据库组成：
 
-1. **`web-gateway`（Nginx 1.30 + Vue 3 SPA，端口 `10620`）**：对外统一入口，负责静态门户分发、`/openapi.yaml` 暴露、Gzip 压缩与前置单 IP `25r/s` 突发限流，并将 `/api/` 与三个探针（`/livez`、`/readyz`、`/healthz`） 反向代理至后端服务。
+1. **`web-gateway`（Nginx 1.30 + Vue 3 SPA，端口 `10620`）**：对外统一入口，托管门户和接口规范，代理 API 和健康探针，并在网关限流。
 2. **`api-server`（Go 1.27，端口 `10621`）**：7×24 无状态接口服务，使用最小权限数据库账号（`ode_api_ro`：全库 `SELECT` + 仅 `daily_editions` 单表 `INSERT`）提供高并发查询与多格式渲染。
 3. **`etl-worker`（Python 3.15，按需运行）**：离线语料拉取、NFKC 归一化、CEFR 等级对齐、双语例句优选与暂存表原子切换批处理任务（Compose `profiles: ["etl"]`），校验通过后即刻退出。同一数据库同时只允许一个 ETL 运行；`seed` 和 `incremental` 保留本次未更新的数据，`full` 移除本次未写入的数据，但保留历史刊期引用的词条、释义和名言。首次导入全量词库前，请按下方的数据规模说明预留数据库磁盘和 API 内存。
 
@@ -62,13 +62,13 @@ mysql -h "$MYSQL_HOST" -P 3306 -u root -p < scripts/grants.example.sql
 mysql -h "$MYSQL_HOST" -P 3306 -u root -p --database="$DB_NAME" < scripts/schema.sql
 ```
 
-`etl.init_schema` 默认为 `true`，导入前会在 `database.name` 指定的现有库中创建缺失的表并应用所需迁移。如果旧版 ETL 将数据误写入 `open_daily_english`，这些数据仍留在原库；如需在目标库中使用，请另行迁移。
+如果旧版 ETL 将数据误写入 `open_daily_english`，这些数据仍留在原库；如需在目标库中使用，请另行迁移。
 
-**升级旧库：** 先备份数据库，再在维护窗口运行 ETL。默认 `etl.init_schema: true` 会按顺序应用所需迁移；设为 `false` 时，须先在目标库按顺序手动执行 ETL 提示的迁移，否则 ETL 会拒绝导入：[`001_case_sensitive_headwords.sql`](scripts/migrations/001_case_sensitive_headwords.sql) 使词头区分大小写，[`002_drop_random_buckets.sql`](scripts/migrations/002_drop_random_buckets.sql) 删除旧 SQL 分桶表，[`003_drop_unused_word_columns.sql`](scripts/migrations/003_drop_unused_word_columns.sql) 删除未使用的 `rand_key`、`bnc_rank`、`frq_rank` 及相关索引。应用 `001` 后请重新导入受影响的语料，恢复此前因大小写冲突而丢失的释义。
+**升级旧库：** 先备份数据库，再在维护窗口运行 ETL。默认 `etl.init_schema: true` 会按顺序应用所需迁移；设为 `false` 时，须先在目标库按顺序手动执行 ETL 提示的迁移，否则 ETL 会拒绝导入：[`001_case_sensitive_headwords.sql`](scripts/migrations/001_case_sensitive_headwords.sql) 使词头区分大小写，[`002_drop_random_buckets.sql`](scripts/migrations/002_drop_random_buckets.sql) 删除旧 SQL 分桶表，[`003_drop_unused_word_columns.sql`](scripts/migrations/003_drop_unused_word_columns.sql) 删除未使用的 `rand_key`、`bnc_rank`、`frq_rank` 及相关索引，[`004_add_cefr_source.sql`](scripts/migrations/004_add_cefr_source.sql) 增加难度等级来源字段。应用 `001` 后请重新导入受影响的语料，恢复此前因大小写冲突而丢失的释义。
 
 ### 启动容器服务（`deployments/` 自包含部署）
 
-`deployments/docker-compose.yml` 直接拉取 GitHub Container Registry 官方镜像（`ghcr.io/mr-monkeyray/open-daily-english/*`），所有挂载文件均位于当前目录下：
+`deployments/docker-compose.yml` 直接拉取 GitHub Container Registry 官方镜像（`ghcr.io/mr-monkeyray/open-daily-english/*`），所有挂载文件均位于 `deployments/` 下：
 
 ```bash
 cd deployments
@@ -92,38 +92,21 @@ docker compose up -d api-server web-gateway
 - **双语门户与 8 格式实时调试台**：`http://localhost:10620/`
 - **OpenAPI 3.1 接口规范文件**：`http://localhost:10620/openapi.yaml`
 - **健康检查探针**：网关 `http://localhost:10620/livez` 检查 API 进程存活，`http://localhost:10620/readyz` 检查数据库和快照就绪（兼容别名 `/healthz`）；也可从宿主机直连 API 的 `127.0.0.1:10621`。
-- **内部 Prometheus 指标**：从 Compose 宿主机抓取 `http://127.0.0.1:10621/metrics`。API 端口仅发布到 `127.0.0.1`，公网网关不转发此路径。
+- **内部 Prometheus 指标**：见 [抓取地址与指标清单](docs/api.md#内部指标get-metrics)。
 
 ## 配置说明
 
-项目统一采用 YAML 配置文件管理运行参数（不读取环境变量），唯一配置样例位于 [`deployments/configs/api.example.yaml`](deployments/configs/api.example.yaml) 与 [`deployments/configs/etl.example.yaml`](deployments/configs/etl.example.yaml)，所有字段均附有中文说明、可选枚举与配置示例：
+运行参数由 YAML 配置文件提供。字段说明见 [API 配置样例](deployments/configs/api.example.yaml)和 [ETL 配置样例](deployments/configs/etl.example.yaml)。镜像版本可用环境变量 `ODE_VERSION` 覆盖；升级时先拉取目标版本再重启服务。
 
-| 配置文件 | 适用组件 | 核心配置分组与规范约束 |
-| :--- | :--- | :--- |
-| `deployments/configs/api.example.yaml` | `api-server` | 包含 `server`（默认端口 `10621`，时区默认沿用容器 `TZ=Asia/Shanghai`）、`database`（连接池与超时）、`lexicon`（每日抽样盐值与 `60s` 热重载轮询）、`security`（CORS、可信代理与默认关闭的[应用层限流](docs/api.md#限流策略说明)） |
-| `deployments/configs/etl.example.yaml` | `etl-worker` | 包含 `database`（`ode_etl_rw` 写账号）与 `etl`（运行模式可选 `"seed"` / `"incremental"` / `"full"`、缓存目录 `"/work/data"`、自动建表与入库后校验开关） |
-
-> **数据库密码与 TLS**：`api.yaml` 和 `etl.yaml` 的 `database` 段使用相同的配置项。若通过 Docker Secrets 等文件提供密码，请设置 `password_file`，并注释掉 `password` 或将其设为空字符串。文件必须可读，且移除末尾的一个 `CRLF` 或 `LF` 后内容不能为空；其余字符（包括空格）原样保留。
+> **数据库密码与 TLS**：两份配置共用数据库连接、密码和 TLS 字段；连接池与超时字段仅用于 API。若通过 Docker Secrets 等文件提供密码，请设置 `password_file`，并注释掉 `password` 或将其设为空字符串。文件必须可读，且移除末尾的一个 `CRLF` 或 `LF` 后内容不能为空；其余字符（包括空格）原样保留。
 >
 > 连接远程数据库时，推荐设置 `tls.mode: verify-full`，同时校验证书链和主机名（最低 TLS 1.2）。使用私有 CA 时，将 PEM 格式的 CA 证书挂载到容器内，并通过 `tls.ca_file` 指定路径；省略时使用系统根证书。如果连接地址与证书中的名称不同，请用 `tls.server_name` 指定证书名称；省略时使用 `database.host`。这两个选项仅在 `verify-full` 下可用。API 使用 Go 的证书校验，证书须在 SAN 中包含该名称（只写在 CN 中的名称不被接受，MySQL 自动生成的自签名证书即属此类）。`skip-verify` 会加密连接，但不验证服务器身份，无法防御中间人攻击；`disabled` 为默认值，不启用 TLS。请求 TLS 而服务器未启用 TLS 时，两个服务都会拒绝连接，不会退回明文。
 
-> **配置校验规则**：Go 与 Python 配置加载器均开启未知字段拒绝（`KnownFields`）、字段类型校验与显式 `null` 值拦截；不需要自定义的可选配置项请保持 `#` 注释状态，切勿填写 `: null`。
+> **配置校验规则**：Go 与 Python 配置加载器均拒绝未知字段、无效字段类型和显式 `null` 值；不需要自定义的可选配置项请保持 `#` 注释状态，切勿填写 `: null`。
 
 ## API 概览与接口文档
 
-完整参数字典、双轨内容协商优先级、各场景缓存与限流头及错误码规范请查阅 **[`docs/api.md`](docs/api.md)**（机器可读契约见 [`api/openapi.yaml`](api/openapi.yaml)）。
-
-| 端点路径 | 功能简述 | 支持的输出格式 |
-| :--- | :--- | :--- |
-| `GET /livez` | API 进程存活探针，不访问数据库 | `json` |
-| `GET /readyz`（别名 `/healthz`） | 数据库可达且词库快照已加载 | `json` |
-| `GET /api/v1/meta` | 服务版本、词库规模、时区与筛选项枚举统计 | `json`, `yaml` |
-| `GET /api/v1/daily` | 获取今日（或 `?date=YYYY-MM-DD`）双语一词与每日名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
-| `GET /api/v1/daily/history` | 获取近期已固化的每日刊期列表（`?days=7&before=...`） | `json`, `csv`, `xml`, `yaml`, `markdown` |
-| `GET /api/v1/words/random` | 默认从核心词池随机抽词；用 `pool=all` 从全词库抽词（支持 `count`, `seed`, `cefr`, `pos`, `tag` 等） | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
-| `GET /api/v1/quotes/random` | 随机双语格言与名句抽样（支持 `count`, `seed`, `category` 等） | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
-| `GET /api/v1/dictionary/{word}` | 精准词头或词干词卡查询（如 `/api/v1/dictionary/serendipity.svg`） | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` |
-| `GET /api/v1/words/{word}` | 已弃用的词典查询别名；`random` 保留给随机抽样 | 同词典查询 |
+[接口速查](docs/api.md#端点速查总表)列出各路径及其输出格式；[API 指南](docs/api.md)包含调用示例、内容协商、缓存与限流说明。参数和响应结构见 [OpenAPI 契约](api/openapi.yaml)。
 
 ## 本地开发与测试
 
@@ -132,16 +115,16 @@ docker compose up -d api-server web-gateway
 | 命令 | 说明 |
 | :--- | :--- |
 | `make fmt` / `make vet` | 使用 `gofmt -s` 格式化全部 Go 源码并运行 `go vet ./...` 静态检查 |
-| `make test` | 一键串联运行后端（`test-go`）、ETL（`test-etl`）与前端 Vitest + 类型检查（`test-web`）；设置 `TEST_MYSQL_PORT=3306` 时自动启用全部实库集成测试 |
+| `make test` | 一键串联运行后端（`test-go`）、ETL（`test-etl`）与前端 Vitest + 类型检查（`test-web`）；设置 `TEST_MYSQL_PORT=3306` 可启用实库集成测试；需先按 [CI 的授权和种子导入步骤](.github/workflows/ci.yml)准备测试数据库 |
 | `make build-api` / `make build-web` | 编译注入版本信息的 `bin/api-server` 二进制与 `web/dist` 前端生产静态包 |
 | `make package` | 在 `dist/` 生成跨架构发行归档包（`linux-amd64` / `linux-arm64` / `web`）及 `SHA256SUMS.txt` |
 | `make images` | 使用 `build/package/Dockerfile.{api,web,etl}` 构建三套容器镜像：默认按本机架构构建并载入本地；`IMAGE_PLATFORMS=linux/arm64` 可指定目标架构；`PUSH_IMAGES=true` 时默认构建 `linux/amd64,linux/arm64` 多架构镜像并推送（跨架构构建需 QEMU 或原生构建节点；多架构推送可使用 `docker buildx create --use` 创建的构建器，加载到本地则需支持多架构的镜像存储） |
 
-GitHub Actions 会检查版本一致性，运行 Go 格式检查、`go vet`、golangci-lint、Python Ruff，以及前端 ESLint、Vitest、类型检查和生产构建。后端与 ETL 使用 [`scripts/grants.example.sql`](scripts/grants.example.sql) 中的最小权限账号，在 MySQL 8.0、8.4 和 MariaDB 10.6、12.3 上执行实库测试。CI 还会扫描 Go、Python 运行时依赖和 npm 全部依赖（含开发依赖）的已知漏洞，并通过 Docker Compose 验证网关健康、每日词条、数据集版本和内容安全策略（CSP）。这些检查通过后，`main` 分支才会发布。Dependabot 每周检查依赖更新，并按生态合并次版本和补丁更新。
+[CI](.github/workflows/ci.yml)运行版本校验、三端静态检查与测试、依赖漏洞扫描和 Compose 冒烟测试。实库测试覆盖 MySQL 8.0、8.4 与 MariaDB 10.6、12.3；Compose 冒烟还检查 amd64 和 arm64 的 API 二进制架构。通过检查后，`main` 分支才可发布。[Dependabot](.github/dependabot.yml)每周检查依赖更新。
 
 Python 依赖的直接声明位于 `scripts/requirements.in`（运行时）和 `scripts/requirements-dev.in`（测试、Lint 与审计工具）；修改后按文件头注释用 `uv pip compile` 重新生成带哈希的 `requirements.txt` 与 `requirements-dev.txt`，不要手工编辑生成的锁文件。
 
-发布新版本时，更新 `VERSION`，同步修改 `api/openapi.yaml` 的 `info.version` 和 `web/package.json` 的 `version`（均不带 `v`），再运行 `build/check-version.sh` 校验。
+发布新版本时，更新 `VERSION`、Compose 的默认镜像标签、`api/openapi.yaml` 的 `info.version`，以及 `web/package.json` 和 `web/package-lock.json` 的版本。Compose 标签与 `VERSION` 保留 `v` 前缀，OpenAPI 和 npm 版本不带 `v`。运行 `build/check-version.sh` 校验 `VERSION` 与 OpenAPI、`package.json`、Compose 标签一致。
 
 ## 引用数据与合规说明
 
@@ -183,7 +166,7 @@ Python 依赖的直接声明位于 `scripts/requirements.in`（运行时）和 `
 
 ### 合规校验机制与明确排除的数据源
 
-`scripts/schema.sql` 与 `ode_etl/publisher.py`（`verify_database`）在数据库层和发布层双重强制校验 `examples` 与 `daily_quotes` 表每行记录的 `attribution` 及 `license` 非空。同时，为确保全量词库可合法开源再分发与商用部署，项目明确**排除**以下存在版权缺陷、非商用（`NC`）限制或已停更的数据集：
+数据库禁止 `examples` 和 `daily_quotes` 的 `attribution` 与 `license` 为 `NULL`；启用导入后校验时，ETL 还会检查空字符串。同时，为确保全量词库可合法开源再分发与商用部署，项目明确**排除**以下存在版权缺陷、非商用（`NC`）限制或已停更的数据集：
 
 | 已排除数据源 | 排除原因说明 |
 | :--- | :--- |
