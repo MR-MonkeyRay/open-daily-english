@@ -261,8 +261,6 @@ async function runRequest(): Promise<void> {
           new Blob([text], {type: 'image/svg+xml'}),
         );
       }
-    } else {
-      revokeSvgPreviewUrl();
     }
 
     const collected: string[] = [`HTTP ${resp.status}`];
@@ -285,9 +283,7 @@ async function runRequest(): Promise<void> {
   } finally {
     if (reqSeq === requestSeq) {
       loading.value = false;
-      if (activeController === controller) {
-        activeController = null;
-      }
+      activeController = null;
     }
   }
 }
@@ -326,10 +322,7 @@ function selectFormat(fmt: OutputFormat): void {
 
 function onTabKeydown(event: KeyboardEvent, currentIndex: number): void {
   const formats = supportedFormats.value;
-  if (formats.length === 0) {
-    return;
-  }
-  let nextIndex: number | null = null;
+  let nextIndex: number;
   switch (event.key) {
     case 'ArrowRight':
       nextIndex = (currentIndex + 1) % formats.length;

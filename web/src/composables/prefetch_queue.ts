@@ -12,7 +12,7 @@ const LOW_WATERMARK = 2;
 const MAX_HISTORY_ITEMS = 40;
 
 /** State and actions exposed by `useWordPrefetchQueue`. */
-export interface WordPrefetchQueue {
+interface WordPrefetchQueue {
   currentWord: Ref<LexicalWord | null>;
   bufferedCount: ComputedRef<number>;
   canGoBack: ComputedRef<boolean>;
@@ -23,12 +23,9 @@ export interface WordPrefetchQueue {
   resetWithFilters: (filters: RandomFilterOptions) => Promise<void>;
 }
 
-function buildRandomWordsUrl(
-  filters: RandomFilterOptions,
-  count: number,
-): string {
+function buildRandomWordsUrl(filters: RandomFilterOptions): string {
   const params = new URLSearchParams();
-  params.set('count', String(count));
+  params.set('count', String(BUFFER_BATCH_SIZE));
   params.set('examples', 'true');
   if (filters.cefr) {
     params.set('cefr', filters.cefr);
@@ -63,20 +60,14 @@ export function useWordPrefetchQueue(
   let lastReplenishError: string | null = null;
   let generation = 0;
 
-  async function fetchBatch(
-    targetGen: number,
-    count: number,
-  ): Promise<LexicalWord[]> {
-    const response = await fetch(buildRandomWordsUrl(activeFilters, count), {
+  async function fetchBatch(): Promise<LexicalWord[]> {
+    const response = await fetch(buildRandomWordsUrl(activeFilters), {
       headers: {Accept: 'application/json'},
     });
     if (!response.ok) {
       throw new Error(`HTTP ${response.status} while fetching random words`);
     }
     const payload = (await response.json()) as ApiEnvelope<LexicalWord[]>;
-    if (targetGen !== generation) {
-      return [];
-    }
     return Array.isArray(payload.data) ? payload.data : [];
   }
 
@@ -92,24 +83,22 @@ export function useWordPrefetchQueue(
     lastReplenishError = null;
     inflightPromise = (async () => {
       try {
-        const items = await fetchBatch(reqGen, BUFFER_BATCH_SIZE);
-        if (reqGen === generation) {
-          lastReplenishError = null;
-          if (items.length > 0) {
-            const seenIds = new Set<number>(queue.value.map((w) => w.id));
-            if (currentWord.value) {
-              seenIds.add(currentWord.value.id);
-            }
-            for (const item of items) {
-              if (!seenIds.has(item.id)) {
-                queue.value.push(item);
-                seenIds.add(item.id);
-              }
-            }
-            if (queue.value.length === 0) {
-              queue.value.push(...items);
-            }
+        const items = await fetchBatch();
+        if (reqGen !== generation || items.length === 0) {
+          return;
+        }
+        const seenIds = new Set<number>(queue.value.map((w) => w.id));
+        if (currentWord.value) {
+          seenIds.add(currentWord.value.id);
+        }
+        for (const item of items) {
+          if (!seenIds.has(item.id)) {
+            queue.value.push(item);
+            seenIds.add(item.id);
           }
+        }
+        if (queue.value.length === 0) {
+          queue.value.push(...items);
         }
       } catch (err: unknown) {
         if (reqGen === generation) {
@@ -208,7 +197,7 @@ export function useWordPrefetchQueue(
     isLoading.value = true;
     const reqGen = generation;
     try {
-      const batch = await fetchBatch(reqGen, BUFFER_BATCH_SIZE);
+      const batch = await fetchBatch();
       if (reqGen !== generation) {
         return;
       }
@@ -218,10 +207,8 @@ export function useWordPrefetchQueue(
         return;
       }
       const [first, ...rest] = batch;
-      if (first !== undefined) {
-        currentWord.value = first;
-        pushToHistory(first);
-      }
+      currentWord.value = first;
+      pushToHistory(first);
       queue.value = rest;
     } catch (err: unknown) {
       if (reqGen === generation) {

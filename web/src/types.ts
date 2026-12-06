@@ -1,16 +1,16 @@
 /**
- * @fileoverview Wire-format interfaces consumed by the Open Daily English SPA.
+ * @fileoverview API fields and state consumed by the Open Daily English SPA.
  * Follows Google TypeScript Style Guide: named exports only, zero `any`.
  */
 
 /** International Phonetic Alphabet transcriptions for UK and US English. */
-export interface IpaTranscription {
+interface IpaTranscription {
   uk?: string;
   us?: string;
 }
 
 /** Part-of-speech aligned bilingual sense definition. */
-export interface WordSense {
+interface WordSense {
   pos: string;
   zh?: string;
   en?: string;
@@ -46,7 +46,6 @@ export interface LexicalWord {
 
 /** Bilingual proverb or inspirational quote entry. */
 export interface BilingualQuote {
-  id: number;
   en: string;
   zh: string;
   author: string;

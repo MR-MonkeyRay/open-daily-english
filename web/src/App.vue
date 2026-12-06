@@ -15,7 +15,7 @@
           词条 {{ serviceMeta.word_count }} · 例句 {{ serviceMeta.example_count }} · 名言 {{ serviceMeta.quote_count }}
         </span>
         <span class="status-pill">
-          {{ serverDateLabel }} ({{ serverTimezoneLabel }})
+          {{ serverDate ?? '加载中' }} ({{ serverTimezoneLabel }})
         </span>
         <span class="status-pill">
           距零点更新 {{ formattedRollover }}
@@ -32,7 +32,6 @@
     </header>
 
     <main class="main-grid">
-      <!-- Left Column: Daily Edition -->
       <section class="surface-panel" aria-labelledby="daily-heading">
         <div class="panel-header">
           <div class="panel-title-group">
@@ -46,7 +45,7 @@
               v-model="selectedDate"
               class="control-input"
               type="date"
-              :max="maxSelectableDate"
+              :max="serverDate ?? ''"
               @change="onDateInputChange"
             >
             <button
@@ -97,7 +96,6 @@
         </WordCard>
       </section>
 
-      <!-- Right Column: Prefetched Random Explorer -->
       <section class="surface-panel" aria-labelledby="random-heading">
         <div class="panel-header">
           <div class="panel-title-group">
@@ -231,7 +229,6 @@
       </section>
     </main>
 
-    <!-- Live Multi-Format API Playground -->
     <ApiPlayground :effective-theme="theme.effectiveTheme.value" />
 
     <footer class="site-footer">
@@ -330,11 +327,8 @@ const versionBadgeLabel = computed<string>(() => {
   return parts.join(' · ');
 });
 
-const serverDateLabel = computed<string>(
-  () =>
-    dailyMeta.value?.server_date ??
-    serviceMeta.value?.server_date ??
-    '加载中',
+const serverDate = computed(() =>
+  dailyMeta.value?.server_date ?? serviceMeta.value?.server_date,
 );
 
 const serverTimezoneLabel = computed<string>(
@@ -342,10 +336,6 @@ const serverTimezoneLabel = computed<string>(
     dailyMeta.value?.server_timezone ??
     serviceMeta.value?.server_timezone ??
     'Local',
-);
-
-const maxSelectableDate = computed<string>(
-  () => dailyMeta.value?.server_date ?? serviceMeta.value?.server_date ?? '',
 );
 
 const availableTags = computed<TagStat[]>(
@@ -371,7 +361,7 @@ const canGoBackRandom = computed<boolean>(
 );
 
 const formattedRollover = computed<string>(() => {
-  const total = Math.max(0, rolloverRemainingSec.value);
+  const total = rolloverRemainingSec.value;
   const hrs = String(Math.floor(total / 3600)).padStart(2, '0');
   const mins = String(Math.floor((total % 3600) / 60)).padStart(2, '0');
   const secs = String(total % 60).padStart(2, '0');
@@ -401,7 +391,7 @@ async function loadDailyHistory(): Promise<void> {
     if (!resp.ok) {
       return;
     }
-    const env = (await resp.json()) as ApiEnvelope<DailyEdition[]>;
+    const env = (await resp.json()) as ApiEnvelope<Pick<DailyEdition, 'date'>[]>;
     if (Array.isArray(env.data)) {
       historyDates.value = env.data.map((item) => item.date);
     }
@@ -470,8 +460,8 @@ async function loadDailyEdition(
   if (
     options.fromInitialUrl &&
     dateParam &&
-    maxSelectableDate.value &&
-    dateParam > maxSelectableDate.value
+    serverDate.value &&
+    dateParam > serverDate.value
   ) {
     syncDateQueryParam(null);
     await loadDailyEdition('');
@@ -551,7 +541,7 @@ function selectHistoryDate(dateStr: string): void {
 }
 
 function resetToToday(): void {
-  selectedDate.value = maxSelectableDate.value;
+  selectedDate.value = serverDate.value ?? '';
   syncDateQueryParam(null);
   void loadDailyEdition('');
 }

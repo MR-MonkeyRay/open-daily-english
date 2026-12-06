@@ -1395,6 +1395,35 @@ describe('App.vue integration', () => {
     expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-svg-3');
   });
 
+  it('keeps the old SVG preview during a refresh and removes it if the refresh fails', async () => {
+    const fetchSpy = vi.mocked(globalThis.fetch);
+    const wrapper = mount(App);
+    try {
+      await flushPromises();
+      await wrapper.get('#pg-tab-svg').trigger('click');
+      await flushPromises();
+
+      const preview = () => wrapper.find('.svg-preview-img');
+      const previousUrl = preview().attributes('src');
+      let resolveRefresh!: (response: Response) => void;
+      fetchSpy.mockImplementationOnce(() => new Promise((resolve) => {
+        resolveRefresh = resolve;
+      }));
+
+      await wrapper.get('.playground-controls .btn-primary').trigger('click');
+      expect(preview().attributes('src')).toBe(previousUrl);
+      expect(revokeObjectUrlSpy).not.toHaveBeenCalled();
+
+      resolveRefresh(new Response('Service unavailable', {status: 503}));
+      await flushPromises();
+      expect(preview().exists()).toBe(false);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledExactlyOnceWith(previousUrl);
+      expect(wrapper.get('.code-viewer').text()).toBe('Service unavailable');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('supports ARIA tab semantics and roving-tabindex keyboard navigation in the playground', async () => {
     const wrapper = mount(App, {attachTo: document.body});
     try {
