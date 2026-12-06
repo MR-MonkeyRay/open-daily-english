@@ -3,10 +3,10 @@
  * Applies `data-theme` on `<html>` without inline scripts to stay compliant with strict CSP.
  */
 
-import {computed, onMounted, onUnmounted, ref, type ComputedRef} from 'vue';
+import {computed, onMounted, onUnmounted, ref, type ComputedRef, type Ref} from 'vue';
 
 /** Persisted user theme choice. */
-type ThemePreference = 'system' | 'light' | 'dark';
+export type ThemePreference = 'system' | 'light' | 'dark';
 
 /** Resolved palette active for the current page. */
 export type EffectiveTheme = 'light' | 'dark';
@@ -23,7 +23,8 @@ const THEME_LABELS: Record<ThemePreference, string> = {
 };
 
 /** State and actions exposed by `useTheme`. */
-interface ThemeController {
+export interface ThemeController {
+  preference: Ref<ThemePreference>;
   effectiveTheme: ComputedRef<EffectiveTheme>;
   themeLabel: ComputedRef<string>;
   cycleTheme: () => void;
@@ -118,23 +119,22 @@ export function useTheme(): ThemeController {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return;
     }
-    try {
-      mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-      systemDark.value = mediaQuery.matches;
+    mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    systemDark.value = mediaQuery.matches;
+    if (typeof mediaQuery.addEventListener === 'function') {
       mediaQuery.addEventListener('change', onMediaChange);
-    } catch {
-      mediaQuery = null;
     }
   });
 
   onUnmounted(() => {
-    if (mediaQuery !== null) {
+    if (mediaQuery && typeof mediaQuery.removeEventListener === 'function') {
       mediaQuery.removeEventListener('change', onMediaChange);
-      mediaQuery = null;
     }
+    mediaQuery = null;
   });
 
   return {
+    preference,
     effectiveTheme,
     themeLabel,
     cycleTheme,

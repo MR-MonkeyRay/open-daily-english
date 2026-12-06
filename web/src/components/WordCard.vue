@@ -11,7 +11,7 @@
         >
           CEFR {{ word.cefr }}<template v-if="isInferredCefr">{{ t('word.cefrInferredSuffix') }}</template>
           <span v-if="isInferredCefr" class="sr-only">
-            （{{ cefrTitle }}）
+            {{ cefrTitle }}
           </span>
         </span>
       </div>
@@ -82,10 +82,15 @@
           :key="idx"
           class="example-item"
         >
-          <p class="example-en">{{ ex.en }}</p>
+          <p class="example-en">
+            <template v-for="(seg, sIdx) in splitHighlightedExample(ex.en)" :key="sIdx">
+              <mark v-if="seg.match" class="example-highlight">{{ seg.text }}</mark>
+              <template v-else>{{ seg.text }}</template>
+            </template>
+          </p>
           <p class="example-zh">{{ ex.zh }}</p>
-          <p class="attribution-line">
-            {{ formatExampleAttribution(ex) }}
+          <p class="attribution-line" :title="formatFullAttribution(ex)">
+            {{ ex.source }}
           </p>
         </li>
       </ul>
@@ -149,14 +154,11 @@ const secondaryMetaItems = computed<string[]>(() => {
   if (props.word.oxford_3000) {
     items.push('Oxford 3000');
   }
-  if (props.word.collins) {
-    items.push(`Collins ${props.word.collins}/5`);
-  }
   if (props.word.ngsl_tier) {
     items.push(props.word.ngsl_tier);
   }
   for (const tag of displayTags.value) {
-    items.push(tag);
+    items.push(tag.toUpperCase());
   }
   return items;
 });
@@ -166,20 +168,67 @@ const exchangeEntries = computed<[string, string][]>(() => {
     return [];
   }
   return Object.entries(props.word.exchange).filter(
-    ([, val]) => val.trim().length > 0,
+    ([, val]) => Boolean(val && val.trim().length > 0),
   );
 });
 
-function formatExchangeLabel(code: string): string {
-  const key = EXCHANGE_KEYS[code];
-  return key ? t(key) : code;
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function formatExampleAttribution(ex: ExampleSentence): string {
+const highlightPattern = computed<RegExp | null>(() => {
+  const candidates = new Set<string>();
+  const base = props.word.word?.trim();
+  if (base) {
+    candidates.add(base);
+  }
+  if (props.word.exchange) {
+    for (const val of Object.values(props.word.exchange)) {
+      const cleaned = val?.trim();
+      if (cleaned) {
+        candidates.add(cleaned);
+      }
+    }
+  }
+  const sorted = [...candidates].sort((a, b) => b.length - a.length);
+  if (sorted.length === 0) {
+    return null;
+  }
+  return new RegExp(`\\b(${sorted.map(escapeRegExp).join('|')})\\b`, 'gi');
+});
+
+function splitHighlightedExample(
+  sentence: string,
+): Array<{text: string; match: boolean}> {
+  const pattern = highlightPattern.value;
+  if (!pattern || !sentence) {
+    return [{text: sentence, match: false}];
+  }
+  const segments: Array<{text: string; match: boolean}> = [];
+  let lastIdx = 0;
+  for (const m of sentence.matchAll(pattern)) {
+    const start = m.index ?? 0;
+    if (start > lastIdx) {
+      segments.push({text: sentence.slice(lastIdx, start), match: false});
+    }
+    segments.push({text: m[0], match: true});
+    lastIdx = start + m[0].length;
+  }
+  if (lastIdx < sentence.length) {
+    segments.push({text: sentence.slice(lastIdx), match: false});
+  }
+  return segments.length > 0 ? segments : [{text: sentence, match: false}];
+}
+
+function formatExchangeLabel(key: string): string {
+  const msgKey = EXCHANGE_KEYS[key];
+  return msgKey ? t(msgKey) : key;
+}
+
+function formatFullAttribution(ex: ExampleSentence): string {
   const parts = [ex.source, ex.license];
-  const attr = ex.attribution?.trim();
-  if (attr) {
-    parts.push(attr);
+  if (ex.attribution && !ex.attribution.includes(ex.license)) {
+    parts.push(ex.attribution);
   }
   return parts.join(' · ');
 }
@@ -192,34 +241,32 @@ function clearSpeakTimer(): void {
 }
 
 function speakWord(text: string, lang: 'en-GB' | 'en-US'): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.speechSynthesis === 'undefined' ||
+    typeof SpeechSynthesisUtterance === 'undefined'
+  ) {
     return;
   }
   clearSpeakTimer();
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = lang;
-  utterance.rate = 0.94;
+  utterance.rate = 0.92;
   speakingAccent.value = lang;
   utterance.onend = () => {
-    if (speakingAccent.value === lang) {
-      speakingAccent.value = null;
-    }
+    speakingAccent.value = null;
     clearSpeakTimer();
   };
   utterance.onerror = () => {
-    if (speakingAccent.value === lang) {
-      speakingAccent.value = null;
-    }
+    speakingAccent.value = null;
     clearSpeakTimer();
   };
-  window.speechSynthesis.speak(utterance);
   speakResetTimer = window.setTimeout(() => {
-    if (speakingAccent.value === lang) {
-      speakingAccent.value = null;
-    }
+    speakingAccent.value = null;
     speakResetTimer = null;
-  }, 2400);
+  }, 2600);
+  window.speechSynthesis.speak(utterance);
 }
 
 onUnmounted(() => {
