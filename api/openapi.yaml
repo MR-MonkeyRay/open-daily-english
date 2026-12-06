@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Open Daily English Public API
-  version: 0.1.1
+  version: 0.1.2
   summary: Auth-free bilingual (EN/ZH) Daily English, Random Lexicon & Multi-Format Public API
   description: |
     Public, zero-authentication REST API for **Open Daily English (开放每日英语)**.
