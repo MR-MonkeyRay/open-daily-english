@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -49,13 +49,13 @@ func TestDefaultConfigPathFallback(t *testing.T) {
 
 func TestWarnIfDefaultDailySecretSalt(t *testing.T) {
 	var logs bytes.Buffer
-	originalOutput := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(originalOutput) })
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 
 	warnIfDefaultDailySecretSalt(config.Default().Lexicon.DailySecretSalt)
 	got := logs.String()
-	if strings.Count(got, "\n") != 1 || !strings.Contains(got, "[api-server] WARNING: lexicon.daily_secret_salt uses the public default") {
+	if strings.Count(got, "\n") != 1 || !strings.Contains(got, `"level":"WARN","msg":"lexicon.daily_secret_salt uses the public default`) {
 		t.Errorf("default salt should log one warning; got %q", got)
 	}
 	if !strings.Contains(got, "dates not yet stored in daily_editions; stored editions stay unchanged") {

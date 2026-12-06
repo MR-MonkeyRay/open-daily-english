@@ -7,7 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -36,7 +36,7 @@ func defaultConfigPath() string {
 
 func warnIfDefaultDailySecretSalt(salt string) {
 	if salt == config.DefaultDailySecretSalt {
-		log.Println("[api-server] WARNING: lexicon.daily_secret_salt uses the public default, so daily picks are predictable. Changing the salt changes picks for dates not yet stored in daily_editions; stored editions stay unchanged.")
+		slog.Warn("lexicon.daily_secret_salt uses the public default, so daily picks are predictable. Changing the salt changes picks for dates not yet stored in daily_editions; stored editions stay unchanged.")
 	}
 }
 
@@ -76,7 +76,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	defer func() {
 		if err := db.Close(); err != nil {
-			log.Printf("[api-server] close database: %v", err)
+			slog.Error("Database close failed", "error", err)
 		}
 	}()
 
@@ -117,14 +117,13 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	errCh := make(chan error, 1)
 	verInfo := version.Current()
 	go func() {
-		log.Printf(
-			"[api-server] version=%s commit=%s listening on %s (tz=%s, rate_limit=%v, reload_poll=%s)",
-			verInfo.Version,
-			verInfo.GitCommit,
-			cfg.Server.ListenAddr(),
-			clk.TimezoneName(),
-			cfg.Security.RateLimit.Enabled,
-			cfg.Lexicon.ReloadPollInterval,
+		slog.InfoContext(ctx, "Starting API server",
+			"version", verInfo.Version,
+			"commit", verInfo.GitCommit,
+			"listen_addr", cfg.Server.ListenAddr(),
+			"timezone", clk.TimezoneName(),
+			"rate_limit", cfg.Security.RateLimit.Enabled,
+			"reload_poll_interval", cfg.Lexicon.ReloadPollInterval.String(),
 		)
 		if serveErr := srv.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("http server: %w", serveErr)
@@ -139,7 +138,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		return nil
 	case <-ctx.Done():
-		log.Println("[api-server] shutting down gracefully...")
+		slog.Info("Shutting down API server")
 		shutCtx, shutCancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 		defer shutCancel()
 		return srv.Shutdown(shutCtx)
@@ -147,10 +146,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 }
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
-		log.Fatalf("[api-server] %v", err)
+		slog.Error("API server stopped", "error", err)
+		os.Exit(1)
 	}
 }

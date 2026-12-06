@@ -2,7 +2,7 @@ package handler
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -38,7 +38,7 @@ func (a *API) databaseReady(ctx context.Context) bool {
 	if probe == nil {
 		probe = &healthProbe{done: make(chan struct{})}
 		h.inFlight = probe
-		go a.runHealthProbe(probe)
+		go a.runHealthProbe(probe, requestID(ctx))
 	}
 	h.mu.Unlock()
 
@@ -50,13 +50,14 @@ func (a *API) databaseReady(ctx context.Context) bool {
 	}
 }
 
-func (a *API) runHealthProbe(probe *healthProbe) {
+func (a *API) runHealthProbe(probe *healthProbe, id string) {
 	// A caller can stop waiting without canceling the shared readiness result.
 	ctx, cancel := context.WithTimeout(context.Background(), healthProbeTimeout)
 	defer cancel()
 	err := a.db.Ping(ctx)
 	if err != nil {
-		log.Printf("[api] %s failed (%d): %v", healthProbeOp, http.StatusServiceUnavailable, err)
+		slog.ErrorContext(ctx, "API operation failed", "operation", healthProbeOp, "status", http.StatusServiceUnavailable,
+			"request_id", id, "error", err)
 	}
 
 	h := &a.health

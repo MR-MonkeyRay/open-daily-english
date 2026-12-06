@@ -153,6 +153,10 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 
 > **严格参数白名单提示**：所有 `/api/v1/*` 端点均对 Query 参数名执行区分大小写的白名单校验，传入未在下表列出的未知参数名（如 `?foo=1`）将直接返回 `400 Invalid Query Parameter`。
 
+### 请求 ID 与访问日志
+
+每个 API 响应包含 `X-Request-ID`，可用它关联写入标准错误的 JSON 访问日志和请求错误日志。只有来自 `security.trusted_proxy_cidrs` 中可信代理的单个请求 ID 才会被采用，且必须为 1–64 个 ASCII 字符，只允许字母、数字、`.`、`_` 和 `-`；否则 API 生成随机 ID。Nginx 转发自己的请求 ID，不转发客户端提交的值。
+
 ### 存活与就绪探针
 
 - `GET /livez` 只检查 API 进程是否正在响应请求，不访问数据库，成功时返回 `{"status":"ok"}`。

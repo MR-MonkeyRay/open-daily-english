@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -424,9 +424,16 @@ func TestDatabaseErrorsAreLoggedAndSanitized(t *testing.T) {
 			if strings.Contains(rec.Body.String(), cause.Error()) {
 				t.Errorf("database error leaked in %s", rec.Body.String())
 			}
-			want := fmt.Sprintf("[api] %s failed (%d): %v", tc.operation, tc.status, err)
-			if got := logs.String(); !strings.Contains(got, want) {
-				t.Errorf("log = %q, want %q", got, want)
+			var record struct {
+				Operation string
+				Status    int
+				RequestID string `json:"request_id"`
+				Error     string
+			}
+			if decodeErr := json.NewDecoder(strings.NewReader(logs.String())).Decode(&record); decodeErr != nil ||
+				record.Operation != tc.operation || record.Status != tc.status || record.Error != err.Error() ||
+				record.RequestID == "" || record.RequestID != rec.Header().Get("X-Request-ID") {
+				t.Errorf("error record = %+v (%v), logs = %s", record, decodeErr, logs)
 			}
 		})
 	}
@@ -444,7 +451,7 @@ func TestDailyHistoryWarmupErrorIsLogged(t *testing.T) {
 	if got.Code != http.StatusOK || got.Body.String() != want.Body.String() {
 		t.Errorf("history after failed warm-up = %d %s, want 200 %s", got.Code, got.Body, want.Body)
 	}
-	if !strings.Contains(logs.String(), "[api] daily history warm-up failed: daily materialization denied") {
+	if !strings.Contains(logs.String(), `"error":"daily materialization denied"`) {
 		t.Errorf("failed warm-up log = %q", logs.String())
 	}
 }
@@ -529,7 +536,7 @@ func TestHealthzProbeTimeoutAndCallerCancellation(t *testing.T) {
 		default:
 			t.Error("canceled caller is still waiting for the probe")
 		}
-		if logs.Len() != 0 {
+		if strings.Contains(logs.String(), "API operation failed") {
 			t.Errorf("caller cancellation affected shared probe: %s", logs)
 		}
 		start := time.Now()
@@ -564,12 +571,6 @@ func (b *logBuffer) String() string {
 	return b.buf.String()
 }
 
-func (b *logBuffer) Len() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Len()
-}
-
 func (b *logBuffer) Reset() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -579,9 +580,9 @@ func (b *logBuffer) Reset() {
 func captureLogs(t *testing.T) *logBuffer {
 	t.Helper()
 	buf := &logBuffer{}
-	prev := log.Writer()
-	log.SetOutput(buf)
-	t.Cleanup(func() { log.SetOutput(prev) })
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	return buf
 }
 

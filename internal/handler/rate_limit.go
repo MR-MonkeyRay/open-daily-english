@@ -18,17 +18,21 @@ const (
 	maxLimiterClients      = 8192
 )
 
-func extractClientIP(r *http.Request, trustedProxies []netip.Prefix) string {
-	host := r.RemoteAddr
+func peerIP(remoteAddr string) netip.Addr {
+	host := remoteAddr
 	if addr, _, err := net.SplitHostPort(host); err == nil {
 		host = addr
 	}
-	client, err := netip.ParseAddr(host)
-	if err != nil {
+	client, _ := netip.ParseAddr(host)
+	return client.WithZone("").Unmap()
+}
+
+func extractClientIP(r *http.Request, trustedProxies []netip.Prefix) string {
+	client := peerIP(r.RemoteAddr)
+	if !client.IsValid() {
 		// Requests without a valid peer share a bucket and cannot use forwarding headers.
 		return ""
 	}
-	client = client.WithZone("").Unmap()
 	if !isTrustedProxy(client, trustedProxies) {
 		return client.String()
 	}

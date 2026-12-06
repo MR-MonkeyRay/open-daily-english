@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"path"
@@ -142,7 +142,7 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/dictionary/{word}", a.handleWordLookup)
 	mux.HandleFunc("GET /api/v1/words/{word}", a.handleWordLookup)
 
-	return a.withMiddlewares(mux)
+	return a.observeRequest(mux, a.withMiddlewares(mux))
 }
 
 func pathExtFromContext(r *http.Request) string {
@@ -161,12 +161,12 @@ func (a *API) handleLivez(w http.ResponseWriter, _ *http.Request) {
 func (a *API) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	if !a.databaseReady(r.Context()) {
 		// The shared probe has its own failure log; waiters only write a response.
-		writeServerError(w, http.StatusServiceUnavailable, "Database Unavailable", healthProbeOp, nil)
+		writeServerError(w, r, http.StatusServiceUnavailable, "Database Unavailable", healthProbeOp, nil)
 		return
 	}
 	snap := a.mgr.Snapshot()
 	if snap == nil {
-		writeServerError(w, http.StatusServiceUnavailable, "Snapshot Not Ready", "snapshot readiness", nil)
+		writeServerError(w, r, http.StatusServiceUnavailable, "Snapshot Not Ready", "snapshot readiness", nil)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -275,7 +275,7 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 
 	resolved, err := a.resolveDailyEdition(r.Context(), targetDate, today, snap, includeEx)
 	if err != nil {
-		writeServerError(w, http.StatusInternalServerError, "Daily Resolution Error", "daily resolve", err)
+		writeServerError(w, r, http.StatusInternalServerError, "Daily Resolution Error", "daily resolve", err)
 		return
 	}
 
@@ -338,13 +338,13 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 
 	if before == today {
 		if _, err := a.db.ResolveDailyEdition(r.Context(), today, today, a.clk.TimezoneName(), a.salt, snap, false); err != nil {
-			log.Printf("[api] daily history warm-up failed: %v", err)
+			slog.WarnContext(r.Context(), "Daily history warm-up failed", "request_id", requestID(r.Context()), "error", err)
 		}
 	}
 
 	items, err := a.db.FetchDailyHistory(r.Context(), before, days)
 	if err != nil {
-		writeServerError(w, http.StatusInternalServerError, "History Query Error", "daily history query", err)
+		writeServerError(w, r, http.StatusInternalServerError, "History Query Error", "daily history query", err)
 		return
 	}
 
@@ -431,7 +431,7 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 
 	words, err := a.db.FetchWordsByIDs(r.Context(), ids, includeEx)
 	if err != nil {
-		writeServerError(w, http.StatusInternalServerError, "Word Query Error", "random words query", err)
+		writeServerError(w, r, http.StatusInternalServerError, "Word Query Error", "random words query", err)
 		return
 	}
 	for i := range words {
@@ -501,7 +501,7 @@ func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
 
 	quotes, err := a.db.FetchQuotesByIDs(r.Context(), ids)
 	if err != nil {
-		writeServerError(w, http.StatusInternalServerError, "Quote Query Error", "random quotes query", err)
+		writeServerError(w, r, http.StatusInternalServerError, "Quote Query Error", "random quotes query", err)
 		return
 	}
 
@@ -553,7 +553,7 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
 
 	item, err := a.db.FetchWordByHeadword(r.Context(), rawParam, includeEx)
 	if err != nil {
-		writeServerError(w, http.StatusInternalServerError, "Lookup Error", "word lookup", err)
+		writeServerError(w, r, http.StatusInternalServerError, "Lookup Error", "word lookup", err)
 		return
 	}
 	if item == nil {
@@ -587,12 +587,12 @@ func (a *API) withMiddlewares(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", a.corsOrigin)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type, If-None-Match")
 		w.Header().Set("Access-Control-Max-Age", "86400")
 		if a.limiter != nil {
-			w.Header().Set("Access-Control-Expose-Headers", "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Dataset-Version, X-Server-Timezone, X-Service-Version")
+			w.Header().Set("Access-Control-Expose-Headers", "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Dataset-Version, X-Server-Timezone, X-Service-Version, ETag, X-Request-ID")
 		} else {
-			w.Header().Set("Access-Control-Expose-Headers", "X-Dataset-Version, X-Server-Timezone, X-Service-Version")
+			w.Header().Set("Access-Control-Expose-Headers", "X-Dataset-Version, X-Server-Timezone, X-Service-Version, ETag, X-Request-ID")
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Server-Timezone", a.clk.TimezoneName())
@@ -623,18 +623,19 @@ func (a *API) withMiddlewares(next http.Handler) http.Handler {
 			}
 		}
 
-		if dotExt := path.Ext(r.URL.Path); dotExt != "" {
-			basePath := strings.TrimSuffix(r.URL.Path, dotExt)
-			if extEndpoints[basePath] {
-				r2 := r.Clone(context.WithValue(r.Context(), pathExtKey, dotExt))
-				r2.URL.Path = basePath
-				next.ServeHTTP(w, r2)
-				return
-			}
-		}
-
 		next.ServeHTTP(w, r)
 	})
+}
+
+func withPathExtension(r *http.Request) *http.Request {
+	if dotExt := path.Ext(r.URL.Path); dotExt != "" {
+		basePath := strings.TrimSuffix(r.URL.Path, dotExt)
+		if extEndpoints[basePath] {
+			r = r.Clone(context.WithValue(r.Context(), pathExtKey, dotExt))
+			r.URL.Path = basePath
+		}
+	}
+	return r
 }
 
 func rateLimitExempt(path string) bool {
@@ -776,9 +777,10 @@ func writeNegotiationProblem(w http.ResponseWriter, err error) {
 	formatter.WriteProblem(w, http.StatusBadRequest, "Unsupported Format", err.Error())
 }
 
-func writeServerError(w http.ResponseWriter, status int, title, operation string, err error) {
+func writeServerError(w http.ResponseWriter, r *http.Request, status int, title, operation string, err error) {
 	if err != nil {
-		log.Printf("[api] %s failed (%d): %v", operation, status, err)
+		slog.ErrorContext(r.Context(), "API operation failed", "operation", operation, "status", status,
+			"request_id", requestID(r.Context()), "error", err)
 	}
 	detail := "An internal error occurred."
 	if status == http.StatusServiceUnavailable {

@@ -27,7 +27,7 @@ func renderResponse(w http.ResponseWriter, r *http.Request, format string, env l
 
 	buf := renderBuffer{ResponseWriter: w}
 	if err := formatter.Render(&buf, format, env, opts); err != nil {
-		writeServerError(w, http.StatusInternalServerError, "Response Encoding Error", "response encoding", err)
+		writeServerError(w, r, http.StatusInternalServerError, "Response Encoding Error", "response encoding", err)
 		return
 	}
 	// Hash the representation, not the input: negotiation and projection can

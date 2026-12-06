@@ -2,7 +2,7 @@ package store
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"sync/atomic"
 	"time"
 
@@ -60,10 +60,8 @@ func (r *Reloader) Init(ctx context.Context) error {
 		return err
 	}
 	r.snapPtr.Store(snap)
-	log.Printf(
-		"[reloader] initialized snapshot v%d (words=%d, quotes=%d, tz=%s)",
-		snap.Version, snap.WordCount, snap.QuoteCount, r.clk.TimezoneName(),
-	)
+	slog.InfoContext(ctx, "Initialized snapshot", "dataset_version", snap.Version,
+		"words", snap.WordCount, "quotes", snap.QuoteCount, "timezone", r.clk.TimezoneName())
 	r.ensureTodayMaterialized(ctx, snap)
 	return nil
 }
@@ -94,7 +92,7 @@ func (r *Reloader) CheckAndReloadOnce(ctx context.Context) bool {
 	dbVer, err := r.db.FetchDatasetVersion(checkCtx)
 	cancel()
 	if err != nil {
-		log.Printf("[reloader] dataset_meta poll warning: %v", err)
+		slog.WarnContext(ctx, "Dataset version poll failed", "error", err)
 		return false
 	}
 	if dbVer == 0 || dbVer == curVer {
@@ -105,15 +103,13 @@ func (r *Reloader) CheckAndReloadOnce(ctx context.Context) bool {
 	nextSnap, err := r.db.LoadSnapshot(loadCtx)
 	loadCancel()
 	if err != nil {
-		log.Printf("[reloader] snapshot reload error (target v%d): %v", dbVer, err)
+		slog.ErrorContext(ctx, "Snapshot reload failed", "target_version", dbVer, "error", err)
 		return false
 	}
 
 	r.snapPtr.Store(nextSnap)
-	log.Printf(
-		"[reloader] hot-swapped snapshot v%d -> v%d (words=%d, quotes=%d)",
-		curVer, nextSnap.Version, nextSnap.WordCount, nextSnap.QuoteCount,
-	)
+	slog.InfoContext(ctx, "Reloaded snapshot", "previous_version", curVer,
+		"dataset_version", nextSnap.Version, "words", nextSnap.WordCount, "quotes", nextSnap.QuoteCount)
 	r.ensureTodayMaterialized(ctx, nextSnap)
 	return true
 }
@@ -157,6 +153,6 @@ func (r *Reloader) ensureTodayMaterialized(ctx context.Context, snap *sampler.Sn
 	mCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if _, err := r.db.ResolveDailyEdition(mCtx, today, today, r.clk.TimezoneName(), r.salt, snap, false); err != nil {
-		log.Printf("[reloader] pre-materialize warning for %s: %v", today, err)
+		slog.WarnContext(ctx, "Daily edition pre-materialization failed", "date", today, "error", err)
 	}
 }
