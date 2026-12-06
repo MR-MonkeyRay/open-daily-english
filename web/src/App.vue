@@ -52,13 +52,13 @@
           <button
             type="button"
             class="icon-btn theme-toggle-btn"
-            :aria-label="t('topbar.themeAria', {label: localizedThemeLabel})"
-            :title="t('topbar.themeTitle', {label: localizedThemeLabel})"
-            @click="theme.cycleTheme"
+            :aria-label="t('topbar.themeAria', {label: nextThemeLabel})"
+            :title="t('topbar.themeTitle', {label: nextThemeLabel})"
+            @click="theme.toggleTheme"
           >
             <Transition name="icon-swap" mode="out-in">
               <AppIcon
-                :key="theme.preference.value"
+                :key="theme.effectiveTheme.value"
                 :name="themeIconName"
                 :size="17"
               />
@@ -611,19 +611,13 @@ let rolloverRefreshPending = false;
 let dailySeq = 0;
 let lookupSeq = 0;
 
-const localizedThemeLabel = computed<string>(() =>
-  translateThemeLabel(theme.preference.value),
+const nextThemeLabel = computed<string>(() =>
+  translateThemeLabel(theme.effectiveTheme.value === 'dark' ? 'light' : 'dark'),
 );
 
-const themeIconName = computed<IconName>(() => {
-  if (theme.preference.value === 'light') {
-    return 'sun';
-  }
-  if (theme.preference.value === 'dark') {
-    return 'moon';
-  }
-  return 'monitor';
-});
+const themeIconName = computed<IconName>(() =>
+  theme.effectiveTheme.value === 'dark' ? 'sun' : 'moon',
+);
 
 const serviceVersion = computed<string>(
   () => serviceMeta.value?.version?.trim() ?? '',

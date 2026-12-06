@@ -679,7 +679,7 @@ describe('App.vue integration', () => {
     wrapper3.unmount();
   });
 
-  it('cycles theme preference and persists to localStorage', async () => {
+  it('toggles directly between light and dark in a single click and persists to localStorage', async () => {
     window.localStorage.setItem(THEME_STORAGE_KEY, 'dark');
     expect(initThemePreference()).toBe('dark');
     window.localStorage.removeItem(THEME_STORAGE_KEY);
@@ -689,19 +689,20 @@ describe('App.vue integration', () => {
     await flushPromises();
 
     const themeBtn = () => wrapper.find('.theme-toggle-btn');
-    expect(themeBtn().attributes('aria-label')).toContain('跟随系统');
-
-    await themeBtn().trigger('click');
-    await flushPromises();
-    expect(themeBtn().attributes('aria-label')).toContain('浅色');
-    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
-    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
-
-    await themeBtn().trigger('click');
-    await flushPromises();
+    // Default system preference in test env is light, so one click switches straight to dark.
     expect(themeBtn().attributes('aria-label')).toContain('深色');
+
+    await themeBtn().trigger('click');
+    await flushPromises();
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+    expect(themeBtn().attributes('aria-label')).toContain('浅色');
+
+    await themeBtn().trigger('click');
+    await flushPromises();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+    expect(themeBtn().attributes('aria-label')).toContain('深色');
 
     wrapper.unmount();
   });

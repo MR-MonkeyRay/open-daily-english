@@ -1,5 +1,5 @@
 /**
- * @fileoverview Theme preference management (system / light / dark) persisted in localStorage.
+ * @fileoverview Theme preference management (light / dark, defaulting to system) persisted in localStorage.
  * Applies `data-theme` on `<html>` without inline scripts to stay compliant with strict CSP.
  */
 
@@ -14,10 +14,7 @@ export type EffectiveTheme = 'light' | 'dark';
 /** localStorage key storing the user's explicit theme preference. */
 export const THEME_STORAGE_KEY = 'ode-theme';
 
-const THEME_CYCLE: readonly ThemePreference[] = ['system', 'light', 'dark'];
-
-const THEME_LABELS: Record<ThemePreference, string> = {
-  system: '跟随系统',
+const THEME_LABELS: Record<EffectiveTheme, string> = {
   light: '浅色',
   dark: '深色',
 };
@@ -27,7 +24,7 @@ export interface ThemeController {
   preference: Ref<ThemePreference>;
   effectiveTheme: ComputedRef<EffectiveTheme>;
   themeLabel: ComputedRef<string>;
-  cycleTheme: () => void;
+  toggleTheme: () => void;
 }
 
 /** Reads the persisted theme preference, falling back to `'system'` on storage errors. */
@@ -46,7 +43,7 @@ function readStoredThemePreference(): ThemePreference {
   }
 }
 
-function writeStoredThemePreference(pref: ThemePreference): void {
+function writeStoredThemePreference(pref: EffectiveTheme): void {
   if (typeof window === 'undefined') {
     return;
   }
@@ -105,11 +102,11 @@ export function useTheme(): ThemeController {
     return preference.value;
   });
 
-  const themeLabel = computed<string>(() => THEME_LABELS[preference.value]);
+  const themeLabel = computed<string>(() => THEME_LABELS[effectiveTheme.value]);
 
-  function cycleTheme(): void {
-    const idx = THEME_CYCLE.indexOf(preference.value);
-    const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+  /** Toggles directly between light and dark based on the currently active theme. */
+  function toggleTheme(): void {
+    const next: EffectiveTheme = effectiveTheme.value === 'dark' ? 'light' : 'dark';
     preference.value = next;
     applyThemeAttribute(next);
     writeStoredThemePreference(next);
@@ -137,6 +134,6 @@ export function useTheme(): ThemeController {
     preference,
     effectiveTheme,
     themeLabel,
-    cycleTheme,
+    toggleTheme,
   };
 }
