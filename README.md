@@ -39,7 +39,7 @@ open-daily-english/
 │   └── version/               # 编译期 -ldflags 版本元数据注入与缓存
 ├── api/openapi.yaml           # OpenAPI 3.1 机器可读接口契约
 ├── docs/api.md                # 公共开放 API 详细参考手册
-├── web/                       # Vue 3 + TypeScript + Vite 双语门户与实时 API 调试台
+├── web/                       # Vue 3 + TypeScript + Vite 双语门户（今日一词、词库探索与静态 API 文档）
 ├── scripts/                   # Python 3.15 ETL 模块（ode_etl/、run_etl.py、DDL 与授权脚本）
 ├── build/                     # 构建打包脚本（build.sh）与多架构 Dockerfile.{api,web,etl}
 ├── deployments/               # 自包含纯部署目录（docker-compose.yml、configs/、nginx/）
@@ -89,7 +89,7 @@ docker compose up -d api-server web-gateway
 
 服务就绪后可通过以下地址访问验证：
 
-- **双语门户与 8 格式实时调试台**：`http://localhost:10620/`
+- **双语门户（今日一词、词库探索与静态 API 文档）**：`http://localhost:10620/`
 - **OpenAPI 3.1 接口规范文件**：`http://localhost:10620/openapi.yaml`
 - **健康检查探针**：网关 `http://localhost:10620/livez` 检查 API 进程存活，`http://localhost:10620/readyz` 检查数据库和快照就绪（兼容别名 `/healthz`）；也可从宿主机直连 API 的 `127.0.0.1:10621`。
 - **内部 Prometheus 指标**：见 [抓取地址与指标清单](docs/api.md#内部指标get-metrics)。

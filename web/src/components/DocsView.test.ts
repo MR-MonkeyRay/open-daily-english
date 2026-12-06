@@ -1,0 +1,268 @@
+/**
+ * @fileoverview Unit tests for `DocsView.vue` and `CodeBlock.vue` covering
+ * endpoint specs, syntax highlighting, ARIA tab keyboard navigation, clipboard
+ * fallback / failure state, and TOC bottom-of-page activation.
+ */
+
+import {flushPromises, mount} from '@vue/test-utils';
+import hljs from 'highlight.js/lib/core';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composables/i18n';
+import CodeBlock from './CodeBlock.vue';
+import DocsView from './DocsView.vue';
+
+describe('DocsView.vue', () => {
+  const originalClipboard = navigator.clipboard;
+  const originalExecCommand = document.execCommand;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    Object.defineProperty(navigator, 'languages', {configurable: true, value: ['zh-CN']});
+    Object.defineProperty(navigator, 'language', {configurable: true, value: 'zh-CN'});
+    initLocalePreference();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: originalClipboard,
+    });
+    document.execCommand = originalExecCommand;
+  });
+
+  it('lists all 7 endpoints including fuzzy search and matches backend /api/v1/meta JSON fields', async () => {
+    const wrapper = mount(DocsView);
+
+    expect(wrapper.findAll('.endpoint-card')).toHaveLength(7);
+    expect(wrapper.text()).toContain('共 7 个只读业务端点');
+
+    setLocale('en');
+    await flushPromises();
+    expect(wrapper.text()).toContain('All 7 read-only endpoints');
+
+    // Expand fuzzy search endpoint
+    const searchCard = wrapper.find('#ep-dictionary-search');
+    expect(searchCard.exists()).toBe(true);
+    await searchCard.find('.endpoint-card-trigger').trigger('click');
+    await flushPromises();
+    expect(searchCard.text()).toContain('q');
+    expect(searchCard.text()).toContain('limit');
+    expect(searchCard.text()).toContain('ipa_variant');
+    expect(searchCard.find('.code-viewer-sample code.hljs.language-bash').exists()).toBe(true);
+    expect(searchCard.find('.code-viewer-sample').text()).toContain('/api/v1/dictionary?q=ser');
+
+    // Expand /api/v1/meta and verify JSON response schema alignment
+    const metaCard = wrapper.find('#ep-meta');
+    await metaCard.find('.endpoint-card-trigger').trigger('click');
+    await flushPromises();
+    await metaCard.find('#ep-meta-tab-response').trigger('click');
+    await flushPromises();
+
+    const metaCode = metaCard.find('.code-viewer-sample code.hljs.language-json');
+    expect(metaCode.exists()).toBe(true);
+    const metaText = metaCode.text();
+    expect(metaText).toContain('"formats"');
+    expect(metaText).not.toContain('"supported_formats"');
+    expect(metaText).toContain('"version": "v0.1.4"');
+    expect(metaText).toContain('"service": "open-daily-english"');
+    expect(metaText).toContain('"cefr_levels"');
+    expect(metaText).toContain('"attributions"');
+
+    // Verify /api/v1/quotes/random request aligns with JSON response (no format=text)
+    const quotesCard = wrapper.find('#ep-quotes-random');
+    await quotesCard.find('.endpoint-card-trigger').trigger('click');
+    await flushPromises();
+    expect(quotesCard.find('.code-viewer-sample').text()).not.toContain('format=text');
+    expect(quotesCard.find('.common-params-summary').text()).not.toContain('conditional');
+
+    setLocale('zh-CN');
+    await flushPromises();
+    expect(quotesCard.find('.common-params-summary').text()).not.toContain('条件请求');
+
+    wrapper.unmount();
+  });
+
+  it('implements complete ARIA tabs with roving tabindex and keyboard navigation on endpoint samples', async () => {
+    const wrapper = mount(DocsView, {attachTo: document.body});
+    const dailyCard = wrapper.find('#ep-daily');
+
+    await dailyCard.find('.endpoint-card-trigger').trigger('click');
+    await flushPromises();
+
+    const quickTablist = wrapper.find('.code-tabs[role="tablist"]');
+    const quickCurlTab = quickTablist.find('#quickstart-tab-curl');
+    expect(quickCurlTab.attributes('aria-controls')).toBe('quickstart-code-panel');
+    const quickPanel = wrapper.find('#quickstart-code-panel');
+    expect(quickPanel.element.tagName).toBe('PRE');
+    expect(quickPanel.attributes('role')).toBe('tabpanel');
+    expect(quickPanel.attributes('aria-labelledby')).toBe('quickstart-tab-curl');
+    const sampleTablist = dailyCard.find('.sample-switch-bar[role="tablist"]');
+    expect(sampleTablist.attributes('aria-label')).toBe('请求与响应样例');
+    expect(sampleTablist.attributes('aria-label')).not.toBe(quickTablist.attributes('aria-label'));
+
+    const reqTab = dailyCard.find('#ep-daily-tab-request');
+    const respTab = dailyCard.find('#ep-daily-tab-response');
+    const panel = dailyCard.find('#ep-daily-sample-panel');
+
+    expect(reqTab.attributes('aria-selected')).toBe('true');
+    expect(reqTab.attributes('tabindex')).toBe('0');
+    expect(reqTab.attributes('aria-controls')).toBe('ep-daily-sample-panel');
+    expect(respTab.attributes('aria-selected')).toBe('false');
+    expect(respTab.attributes('tabindex')).toBe('-1');
+    expect(panel.attributes('role')).toBe('tabpanel');
+    expect(panel.attributes('aria-labelledby')).toBe('ep-daily-tab-request');
+
+    // ArrowRight moves selection and focus to Response tab
+    await reqTab.trigger('keydown', {key: 'ArrowRight'});
+    await flushPromises();
+    expect(respTab.attributes('aria-selected')).toBe('true');
+    expect(respTab.attributes('tabindex')).toBe('0');
+    expect(reqTab.attributes('tabindex')).toBe('-1');
+    expect(panel.attributes('aria-labelledby')).toBe('ep-daily-tab-response');
+    expect(document.activeElement).toBe(respTab.element);
+    expect(panel.find('code.hljs.language-json').exists()).toBe(true);
+
+    // Home returns to Request tab
+    await respTab.trigger('keydown', {key: 'Home'});
+    await flushPromises();
+    expect(reqTab.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(reqTab.element);
+
+    // End jumps to Response tab
+    await reqTab.trigger('keydown', {key: 'End'});
+    await flushPromises();
+    expect(respTab.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(respTab.element);
+
+    // ArrowLeft moves back to Request tab
+    await respTab.trigger('keydown', {key: 'ArrowLeft'});
+    await flushPromises();
+    expect(reqTab.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(reqTab.element);
+
+    wrapper.unmount();
+  });
+
+  it('falls back to execCommand when clipboard API fails and surfaces copy failure briefly', async () => {
+    // 1. Clipboard rejected -> fallback execCommand succeeds
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {writeText: vi.fn().mockRejectedValue(new Error('denied'))},
+    });
+    const execSpy = vi.fn().mockReturnValue(true);
+    document.execCommand = execSpy;
+
+    const wrapper = mount(DocsView, {attachTo: document.body});
+    const baseCopyBtn = wrapper.find('.copy-btn');
+
+    await baseCopyBtn.trigger('click');
+    await flushPromises();
+    expect(execSpy).toHaveBeenCalledWith('copy');
+    expect(baseCopyBtn.text()).toContain('已复制');
+
+    await vi.advanceTimersByTimeAsync(1700);
+    await flushPromises();
+    expect(baseCopyBtn.text()).toContain('复制');
+
+    // 2. Both clipboard unavailable and execCommand fails -> show brief copy failure state
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: undefined,
+    });
+    document.execCommand = vi.fn().mockReturnValue(false);
+
+    await baseCopyBtn.trigger('click');
+    await flushPromises();
+    expect(baseCopyBtn.text()).toContain('复制失败');
+    expect(baseCopyBtn.attributes('aria-label')).toContain('复制失败');
+
+    await vi.advanceTimersByTimeAsync(1700);
+    await flushPromises();
+    expect(baseCopyBtn.text()).toContain('复制');
+    expect(baseCopyBtn.text()).not.toContain('复制失败');
+
+    wrapper.unmount();
+  });
+
+  it('marks active TOC link with aria-current="location" and activates last section at page bottom', async () => {
+    // Capture the section observer so its (asynchronous in browsers) callback can
+    // be fired after the scroll handler, as happens after a smooth scroll ends.
+    let observerCallback: IntersectionObserverCallback | null = null;
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(cb: IntersectionObserverCallback) {
+          observerCallback = cb;
+        }
+        observe(): void {}
+        disconnect(): void {}
+      },
+    );
+    const restoreProps = [
+      [document.documentElement, 'scrollHeight'],
+      [window, 'innerHeight'],
+      [window, 'scrollY'],
+    ] as const;
+    const savedProps = restoreProps.map(([obj, key]) => Object.getOwnPropertyDescriptor(obj, key));
+    let wrapper: ReturnType<typeof mount> | null = null;
+    try {
+      wrapper = mount(DocsView, {attachTo: document.body});
+
+      const links = wrapper.findAll('.toc-link');
+      expect(links[0]?.attributes('aria-current')).toBe('location');
+      expect(links[links.length - 1]?.attributes('aria-current')).toBeUndefined();
+
+      // Simulate scrolling to the bottom of the page
+      Object.defineProperty(document.documentElement, 'scrollHeight', {
+        configurable: true,
+        value: 2000,
+      });
+      Object.defineProperty(window, 'innerHeight', {configurable: true, value: 800});
+      Object.defineProperty(window, 'scrollY', {configurable: true, value: 1200});
+
+      window.dispatchEvent(new Event('scroll'));
+      await flushPromises();
+
+      expect(links[0]?.attributes('aria-current')).toBeUndefined();
+      expect(links[links.length - 1]?.attributes('aria-current')).toBe('location');
+      expect(links[links.length - 1]?.classes()).toContain('toc-link-active');
+
+      // The penultimate section entering the trigger band must not steal it back.
+      const limits = document.getElementById('limits')!;
+      (observerCallback as unknown as IntersectionObserverCallback)(
+        [{isIntersecting: true, target: limits} as unknown as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+      await flushPromises();
+      expect(links[links.length - 1]?.attributes('aria-current')).toBe('location');
+    } finally {
+      wrapper?.unmount();
+      vi.unstubAllGlobals();
+      restoreProps.forEach(([obj, key], i) => {
+        const desc = savedProps[i];
+        if (desc) {
+          Object.defineProperty(obj, key, desc);
+        } else {
+          Reflect.deleteProperty(obj, key);
+        }
+      });
+    }
+  });
+
+  it('registers highlight.js languages only at module load rather than per CodeBlock mount', () => {
+    const registerSpy = vi.spyOn(hljs, 'registerLanguage');
+
+    const w1 = mount(CodeBlock, {props: {code: '{"ok": true}', language: 'json'}});
+    const w2 = mount(CodeBlock, {props: {code: 'curl -sS /api/v1/daily', language: 'bash'}});
+
+    expect(registerSpy).not.toHaveBeenCalled();
+    expect(w1.find('code.hljs.language-json').exists()).toBe(true);
+    expect(w2.find('code.hljs.language-bash').exists()).toBe(true);
+
+    w1.unmount();
+    w2.unmount();
+  });
+});

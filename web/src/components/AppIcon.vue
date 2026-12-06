@@ -43,7 +43,6 @@ import {
   Copy,
   ExternalLink,
   FileCode2,
-  Monitor,
   Moon,
   RefreshCw,
   Scale,
@@ -53,7 +52,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
-  Terminal,
   Volume2,
   X,
 } from '@lucide/vue';
@@ -61,7 +59,6 @@ import {
 export type IconName =
   | 'sun'
   | 'moon'
-  | 'monitor'
   | 'search'
   | 'sliders'
   | 'volume'
@@ -86,13 +83,11 @@ export type IconName =
   | 'compass'
   | 'file-code'
   | 'scale'
-  | 'sparkles'
-  | 'terminal';
+  | 'sparkles';
 
 const ICON_MAP: Record<Exclude<IconName, 'github'>, Component> = {
   sun: Sun,
   moon: Moon,
-  monitor: Monitor,
   search: Search,
   sliders: SlidersHorizontal,
   volume: Volume2,
@@ -117,7 +112,6 @@ const ICON_MAP: Record<Exclude<IconName, 'github'>, Component> = {
   'file-code': FileCode2,
   scale: Scale,
   sparkles: Sparkles,
-  terminal: Terminal,
 };
 
 const props = withDefaults(

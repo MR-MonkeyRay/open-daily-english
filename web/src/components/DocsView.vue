@@ -9,6 +9,7 @@
           :href="`#${item.id}`"
           class="toc-link"
           :class="{'toc-link-active': activeSection === item.id}"
+          :aria-current="activeSection === item.id ? 'location' : undefined"
           @click.prevent="scrollToSection(item.id)"
         >
           <span class="toc-index tabular-nums" aria-hidden="true">{{ String(idx + 1).padStart(2, '0') }}</span>
@@ -67,18 +68,19 @@
               <span>Base URL</span>
             </span>
             <code class="baseurl-value">{{ apiOrigin }}</code>
-          <button
-            type="button"
-            class="btn btn-ghost btn-sm copy-btn"
-            :aria-label="copiedKey === 'base' ? t('docs.copiedBaseAria') : t('docs.copyBaseAria')"
-            @click="copyText('base', apiOrigin)"
-          >
-            <Transition name="icon-swap" mode="out-in">
-              <AppIcon v-if="copiedKey === 'base'" key="ok" name="check" :size="14" class="icon-success" />
-              <AppIcon v-else key="copy" name="copy" :size="14" />
-            </Transition>
-            <span>{{ copiedKey === 'base' ? t('docs.copied') : t('docs.copy') }}</span>
-          </button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm copy-btn"
+              :aria-label="copyAriaLabel('base', 'base')"
+              @click="copyText('base', apiOrigin)"
+            >
+              <Transition name="icon-swap" mode="out-in">
+                <AppIcon v-if="copiedKey === 'base'" key="ok" name="check" :size="14" class="icon-success" />
+                <AppIcon v-else-if="copyFailedKey === 'base'" key="err" name="alert" :size="14" class="icon-danger" />
+                <AppIcon v-else key="copy" name="copy" :size="14" />
+              </Transition>
+              <span>{{ copyLabel('base') }}</span>
+            </button>
           </div>
         </div>
 
@@ -87,12 +89,14 @@
             <div class="code-tabs" role="tablist" :aria-label="t('docs.codeTabsAria')">
               <button
                 v-for="(tab, idx) in QUICKSTART_TABS"
+                :id="`quickstart-tab-${tab.id}`"
                 :key="tab.id"
                 :ref="(el) => setQuickTabRef(tab.id, el)"
                 type="button"
                 role="tab"
                 class="code-tab"
                 :class="{'code-tab-active': quickLang === tab.id}"
+                aria-controls="quickstart-code-panel"
                 :aria-selected="quickLang === tab.id"
                 :tabindex="quickLang === tab.id ? 0 : -1"
                 @click="quickLang = tab.id"
@@ -104,18 +108,28 @@
             <button
               type="button"
               class="btn-code-copy"
-              :aria-label="copiedKey === 'quick' ? t('docs.copiedCodeAria') : t('docs.copyCodeAria')"
+              :aria-label="copyAriaLabel('quick', 'code')"
               @click="copyText('quick', quickstartCode)"
             >
               <Transition name="icon-swap" mode="out-in">
                 <AppIcon v-if="copiedKey === 'quick'" key="ok" name="check" :size="14" class="icon-success" />
+                <AppIcon v-else-if="copyFailedKey === 'quick'" key="err" name="alert" :size="14" class="icon-danger" />
                 <AppIcon v-else key="copy" name="copy" :size="14" />
               </Transition>
-              <span>{{ copiedKey === 'quick' ? t('docs.copied') : t('docs.copy') }}</span>
+              <span>{{ copyLabel('quick') }}</span>
             </button>
           </div>
           <Transition name="code-swap" mode="out-in">
-            <CodeBlock :key="quickLang" :code="quickstartCode" :language="quickHighlightLang" viewer-class="code-viewer-card" />
+            <CodeBlock
+              id="quickstart-code-panel"
+              :key="quickLang"
+              role="tabpanel"
+              tabindex="0"
+              :aria-labelledby="`quickstart-tab-${quickLang}`"
+              :code="quickstartCode"
+              :language="quickHighlightLang"
+              viewer-class="code-viewer-card"
+            />
           </Transition>
         </div>
       </section>
@@ -264,25 +278,35 @@
 
                 <!-- Separated Request & Response Switcher + Code Block -->
                 <div class="sample-section">
-                  <div class="sample-switch-bar" role="tablist" :aria-label="t('docs.codeTabsAria')">
+                  <div class="sample-switch-bar" role="tablist" :aria-label="t('docs.ref.sampleTabsAria')">
                     <button
+                      :id="`${ep.id}-tab-request`"
+                      :ref="(el) => setSampleTabRef(ep.id, 'request', el)"
                       type="button"
                       role="tab"
                       class="sample-switch-btn sample-switch-btn-request"
                       :class="{'is-active': getSampleTab(ep.id) === 'request'}"
                       :aria-selected="getSampleTab(ep.id) === 'request'"
+                      :aria-controls="`${ep.id}-sample-panel`"
+                      :tabindex="getSampleTab(ep.id) === 'request' ? 0 : -1"
                       @click="selectSampleTab(ep.id, 'request')"
+                      @keydown="onSampleTabKeydown($event, ep.id, 0)"
                     >
                       <AppIcon name="send" :size="14" />
                       <span>{{ t('docs.ref.tabRequest') }}</span>
                     </button>
                     <button
+                      :id="`${ep.id}-tab-response`"
+                      :ref="(el) => setSampleTabRef(ep.id, 'response', el)"
                       type="button"
                       role="tab"
                       class="sample-switch-btn sample-switch-btn-response"
                       :class="{'is-active': getSampleTab(ep.id) === 'response'}"
                       :aria-selected="getSampleTab(ep.id) === 'response'"
+                      :aria-controls="`${ep.id}-sample-panel`"
+                      :tabindex="getSampleTab(ep.id) === 'response' ? 0 : -1"
                       @click="selectSampleTab(ep.id, 'response')"
+                      @keydown="onSampleTabKeydown($event, ep.id, 1)"
                     >
                       <AppIcon name="code" :size="14" />
                       <span>{{ t('docs.ref.tabResponse') }}</span>
@@ -290,6 +314,9 @@
                   </div>
 
                   <div
+                    :id="`${ep.id}-sample-panel`"
+                    role="tabpanel"
+                    :aria-labelledby="`${ep.id}-tab-${getSampleTab(ep.id)}`"
                     class="code-card sample-code-card"
                     :class="getSampleTab(ep.id) === 'response' ? 'sample-code-response' : 'sample-code-request'"
                   >
@@ -305,22 +332,25 @@
                       <button
                         type="button"
                         class="btn-code-copy"
-                        :aria-label="copiedKey === `ep-${ep.id}` ? t('docs.copiedCodeAria') : t('docs.copyCodeAria')"
+                        :aria-label="copyAriaLabel(`ep-${ep.id}`, 'code')"
                         @click="copyText(`ep-${ep.id}`, getActiveSampleCode(ep))"
                       >
                         <Transition name="icon-swap" mode="out-in">
                           <AppIcon v-if="copiedKey === `ep-${ep.id}`" key="ok" name="check" :size="13" class="icon-success" />
+                          <AppIcon v-else-if="copyFailedKey === `ep-${ep.id}`" key="err" name="alert" :size="13" class="icon-danger" />
                           <AppIcon v-else key="copy" name="copy" :size="13" />
                         </Transition>
-                        <span>{{ copiedKey === `ep-${ep.id}` ? t('docs.copied') : t('docs.copy') }}</span>
+                        <span>{{ copyLabel(`ep-${ep.id}`) }}</span>
                       </button>
                     </div>
 
                     <Transition name="code-swap" mode="out-in">
-                      <pre
+                      <CodeBlock
                         :key="`${ep.id}-${getSampleTab(ep.id)}`"
-                        class="code-viewer code-viewer-sample"
-                      ><code>{{ getActiveSampleCode(ep) }}</code></pre>
+                        :code="getActiveSampleCode(ep)"
+                        :language="getSampleTab(ep.id) === 'response' ? 'json' : 'bash'"
+                        viewer-class="code-viewer-sample"
+                      />
                     </Transition>
                   </div>
                 </div>
@@ -372,14 +402,15 @@
               <button
                 type="button"
                 class="btn-code-copy"
-                :aria-label="copiedKey === '429' ? t('docs.copiedCodeAria') : t('docs.copyCodeAria')"
+                :aria-label="copyAriaLabel('429', 'code')"
                 @click="copyText('429', RATE_LIMIT_429_SAMPLE)"
               >
                 <Transition name="icon-swap" mode="out-in">
                   <AppIcon v-if="copiedKey === '429'" key="ok" name="check" :size="14" class="icon-success" />
+                  <AppIcon v-else-if="copyFailedKey === '429'" key="err" name="alert" :size="14" class="icon-danger" />
                   <AppIcon v-else key="copy" name="copy" :size="14" />
                 </Transition>
-                <span>{{ copiedKey === '429' ? t('docs.copied') : t('docs.copy') }}</span>
+                <span>{{ copyLabel('429') }}</span>
               </button>
             </div>
             <CodeBlock :code="RATE_LIMIT_429_SAMPLE" language="http" viewer-class="code-viewer-card" />
@@ -402,14 +433,15 @@
             <button
               type="button"
               class="btn-code-copy"
-              :aria-label="copiedKey === 'err400' ? t('docs.copiedCodeAria') : t('docs.copyCodeAria')"
+              :aria-label="copyAriaLabel('err400', 'code')"
               @click="copyText('err400', PROBLEM_DETAILS_SAMPLE)"
             >
               <Transition name="icon-swap" mode="out-in">
                 <AppIcon v-if="copiedKey === 'err400'" key="ok" name="check" :size="14" class="icon-success" />
+                <AppIcon v-else-if="copyFailedKey === 'err400'" key="err" name="alert" :size="14" class="icon-danger" />
                 <AppIcon v-else key="copy" name="copy" :size="14" />
               </Transition>
-              <span>{{ copiedKey === 'err400' ? t('docs.copied') : t('docs.copy') }}</span>
+              <span>{{ copyLabel('err400') }}</span>
             </button>
           </div>
           <CodeBlock :code="PROBLEM_DETAILS_SAMPLE" language="json" viewer-class="code-viewer-card" />
@@ -487,6 +519,9 @@ const QUICKSTART_TABS = [
 
 type QuickLang = (typeof QUICKSTART_TABS)[number]['id'];
 
+const SAMPLE_TABS = ['request', 'response'] as const;
+type SampleTab = (typeof SAMPLE_TABS)[number];
+
 const SHARED_FORMAT_PARAM: ParamSpec = {
   name: 'format',
   type: 'string',
@@ -559,19 +594,24 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "cefr_source": "curated",
       "tags": ["ielts", "toefl", "gre"],
       "senses": [{ "pos": "n", "zh": "机缘巧合；意外发现珍奇事物的本领", "en": "happy chance discovery" }],
-      "examples": [{ "en": "Finding that bookstore was pure serendipity.", "zh": "找到那家书店纯属机缘巧合。", "source": "curated_cc0", "license": "CC0-1.0" }]
+      "examples": [{ "en": "Finding that bookstore was pure serendipity.", "zh": "找到那家书店纯属机缘巧合。", "source": "curated_cc0", "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0", "license": "CC0-1.0" }]
     },
     "quote": {
+      "id": 1,
       "en": "Fortune favors the prepared mind.",
       "zh": "机遇偏爱有准备的头脑。",
       "author": "Louis Pasteur",
-      "category": "wisdom"
+      "category": "wisdom",
+      "source": "wikiquote",
+      "attribution": "Wikiquote (Louis Pasteur) · CC BY-SA 4.0",
+      "license": "CC-BY-SA-4.0"
     }
   },
   "meta": {
     "dataset_version": 1,
     "server_date": "2026-12-06",
     "server_timezone": "Asia/Shanghai",
+    "utc_offset": "+08:00",
     "next_rollover_in_sec": 39600,
     "count": 1
   }
@@ -591,10 +631,10 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       `curl -sS "${base}/api/v1/daily/history?days=5"\ncurl -sS "${base}/api/v1/daily/history.csv?days=7"`,
     responseJson: `{
   "data": [
-    { "date": "2026-12-06", "word": { "id": 1, "word": "serendipity", "cefr": "C1" }, "quote": { "author": "Louis Pasteur" } },
-    { "date": "2026-12-05", "word": { "id": 2, "word": "ephemeral", "cefr": "C2" }, "quote": { "author": "Seneca" } }
+    { "date": "2026-12-06", "server_tz": "Asia/Shanghai", "word": { "id": 1, "word": "serendipity", "cefr": "C1" }, "quote": { "id": 1, "author": "Louis Pasteur" } },
+    { "date": "2026-12-05", "server_tz": "Asia/Shanghai", "word": { "id": 2, "word": "ephemeral", "cefr": "C2" }, "quote": { "id": 2, "author": "Seneca" } }
   ],
-  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "count": 2 }
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2 }
 }`,
   },
   {
@@ -632,7 +672,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "senses": [{ "pos": "adj", "zh": "务实的；实用的", "en": "dealing with things sensibly and realistically" }]
     }
   ],
-  "meta": { "dataset_version": 1, "seed": "study-01", "count": 1 }
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "seed": "study-01", "count": 1 }
 }`,
   },
   {
@@ -652,19 +692,55 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       SHARED_SELECT_PARAM,
     ],
     requestTemplate: (base) =>
-      `curl -sS "${base}/api/v1/quotes/random?count=2&category=wisdom&format=text"`,
+      `curl -sS "${base}/api/v1/quotes/random?count=1&category=wisdom"`,
     responseJson: `{
   "data": [
     {
+      "id": 12,
       "en": "Simplicity is the ultimate sophistication.",
       "zh": "至繁归于至简。",
       "author": "Clare Boothe Luce",
       "category": "wisdom",
       "source": "wikiquote",
+      "attribution": "Wikiquote (Clare Boothe Luce) · CC BY-SA 4.0",
       "license": "CC-BY-SA-4.0"
     }
   ],
-  "meta": { "dataset_version": 1, "count": 1 }
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1 }
+}`,
+  },
+  {
+    id: 'ep-dictionary-search',
+    path: '/api/v1/dictionary',
+    summaryKey: 'docs.ep.dictionarySearch',
+    noteKey: 'docs.ref.searchNote',
+    params: [
+      {name: 'q', type: 'string (≥3 letters)', defaultVal: '—', descKey: 'docs.p.q', required: true},
+      {name: 'limit', type: 'int 1–20', defaultVal: '8', descKey: 'docs.p.limit'},
+      SHARED_IPA_PARAM,
+    ],
+    commonParams: [],
+    requestTemplate: (base) =>
+      `curl -sS "${base}/api/v1/dictionary?q=ser&limit=5"`,
+    responseJson: `{
+  "data": [
+    {
+      "id": 1,
+      "word": "serendipity",
+      "ipa": { "uk": "/ˌser.ənˈdɪp.ə.ti/", "us": "/ˌser.ənˈdɪp.ə.t̬i/" },
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "senses": [{ "pos": "n", "zh": "机缘巧合；意外发现珍奇事物的本领", "en": "happy chance discovery" }]
+    },
+    {
+      "id": 2,
+      "word": "serene",
+      "ipa": { "uk": "/səˈriːn/", "us": "/səˈriːn/" },
+      "cefr": "C1",
+      "senses": [{ "pos": "adj", "zh": "宁静的；安详的", "en": "calm, peaceful, and untroubled" }]
+    }
+  ],
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2 }
 }`,
   },
   {
@@ -693,7 +769,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "cefr_source": "curated",
     "senses": [{ "pos": "n", "zh": "机缘巧合；意外发现珍奇事物的本领", "en": "happy chance discovery" }]
   },
-  "meta": { "dataset_version": 1, "count": 1 }
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1 }
 }`,
   },
   {
@@ -708,16 +784,30 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       `curl -sS "${base}/api/v1/meta"\ncurl -sS "${base}/api/v1/meta.yaml"`,
     responseJson: `{
   "data": {
-    "version": "v0.1.3",
+    "service": "open-daily-english",
+    "version": "v0.1.4",
     "dataset_version": 1,
-    "server_date": "2026-12-06",
-    "server_timezone": "Asia/Shanghai",
     "word_count": 3240,
     "example_count": 6480,
     "quote_count": 240,
-    "supported_formats": ["json", "text", "csv", "xml", "yaml", "markdown", "svg", "js"]
+    "updated_at": "2026-12-06T00:00:00Z",
+    "server_date": "2026-12-06",
+    "server_timezone": "Asia/Shanghai",
+    "utc_offset": "+08:00",
+    "formats": ["json", "text", "csv", "xml", "yaml", "markdown", "svg", "js"],
+    "cefr_levels": [{ "name": "B2", "count": 620 }, { "name": "C1", "count": 480 }],
+    "pos_list": [{ "name": "n", "count": 1420 }, { "name": "v", "count": 860 }],
+    "tags": [{ "name": "ielts", "count": 980 }, { "name": "gre", "count": 540 }],
+    "quote_categories": [{ "name": "wisdom", "count": 90 }],
+    "attributions": ["skywind3000/ECDICT (MIT License)", "English Wikiquote (CC BY-SA 4.0)"]
   },
-  "meta": { "dataset_version": 1, "server_date": "2026-12-06" }
+  "meta": {
+    "dataset_version": 1,
+    "server_date": "2026-12-06",
+    "server_timezone": "Asia/Shanghai",
+    "utc_offset": "+08:00",
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); ..."
+  }
 }`,
   },
 ];
@@ -766,13 +856,16 @@ const apiOrigin = computed<string>(() =>
 const activeSection = ref<string>('overview');
 const quickLang = ref<QuickLang>('curl');
 const copiedKey = ref<string>('');
+const copyFailedKey = ref<string>('');
 
 const expandedEndpoints = reactive<Record<string, boolean>>({});
-const sampleTabs = reactive<Record<string, 'request' | 'response'>>({});
+const sampleTabs = reactive<Record<string, SampleTab>>({});
 
 const quickTabButtons = new Map<QuickLang, HTMLButtonElement>();
+const sampleTabButtons = new Map<string, HTMLButtonElement>();
 let copyTimer: number | null = null;
 let sectionObserver: IntersectionObserver | null = null;
+let wasAtPageBottom = false;
 
 const allEndpointsOpen = computed<boolean>(() =>
   ENDPOINT_SPECS.every((ep) => Boolean(expandedEndpoints[ep.id])),
@@ -833,12 +926,48 @@ function toggleAllEndpoints(): void {
   }
 }
 
-function getSampleTab(epId: string): 'request' | 'response' {
+function getSampleTab(epId: string): SampleTab {
   return sampleTabs[epId] ?? 'request';
 }
 
-function selectSampleTab(epId: string, tab: 'request' | 'response'): void {
+function selectSampleTab(epId: string, tab: SampleTab): void {
   sampleTabs[epId] = tab;
+}
+
+function setSampleTabRef(
+  epId: string,
+  tab: SampleTab,
+  el: Element | ComponentPublicInstance | null,
+): void {
+  const key = `${epId}:${tab}`;
+  if (el instanceof HTMLButtonElement) {
+    sampleTabButtons.set(key, el);
+  } else {
+    sampleTabButtons.delete(key);
+  }
+}
+
+function onSampleTabKeydown(event: KeyboardEvent, epId: string, idx: number): void {
+  const len = SAMPLE_TABS.length;
+  let nextIdx: number | null = null;
+  if (event.key === 'ArrowRight') {
+    nextIdx = (idx + 1) % len;
+  } else if (event.key === 'ArrowLeft') {
+    nextIdx = (idx - 1 + len) % len;
+  } else if (event.key === 'Home') {
+    nextIdx = 0;
+  } else if (event.key === 'End') {
+    nextIdx = len - 1;
+  }
+  if (nextIdx === null) {
+    return;
+  }
+  event.preventDefault();
+  const next = SAMPLE_TABS[nextIdx];
+  if (next) {
+    selectSampleTab(epId, next);
+    sampleTabButtons.get(`${epId}:${next}`)?.focus();
+  }
 }
 
 function getActiveSampleCode(ep: EndpointSpec): string {
@@ -900,35 +1029,128 @@ function onQuickTabKeydown(event: KeyboardEvent, idx: number): void {
   }
 }
 
+function copyLabel(key: string): string {
+  if (copiedKey.value === key) {
+    return t('docs.copied');
+  }
+  if (copyFailedKey.value === key) {
+    return t('docs.copyFailed');
+  }
+  return t('docs.copy');
+}
+
+function copyAriaLabel(key: string, kind: 'base' | 'code'): string {
+  if (copyFailedKey.value === key) {
+    return t('docs.copyFailedAria');
+  }
+  if (copiedKey.value === key) {
+    return kind === 'base' ? t('docs.copiedBaseAria') : t('docs.copiedCodeAria');
+  }
+  return kind === 'base' ? t('docs.copyBaseAria') : t('docs.copyCodeAria');
+}
+
+function fallbackCopyText(text: string): boolean {
+  if (typeof document === 'undefined' || !document.body || typeof document.execCommand !== 'function') {
+    return false;
+  }
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.top = '0';
+  textarea.style.left = '-9999px';
+  textarea.style.opacity = '0';
+  const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  document.body.appendChild(textarea);
+  try {
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textarea);
+    if (prevFocus && document.contains(prevFocus)) {
+      prevFocus.focus();
+    }
+  }
+}
+
 async function copyText(key: string, text: string): Promise<void> {
+  let ok = false;
   if (
-    typeof navigator === 'undefined' ||
-    !navigator.clipboard ||
-    typeof navigator.clipboard.writeText !== 'function'
+    typeof navigator !== 'undefined' &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.writeText === 'function'
   ) {
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      ok = false;
+    }
+  }
+  if (!ok) {
+    ok = fallbackCopyText(text);
+  }
+  copiedKey.value = ok ? key : '';
+  copyFailedKey.value = ok ? '' : key;
+  if (copyTimer !== null) {
+    window.clearTimeout(copyTimer);
+  }
+  copyTimer = window.setTimeout(() => {
+    copiedKey.value = '';
+    copyFailedKey.value = '';
+    copyTimer = null;
+  }, 1600);
+}
+
+function onWindowScroll(): void {
+  const lastItem = TOC_ITEMS[TOC_ITEMS.length - 1];
+  if (!lastItem) {
     return;
   }
-  try {
-    await navigator.clipboard.writeText(text);
-    copiedKey.value = key;
-    if (copyTimer !== null) {
-      window.clearTimeout(copyTimer);
+  const docEl = document.documentElement;
+  const scrollTop = window.scrollY ?? docEl.scrollTop;
+  const viewportHeight = window.innerHeight || docEl.clientHeight;
+  const scrollHeight = docEl.scrollHeight;
+  const atBottom =
+    scrollTop > 0 &&
+    scrollHeight > viewportHeight &&
+    scrollTop + viewportHeight >= scrollHeight - 24;
+
+  if (atBottom) {
+    wasAtPageBottom = true;
+    activeSection.value = lastItem.id;
+    return;
+  }
+  if (wasAtPageBottom) {
+    wasAtPageBottom = false;
+    const threshold = viewportHeight * 0.35;
+    let current = TOC_ITEMS[0]?.id ?? 'overview';
+    for (const item of TOC_ITEMS) {
+      const el = document.getElementById(item.id);
+      if (el && el.getBoundingClientRect().top <= threshold) {
+        current = item.id;
+      }
     }
-    copyTimer = window.setTimeout(() => {
-      copiedKey.value = '';
-      copyTimer = null;
-    }, 1600);
-  } catch {
-    // Ignore clipboard rejection.
+    activeSection.value = current;
   }
 }
 
 onMounted(() => {
+  window.addEventListener('scroll', onWindowScroll, {passive: true});
   if (typeof IntersectionObserver === 'undefined') {
     return;
   }
   sectionObserver = new IntersectionObserver(
     (entries) => {
+      // At the page bottom the last (short) section can never reach the trigger
+      // band; onWindowScroll owns the active item there.
+      if (wasAtPageBottom) {
+        return;
+      }
       for (const entry of entries) {
         if (entry.isIntersecting && entry.target.id) {
           activeSection.value = entry.target.id;
@@ -946,6 +1168,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  window.removeEventListener('scroll', onWindowScroll);
   if (copyTimer !== null) {
     window.clearTimeout(copyTimer);
   }

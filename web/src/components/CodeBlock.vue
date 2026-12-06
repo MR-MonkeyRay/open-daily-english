@@ -3,8 +3,7 @@
   <pre class="code-viewer" :class="viewerClass"><code class="hljs" :class="`language-${language}`" v-html="highlightedHtml" /></pre>
 </template>
 
-<script setup lang="ts">
-import {computed} from 'vue';
+<script lang="ts">
 import hljs from 'highlight.js/lib/core';
 import bash from 'highlight.js/lib/languages/bash';
 import http from 'highlight.js/lib/languages/http';
@@ -19,6 +18,10 @@ hljs.registerLanguage('json', json);
 hljs.registerLanguage('python', python);
 
 export type CodeLanguage = 'bash' | 'javascript' | 'python' | 'json' | 'http';
+</script>
+
+<script setup lang="ts">
+import {computed} from 'vue';
 
 const props = withDefaults(
   defineProps<{

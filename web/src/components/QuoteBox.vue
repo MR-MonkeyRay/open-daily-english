@@ -1,12 +1,13 @@
 <template>
-  <figure class="editorial-quote bookplate">
-    <div class="bookplate-frame">
+  <div class="editorial-quote bookplate">
+    <figure class="bookplate-frame">
+      <!-- The decorative glyph is the only opening mark; the quote text carries none. -->
       <span class="bookplate-glyph" aria-hidden="true">“</span>
       <div class="quote-body">
-        <blockquote class="quote-en">“{{ normalizedEn }}”</blockquote>
-        <p class="quote-zh">{{ quote.zh }}</p>
+        <blockquote class="quote-en">{{ normalizedEn }}</blockquote>
+        <p class="quote-zh" lang="zh-CN">{{ quote.zh }}</p>
       </div>
-      <div class="quote-colophon">
+      <figcaption class="quote-colophon">
         <div class="quote-meta-row">
           <span class="quote-author">— {{ quote.author }}</span>
           <span class="quote-source" :title="fullAttribution">{{ quote.source }}</span>
@@ -14,9 +15,9 @@
         <div v-if="$slots.actions" class="quote-actions">
           <slot name="actions" />
         </div>
-      </div>
-    </div>
-  </figure>
+      </figcaption>
+    </figure>
+  </div>
 </template>
 
 <script setup lang="ts">

@@ -6,7 +6,7 @@
 
 import {computed, ref, type ComputedRef, type Ref} from 'vue';
 import type {ApiEnvelope, LexicalWord, RandomFilterOptions} from '../types';
-import {translate} from './i18n';
+import {keyedMessage, renderUiMessage, type UiMessage} from './ui_message';
 
 const BUFFER_BATCH_SIZE = 6;
 const LOW_WATERMARK = 2;
@@ -18,10 +18,27 @@ interface WordPrefetchQueue {
   bufferedCount: ComputedRef<number>;
   canGoBack: ComputedRef<boolean>;
   isLoading: Ref<boolean>;
-  errorMessage: Ref<string>;
+  /** True when the active filters matched no words at all (not an error). */
+  isEmpty: Ref<boolean>;
+  /** Localized error text, re-rendered when the UI language changes. */
+  errorMessage: ComputedRef<string>;
   nextWord: () => Promise<void>;
   previousWord: () => void;
   resetWithFilters: (filters: RandomFilterOptions) => Promise<void>;
+}
+
+/** Error raised for a non-2xx random-words response. */
+class RandomWordsHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`HTTP ${status} while fetching random words`);
+  }
+}
+
+function describeFetchError(err: unknown): UiMessage {
+  if (err instanceof RandomWordsHttpError) {
+    return keyedMessage('explore.loadRandomFailedStatus', {status: err.status});
+  }
+  return keyedMessage('explore.loadRandomFailed');
 }
 
 function buildRandomWordsUrl(filters: RandomFilterOptions): string {
@@ -54,11 +71,13 @@ export function useWordPrefetchQueue(
   const historyIndex = ref<number>(-1);
   const currentWord = ref<LexicalWord | null>(null);
   const isLoading = ref<boolean>(false);
-  const errorMessage = ref<string>('');
+  const isEmpty = ref<boolean>(false);
+  const errorState = ref<UiMessage | null>(null);
+  const errorMessage = computed<string>(() => renderUiMessage(errorState.value));
 
   let activeFilters: RandomFilterOptions = {...initialFilters};
   let inflightPromise: Promise<void> | null = null;
-  let lastReplenishError: string | null = null;
+  let lastReplenishError: UiMessage | null = null;
   let generation = 0;
 
   async function fetchBatch(): Promise<LexicalWord[]> {
@@ -66,7 +85,7 @@ export function useWordPrefetchQueue(
       headers: {Accept: 'application/json'},
     });
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status} while fetching random words`);
+      throw new RandomWordsHttpError(response.status);
     }
     const payload = (await response.json()) as ApiEnvelope<LexicalWord[]>;
     return Array.isArray(payload.data) ? payload.data : [];
@@ -103,11 +122,10 @@ export function useWordPrefetchQueue(
         }
       } catch (err: unknown) {
         if (reqGen === generation) {
-          const msg =
-            err instanceof Error ? err.message : translate('explore.loadRandomFailed');
+          const msg = describeFetchError(err);
           lastReplenishError = msg;
           if (currentWord.value === null) {
-            errorMessage.value = msg;
+            errorState.value = msg;
           }
         }
       } finally {
@@ -132,14 +150,14 @@ export function useWordPrefetchQueue(
 
   async function nextWord(): Promise<void> {
     if (historyIndex.value >= 0 && historyIndex.value < history.value.length - 1) {
-      errorMessage.value = '';
+      errorState.value = null;
       historyIndex.value += 1;
       currentWord.value = history.value[historyIndex.value] ?? null;
       return;
     }
 
     if (queue.value.length > 0) {
-      errorMessage.value = '';
+      errorState.value = null;
       const shifted = queue.value.shift() ?? null;
       if (shifted !== null) {
         currentWord.value = shifted;
@@ -153,7 +171,7 @@ export function useWordPrefetchQueue(
       return;
     }
 
-    errorMessage.value = '';
+    errorState.value = null;
     const reqGen = generation;
     isLoading.value = true;
     try {
@@ -163,12 +181,17 @@ export function useWordPrefetchQueue(
       }
       const shifted = queue.value.shift() ?? null;
       if (shifted !== null) {
+        isEmpty.value = false;
         currentWord.value = shifted;
         pushToHistory(shifted);
         void replenishIfNeeded();
+      } else if (lastReplenishError !== null) {
+        errorState.value = lastReplenishError;
+      } else if (history.value.length === 0) {
+        // Nothing was ever drawn for these filters: they match no words.
+        isEmpty.value = true;
       } else {
-        errorMessage.value =
-          lastReplenishError ?? translate('explore.emptyNext');
+        errorState.value = keyedMessage('explore.emptyNext');
       }
     } finally {
       if (reqGen === generation) {
@@ -181,6 +204,7 @@ export function useWordPrefetchQueue(
     if (historyIndex.value <= 0) {
       return;
     }
+    errorState.value = null;
     historyIndex.value -= 1;
     currentWord.value = history.value[historyIndex.value] ?? null;
   }
@@ -193,7 +217,8 @@ export function useWordPrefetchQueue(
     queue.value = [];
     history.value = [];
     historyIndex.value = -1;
-    errorMessage.value = '';
+    errorState.value = null;
+    isEmpty.value = false;
     isLoading.value = true;
     const reqGen = generation;
     try {
@@ -203,7 +228,7 @@ export function useWordPrefetchQueue(
       }
       if (batch.length === 0) {
         currentWord.value = null;
-        errorMessage.value = translate('explore.emptyFilter');
+        isEmpty.value = true;
         return;
       }
       const [first, ...rest] = batch;
@@ -212,8 +237,9 @@ export function useWordPrefetchQueue(
       queue.value = rest;
     } catch (err: unknown) {
       if (reqGen === generation) {
-        errorMessage.value =
-          err instanceof Error ? err.message : translate('explore.loadRandomFailed');
+        // Do not leave a word from the previous filters on screen.
+        currentWord.value = null;
+        errorState.value = describeFetchError(err);
       }
     } finally {
       if (reqGen === generation) {
@@ -230,6 +256,7 @@ export function useWordPrefetchQueue(
     bufferedCount,
     canGoBack,
     isLoading,
+    isEmpty,
     errorMessage,
     nextWord,
     previousWord,

@@ -134,6 +134,13 @@ const DEFAULT_HEADERS = {
   'x-server-timezone': 'Asia/Shanghai',
 };
 
+/** Flushes promises and lets the lazily imported DocsView chunk resolve. */
+async function settle(): Promise<void> {
+  await flushPromises();
+  await vi.dynamicImportSettled();
+  await flushPromises();
+}
+
 async function switchView(wrapper: VueWrapper, label: '今日' | '词库' | '文档'): Promise<void> {
   const navBtn = wrapper
     .findAll('.primary-nav .nav-link')
@@ -142,7 +149,39 @@ async function switchView(wrapper: VueWrapper, label: '今日' | '词库' | '文
     throw new Error(`Nav tab "${label}" not found`);
   }
   await navBtn.trigger('click');
-  await flushPromises();
+  await settle();
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {status, headers: DEFAULT_HEADERS});
+}
+
+/**
+ * Layers per-test routes over the default fetch mock: `handler` returns a
+ * response (or a pending promise) to take over a request, or `undefined` to
+ * fall through to the defaults.
+ */
+function overrideFetch(
+  handler: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined,
+): void {
+  const baseFetch = vi.mocked(fetch);
+  const originalImpl = baseFetch.getMockImplementation()!;
+  baseFetch.mockImplementation(async (input, init) => {
+    const routed = handler(String(input), init);
+    return routed !== undefined ? routed : originalImpl(input, init);
+  });
+}
+
+function fetchedUrls(): string[] {
+  return vi.mocked(fetch).mock.calls.map(([u]) => String(u));
+}
+
+function findButton(wrapper: VueWrapper, text: string) {
+  const btn = wrapper.findAll('button').find((b) => b.text().includes(text));
+  if (!btn) {
+    throw new Error(`Button containing "${text}" not found`);
+  }
+  return btn;
 }
 
 describe('App.vue integration', () => {
@@ -441,10 +480,20 @@ describe('App.vue integration', () => {
     await filterToggle.trigger('click');
     await flushPromises();
 
+    // CEFR is shown on the level rail (and counted), not duplicated as a chip.
     await wrapper.find('#filter-cefr').setValue('C1');
     await flushPromises();
     expect(wrapper.find('.filter-count-dot').text()).toBe('1');
-    expect(wrapper.find('.filter-chip').text()).toContain('CEFR C1');
+    expect(wrapper.find('.cefr-pill[data-cefr="C1"]').classes()).toContain('is-active');
+    expect(wrapper.find('.filter-chip').exists()).toBe(false);
+    await wrapper.find('.cefr-pill[data-cefr="C1"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.filter-count-dot').exists()).toBe(false);
+
+    await wrapper.find('#filter-pos').setValue('n');
+    await flushPromises();
+    expect(wrapper.find('.filter-count-dot').text()).toBe('1');
+    expect(wrapper.find('.filter-chip').text()).toContain('词性 n');
 
     // Remove filter chip
     await wrapper.find('.filter-chip').trigger('click');
@@ -463,7 +512,7 @@ describe('App.vue integration', () => {
   it('collapses endpoint parameters and examples by default and expands them on click in DocsView', async () => {
     window.history.replaceState(null, '', '/?view=docs');
     const wrapper = mount(App);
-    await flushPromises();
+    await settle();
 
     // All endpoints start collapsed by default
     const dailyCard = wrapper.find('#ep-daily');
@@ -499,6 +548,7 @@ describe('App.vue integration', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', {key: '/', cancelable: true}));
     await flushPromises();
     expect(window.location.search).toBe('?view=explore');
+    expect(document.activeElement).toBe(wrapper.find('.search-input').element);
 
     (document.activeElement as HTMLElement | null)?.blur();
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', cancelable: true}));
@@ -787,7 +837,7 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.search-suggestions').text()).toContain('serendipity');
 
       // Clicking a suggestion selects it and closes the dropdown
-      await wrapper.find('.search-suggestion-row').trigger('mousedown');
+      await wrapper.find('.search-suggestion-row').trigger('click');
       await flushPromises();
       expect(wrapper.find('.search-suggestions').exists()).toBe(false);
       expect(wrapper.text()).toContain('serendipity');
@@ -796,5 +846,654 @@ describe('App.vue integration', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('Today edition navigation', () => {
+    it('steps across a history gap instead of looping on the fallback edition', async () => {
+      // Only these dates are persisted; any other date falls back to the nearest earlier one.
+      const persisted = ['2026-11-20', '2026-11-28', '2026-11-29'];
+      overrideFetch((url) => {
+        if (!url.startsWith('/api/v1/daily') || url.startsWith('/api/v1/daily/history')) {
+          return undefined;
+        }
+        const want = new URL(url, 'http://localhost').searchParams.get('date') ?? '2026-11-29';
+        const got = persisted.filter((d) => d <= want).pop()!;
+        return jsonResponse({
+          data: {
+            ...MOCK_DAILY.data,
+            date: got,
+            word: {...MOCK_DAILY.data.word, id: Number(got.slice(-2)), word: `edition-${got}`},
+          },
+          meta: {...MOCK_DAILY.meta, ...(got === want ? {} : {fallback_from_date: want})},
+        });
+      });
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const wrapper = mount(App);
+      await flushPromises();
+      const [prevBtn, nextBtn] = wrapper.findAll('.edition-step-btn');
+
+      await prevBtn!.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('edition-2026-11-20');
+      expect(wrapper.find('.notice-banner').text()).toContain('2026-11-27');
+      expect(wrapper.find('.edition-date-label').text()).toBe('2026年11月27日');
+      expect(window.location.search).toBe('?date=2026-11-27');
+
+      await nextBtn!.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('edition-2026-11-28');
+      expect(wrapper.find('.notice-banner').exists()).toBe(false);
+
+      await nextBtn!.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('edition-2026-11-29');
+      expect(window.location.search).toBe('');
+      expect(nextBtn!.attributes('disabled')).toBeDefined();
+      wrapper.unmount();
+    });
+
+    it('shows the requested date with a retry, not a stale card, when a step fails', async () => {
+      let failNext = true;
+      overrideFetch((url) => {
+        if (url.includes('date=2026-11-28') && failNext) {
+          failNext = false;
+          return new Response('upstream down', {status: 502});
+        }
+        return undefined;
+      });
+      const wrapper = mount(App);
+      await flushPromises();
+
+      await wrapper.findAll('.edition-step-btn')[0]!.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.edition-date-label').text()).toBe('2026年11月28日');
+      expect(wrapper.find('.alert-banner').text()).toContain('加载失败 (HTTP 502)');
+      expect(wrapper.find('.headword').exists()).toBe(false);
+      // The address bar already points at the requested date, so a reload or share keeps it.
+      expect(window.location.search).toBe('?date=2026-11-28');
+
+      await wrapper.find('.alert-retry').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('pragmatic');
+      expect(wrapper.find('.alert-banner').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('retries the requested deep-link date when the first load failed before the server date was known', async () => {
+      let down = true;
+      overrideFetch((url) => (down && !url.startsWith('/api/v1/words') ? new Response('down', {status: 503}) : undefined));
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const wrapper = mount(App);
+      await flushPromises();
+      expect(wrapper.find('.edition-date-label').text()).toBe('2026年11月28日');
+      expect(wrapper.find('.alert-banner').exists()).toBe(true);
+
+      down = false;
+      await wrapper.find('.alert-retry').trigger('click');
+      await flushPromises();
+      expect(fetchedUrls()).toContain('/api/v1/daily?date=2026-11-28');
+      expect(wrapper.find('.headword').text()).toBe('pragmatic');
+      expect(window.location.search).toBe('?date=2026-11-28');
+      wrapper.unmount();
+    });
+
+    it('keeps a reader on a history date across midnight while advancing the server clock', async () => {
+      let todayCalls = 0;
+      let historyCalls = 0;
+      overrideFetch((url) => {
+        if (url.startsWith('/api/v1/daily/history')) {
+          historyCalls += 1;
+          return undefined;
+        }
+        if (url.includes('date=2026-11-28')) {
+          return jsonResponse({
+            data: {
+              ...MOCK_DAILY.data,
+              date: '2026-11-28',
+              word: {...MOCK_DAILY.data.word, id: 102, word: 'pragmatic'},
+            },
+            // A cached past edition carries a stale countdown; it must be ignored.
+            meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 50_000},
+          });
+        }
+        if (url === '/api/v1/daily') {
+          todayCalls += 1;
+          return todayCalls === 1
+            ? jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 2}})
+            : jsonResponse({
+              data: {...MOCK_DAILY.data, date: '2026-11-30'},
+              meta: {...MOCK_DAILY.meta, server_date: '2026-11-30', next_rollover_in_sec: 86400},
+            });
+        }
+        return undefined;
+      });
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const wrapper = mount(App);
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('pragmatic');
+      expect(historyCalls).toBe(1);
+      // The countdown comes from a revalidated request for today, not the past edition.
+      expect(todayCalls).toBe(1);
+      expect(vi.mocked(fetch).mock.calls.find(([u]) => String(u) === '/api/v1/daily')?.[1]?.cache).toBe('no-cache');
+      expect(wrapper.find('.edition-rollover').text()).toContain('00:00:02');
+
+      await vi.advanceTimersByTimeAsync(2500);
+      await flushPromises();
+      expect(todayCalls).toBe(2);
+      expect(historyCalls).toBe(2);
+      expect(wrapper.find('.headword').text()).toBe('pragmatic');
+      expect(window.location.search).toBe('?date=2026-11-28');
+      expect(wrapper.find('.edition-rollover').text()).toContain('24:00:00');
+      // The newer server date now allows stepping forward past the old "today".
+      const nextBtn = wrapper.findAll('.edition-step-btn')[1]!;
+      expect(nextBtn.attributes('disabled')).toBeUndefined();
+      wrapper.unmount();
+    });
+
+    it('ignores a slow older daily edition response after switching back to today', async () => {
+      let resolveSlowDaily: ((resp: Response) => void) | null = null;
+      overrideFetch((url) => {
+        if (url.includes('date=2026-11-28')) {
+          return new Promise<Response>((resolve) => {
+            resolveSlowDaily = resolve;
+          });
+        }
+        return undefined;
+      });
+      const wrapper = mount(App);
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('serendipity');
+
+      await wrapper.find('.edition-date-trigger').trigger('click');
+      await flushPromises();
+      await wrapper
+        .findAll('.edition-history-row')
+        .find((b) => b.text().includes('11-28'))!
+        .trigger('click');
+      await wrapper.find('.edition-today-pill').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('serendipity');
+
+      (resolveSlowDaily as unknown as (resp: Response) => void)(
+        jsonResponse({
+          data: {
+            ...MOCK_DAILY.data,
+            date: '2026-11-28',
+            word: {...MOCK_DAILY.data.word, word: 'pragmatic'},
+          },
+          meta: MOCK_DAILY.meta,
+        }),
+      );
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('serendipity');
+      expect(window.location.search).toBe('');
+      wrapper.unmount();
+    });
+
+    it('strips invalid or future ?date= params on load while keeping other params and the hash', async () => {
+      window.history.replaceState(null, '', '/?lang=zh&date=2026-02-30#top');
+      const wrapper1 = mount(App);
+      await flushPromises();
+      expect(wrapper1.find('.headword').text()).toBe('serendipity');
+      expect(window.location.search).toBe('?lang=zh');
+      expect(window.location.hash).toBe('#top');
+      wrapper1.unmount();
+
+      overrideFetch((url) =>
+        url.includes('date=2099-01-01')
+          ? new Response(
+            JSON.stringify({title: 'Future Date Forbidden', status: 400, detail: 'requested date exceeds server local date'}),
+            {status: 400, headers: {'content-type': 'application/problem+json'}},
+          )
+          : undefined,
+      );
+      window.history.replaceState(null, '', '/?keep=1&date=2099-01-01#section');
+      const wrapper2 = mount(App);
+      await flushPromises();
+      expect(wrapper2.find('.headword').text()).toBe('serendipity');
+      expect(wrapper2.find('.alert-banner').exists()).toBe(false);
+      expect(window.location.search).toBe('?keep=1');
+      expect(window.location.hash).toBe('#section');
+      wrapper2.unmount();
+    });
+
+    it('moves focus into the date popover and returns it to the trigger on Escape', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      await flushPromises();
+      const trigger = wrapper.find('.edition-date-trigger');
+      await trigger.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.edition-popover').element.contains(document.activeElement)).toBe(true);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
+      await flushPromises();
+      expect(wrapper.find('.edition-popover').exists()).toBe(false);
+      expect(document.activeElement).toBe(trigger.element);
+      wrapper.unmount();
+    });
+  });
+
+  describe('rollover countdown', () => {
+    it('resyncs the countdown on visibilitychange after background timer drift', async () => {
+      let dailyFetchCount = 0;
+      const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      overrideFetch((url) => {
+        if (url === '/api/v1/daily') {
+          dailyFetchCount += 1;
+          return jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 120}});
+        }
+        return undefined;
+      });
+
+      const wrapper = mount(App);
+      await flushPromises();
+      expect(wrapper.text()).toContain('00:02:00');
+      expect(dailyFetchCount).toBe(1);
+
+      // Jump the wall clock 45s without running the interval (background tab throttling).
+      vi.setSystemTime(Date.now() + 45_000);
+      visibilitySpy.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushPromises();
+      expect(wrapper.text()).toContain('00:02:00');
+
+      visibilitySpy.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushPromises();
+      expect(wrapper.text()).toContain('00:01:15');
+      expect(dailyFetchCount).toBe(1);
+      wrapper.unmount();
+      visibilitySpy.mockRestore();
+    });
+
+    it('reloads once on cross-midnight resume and retries a failed reload on the next visibilitychange', async () => {
+      let dailyFetchCount = 0;
+      let historyFetchCount = 0;
+      let resolvePendingDaily: ((resp: Response) => void) | null = null;
+      const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      overrideFetch((url) => {
+        if (url.startsWith('/api/v1/daily/history')) {
+          historyFetchCount += 1;
+          return undefined;
+        }
+        if (url !== '/api/v1/daily') {
+          return undefined;
+        }
+        dailyFetchCount += 1;
+        if (dailyFetchCount === 1) {
+          return jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 60}});
+        }
+        if (dailyFetchCount === 2) {
+          return new Promise<Response>((resolve) => {
+            resolvePendingDaily = resolve;
+          });
+        }
+        if (dailyFetchCount === 3) {
+          return new Response(JSON.stringify({detail: 'Temporary outage'}), {
+            status: 503,
+            headers: {'content-type': 'application/problem+json'},
+          });
+        }
+        return jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 86400}});
+      });
+
+      const wrapper = mount(App);
+      await flushPromises();
+      expect(dailyFetchCount).toBe(1);
+      expect(historyFetchCount).toBe(1);
+
+      vi.setSystemTime(Date.now() + 90_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushPromises();
+      expect(dailyFetchCount).toBe(2);
+      expect(historyFetchCount).toBe(2);
+      expect(wrapper.text()).toContain('00:00:00');
+
+      // Interval ticks and repeated visibility events must not duplicate the in-flight reload.
+      vi.advanceTimersByTime(3000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushPromises();
+      expect(dailyFetchCount).toBe(2);
+
+      (resolvePendingDaily as unknown as (resp: Response) => void)(
+        jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 0}}),
+      );
+      await flushPromises();
+      expect(wrapper.text()).toContain('00:00:01');
+
+      // The next tick reloads (503); later ticks must not retry every second.
+      vi.advanceTimersByTime(1000);
+      await flushPromises();
+      expect(dailyFetchCount).toBe(3);
+      // The date label has not moved, so the still-valid card stays next to the error.
+      expect(wrapper.find('.alert-banner').text()).toContain('Temporary outage');
+      expect(wrapper.find('.headword').text()).toBe('serendipity');
+      vi.advanceTimersByTime(5000);
+      await flushPromises();
+      expect(dailyFetchCount).toBe(3);
+
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushPromises();
+      expect(dailyFetchCount).toBe(4);
+      expect(wrapper.text()).toContain('24:00:00');
+      wrapper.unmount();
+      visibilitySpy.mockRestore();
+    });
+
+    it('removes the interval and listeners on unmount', async () => {
+      let dailyFetchCount = 0;
+      const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      overrideFetch((url) => {
+        if (url === '/api/v1/daily') {
+          dailyFetchCount += 1;
+          return jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 10}});
+        }
+        return undefined;
+      });
+      const wrapper = mount(App);
+      await flushPromises();
+      expect(dailyFetchCount).toBe(1);
+      wrapper.unmount();
+
+      vi.setSystemTime(Date.now() + 20_000);
+      vi.advanceTimersByTime(5000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '/', cancelable: true}));
+      await flushPromises();
+      expect(dailyFetchCount).toBe(1);
+      expect(window.location.search).toBe('');
+      visibilitySpy.mockRestore();
+    });
+  });
+
+  describe('Explore search and lookup', () => {
+    it('releases the lookup button when an in-flight lookup is superseded, and clearing does not resurrect it', async () => {
+      const pending: Array<{resolve: (resp: Response) => void; signal?: AbortSignal | null}> = [];
+      overrideFetch((url, init) => {
+        if (url.startsWith('/api/v1/dictionary/slow')) {
+          return new Promise<Response>((resolve) => {
+            pending.push({resolve, signal: init?.signal});
+          });
+        }
+        return undefined;
+      });
+      const wrapper = mount(App);
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      const submitBtn = () => wrapper.find('.search-form button[type="submit"]');
+      const slowWord = () =>
+        jsonResponse({data: {...MOCK_DAILY.data.word, id: 999, word: 'slow'}, meta: MOCK_DAILY.meta});
+
+      await wrapper.find('.search-input').setValue('slow');
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(submitBtn().attributes('aria-busy')).toBe('true');
+      expect(submitBtn().attributes('disabled')).toBeUndefined();
+
+      await findButton(wrapper, '换一词').trigger('click');
+      await flushPromises();
+      expect(submitBtn().attributes('aria-busy')).toBe('false');
+      expect(submitBtn().text()).toBe('查询');
+      expect(pending[0]!.signal?.aborted).toBe(true);
+      pending[0]!.resolve(slowWord());
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).not.toBe('slow');
+
+      await wrapper.find('.search-input').setValue('slow');
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      await wrapper.find('.search-clear-btn').trigger('click');
+      await flushPromises();
+      expect(submitBtn().attributes('aria-busy')).toBe('false');
+      pending[1]!.resolve(slowWord());
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).not.toBe('slow');
+      expect(wrapper.find('.notice-banner-inline').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('lets a corrected query be submitted while an earlier lookup is still running', async () => {
+      const pending: Array<{resolve: (resp: Response) => void; signal?: AbortSignal | null}> = [];
+      overrideFetch((url, init) => {
+        if (url.startsWith('/api/v1/dictionary/slow')) {
+          return new Promise<Response>((resolve) => {
+            pending.push({resolve, signal: init?.signal});
+          });
+        }
+        if (url.startsWith('/api/v1/dictionary/sloth')) {
+          return jsonResponse({data: {...MOCK_DAILY.data.word, id: 998, word: 'sloth'}, meta: MOCK_DAILY.meta});
+        }
+        return undefined;
+      });
+      const wrapper = mount(App);
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      const input = wrapper.find('.search-input');
+
+      await input.setValue('slow');
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      // Editing the query abandons the lookup it no longer matches.
+      await input.setValue('sloth');
+      await input.trigger('input');
+      expect(pending[0]!.signal?.aborted).toBe(true);
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('sloth');
+
+      pending[0]!.resolve(jsonResponse({data: {...MOCK_DAILY.data.word, id: 999, word: 'slow'}, meta: MOCK_DAILY.meta}));
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('sloth');
+      wrapper.unmount();
+    });
+
+    it('drops pending and in-flight suggestion searches on submit and when leaving the view', async () => {
+      const suggestSignals: Array<AbortSignal | null | undefined> = [];
+      overrideFetch((url, init) => {
+        if (url.startsWith('/api/v1/dictionary?')) {
+          suggestSignals.push(init?.signal);
+          return new Promise<Response>(() => {});
+        }
+        return undefined;
+      });
+      const wrapper = mount(App);
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      const input = wrapper.find('.search-input');
+
+      // Submitting inside the debounce window cancels the pending suggestion search.
+      await input.setValue('ser');
+      await wrapper.find('.search-form').trigger('submit');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      expect(suggestSignals).toHaveLength(0);
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      // A slow request shows the "searching" row, and leaving the view aborts it.
+      await input.setValue('sere');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      expect(suggestSignals).toHaveLength(1);
+      expect(wrapper.find('.search-suggestion-status').text()).toBe('查询中…');
+      await switchView(wrapper, '今日');
+      expect(suggestSignals[0]?.aborted).toBe(true);
+      wrapper.unmount();
+    });
+
+    it('exposes the highlighted suggestion via aria-activedescendant and selects it with Enter', async () => {
+      const wrapper = mount(App);
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      const input = wrapper.find('.search-input');
+      await input.setValue('ser');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+
+      expect(input.attributes('aria-expanded')).toBe('true');
+      expect(input.attributes('aria-activedescendant')).toBeUndefined();
+      await input.trigger('keydown', {key: 'ArrowDown'});
+      expect(input.attributes('aria-activedescendant')).toBe('explore-suggestion-0');
+      expect(wrapper.find('#explore-suggestion-0').attributes('aria-selected')).toBe('true');
+      expect(wrapper.find('#explore-suggestion-0').attributes('tabindex')).toBe('-1');
+
+      await input.trigger('keydown', {key: 'Enter'});
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+      expect(input.attributes('aria-activedescendant')).toBeUndefined();
+      expect(wrapper.find('.headword').text()).toBe('serendipity');
+      wrapper.unmount();
+    });
+
+    it('passes the IPA variant filter to exact lookups', async () => {
+      const wrapper = mount(App);
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      await wrapper.find('.filter-toggle-btn').trigger('click');
+      await wrapper.find('#filter-ipa').setValue('us');
+      await flushPromises();
+
+      await wrapper.find('.search-input').setValue('Polish');
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(fetchedUrls()).toContain('/api/v1/dictionary/Polish?ipa_variant=us');
+      wrapper.unmount();
+    });
+
+    it('shows an empty filter result once as a status and disables Next; failures get a retry card', async () => {
+      let failRandom = false;
+      overrideFetch((url) => {
+        if (url.startsWith('/api/v1/words/random') && url.includes('cefr=C2')) {
+          return jsonResponse({data: [], meta: MOCK_RANDOM_WORDS.meta});
+        }
+        if (url.startsWith('/api/v1/words/random') && failRandom) {
+          return new Response('boom', {status: 500});
+        }
+        return undefined;
+      });
+      const wrapper = mount(App);
+      await flushPromises();
+      await switchView(wrapper, '词库');
+
+      await wrapper.find('.cefr-pill[data-cefr="C2"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.alert-banner').exists()).toBe(false);
+      expect(wrapper.findAll('.empty-state-text')).toHaveLength(1);
+      expect(wrapper.find('.empty-state-card').attributes('role')).toBe('status');
+      expect(findButton(wrapper, '换一词').attributes('disabled')).toBeDefined();
+
+      const randomCalls = fetchedUrls().filter((u) => u.startsWith('/api/v1/words/random')).length;
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', cancelable: true}));
+      await flushPromises();
+      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/words/random'))).toHaveLength(randomCalls);
+
+      failRandom = true;
+      await wrapper.find('.cefr-pill[data-cefr="B1"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.alert-banner').exists()).toBe(false);
+      expect(wrapper.find('.empty-state-card').attributes('role')).toBe('alert');
+      expect(wrapper.find('.empty-state-text').text()).toBe('加载随机词卡失败 (HTTP 500)');
+
+      failRandom = false;
+      await findButton(wrapper, '重试').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('resilience');
+
+      // A failed filter change followed by "Next" on a filter that matches nothing
+      // ends in the empty state, not an error.
+      failRandom = true;
+      await wrapper.find('.cefr-pill[data-cefr="C2"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.empty-state-card').attributes('role')).toBe('status');
+      await wrapper.find('.cefr-pill[data-cefr="B1"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.empty-state-card').attributes('role')).toBe('alert');
+      failRandom = false;
+      overrideFetch((url) =>
+        url.startsWith('/api/v1/words/random') ? jsonResponse({data: [], meta: MOCK_RANDOM_WORDS.meta}) : undefined,
+      );
+      await findButton(wrapper, '换一词').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.empty-state-card').attributes('role')).toBe('status');
+      expect(findButton(wrapper, '换一词').attributes('disabled')).toBeDefined();
+      wrapper.unmount();
+    });
+
+    it('re-renders lookup and load errors in the new language after switching locale', async () => {
+      overrideFetch((url) =>
+        url === '/api/v1/daily' ? new Response('down', {status: 503}) : undefined,
+      );
+      const wrapper = mount(App);
+      await flushPromises();
+      expect(wrapper.find('.alert-banner').text()).toContain('加载失败 (HTTP 503)');
+
+      await switchView(wrapper, '词库');
+      await wrapper.find('.search-input').setValue('unknownword');
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(wrapper.find('.notice-banner-inline').text()).toContain('未找到 “unknownword”');
+
+      await wrapper.find('.locale-toggle-btn').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.notice-banner-inline').text()).toContain('Word “unknownword” not found');
+
+      await wrapper.findAll('.primary-nav .nav-link')[0]!.trigger('click');
+      await settle();
+      expect(wrapper.find('.alert-banner').text()).toContain('Failed to load (HTTP 503)');
+
+      wrapper.unmount();
+    });
+  });
+
+  describe('views and focus', () => {
+    it('renders a ?view= deep link directly without mounting Today first', async () => {
+      window.history.replaceState(null, '', '/?view=explore');
+      const wrapper = mount(App);
+      expect(wrapper.find('.edition-bar').exists()).toBe(false);
+      expect(wrapper.find('.explorer-toolbar').exists()).toBe(true);
+      expect(wrapper.find('h1').text()).toBe('Open Daily English · 词库');
+      await flushPromises();
+      wrapper.unmount();
+    });
+
+    it('focuses the search box when "/" switches views through the real out-in transition', async () => {
+      const wrapper = mount(App, {attachTo: document.body, global: {stubs: {transition: false}}});
+      await flushPromises();
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '/', cancelable: true}));
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(200);
+      await flushPromises();
+      expect(window.location.search).toBe('?view=explore');
+      expect(document.activeElement).toBe(wrapper.find('.search-input').element);
+      wrapper.unmount();
+    });
+
+    it('applies a stored theme on startup and survives localStorage access errors', async () => {
+      window.localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+      expect(initThemePreference()).toBe('dark');
+      const wrapper1 = mount(App);
+      await flushPromises();
+      expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+      expect(wrapper1.find('.theme-toggle-btn').attributes('aria-label')).toContain('浅色');
+      wrapper1.unmount();
+
+      document.documentElement.removeAttribute('data-theme');
+      const getSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new DOMException('Blocked', 'SecurityError');
+      });
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('Blocked', 'SecurityError');
+      });
+      try {
+        expect(initThemePreference()).toBe('system');
+        const wrapper2 = mount(App);
+        await flushPromises();
+        await wrapper2.find('.theme-toggle-btn').trigger('click');
+        expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+        wrapper2.unmount();
+      } finally {
+        getSpy.mockRestore();
+        setSpy.mockRestore();
+      }
+    });
   });
 });
