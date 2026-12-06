@@ -139,7 +139,7 @@ def _import_corpus(
         lemma_lookup = fetcher.load_lemma_lookup(paths['ecdict_lemma'])
 
         upstream_words = fetcher.iter_ecdict_csv(
-            paths['ecdict_mini'],
+            paths['ecdict'],
             cefr_map=cefr_map,
             max_rows=cfg.etl.max_upstream_words,
         )

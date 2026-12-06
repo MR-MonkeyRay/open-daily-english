@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Container
 from collections.abc import Iterable
 from collections.abc import Mapping
-from collections.abc import Set
 import hashlib
 import re
 import unicodedata
@@ -282,7 +282,7 @@ def infer_cefr_level(
 def tokenize_and_lemmatize(
     sentence: str,
     lemma_lookup: Mapping[str, str],
-    known_headwords: Set[str] = frozenset(),
+    known_headwords: Container[str] = frozenset(),
 ) -> set[str]:
     """Extracts English tokens and maps inflected forms to canonical headwords.
 

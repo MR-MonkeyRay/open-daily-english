@@ -10,6 +10,7 @@ import json
 import os
 import pathlib
 import re
+import sqlite3
 from unittest import mock
 import zipfile
 
@@ -508,12 +509,35 @@ def test_atomic_publish_renames_all_tables_before_repair_and_version() -> None:
     )
 
 
+def test_missing_id_batches_scan_sparse_ids_without_loading_all_deletions() -> None:
+    conn = mock.MagicMock()
+    cursor = conn.cursor.return_value
+    cur = cursor.__enter__.return_value
+    cur.fetchall.side_effect = [
+        [{'id': 2}, {'id': 100}],
+        [{'id': 150}, {'id': 801}],
+        [{'id': 900}],
+    ]
+
+    batches = publisher._missing_id_batches(conn, 'words_staging', 'id', {100, 900}, 2)
+    assert next(batches) == [2]
+    cursor.__exit__.assert_called_once()
+    assert cur.fetchall.call_count == 1  # The caller can delete this batch now.
+    assert list(batches) == [[150, 801]]
+    assert [call.args for call in cur.execute.call_args_list] == [
+        ('SELECT id FROM words_staging WHERE id > %s ORDER BY id LIMIT %s', (after, 2))
+        for after in (0, 100, 801)
+    ]
+
+
 def test_full_prune_preserves_edition_references(monkeypatch: pytest.MonkeyPatch) -> None:
     conn = mock.MagicMock()
     cur = conn.cursor.return_value.__enter__.return_value
-    monkeypatch.setattr(publisher, '_missing_ids', mock.Mock(side_effect=[[1], [2], [3]]))
+    monkeypatch.setattr(
+        publisher, '_missing_id_batches', mock.Mock(side_effect=[[[1]], [[2]], [[3]]]),
+    )
     cur.execute.return_value = 0
-    publisher.prune_full_corpus(conn, publisher._STAGING, {'hi'}, {'sample'}, {'hash'})
+    publisher.prune_full_corpus(conn, publisher._STAGING, {5}, {'sample'}, {'hash'})
 
     deletes = [call.args for call in cur.execute.call_args_list]
     assert deletes[:3] == [
@@ -527,9 +551,9 @@ def test_full_prune_preserves_edition_references(monkeypatch: pytest.MonkeyPatch
     assert 'LEFT JOIN examples_staging' in deletes[4][0]
 
 
-@pytest.mark.parametrize(('words', 'quotes'), [(set(), {'hash'}), ({'hi'}, set())])
+@pytest.mark.parametrize(('words', 'quotes'), [(set(), {'hash'}), ({5}, set())])
 def test_full_prune_rejects_empty_words_or_quotes(
-    words: set[str], quotes: set[str],
+    words: set[int], quotes: set[str],
 ) -> None:
     conn = mock.MagicMock()
     with pytest.raises(ValueError, match='at least one word and one quote'):
@@ -542,10 +566,10 @@ def test_full_prune_cannot_remove_all_senses(monkeypatch: pytest.MonkeyPatch) ->
     cur = conn.cursor.return_value.__enter__.return_value
     cur.execute.side_effect = [1, 0]
     cur.fetchone.return_value = None
-    monkeypatch.setattr(publisher, '_missing_ids', mock.Mock(return_value=[]))
+    monkeypatch.setattr(publisher, '_missing_id_batches', mock.Mock(return_value=[]))
 
     with pytest.raises(ValueError, match='cannot empty word_senses_staging'):
-        publisher.prune_full_corpus(conn, publisher._STAGING, {'hi'}, set(), {'hash'})
+        publisher.prune_full_corpus(conn, publisher._STAGING, {5}, set(), {'hash'})
 
     conn.commit.assert_not_called()
 
@@ -563,7 +587,9 @@ def test_upsert_attaches_senses_to_trimmed_case_distinct_headwords() -> None:
         _CASE_DISTINCT_WORDS[1],
     ]
 
-    assert publisher.upsert_words_and_senses(conn, records) == 2
+    written: set[int] = set()
+    assert publisher.upsert_words_and_senses(conn, records, written=written) == 2
+    assert written == {41, 42}
 
     word_call, sense_call = cursor.executemany.call_args_list
     assert [params[:3] for params in word_call.args[1]] == [
@@ -681,7 +707,9 @@ def test_example_alignment_refreshes_links_with_headwords_and_exchange() -> None
         'source_key': 'sample',
         'en': 'The news that evening: during the series, cats went running.',
     }
-    assert publisher.upsert_examples_and_align(conn, [example], {'went': 'go'}) == (1, 7)
+    lemmas = {'went': 'go', 'running': 'runn'}
+    assert publisher.upsert_examples_and_align(conn, [example], lemmas) == (1, 7)
+    assert lemmas == {'went': 'go', 'running': 'runn'}
     assert stream.execute.call_args == mock.call(
         'DELETE FROM word_example_map_staging WHERE example_id IN (%s)', [21],
     )
@@ -689,6 +717,61 @@ def test_example_alignment_refreshes_links_with_headwords_and_exchange() -> None
         (word_id, example_id)
         for word_id, example_id, _ in stream.executemany.call_args.args[1]
     } == {(ids[word], 21) for word in ('News', 'evening', 'during', 'series', 'cat', 'go', 'run')}
+
+
+def test_daily_eligibility_requires_learner_relevance_and_bilingual_sense() -> None:
+    seed = seed_corpus.SEED_WORDS[0]
+    words = [
+        # ID, CEFR, source, Oxford, Collins, tags
+        (1, 'B1', 'inferred', 0, 0, None),  # Like Tom: an example alone is insufficient.
+        (2, 'B1', 'inferred', 0, 1, None),  # No example; inferred CEFR cannot qualify.
+        (3, 'B1', None, 1, 0, None),  # Legacy level without provenance cannot qualify.
+        (4, 'B1', 'cefrj', 0, 0, None),
+        (5, 'C1', 'octanove', 0, 0, None),
+        (6, 'B2', 'curated', 0, 0, None),
+        (7, None, None, 1, 0, None),  # Oxford and example.
+        (8, None, None, 0, 3, None),  # Collins supplies both signals.
+        (9, None, None, 0, 0, 'business,ky'),  # Exam tag and example.
+        (10, None, None, 0, 0, 'business,notgre,ngsl'),  # No standalone exam tag.
+        (11, None, None, 0, 0, ''),  # Empty tags do not count.
+        (12, None, None, 1, 5, 'cet4'),  # English and Chinese in separate senses.
+        (13, 'B2', 'inferred', 0, 1, None),  # An example can still qualify.
+        (14, 'A2', 'cefrj', 0, 0, None),  # Learner relevance alone is insufficient.
+        (15, seed['cefr'], seed['cefr_source'], seed['oxford_3000'], seed['collins'], seed['tags']),
+    ]
+    conn = mock.MagicMock()
+    publisher.recompute_daily_eligibility(conn, publisher._STAGING)
+    args = conn.cursor.return_value.__enter__.return_value.execute.call_args.args
+    sql = args[0].replace('UPDATE words_staging w', 'UPDATE words_staging AS w')
+    sql = sql.replace('SET w.is_daily_eligible', 'SET is_daily_eligible').replace('%s', '?')
+
+    with contextlib.closing(sqlite3.connect(':memory:')) as db:
+        db.create_function('regexp', 2, lambda pattern, value: (
+            bool(re.search(pattern, value)) if value is not None else None
+        ))
+        db.executescript('''
+            CREATE TABLE words_staging (
+                id, cefr, cefr_source, oxford_3000, collins, tag_csv, is_daily_eligible
+            );
+            CREATE TABLE word_senses_staging (word_id, zh_def, en_def);
+            CREATE TABLE word_example_map_staging (word_id);
+        ''')
+        db.executemany('INSERT INTO words_staging VALUES (?, ?, ?, ?, ?, ?, 1)', words)
+        db.executemany(
+            'INSERT INTO word_senses_staging VALUES (?, ?, ?)',
+            [(ident, '中文', 'English') for ident in range(1, 15) if ident != 12]
+            + [(12, '中文', None), (12, None, 'English')]
+            + [(15, zh, en) for _, zh, en, _ in seed['senses']],
+        )
+        db.executemany(
+            'INSERT INTO word_example_map_staging VALUES (?)',
+            [(ident,) for ident in (1, 7, 9, 10, 11, 12, 13)],
+        )
+        db.execute(sql, *(args[1:]))
+        assert {row[0] for row in db.execute(
+            'SELECT id FROM words_staging WHERE is_daily_eligible = 1',
+        )} == {4, 5, 6, 7, 8, 9, 13, 15}
+    conn.commit.assert_called_once()
 
 
 @pytest.mark.parametrize(('responses', 'message'), [

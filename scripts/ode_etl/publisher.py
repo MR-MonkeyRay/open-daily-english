@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from collections import ChainMap
+from collections.abc import Container
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
@@ -24,6 +26,8 @@ from ode_etl import normalizer
 
 _HEADWORD_MIGRATION = '001_case_sensitive_headwords.sql'
 _MIGRATION_DIR = pathlib.Path('migrations')
+# ECDICT uses "ky"; curated seeds use "kaoyan" for the same exam.
+_EXAM_TAG_PATTERN = r'(^|,)(zk|gk|cet4|cet6|ky|kaoyan|ielts|toefl|gre)(,|$)'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -212,7 +216,7 @@ def upsert_words_and_senses(
     batch_size: int = 1000,
     *,
     tables: CorpusTables = _STAGING,
-    written: set[str] | None = None,
+    written: set[int] | None = None,
 ) -> int:
     """Batch-upserts headwords and POS-aligned senses idempotently.
 
@@ -221,7 +225,7 @@ def upsert_words_and_senses(
         records: Iterable of normalized word dictionaries.
         batch_size: Rows per transaction batch.
         tables: Target corpus tables.
-        written: Optional set collecting written canonical headwords.
+        written: Optional set collecting written headword IDs.
 
     Returns:
         Total number of processed word records.
@@ -322,7 +326,7 @@ def upsert_words_and_senses(
                     cur.executemany(sense_sql, sense_params)
             conn.commit()
             if written is not None:
-                written.update(words_list)
+                written.update(id_by_word.values())
         except Exception:
             conn.rollback()
             raise
@@ -366,7 +370,8 @@ def upsert_examples_and_align(
     """
     lowercase_ids: dict[str, int] = {}
     variant_ids: dict[str, int | None] = {}
-    dynamic_lemma = dict(lemma_lookup)
+    # Exchange forms override the upstream lemma lookup without copying it.
+    dynamic_lemma = ChainMap({}, lemma_lookup)
 
     with conn.cursor(pymysql.cursors.SSDictCursor) as stream_cur:
         stream_cur.execute(f'SELECT id, word, exchange_json FROM {tables.words}')
@@ -394,7 +399,8 @@ def upsert_examples_and_align(
                 except (TypeError, ValueError):
                     pass
 
-    known_headwords = lowercase_ids.keys() | variant_ids.keys()
+    # Membership only: do not copy the entire dictionary into a third index.
+    known_headwords = ChainMap(lowercase_ids, variant_ids)
 
     ex_sql = f"""
         INSERT INTO {tables.examples} (
@@ -568,21 +574,37 @@ def _create_staging(conn: connections.Connection) -> None:
     conn.commit()
 
 
-def _missing_ids(
+def _missing_id_batches(
     conn: connections.Connection,
     table: str,
     key: str,
-    written: set[str],
-) -> list[int]:
-    with conn.cursor(pymysql.cursors.SSDictCursor) as cur:
-        cur.execute(f'SELECT id, {key} FROM {table}')
-        return [row['id'] for row in cur if row[key] not in written]
+    written: Container[int | str],
+    batch_size: int = 1000,
+) -> Iterator[list[int]]:
+    """Scans ordered IDs in bounded batches, closing the cursor before deletes."""
+    columns = 'id' if key == 'id' else f'id, {key}'
+    after_id = 0
+    while True:
+        with conn.cursor() as cur:
+            cur.execute(
+                f'SELECT {columns} FROM {table} WHERE id > %s ORDER BY id LIMIT %s',
+                (after_id, batch_size),
+            )
+            rows = cur.fetchall()
+        if not rows:
+            break
+        after_id = rows[-1]['id']
+        missing = [row['id'] for row in rows if row[key] not in written]
+        if missing:
+            yield missing
+        if len(rows) < batch_size:
+            break
 
 
 def prune_full_corpus(
     conn: connections.Connection,
     tables: CorpusTables,
-    written_words: set[str],
+    written_words: set[int],
     written_examples: set[str],
     written_quotes: set[str],
 ) -> None:
@@ -591,22 +613,20 @@ def prune_full_corpus(
         raise ValueError('A full import must write at least one word and one quote')
 
     for table, key, written, edition_key in (
-        (tables.words, 'word', written_words, 'word_id'),
+        (tables.words, 'id', written_words, 'word_id'),
         (tables.examples, 'source_key', written_examples, None),
         (tables.quotes, 'quote_hash', written_quotes, 'quote_id'),
     ):
-        missing_ids = _missing_ids(conn, table, key, written)
-        if table == tables.examples and missing_ids and not written:
-            raise ValueError('A full import cannot remove every example')
-        with conn.cursor() as cur:
-            for start in range(0, len(missing_ids), 1000):
-                ids = missing_ids[start:start + 1000]
-                placeholders = ','.join(['%s'] * len(ids))
-                guard = (
-                    ' AND NOT EXISTS (SELECT 1 FROM daily_editions d '
-                    f'WHERE d.{edition_key} = {table}.id)'
-                    if edition_key else ''
-                )
+        guard = (
+            ' AND NOT EXISTS (SELECT 1 FROM daily_editions d '
+            f'WHERE d.{edition_key} = {table}.id)'
+            if edition_key else ''
+        )
+        for ids in _missing_id_batches(conn, table, key, written):
+            if table == tables.examples and not written:
+                raise ValueError('A full import cannot remove every example')
+            placeholders = ','.join(['%s'] * len(ids))
+            with conn.cursor() as cur:
                 cur.execute(
                     f'DELETE FROM {table} WHERE id IN ({placeholders}){guard}',
                     ids,
@@ -644,7 +664,12 @@ def recompute_daily_eligibility(
             f"""
             UPDATE {tables.words} w
             SET w.is_daily_eligible = CASE
-                WHEN EXISTS (
+                WHEN (
+                    w.cefr_source IN ('cefrj', 'octanove', 'curated')
+                    OR w.oxford_3000 = 1
+                    OR w.collins >= 1
+                    OR w.tag_csv REGEXP %s
+                ) AND EXISTS (
                     SELECT 1 FROM {tables.senses} ws
                     WHERE ws.word_id = w.id
                       AND ws.zh_def IS NOT NULL
@@ -655,11 +680,12 @@ def recompute_daily_eligibility(
                         WHERE wem.word_id = w.id
                     )
                     OR w.collins >= 3
-                    OR w.cefr IN ('B1', 'B2', 'C1')
+                    OR (w.cefr IN ('B1', 'B2', 'C1') AND w.cefr_source <> 'inferred')
                 )
                 THEN 1 ELSE 0
             END
-            """
+            """,
+            (_EXAM_TAG_PATTERN,),
         )
     conn.commit()
 
@@ -760,10 +786,10 @@ def publish_corpus(
     published = False
     try:
         _create_staging(conn)
-        word_keys: set[str] | None = set() if mode == 'full' else None
+        word_ids: set[int] | None = set() if mode == 'full' else None
         example_keys: set[str] | None = set() if mode == 'full' else None
         quote_keys: set[str] | None = set() if mode == 'full' else None
-        word_count = upsert_words_and_senses(conn, words, written=word_keys)
+        word_count = upsert_words_and_senses(conn, words, written=word_ids)
         example_count, links = upsert_examples_and_align(
             conn, examples, lemma_lookup, written=example_keys
         )
@@ -773,11 +799,11 @@ def publish_corpus(
             word_count, example_count, links, quote_count,
         )
         if (
-            word_keys is not None
+            word_ids is not None
             and example_keys is not None
             and quote_keys is not None
         ):
-            prune_full_corpus(conn, _STAGING, word_keys, example_keys, quote_keys)
+            prune_full_corpus(conn, _STAGING, word_ids, example_keys, quote_keys)
         recompute_daily_eligibility(conn, _STAGING)
         summary = _atomic_publish(conn, source_tag=f'mode:{mode}')
         published = True

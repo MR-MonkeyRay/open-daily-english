@@ -23,7 +23,7 @@
 
 1. **`web-gateway`（Nginx 1.30 + Vue 3 SPA，端口 `10620`）**：对外统一入口，负责静态门户分发、`/openapi.yaml` 暴露、Gzip 压缩与前置单 IP `25r/s` 突发限流，并将 `/api/` 与三个探针（`/livez`、`/readyz`、`/healthz`） 反向代理至后端服务。
 2. **`api-server`（Go 1.27，端口 `10621`）**：7×24 无状态接口服务，使用最小权限数据库账号（`ode_api_ro`：全库 `SELECT` + 仅 `daily_editions` 单表 `INSERT`）提供高并发查询与多格式渲染。
-3. **`etl-worker`（Python 3.15，按需运行）**：离线语料拉取、NFKC 归一化、CEFR 等级对齐、双语例句优选与暂存表原子切换批处理任务（Compose `profiles: ["etl"]`），校验通过后即刻退出。同一数据库同时只允许一个 ETL 运行；`seed` 和 `incremental` 保留本次未更新的数据，`full` 移除本次未写入的数据，但保留历史刊期引用的词条、释义和名言。导入期间数据库需预留约一份语料表大小的额外磁盘空间。
+3. **`etl-worker`（Python 3.15，按需运行）**：离线语料拉取、NFKC 归一化、CEFR 等级对齐、双语例句优选与暂存表原子切换批处理任务（Compose `profiles: ["etl"]`），校验通过后即刻退出。同一数据库同时只允许一个 ETL 运行；`seed` 和 `incremental` 保留本次未更新的数据，`full` 移除本次未写入的数据，但保留历史刊期引用的词条、释义和名言。首次导入全量词库前，请按下方的数据规模说明预留数据库磁盘和 API 内存。
 
 ```text
 open-daily-english/
@@ -151,7 +151,7 @@ Python 依赖的直接声明位于 `scripts/requirements.in`（运行时）和 `
 
 | 数据集名称（Title） | 作者 / 维护机构（Author） | 官方来源（Source） | 开源许可证（License） | 在本项目中的具体用途与接入方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **ECDICT (`ecdict.mini.csv` & `lemma.en.txt`)** | skywind3000（韦易笑） | [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT) | `MIT` | `incremental`/`full` 模式使用固定提交 `39cfb96` 的文件并校验 SHA-256，提供基础词头、英汉释义、以英式为主的音标（仅写入英式字段）、柯林斯星级、牛津 3000 标记、考试标签、词形变化及词干还原表 |
+| **ECDICT (`ecdict.csv` & `lemma.en.txt`)** | skywind3000（韦易笑） | [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT) | `MIT` | `incremental`/`full` 模式使用固定提交 `39cfb96` 的文件并校验 SHA-256，导入所有有效词条（包括专有名词、短语和罕见词），提供英汉释义、以英式为主的音标（仅写入英式字段）、柯林斯星级、牛津 3000 标记、考试标签、词形变化及词干还原表 |
 | **Kaikki.org English Wiktionary Data** | Tatu Ylönen & Wiktionary Contributors（基于 [wiktextract](https://github.com/tatuylonen/wiktextract) 提取） | [Kaikki.org Raw Dictionary Data](https://kaikki.org/dictionary/rawdata.html) | 数据 `CC-BY-SA-4.0`（兼容 `GFDL`）<br>提取工具 `MIT` | 提取英式（RP）与美式（GA）双音标 IPA、结构化英文义项及中文译词（支持 `full` 模式离线 JSONL 流式导入与种子融合） |
 | **Open English WordNet (OEWN) 2025+** | Global WordNet Association | [en-word.net](https://en-word.net/downloads) · [globalwordnet/english-wordnet](https://github.com/globalwordnet/english-wordnet) | `CC-BY-4.0` | 内置种子词库英文释义的整理来源（种子词义 `source` 标注 `+oewn`）；当前没有自动导入流程，`synset_id` 列暂未填充 |
 | **CEFR-J Vocabulary Profile v1.5** | 东京外国语大学投野由纪夫研究室（Tono Lab, TUFS） | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | Tono Lab 免费学术与商用署名许可 | `incremental`/`full` 模式使用固定提交 `d4e45b7` 的文件并校验 SHA-256，提供核心词汇 `A1`–`B2` 难度等级映射 |
@@ -162,6 +162,14 @@ Python 依赖的直接声明位于 `scripts/requirements.in`（运行时）和 `
 | **Open Daily English Curated Seed Corpus** | Open Daily English Authors & Classical Public Domain Works | 仓库内置 [`scripts/ode_etl/seed_corpus.py`](scripts/ode_etl/seed_corpus.py) | 逐条标注：自编例句 `CC0-1.0`；Wikiquote 名言 `CC-BY-SA-4.0`；公有领域文献与 Tatoeba 谚语 `CC0-1.0`；词条释义随其上游（ECDICT / Kaikki / OEWN）许可 | 提供零外网依赖冷启动词库（含现代工程技术词汇、自编双语例句及名言格言） |
 
 词条的 `words.cefr_source` 记录难度等级的来源：`cefrj` 为 CEFR-J，`octanove` 为 Octanove，`curated` 为种子词库人工分级，`inferred` 为按词频、柯林斯星级与考试标签推断。未分级的词条为 `NULL`；旧库迁移后，ETL 会在重新导入词条时补上可确定的来源。
+
+### 全量词库与部署容量
+
+`seed` 模式只读内置种子词库。默认不设词条上限时，`incremental` 和 `full` 都读取完整的 `ecdict.csv`。本版本固定文件约 66 MB，离线解析得到约 77 万条词条、85 万条义项（不含其他语料）。`etl.max_upstream_words` 可限制调试时读取的行数，但仍会下载完整文件。
+
+核心词池不影响词条入库。候选词须有至少一个同时包含中英文释义的义项，还须符合至少一项学习依据：CEFR-J、Octanove 或人工分级、牛津 3000、至少一颗柯林斯星，或考试标签。满足这些条件后，还须有已匹配的例句、至少三颗柯林斯星，或来源明确且非推断的 B1、B2、C1 分级。
+
+导入时，数据库需同时容纳现有语料表和新暂存表（均含索引），另给事务日志和二进制日志留出空间。首次从种子词库升级时，请按新词库的规模预留暂存空间；全量词库更新时，暂存表约为另一份词库。API 快照仍加载全量词库，切换时旧快照和新快照可能同时占用内存；部署前请在目标环境实测磁盘与内存峰值。
 
 ### 合规校验机制与明确排除的数据源
 

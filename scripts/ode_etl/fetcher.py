@@ -45,10 +45,10 @@ _CEFR_BASE = (
     'd4e45b75b38f27b30dfc5c44d8c571aec7e7092f'
 )
 UPSTREAM_MANIFEST = {
-    'ecdict_mini': UpstreamSource(
-        'ecdict.mini.csv',
-        f'{_ECDICT_BASE}/ecdict.mini.csv',
-        '6133bcc38ccfc1ed8eaf8f52a5cb567fb78f028d079647a85b4b92a99c3cf025',
+    'ecdict': UpstreamSource(
+        'ecdict.csv',
+        f'{_ECDICT_BASE}/ecdict.csv',
+        'd1ecbdf9ee2b920afb6f430ca6b6bb9f559588cf0dff86e04bd255f9390843cc',
     ),
     'ecdict_lemma': UpstreamSource(
         'lemma.en.txt',
@@ -249,10 +249,10 @@ def iter_ecdict_csv(
     """Streams normalized word records from an ECDICT CSV file.
 
     Args:
-        csv_path: Path to `ecdict.csv` or `ecdict.mini.csv`.
+        csv_path: Path to the ECDICT CSV.
         cefr_map: Preloaded headword -> (CEFR level, source) lookup map.
         ngsl_map: Optional headword -> NGSL tier lookup map.
-        max_rows: Optional row cap for bounded ingestion.
+        max_rows: Optional maximum raw rows to inspect.
 
     Yields:
         Normalized lexical dictionary entries ready for batch upsert.
