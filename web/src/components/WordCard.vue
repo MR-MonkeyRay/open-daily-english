@@ -3,8 +3,16 @@
     <div class="word-headline-row">
       <h3 class="headword">{{ word.word }}</h3>
       <div class="badge-row">
-        <span v-if="word.cefr" class="meta-badge meta-badge-cefr">
-          CEFR {{ word.cefr }}
+        <span
+          v-if="word.cefr"
+          class="meta-badge"
+          :class="isInferredCefr ? 'meta-badge-cefr-inferred' : 'meta-badge-cefr'"
+          :title="cefrTitle"
+        >
+          CEFR {{ word.cefr }}<template v-if="isInferredCefr"> · 推断</template>
+          <span v-if="isInferredCefr" class="sr-only">
+            （{{ cefrTitle }}）
+          </span>
         </span>
         <span v-if="word.oxford_3000" class="meta-badge meta-badge-oxford">
           Oxford 3000
@@ -80,7 +88,14 @@
 
 <script setup lang="ts">
 import {computed} from 'vue';
-import type {ExampleSentence, LexicalWord} from '../types';
+import type {CefrSource, ExampleSentence, LexicalWord} from '../types';
+
+const CEFR_SOURCE_TITLES: Record<CefrSource, string> = {
+  cefrj: 'CEFR-J 词表',
+  octanove: 'Octanove C1/C2 词表',
+  curated: '人工标注',
+  inferred: '等级根据词频、柯林斯星级和考试标签推断，非官方标注',
+};
 
 const EXCHANGE_LABELS: Record<string, string> = {
   p: '过去式',
@@ -96,6 +111,14 @@ const EXCHANGE_LABELS: Record<string, string> = {
 const props = defineProps<{
   word: LexicalWord;
 }>();
+
+const isInferredCefr = computed<boolean>(
+  () => props.word.cefr_source === 'inferred',
+);
+
+const cefrTitle = computed<string | undefined>(() =>
+  props.word.cefr_source ? CEFR_SOURCE_TITLES[props.word.cefr_source] : undefined,
+);
 
 const displayTags = computed<string[]>(() => {
   const tags = props.word.tags ?? [];

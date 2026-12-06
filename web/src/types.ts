@@ -25,12 +25,16 @@ export interface ExampleSentence {
   license: string;
 }
 
+/** Origin of a word's CEFR difficulty level. */
+export type CefrSource = 'cefrj' | 'octanove' | 'curated' | 'inferred';
+
 /** Bilingual lexical card returned by daily, random, and headword endpoints. */
 export interface LexicalWord {
   id: number;
   word: string;
   ipa?: IpaTranscription;
   cefr?: string;
+  cefr_source?: CefrSource;
   ngsl_tier?: string;
   collins?: number;
   oxford_3000?: boolean;

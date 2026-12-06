@@ -322,6 +322,25 @@ body {
   color: var(--accent-text);
 }
 
+.meta-badge-cefr-inferred {
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-hairline);
+  color: var(--ink-secondary);
+  padding: 1px 7px;
+}
+
+.sr-only {
+  border: 0;
+  clip-path: inset(50%);
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
 .meta-badge-oxford {
   background: var(--amber-soft);
   color: var(--amber-text);
