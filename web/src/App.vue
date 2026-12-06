@@ -1,277 +1,424 @@
 <template>
-  <div class="page-shell">
+  <div class="app-root">
     <header class="topbar">
-      <div class="brand-group">
-        <h1 class="brand-title">Open Daily English · 开放每日英语</h1>
-        <p class="brand-subtitle">
-          免鉴权中英双语每日一词、随机探索与 8 格式公共开放 API
-        </p>
-      </div>
-      <div class="status-strip">
-        <span v-if="versionBadgeLabel" class="status-pill status-pill-accent">
-          {{ versionBadgeLabel }}
-        </span>
-        <span v-if="serviceMeta" class="status-pill">
-          词条 {{ serviceMeta.word_count }} · 例句 {{ serviceMeta.example_count }} · 名言 {{ serviceMeta.quote_count }}
-        </span>
-        <span class="status-pill">
-          {{ serverDateLabel }} ({{ serverTimezoneLabel }})
-        </span>
-        <span class="status-pill">
-          距零点更新 {{ formattedRollover }}
-        </span>
-        <button
-          type="button"
-          class="chip-btn theme-toggle-btn"
-          :aria-label="`切换主题，当前：${theme.themeLabel.value}`"
-          @click="theme.cycleTheme"
+      <div class="topbar-inner">
+        <a
+          href="/"
+          class="brand-mark"
+          aria-label="Open Daily English 首页"
+          @click.prevent="setView('today')"
         >
-          主题：{{ theme.themeLabel.value }}
-        </button>
+          <span class="brand-wordmark">Open Daily English</span>
+        </a>
+
+        <nav class="primary-nav" aria-label="主导航">
+          <button
+            v-for="tab in NAV_TABS"
+            :key="tab.id"
+            type="button"
+            class="nav-link"
+            :class="{'nav-link-active': activeView === tab.id}"
+            :aria-current="activeView === tab.id ? 'page' : undefined"
+            @click="setView(tab.id)"
+          >
+            {{ tab.label }}
+          </button>
+        </nav>
+
+        <div class="topbar-actions">
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label="快速查词（快捷键 /）"
+            title="快速查词 (/)"
+            @click="focusQuickSearch"
+          >
+            <AppIcon name="search" :size="17" />
+          </button>
+          <button
+            type="button"
+            class="icon-btn theme-toggle-btn"
+            :aria-label="`切换主题，当前：${theme.themeLabel.value}`"
+            :title="`主题：${theme.themeLabel.value}`"
+            @click="theme.cycleTheme"
+          >
+            <Transition name="icon-swap" mode="out-in">
+              <AppIcon
+                :key="theme.preference.value"
+                :name="themeIconName"
+                :size="17"
+              />
+            </Transition>
+          </button>
+        </div>
       </div>
     </header>
 
-    <main class="main-grid">
-      <!-- Left Column: Daily Edition -->
-      <section class="surface-panel" aria-labelledby="daily-heading">
-        <div class="panel-header">
-          <div class="panel-title-group">
-            <p class="panel-kicker">Daily English · 服务端本地零点切换</p>
-            <h2 id="daily-heading" class="panel-title">今日双语精选</h2>
-          </div>
-          <div class="date-controls">
-            <label class="field-label" for="daily-date-input">日期回溯</label>
-            <input
-              id="daily-date-input"
-              v-model="selectedDate"
-              class="control-input"
-              type="date"
-              :max="maxSelectableDate"
-              @change="onDateInputChange"
-            >
-            <button
-              type="button"
-              class="btn btn-secondary"
-              @click="resetToToday"
-            >
-              回到今日
-            </button>
-          </div>
-        </div>
-
-        <div v-if="historyDates.length > 0" class="history-strip">
-          <span class="history-label">近期刊期:</span>
-          <button
-            v-for="d in historyDates"
-            :key="d"
-            type="button"
-            class="chip-btn"
-            :class="{'chip-btn-active': selectedDate === d}"
-            @click="selectHistoryDate(d)"
-          >
-            {{ d }}
-          </button>
-        </div>
-
-        <div v-if="dailyError" class="alert-banner" role="alert">
-          {{ dailyError }}
-        </div>
-
-        <div
-          v-if="dailyMeta?.fallback_from_date"
-          class="notice-banner"
-          role="status"
+    <main
+      class="page-container"
+      :class="{'page-container-wide': activeView === 'docs'}"
+    >
+      <Transition name="view-fade" mode="out-in">
+        <!-- View 1: Today -->
+        <section
+          v-if="activeView === 'today'"
+          key="today"
+          class="reading-stage"
+          aria-label="今日一词"
         >
-          <template
-            v-if="dailyEdition && dailyEdition.date !== dailyMeta.fallback_from_date"
-          >
-            历史日期 {{ dailyMeta.fallback_from_date }} 未留存独立刊期，已为您回退至最近一期已发布刊期（{{ dailyEdition.date }}）。
-          </template>
-          <template v-else>
-            历史日期 {{ dailyMeta.fallback_from_date }} 未留存独立刊期，已为您呈现回退刊期。
-          </template>
-        </div>
+          <div class="edition-strip">
+            <div class="edition-date-group">
+              <label class="date-picker-wrap" :title="`选择日期（${serverTimezoneLabel}）`">
+                <AppIcon name="calendar" :size="14" class="date-picker-icon" />
+                <input
+                  id="daily-date-input"
+                  v-model="selectedDate"
+                  class="date-input"
+                  type="date"
+                  :max="maxSelectableDate"
+                  aria-label="选择刊期日期"
+                  @change="onDateInputChange"
+                >
+              </label>
 
-        <WordCard v-if="dailyEdition" :word="dailyEdition.word">
-          <QuoteBox :quote="dailyEdition.quote" />
-        </WordCard>
-      </section>
+              <div v-if="historyDates.length > 0" class="history-pills" aria-label="近期刊期">
+                <button
+                  v-for="d in historyDates"
+                  :key="d"
+                  type="button"
+                  class="date-chip tabular-nums"
+                  :class="{'date-chip-active': selectedDate === d}"
+                  :title="d"
+                  :aria-label="`查看 ${d} 刊期`"
+                  @click="selectHistoryDate(d)"
+                >
+                  {{ formatShortDate(d) }}
+                </button>
+              </div>
 
-      <!-- Right Column: Prefetched Random Explorer -->
-      <section class="surface-panel" aria-labelledby="random-heading">
-        <div class="panel-header">
-          <div class="panel-title-group">
-            <p class="panel-kicker">Random Explorer · 内存快照随机抽样 + 滑动预取</p>
-            <h2 id="random-heading" class="panel-title">随机词卡与词典检索</h2>
-          </div>
-          <span class="queue-indicator">
-            预取队列缓存: {{ prefetch.bufferedCount.value }} 词
-          </span>
-        </div>
-
-        <div class="filter-grid">
-          <div class="field-group">
-            <label class="field-label" for="filter-cefr">CEFR 等级</label>
-            <select
-              id="filter-cefr"
-              v-model="filters.cefr"
-              class="control-select"
-              @change="applyRandomFilters"
-            >
-              <option value="">全部 (A1–C2)</option>
-              <option value="A1">A1 入门</option>
-              <option value="A2">A2 基础</option>
-              <option value="B1">B1 进阶</option>
-              <option value="B2">B2 高阶</option>
-              <option value="C1">C1 流利</option>
-              <option value="C2">C2 精通</option>
-            </select>
-          </div>
-
-          <div class="field-group">
-            <label class="field-label" for="filter-pos">词性 (POS)</label>
-            <select
-              id="filter-pos"
-              v-model="filters.pos"
-              class="control-select"
-              @change="applyRandomFilters"
-            >
-              <option value="">全部词性</option>
-              <option value="n">名词 (n)</option>
-              <option value="v">动词 (v)</option>
-              <option value="adj">形容词 (adj)</option>
-              <option value="adv">副词 (adv)</option>
-            </select>
-          </div>
-
-          <div class="field-group">
-            <label class="field-label" for="filter-tag">考试 / 核心词表</label>
-            <select
-              id="filter-tag"
-              v-model="filters.tag"
-              class="control-select"
-              @change="applyRandomFilters"
-            >
-              <option value="">全部词库</option>
-              <option
-                v-for="tagItem in availableTags"
-                :key="tagItem.name"
-                :value="tagItem.name"
+              <button
+                v-if="isViewingHistoryDate"
+                type="button"
+                class="btn-link"
+                @click="resetToToday"
               >
-                {{ tagItem.name }} ({{ tagItem.count }})
-              </option>
-            </select>
+                回今日
+              </button>
+            </div>
+
+            <span
+              class="rollover-label tabular-nums"
+              :title="`服务端时区：${serverTimezoneLabel}`"
+            >
+              {{ formattedRollover }} 后更新
+            </span>
           </div>
 
-          <div class="field-group">
-            <label class="field-label" for="filter-ipa">音标偏好</label>
-            <select
-              id="filter-ipa"
-              v-model="filters.ipaVariant"
-              class="control-select"
-              @change="applyRandomFilters"
-            >
-              <option value="both">英美双音标</option>
-              <option value="us">仅美式 (US)</option>
-              <option value="uk">仅英式 (UK)</option>
-            </select>
-          </div>
-        </div>
-
-        <form class="lookup-bar" @submit.prevent="lookupExactWord">
-          <input
-            v-model.trim="lookupQuery"
-            class="control-input lookup-input"
-            type="search"
-            placeholder="输入英文单词精准查询 (如 serendipity, resilience)..."
-            aria-label="精准查词输入"
-          >
-          <button type="submit" class="btn btn-secondary">精准查词</button>
-        </form>
-
-        <div class="action-toolbar">
-          <div class="btn-group">
-            <button
-              type="button"
-              class="btn btn-secondary"
-              :disabled="!canGoBackRandom"
-              @click="showPreviousRandomWord"
-            >
-              ← 上一词
-            </button>
-            <button
-              type="button"
-              class="btn btn-primary"
-              :disabled="prefetch.isLoading.value"
-              @click="showNextRandomWord"
-            >
-              换一词 →
+          <div v-if="dailyError" class="alert-banner" role="alert">
+            <AppIcon name="alert" :size="15" />
+            <span>{{ dailyError }}</span>
+            <button type="button" class="btn-link alert-retry" @click="loadDailyEdition(selectedDate)">
+              重试
             </button>
           </div>
-          <button
-            type="button"
-            class="btn btn-secondary"
-            @click="loadRandomQuote"
-          >
-            随机双语名言
-          </button>
-        </div>
 
-        <div
-          v-if="prefetch.errorMessage.value || lookupError"
-          class="alert-banner"
-          role="alert"
+          <div
+            v-if="dailyMeta?.fallback_from_date"
+            class="notice-banner"
+            role="status"
+          >
+            <template
+              v-if="dailyEdition && dailyEdition.date !== dailyMeta.fallback_from_date"
+            >
+              {{ dailyMeta.fallback_from_date }} 暂无刊期，当前显示 {{ dailyEdition.date }}。
+            </template>
+            <template v-else>
+              {{ dailyMeta.fallback_from_date }} 暂无刊期，当前显示最近一期。
+            </template>
+          </div>
+
+          <Transition name="card-fade" mode="out-in">
+            <div v-if="dailyEdition" :key="`${dailyEdition.date}-${dailyEdition.word.id}`">
+              <WordCard :word="dailyEdition.word">
+                <QuoteBox :quote="dailyEdition.quote" />
+              </WordCard>
+            </div>
+            <div v-else-if="!dailyError" key="daily-skeleton" class="word-card skeleton-word" aria-busy="true" aria-label="加载今日一词">
+              <div class="skeleton-line skeleton-title" />
+              <div class="skeleton-line skeleton-w-45" />
+              <div class="skeleton-line skeleton-w-85" />
+              <div class="skeleton-line skeleton-w-70" />
+            </div>
+          </Transition>
+        </section>
+
+        <!-- View 2: Explore -->
+        <section
+          v-else-if="activeView === 'explore'"
+          key="explore"
+          class="reading-stage"
+          aria-label="词库探索"
         >
-          {{ lookupError || prefetch.errorMessage.value }}
-        </div>
+          <div class="explorer-toolbar">
+            <form class="search-form" @submit.prevent="lookupExactWord">
+              <div class="search-field">
+                <AppIcon name="search" :size="16" class="search-leading-icon" />
+                <input
+                  ref="lookupInputRef"
+                  v-model.trim="lookupQuery"
+                  class="search-input"
+                  type="search"
+                  placeholder="查词，如 serendipity…"
+                  aria-label="精准查词输入"
+                  @input="onLookupInput"
+                >
+                <button
+                  v-if="lookupQuery"
+                  type="button"
+                  class="search-clear-btn"
+                  aria-label="清除搜索"
+                  @click="clearLookup"
+                >
+                  <AppIcon name="x" :size="14" />
+                </button>
+              </div>
+              <button type="submit" class="btn btn-secondary">查询</button>
+            </form>
 
-        <WordCard v-if="displayedRandomWord" :word="displayedRandomWord" />
+            <button
+              type="button"
+              class="btn btn-secondary filter-toggle-btn"
+              :class="{'is-active': filterDrawerOpen || activeFilterCount > 0}"
+              :aria-expanded="filterDrawerOpen"
+              aria-controls="explore-filter-drawer"
+              @click="filterDrawerOpen = !filterDrawerOpen"
+            >
+              <AppIcon name="sliders" :size="15" />
+              <span>筛选</span>
+              <span v-if="activeFilterCount > 0" class="filter-count-dot tabular-nums">
+                {{ activeFilterCount }}
+              </span>
+            </button>
+          </div>
 
-        <QuoteBox v-if="randomQuote" :quote="randomQuote" />
-      </section>
+          <Transition name="drawer-slide">
+            <div
+              v-if="filterDrawerOpen"
+              id="explore-filter-drawer"
+              class="filter-drawer"
+              aria-label="筛选条件"
+            >
+              <div class="filter-grid">
+                <select
+                  id="filter-cefr"
+                  v-model="filters.cefr"
+                  class="control-select"
+                  aria-label="CEFR 等级"
+                  @change="applyRandomFilters"
+                >
+                  <option value="">全部等级</option>
+                  <option value="A1">A1 入门</option>
+                  <option value="A2">A2 基础</option>
+                  <option value="B1">B1 进阶</option>
+                  <option value="B2">B2 高阶</option>
+                  <option value="C1">C1 流利</option>
+                  <option value="C2">C2 精通</option>
+                </select>
+
+                <select
+                  id="filter-pos"
+                  v-model="filters.pos"
+                  class="control-select"
+                  aria-label="词性"
+                  @change="applyRandomFilters"
+                >
+                  <option value="">全部词性</option>
+                  <option value="n">名词 (n.)</option>
+                  <option value="v">动词 (v.)</option>
+                  <option value="adj">形容词 (adj.)</option>
+                  <option value="adv">副词 (adv.)</option>
+                </select>
+
+                <select
+                  id="filter-tag"
+                  v-model="filters.tag"
+                  class="control-select"
+                  aria-label="词表"
+                  @change="applyRandomFilters"
+                >
+                  <option value="">全部词表</option>
+                  <option
+                    v-for="tagItem in availableTags"
+                    :key="tagItem.name"
+                    :value="tagItem.name"
+                  >
+                    {{ tagItem.name }} ({{ tagItem.count }})
+                  </option>
+                </select>
+
+                <select
+                  id="filter-ipa"
+                  v-model="filters.ipaVariant"
+                  class="control-select"
+                  aria-label="音标偏好"
+                  @change="applyRandomFilters"
+                >
+                  <option value="both">英美双音标</option>
+                  <option value="us">仅美式</option>
+                  <option value="uk">仅英式</option>
+                </select>
+              </div>
+
+              <div v-if="activeFilterCount > 0" class="filter-drawer-footer">
+                <button type="button" class="btn-link" @click="resetAllFilters">
+                  重置全部筛选
+                </button>
+              </div>
+            </div>
+          </Transition>
+
+          <div v-if="activeFilterChips.length > 0" class="active-filters-bar">
+            <button
+              v-for="chip in activeFilterChips"
+              :key="chip.key"
+              type="button"
+              class="filter-chip"
+              :aria-label="`移除筛选：${chip.label}`"
+              @click="removeFilter(chip.key)"
+            >
+              <span>{{ chip.label }}</span>
+              <AppIcon name="x" :size="12" />
+            </button>
+          </div>
+
+          <div
+            v-if="prefetch.errorMessage.value || lookupError"
+            class="alert-banner"
+            role="alert"
+          >
+            <AppIcon name="alert" :size="15" />
+            <span>{{ lookupError || prefetch.errorMessage.value }}</span>
+          </div>
+
+          <Transition :name="randomTransitionName" mode="out-in">
+            <div
+              v-if="displayedRandomWord"
+              :key="`${displayedRandomWord.id}-${displayedRandomWord.word}`"
+            >
+              <WordCard :word="displayedRandomWord" />
+            </div>
+            <div
+              v-else-if="prefetch.isLoading.value"
+              key="random-skeleton"
+              class="word-card skeleton-word"
+              aria-busy="true"
+              aria-label="加载随机词卡"
+            >
+              <div class="skeleton-line skeleton-title" />
+              <div class="skeleton-line skeleton-w-45" />
+              <div class="skeleton-line skeleton-w-85" />
+            </div>
+          </Transition>
+
+          <div class="explore-action-bar">
+            <div class="btn-group">
+              <button
+                type="button"
+                class="btn btn-secondary"
+                :disabled="!canGoBackRandom"
+                title="上一词 (快捷键 ←)"
+                @click="showPreviousRandomWord"
+              >
+                <AppIcon name="arrow-left" :size="15" />
+                <span>上一词</span>
+              </button>
+              <button
+                type="button"
+                class="btn btn-primary"
+                :disabled="prefetch.isLoading.value"
+                title="换一词 (快捷键 →)"
+                @click="showNextRandomWord"
+              >
+                <span>换一词</span>
+                <AppIcon name="arrow-right" :size="15" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              class="btn btn-ghost"
+              @click="loadRandomQuote"
+            >
+              <AppIcon name="refresh" :size="14" />
+              <span>换句名言</span>
+            </button>
+          </div>
+
+          <Transition name="quote-fade" mode="out-in">
+            <QuoteBox
+              v-if="randomQuote"
+              :key="`${randomQuote.id}-${randomQuote.en}`"
+              :quote="randomQuote"
+            />
+          </Transition>
+        </section>
+
+        <!-- View 3: Docs & Live API Playground -->
+        <DocsView
+          v-else
+          key="docs"
+          :effective-theme="theme.effectiveTheme.value"
+        />
+      </Transition>
     </main>
 
-    <!-- Live Multi-Format API Playground -->
-    <ApiPlayground :effective-theme="theme.effectiveTheme.value" />
-
     <footer class="site-footer">
-      <div>
-        <strong>开源语料署名 (Open Corpus Attribution):</strong>
-        <template v-if="footerAttributions.length > 0">
-          {{ footerAttributions.join('；') }}
-        </template>
-        <template v-else>
-          开源语料署名清单暂时无法加载，请参阅项目 README 的<a
+      <div class="footer-inner">
+        <p class="footer-attribution">
+          <template v-if="footerAttributions.length > 0">
+            {{ footerAttributions.join(' · ') }}
+          </template>
+          <template v-else>
+            语料署名请参阅项目 README 的<a
+              class="footer-link"
+              href="https://github.com/MR-MonkeyRay/open-daily-english#引用数据与合规说明"
+              target="_blank"
+              rel="noopener noreferrer"
+            >引用数据与合规说明</a>。
+          </template>
+        </p>
+        <div class="footer-links">
+          <span
+            v-if="versionBadgeLabel"
+            class="footer-meta tabular-nums"
+            :title="corpusInventoryTooltip"
+          >
+            {{ versionBadgeLabel }}
+          </span>
+          <a class="footer-link" href="/api/v1/meta" target="_blank" rel="noopener noreferrer">
+            Meta API
+          </a>
+          <a class="footer-link" href="/api/v1/daily.svg" target="_blank" rel="noopener noreferrer">
+            SVG 徽章
+          </a>
+          <a
             class="footer-link"
-            href="https://github.com/MR-MonkeyRay/open-daily-english#引用数据与合规说明"
+            href="https://github.com/MR-MonkeyRay/open-daily-english"
             target="_blank"
             rel="noopener noreferrer"
-          >「引用数据与合规说明」</a>。
-        </template>
-      </div>
-      <div class="footer-links">
-        <a class="footer-link" href="/api/v1/meta" target="_blank" rel="noopener noreferrer">
-          /api/v1/meta
-        </a>
-        <a class="footer-link" href="/api/v1/daily.svg" target="_blank" rel="noopener noreferrer">
-          /api/v1/daily.svg (README 徽章卡片)
-        </a>
-        <a
-          class="footer-link"
-          href="https://github.com/MR-MonkeyRay/open-daily-english"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          GitHub: MR-MonkeyRay/open-daily-english (GPL-3.0)
-        </a>
+          >
+            GitHub (GPL-3.0)
+          </a>
+        </div>
       </div>
     </footer>
   </div>
 </template>
 
 <script setup lang="ts">
-import {computed, onMounted, onUnmounted, reactive, ref} from 'vue';
-import ApiPlayground from './components/ApiPlayground.vue';
+import {computed, nextTick, onMounted, onUnmounted, reactive, ref} from 'vue';
+import AppIcon, {type IconName} from './components/AppIcon.vue';
+import DocsView from './components/DocsView.vue';
 import QuoteBox from './components/QuoteBox.vue';
 import WordCard from './components/WordCard.vue';
 import {useWordPrefetchQueue} from './composables/prefetch_queue';
@@ -287,7 +434,22 @@ import type {
   TagStat,
 } from './types';
 
+type ActiveView = 'today' | 'explore' | 'docs';
+type FilterKey = 'cefr' | 'pos' | 'tag' | 'ipaVariant';
+
+const NAV_TABS: readonly {id: ActiveView; label: string}[] = [
+  {id: 'today', label: '今日'},
+  {id: 'explore', label: '词库'},
+  {id: 'docs', label: '文档'},
+];
+
+const IPA_VARIANT_LABELS: Record<'us' | 'uk', string> = {
+  us: '仅美式音标',
+  uk: '仅英式音标',
+};
+
 const theme = useTheme();
+const activeView = ref<ActiveView>('today');
 const serviceMeta = ref<ServiceMeta | null>(null);
 const dailyEdition = ref<DailyEdition | null>(null);
 const dailyMeta = ref<ResponseMeta | null>(null);
@@ -303,6 +465,10 @@ const filters = reactive<RandomFilterOptions>({
   ipaVariant: 'both',
 });
 
+const filterDrawerOpen = ref<boolean>(false);
+const lookupInputRef = ref<HTMLInputElement | null>(null);
+const randomTransitionName = ref<'card-fade' | 'word-next' | 'word-prev'>('card-fade');
+
 const prefetch = useWordPrefetchQueue(filters);
 const lookedUpWord = ref<LexicalWord | null>(null);
 const lookupQuery = ref<string>('');
@@ -315,6 +481,16 @@ let rolloverRefreshInFlight = false;
 let rolloverRefreshPending = false;
 let dailySeq = 0;
 let lookupSeq = 0;
+
+const themeIconName = computed<IconName>(() => {
+  if (theme.preference.value === 'light') {
+    return 'sun';
+  }
+  if (theme.preference.value === 'dark') {
+    return 'moon';
+  }
+  return 'monitor';
+});
 
 const versionBadgeLabel = computed<string>(() => {
   const parts: string[] = [];
@@ -330,12 +506,12 @@ const versionBadgeLabel = computed<string>(() => {
   return parts.join(' · ');
 });
 
-const serverDateLabel = computed<string>(
-  () =>
-    dailyMeta.value?.server_date ??
-    serviceMeta.value?.server_date ??
-    '加载中',
-);
+const corpusInventoryTooltip = computed<string | undefined>(() => {
+  if (!serviceMeta.value) {
+    return undefined;
+  }
+  return `词条 ${serviceMeta.value.word_count} · 例句 ${serviceMeta.value.example_count} · 名言 ${serviceMeta.value.quote_count}`;
+});
 
 const serverTimezoneLabel = computed<string>(
   () =>
@@ -348,9 +524,35 @@ const maxSelectableDate = computed<string>(
   () => dailyMeta.value?.server_date ?? serviceMeta.value?.server_date ?? '',
 );
 
+const isViewingHistoryDate = computed<boolean>(
+  () =>
+    Boolean(selectedDate.value) &&
+    Boolean(maxSelectableDate.value) &&
+    selectedDate.value !== maxSelectableDate.value,
+);
+
 const availableTags = computed<TagStat[]>(
   () => serviceMeta.value?.tags ?? [],
 );
+
+const activeFilterChips = computed<Array<{key: FilterKey; label: string}>>(() => {
+  const chips: Array<{key: FilterKey; label: string}> = [];
+  if (filters.cefr) {
+    chips.push({key: 'cefr', label: `CEFR ${filters.cefr}`});
+  }
+  if (filters.pos) {
+    chips.push({key: 'pos', label: `词性 ${filters.pos}`});
+  }
+  if (filters.tag) {
+    chips.push({key: 'tag', label: filters.tag});
+  }
+  if (filters.ipaVariant !== 'both') {
+    chips.push({key: 'ipaVariant', label: IPA_VARIANT_LABELS[filters.ipaVariant]});
+  }
+  return chips;
+});
+
+const activeFilterCount = computed<number>(() => activeFilterChips.value.length);
 
 const footerAttributions = computed<string[]>(() => {
   const items = serviceMeta.value?.attributions;
@@ -377,6 +579,52 @@ const formattedRollover = computed<string>(() => {
   const secs = String(total % 60).padStart(2, '0');
   return `${hrs}:${mins}:${secs}`;
 });
+
+function formatShortDate(isoDate: string): string {
+  return isoDate.length >= 10 ? isoDate.slice(5) : isoDate;
+}
+
+function readInitialViewFromUrl(): ActiveView {
+  if (typeof window === 'undefined') {
+    return 'today';
+  }
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get('view');
+  if (raw === 'explore' || raw === 'docs' || raw === 'today') {
+    return raw;
+  }
+  return 'today';
+}
+
+function syncViewQueryParam(view: ActiveView): void {
+  if (typeof window === 'undefined' || !window.history?.replaceState) {
+    return;
+  }
+  const url = new URL(window.location.href);
+  if (view === 'today') {
+    url.searchParams.delete('view');
+  } else {
+    url.searchParams.set('view', view);
+  }
+  const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (nextUrl !== currentUrl) {
+    window.history.replaceState(window.history.state, '', nextUrl);
+  }
+}
+
+function setView(view: ActiveView): void {
+  activeView.value = view;
+  syncViewQueryParam(view);
+}
+
+function focusQuickSearch(): void {
+  setView('explore');
+  void nextTick(() => {
+    lookupInputRef.value?.focus();
+    lookupInputRef.value?.select();
+  });
+}
 
 async function loadServiceMeta(): Promise<void> {
   try {
@@ -495,7 +743,7 @@ async function loadDailyEdition(
       if (reqSeq !== dailySeq) {
         return;
       }
-      dailyError.value = errBody?.detail ?? `加载每日英语失败 (HTTP ${resp.status})`;
+      dailyError.value = errBody?.detail ?? `加载失败 (HTTP ${resp.status})`;
       return;
     }
     const env = (await resp.json()) as ApiEnvelope<DailyEdition>;
@@ -565,13 +813,32 @@ function isLexicalWord(value: unknown): value is LexicalWord {
 }
 
 async function applyRandomFilters(): Promise<void> {
+  randomTransitionName.value = 'card-fade';
   lookupSeq += 1;
   lookedUpWord.value = null;
   lookupError.value = '';
   await prefetch.resetWithFilters(filters);
 }
 
+function removeFilter(key: FilterKey): void {
+  if (key === 'ipaVariant') {
+    filters.ipaVariant = 'both';
+  } else {
+    filters[key] = '';
+  }
+  void applyRandomFilters();
+}
+
+function resetAllFilters(): void {
+  filters.cefr = '';
+  filters.pos = '';
+  filters.tag = '';
+  filters.ipaVariant = 'both';
+  void applyRandomFilters();
+}
+
 function showPreviousRandomWord(): void {
+  randomTransitionName.value = 'word-prev';
   lookupSeq += 1;
   lookupError.value = '';
   if (lookedUpWord.value !== null && prefetch.currentWord.value !== null) {
@@ -583,10 +850,23 @@ function showPreviousRandomWord(): void {
 }
 
 async function showNextRandomWord(): Promise<void> {
+  randomTransitionName.value = 'word-next';
   lookupSeq += 1;
   lookedUpWord.value = null;
   lookupError.value = '';
   await prefetch.nextWord();
+}
+
+function onLookupInput(): void {
+  if (!lookupQuery.value) {
+    clearLookup();
+  }
+}
+
+function clearLookup(): void {
+  lookupQuery.value = '';
+  lookupError.value = '';
+  lookedUpWord.value = null;
 }
 
 async function lookupExactWord(): Promise<void> {
@@ -597,9 +877,8 @@ async function lookupExactWord(): Promise<void> {
     lookedUpWord.value = null;
     return;
   }
+  randomTransitionName.value = 'card-fade';
   try {
-    // Keep the original case: the API matches case-exact headwords first
-    // (e.g. Polish vs polish) and falls back to the lowercase stripword.
     const encoded = encodeURIComponent(query);
     const resp = await fetch(`/api/v1/dictionary/${encoded}`, {
       headers: {Accept: 'application/json'},
@@ -609,7 +888,7 @@ async function lookupExactWord(): Promise<void> {
     }
     if (!resp.ok) {
       if (resp.status === 404) {
-        lookupError.value = `未在词库中找到 “${query}”`;
+        lookupError.value = `未找到 “${query}”`;
         return;
       }
       const errBody = (await resp.json().catch(() => null)) as {
@@ -619,7 +898,7 @@ async function lookupExactWord(): Promise<void> {
         return;
       }
       lookupError.value =
-        errBody?.detail ?? `查词请求失败 (HTTP ${resp.status})`;
+        errBody?.detail ?? `查询失败 (HTTP ${resp.status})`;
       return;
     }
     const parsed = (await resp.json().catch(() => null)) as {
@@ -629,7 +908,7 @@ async function lookupExactWord(): Promise<void> {
       return;
     }
     if (parsed === null || !isLexicalWord(parsed.data)) {
-      lookupError.value = `暂无法精准查询 “${query}”（接口返回格式异常）。`;
+      lookupError.value = `查询 “${query}” 失败，请重试`;
       return;
     }
     lookedUpWord.value = parsed.data;
@@ -666,7 +945,6 @@ function triggerRolloverRefresh(): void {
   void Promise.all([loadDailyEdition(''), loadDailyHistory()]).finally(() => {
     rolloverRefreshInFlight = false;
     if (rolloverDeadlineMs === null) {
-      // Retry on the next visibilitychange if the midnight refresh failed.
       rolloverRefreshPending = true;
     }
   });
@@ -695,7 +973,35 @@ function handleVisibilityChange(): void {
   }
 }
 
+function handleGlobalKeydown(event: KeyboardEvent): void {
+  const target = event.target as HTMLElement | null;
+  const tagName = target?.tagName;
+  const isTyping =
+    tagName === 'INPUT' ||
+    tagName === 'TEXTAREA' ||
+    tagName === 'SELECT' ||
+    target?.isContentEditable;
+  if (isTyping || event.metaKey || event.ctrlKey || event.altKey) {
+    return;
+  }
+  if (event.key === '/') {
+    event.preventDefault();
+    focusQuickSearch();
+    return;
+  }
+  if (activeView.value === 'explore') {
+    if (event.key === 'ArrowRight' && !prefetch.isLoading.value) {
+      event.preventDefault();
+      void showNextRandomWord();
+    } else if (event.key === 'ArrowLeft' && canGoBackRandom.value) {
+      event.preventDefault();
+      showPreviousRandomWord();
+    }
+  }
+}
+
 onMounted(() => {
+  activeView.value = readInitialViewFromUrl();
   const initialDate = readInitialDateFromUrl();
   if (initialDate.hadInvalid) {
     syncDateQueryParam(null);
@@ -712,6 +1018,7 @@ onMounted(() => {
 
   countdownTimer = window.setInterval(syncRolloverCountdown, 1000);
   document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.addEventListener('keydown', handleGlobalKeydown);
 });
 
 onUnmounted(() => {
@@ -720,5 +1027,6 @@ onUnmounted(() => {
     countdownTimer = null;
   }
   document.removeEventListener('visibilitychange', handleVisibilityChange);
+  window.removeEventListener('keydown', handleGlobalKeydown);
 });
 </script>
