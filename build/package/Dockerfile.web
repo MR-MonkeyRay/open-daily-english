@@ -12,8 +12,14 @@ RUN npm run build
 
 FROM nginx:1.30-alpine
 
-ARG VERSION=v0.1.1
-LABEL org.opencontainers.image.version="${VERSION}"
+ARG VERSION
+ARG GIT_COMMIT
+LABEL org.opencontainers.image.title="open-daily-english web-gateway" \
+      org.opencontainers.image.description="Open Daily English web app and Nginx gateway" \
+      org.opencontainers.image.source="https://github.com/MR-MonkeyRay/open-daily-english" \
+      org.opencontainers.image.licenses="GPL-3.0-only" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${GIT_COMMIT}"
 
 ENV TZ=Asia/Shanghai
 
@@ -26,11 +32,12 @@ RUN apk add --no-cache tzdata wget \
 COPY --chown=1000:1000 deployments/nginx/nginx.conf /etc/nginx/nginx.conf
 COPY --from=builder --chown=1000:1000 /build/dist /usr/share/nginx/html
 COPY --chown=1000:1000 api/openapi.yaml /usr/share/nginx/html/openapi.yaml
+COPY LICENSE /usr/share/licenses/open-daily-english/LICENSE
 
 USER 1000:1000
 EXPOSE 10620
 
 HEALTHCHECK --interval=20s --timeout=3s --retries=3 \
-    CMD wget -qO- http://127.0.0.1:10620/healthz >/dev/null || exit 1
+    CMD wget -qO- http://127.0.0.1:10620/index.html >/dev/null || exit 1
 
 ENTRYPOINT ["nginx", "-g", "daemon off;"]

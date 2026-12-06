@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +18,9 @@ import (
 
 // DefaultAPIPort is the sequential port assigned to the Go API server (web uses 10620).
 const DefaultAPIPort = 10621
+
+// DefaultDailySecretSalt is the public salt used when no override is configured.
+const DefaultDailySecretSalt = "open-daily-english-v1"
 
 // ServerConfig configures the HTTP listener, timeouts, and optional IANA timezone override.
 type ServerConfig struct {
@@ -30,37 +36,7 @@ type ServerConfig struct {
 
 // ListenAddr returns the TCP listen address formatted as "host:port".
 func (s ServerConfig) ListenAddr() string {
-	return fmt.Sprintf("%s:%d", s.Host, s.Port)
-}
-
-// DatabaseConfig configures the external MySQL / MariaDB connection pool.
-type DatabaseConfig struct {
-	Host            string        `yaml:"host"`
-	Port            int           `yaml:"port"`
-	Name            string        `yaml:"name"`
-	User            string        `yaml:"user"`
-	Password        string        `yaml:"password"`
-	MaxOpenConns    int           `yaml:"max_open_conns"`
-	MaxIdleConns    int           `yaml:"max_idle_conns"`
-	ConnMaxLifetime time.Duration `yaml:"conn_max_lifetime"`
-	ConnectTimeout  time.Duration `yaml:"connect_timeout"`
-	ReadTimeout     time.Duration `yaml:"read_timeout"`
-	WriteTimeout    time.Duration `yaml:"write_timeout"`
-}
-
-// FormatDSN returns the go-sql-driver/mysql data source name for d.
-func (d DatabaseConfig) FormatDSN() string {
-	return fmt.Sprintf(
-		"%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=true&loc=UTC&timeout=%s&readTimeout=%s&writeTimeout=%s",
-		d.User,
-		d.Password,
-		d.Host,
-		d.Port,
-		d.Name,
-		d.ConnectTimeout,
-		d.ReadTimeout,
-		d.WriteTimeout,
-	)
+	return net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
 }
 
 // LexiconConfig configures deterministic daily edition selection and hot-reload polling.
@@ -76,10 +52,12 @@ type RateLimitConfig struct {
 	Burst             int     `yaml:"burst"`
 }
 
-// SecurityConfig configures CORS policies and optional application-level rate limiting.
+// SecurityConfig configures CORS, trusted proxies, and optional application-level rate limiting.
 type SecurityConfig struct {
-	CORSAllowOrigin string          `yaml:"cors_allow_origin"`
-	RateLimit       RateLimitConfig `yaml:"rate_limit"`
+	CORSAllowOrigin      string          `yaml:"cors_allow_origin"`
+	TrustedProxyCIDRs    []string        `yaml:"trusted_proxy_cidrs"`
+	TrustedProxyPrefixes []netip.Prefix  `yaml:"-"`
+	RateLimit            RateLimitConfig `yaml:"rate_limit"`
 }
 
 // Config aggregates all YAML configuration sections for the API server.
@@ -108,7 +86,7 @@ func Default() Config {
 			Port:            3306,
 			Name:            "open_daily_english",
 			User:            "ode_api_ro",
-			Password:        "",
+			TLS:             DatabaseTLSConfig{Mode: tlsDisabled},
 			MaxOpenConns:    30,
 			MaxIdleConns:    10,
 			ConnMaxLifetime: 15 * time.Minute,
@@ -117,7 +95,7 @@ func Default() Config {
 			WriteTimeout:    5 * time.Second,
 		},
 		Lexicon: LexiconConfig{
-			DailySecretSalt:    "open-daily-english-v1",
+			DailySecretSalt:    DefaultDailySecretSalt,
 			ReloadPollInterval: 60 * time.Second,
 		},
 		Security: SecurityConfig{
@@ -198,11 +176,14 @@ func Load(path string) (Config, error) {
 	if err := cfg.Validate(); err != nil {
 		return Config{}, fmt.Errorf("validate config %q: %w", path, err)
 	}
+	if err := cfg.Database.loadConnectionOptions(); err != nil {
+		return Config{}, fmt.Errorf("validate config %q: %w", path, err)
+	}
 	return cfg, nil
 }
 
-// Validate checks structural and domain invariants on c.
-func (c Config) Validate() error {
+// Validate checks structural and domain invariants on c and parses trusted proxy CIDRs.
+func (c *Config) Validate() error {
 	if c.Server.Port < 1 || c.Server.Port > 65535 {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
@@ -240,5 +221,14 @@ func (c Config) Validate() error {
 			return errors.New("security.rate_limit requires positive requests_per_second and burst >= 1 when enabled")
 		}
 	}
+	var prefixes []netip.Prefix
+	for _, cidr := range c.Security.TrustedProxyCIDRs {
+		p, err := netip.ParsePrefix(cidr)
+		if err != nil || p.Bits() == 0 || p != p.Masked() || p.Addr().Is4In6() {
+			return fmt.Errorf("invalid security.trusted_proxy_cidrs value %q: use an IPv4 or IPv6 CIDR without host bits set; /0 and IPv4-mapped IPv6 are not allowed (use /32 or /128 for a single host)", cidr)
+		}
+		prefixes = append(prefixes, p)
+	}
+	c.Security.TrustedProxyPrefixes = prefixes
 	return nil
 }

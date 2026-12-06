@@ -1,13 +1,21 @@
 package handler_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
@@ -17,9 +25,15 @@ import (
 )
 
 type memStore struct {
-	pingErr error
-	words   map[uint32]lexicon.Word
-	quotes  map[uint32]lexicon.Quote
+	ping       func(context.Context) error
+	dailyErr   error
+	dailyCalls atomic.Int32
+	histErr    error
+	wordsErr   error
+	quotesErr  error
+	lookupErr  error
+	words      map[uint32]lexicon.Word
+	quotes     map[uint32]lexicon.Quote
 }
 
 func newMemStore() *memStore {
@@ -44,32 +58,45 @@ func newMemStore() *memStore {
 	}
 }
 
-func (m *memStore) Ping(context.Context) error { return m.pingErr }
+func (m *memStore) Ping(ctx context.Context) error {
+	if m.ping != nil {
+		return m.ping(ctx)
+	}
+	return nil
+}
 
 func (m *memStore) ResolveDailyEdition(
 	_ context.Context,
-	targetDate, todayDate, serverTZ, _ string,
+	targetDate, _, serverTZ, _ string,
 	_ *sampler.Snapshot,
 	includeExamples bool,
-) (*lexicon.DailyEdition, string, error) {
+) (lexicon.DailyResolution, error) {
+	m.dailyCalls.Add(1)
+	if m.dailyErr != nil {
+		return lexicon.DailyResolution{}, m.dailyErr
+	}
 	w := m.words[1]
 	if !includeExamples {
 		w.Examples = nil
 	}
-	fallback := ""
-	if targetDate < "2026-11-01" {
-		fallback = targetDate
+	result := lexicon.DailyResolution{
+		Edition:   lexicon.DailyEdition{Date: targetDate, ServerTZ: serverTZ, Word: w, Quote: m.quotes[10]},
+		Persisted: true,
 	}
-	_ = todayDate
-	return &lexicon.DailyEdition{
-		Date:     targetDate,
-		ServerTZ: serverTZ,
-		Word:     w,
-		Quote:    m.quotes[10],
-	}, fallback, nil
+	switch {
+	case targetDate < "2026-10-01":
+		result.Persisted = false
+	case targetDate < "2026-11-01":
+		result.FallbackFrom = targetDate
+		result.Edition.Date = "2026-10-01"
+	}
+	return result, nil
 }
 
 func (m *memStore) FetchDailyHistory(_ context.Context, beforeDate string, _ int) ([]lexicon.DailyEdition, error) {
+	if m.histErr != nil {
+		return nil, m.histErr
+	}
 	return []lexicon.DailyEdition{{
 		Date:     beforeDate,
 		ServerTZ: "Asia/Shanghai",
@@ -79,6 +106,9 @@ func (m *memStore) FetchDailyHistory(_ context.Context, beforeDate string, _ int
 }
 
 func (m *memStore) FetchWordsByIDs(_ context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error) {
+	if m.wordsErr != nil {
+		return nil, m.wordsErr
+	}
 	out := make([]lexicon.Word, 0, len(ids))
 	for _, id := range ids {
 		if w, ok := m.words[id]; ok {
@@ -92,6 +122,9 @@ func (m *memStore) FetchWordsByIDs(_ context.Context, ids []uint32, includeExamp
 }
 
 func (m *memStore) FetchQuotesByIDs(_ context.Context, ids []uint32) ([]lexicon.Quote, error) {
+	if m.quotesErr != nil {
+		return nil, m.quotesErr
+	}
 	out := make([]lexicon.Quote, 0, len(ids))
 	for _, id := range ids {
 		if q, ok := m.quotes[id]; ok {
@@ -102,21 +135,28 @@ func (m *memStore) FetchQuotesByIDs(_ context.Context, ids []uint32) ([]lexicon.
 }
 
 func (m *memStore) FetchWordByHeadword(_ context.Context, hw string, includeExamples bool) (*lexicon.Word, error) {
-	if strings.EqualFold(hw, "serendipity") {
-		w := m.words[1]
-		if !includeExamples {
-			w.Examples = nil
+	if m.lookupErr != nil {
+		return nil, m.lookupErr
+	}
+	for _, w := range m.words {
+		if strings.EqualFold(hw, w.Word) {
+			if !includeExamples {
+				w.Examples = nil
+			}
+			return &w, nil
 		}
-		return &w, nil
 	}
 	return nil, nil
 }
 
 type memSnapProvider struct {
-	snap *sampler.Snapshot
+	snap           *sampler.Snapshot
+	reloadFailures uint64
 }
 
 func (p memSnapProvider) Snapshot() *sampler.Snapshot { return p.snap }
+
+func (p memSnapProvider) SnapshotReloadFailures() uint64 { return p.reloadFailures }
 
 func buildMemSnapshot() *sampler.Snapshot {
 	return sampler.NewSnapshot(
@@ -124,6 +164,57 @@ func buildMemSnapshot() *sampler.Snapshot {
 		[]sampler.WordEntry{{ID: 1, WordLen: 11, Collins: 3, CEFR: "C1", POSMask: 1, Tags: []string{"ielts"}, DailyEligible: true}},
 		[]sampler.QuoteEntry{{ID: 10, Category: "wisdom", CharLen: 24}},
 	)
+}
+
+func TestRandomWordsPool(t *testing.T) {
+	st := newMemStore()
+	st.words[2] = lexicon.Word{ID: 2, Word: "hobbledehoy", CEFR: "C2"}
+	snap := sampler.NewSnapshot(1, 2, 0, 0, "", []sampler.WordEntry{
+		{ID: 1, CEFR: "C1", DailyEligible: true},
+		{ID: 2, CEFR: "C2"},
+	}, nil)
+	clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+	router := handler.New(st, memSnapProvider{snap: snap}, clk, handler.Options{}).Routes()
+	for _, tc := range []struct {
+		query string
+		ids   []uint32
+	}{
+		{"", []uint32{1}},
+		{"&pool=core", []uint32{1}},
+		{"&pool=all", []uint32{1, 2}},
+		{"&cefr=C2", nil},
+		{"&pool=all&cefr=C2", []uint32{2}},
+		{"&pool=other", nil},
+		{"&pool=", nil},
+		{"&pool=core&pool=all", nil},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			path := "/api/v1/words/random?count=50&seed=test" + tc.query
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			switch tc.query {
+			case "&pool=other", "&pool=", "&pool=core&pool=all":
+				var problem lexicon.ProblemDetails
+				if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil || rec.Code != http.StatusBadRequest ||
+					problem.Title != "Invalid Pool Parameter" || problem.Type != "about:blank" {
+					t.Fatalf("GET %s = (%d, %s), want 400 pool problem", path, rec.Code, rec.Body)
+				}
+			default:
+				var response struct{ Data []lexicon.Word }
+				if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || rec.Code != http.StatusOK || response.Data == nil {
+					t.Fatalf("GET %s = (%d, %s), want 200 with a word array", path, rec.Code, rec.Body)
+				}
+				ids := make([]uint32, 0, len(response.Data))
+				for _, word := range response.Data {
+					ids = append(ids, word.ID)
+				}
+				slices.Sort(ids)
+				if !slices.Equal(ids, tc.ids) {
+					t.Errorf("GET %s IDs = %v, want %v", path, ids, tc.ids)
+				}
+			}
+		})
+	}
 }
 
 func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
@@ -163,32 +254,30 @@ func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
 		}
 	})
 
-	t.Run("healthz_healthy_and_db_failure", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-		wantVerField := `"version":"` + version.Current().Version + `"`
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), wantVerField) {
-			t.Errorf("GET /healthz = (%d, %s), want 200 with version", rec.Code, rec.Body.String())
-		}
-
-		st.pingErr = errors.New("connection refused")
-		defer func() { st.pingErr = nil }()
-		failRec := httptest.NewRecorder()
-		mux.ServeHTTP(failRec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-		if failRec.Code != http.StatusServiceUnavailable {
-			t.Errorf("GET /healthz on ping error = %d, want 503", failRec.Code)
-		}
+	t.Run("healthz_healthy", func(t *testing.T) {
+		checkHealthy(t, get(mux, "/healthz"))
 	})
 
 	t.Run("snapshot_nil_returns_503", func(t *testing.T) {
 		unready := handler.New(st, memSnapProvider{snap: nil}, clk, handler.Options{}).Routes()
-		for _, p := range []string{"/api/v1/meta", "/api/v1/daily", "/api/v1/daily/history", "/api/v1/words/random", "/api/v1/quotes/random"} {
-			rec := httptest.NewRecorder()
-			unready.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
-			if rec.Code != http.StatusServiceUnavailable {
-				t.Errorf("GET %s with nil snapshot = %d, want 503", p, rec.Code)
-			}
+		for _, tc := range []struct{ path, detail string }{
+			{"/api/v1/meta", "lexical snapshot is not initialized"},
+			{"/api/v1/daily", "dataset snapshot not initialized"},
+			{"/api/v1/daily/history", "dataset snapshot unavailable"},
+			{"/api/v1/words/random", "dataset snapshot unavailable"},
+			{"/api/v1/quotes/random", "dataset snapshot unavailable"},
+		} {
+			t.Run(tc.path, func(t *testing.T) {
+				checkProblem(t, get(unready, tc.path), http.StatusServiceUnavailable, "Snapshot Not Ready", tc.detail)
+			})
 		}
+	})
+
+	t.Run("client_error_details_unchanged", func(t *testing.T) {
+		checkProblem(t, get(mux, "/api/v1/daily?date=29-11-2026"), http.StatusBadRequest,
+			"Invalid Date Format", "date parameter must follow YYYY-MM-DD")
+		checkProblem(t, get(mux, "/api/v1/words/unknownword"), http.StatusNotFound,
+			"Word Not Found", `no entry matched "unknownword"`)
 	})
 
 	badQueries := []struct {
@@ -240,9 +329,6 @@ func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET historical daily status = %d, want 200", rec.Code)
 		}
-		if gotCC := rec.Header().Get("Cache-Control"); !strings.Contains(gotCC, "immutable") {
-			t.Errorf("historical Cache-Control = %q, want immutable", gotCC)
-		}
 		var env struct {
 			Data lexicon.DailyEdition `json:"data"`
 			Meta lexicon.ResponseMeta `json:"meta"`
@@ -279,28 +365,379 @@ func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
 			t.Errorf("GET /api/v1/words/serendipity.svg failed: %d", wRec.Code)
 		}
 	})
+}
 
-	t.Run("opt_in_rate_limiter_extracts_forwarded_ip", func(t *testing.T) {
-		limited := handler.New(st, memSnapProvider{snap: snap}, clk, handler.Options{
+func TestRateLimitMiddlewareUsesTrustedClientIPs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clk := fakeClock{now: time.Now(), tz: "Asia/Shanghai"}
+		mux := handler.New(newMemStore(), memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			TrustedProxyPrefixes: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")},
+			RateLimitEnabled:     true,
+			RateLimitRPS:         1,
+			RateLimitBurst:       1,
+		}).Routes()
+		request := func(path, peer, xff, realIP string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.RemoteAddr = peer
+			req.Header.Set("X-Forwarded-For", xff)
+			req.Header.Set("X-Real-IP", realIP)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			return rec
+		}
+		const meta = "/api/v1/meta"
+
+		// Changing the peer's source port or the supplied headers cannot change its bucket.
+		if rec := request(meta, "198.51.100.1:1234", "203.0.113.1", "203.0.113.2"); rec.Code != http.StatusOK {
+			t.Fatalf("first direct request status = %d, want 200", rec.Code)
+		}
+		rec := request(meta, "198.51.100.1:1235", "203.0.113.3", "203.0.113.4")
+		checkRateLimitProblem(t, rec)
+		health := request("/healthz", "198.51.100.1:1235", "", "")
+		checkHealthy(t, health)
+		if got := health.Header().Get("RateLimit-Limit"); got != "" {
+			t.Errorf("/healthz RateLimit-Limit = %q, want empty", got)
+		}
+
+		// Two clients behind the same trusted proxy have separate buckets.
+		if rec := request(meta, "10.0.0.1:1234", "203.0.113.1", "203.0.113.2"); rec.Code != http.StatusOK {
+			t.Fatalf("first forwarded request status = %d, want 200", rec.Code)
+		}
+		if rec := request(meta, "10.0.0.1:1234", "203.0.113.2", "203.0.113.2"); rec.Code != http.StatusOK {
+			t.Fatalf("different forwarded client status = %d, want 200", rec.Code)
+		}
+		checkRateLimitProblem(t, request(meta, "10.0.0.1:1234", "203.0.113.3, 203.0.113.1", "203.0.113.4"))
+	})
+}
+
+func TestRateLimitMiddlewareRejectsNewClientsAtCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clk := fakeClock{now: time.Now(), tz: "Asia/Shanghai"}
+		mux := handler.New(newMemStore(), memSnapProvider{}, clk, handler.Options{
 			RateLimitEnabled: true,
 			RateLimitRPS:     1,
 			RateLimitBurst:   1,
 		}).Routes()
+		request := func(i int) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodGet, "/missing", nil)
+			req.RemoteAddr = fmt.Sprintf("[2001:db8::%x]:1234", i)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			return rec
+		}
+		for i := range 8192 {
+			if rec := request(i); rec.Code != http.StatusNotFound {
+				t.Fatalf("request %d status = %d, want 404 (passed the limiter)", i, rec.Code)
+			}
+		}
+		checkRateLimitProblem(t, request(8192))
+		checkRateLimitProblem(t, request(0))
+	})
+}
 
-		req1 := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
-		req1.Header.Set("X-Forwarded-For", "203.0.113.9, 10.0.0.1")
-		rec1 := httptest.NewRecorder()
-		limited.ServeHTTP(rec1, req1)
-		if rec1.Code != http.StatusOK {
-			t.Fatalf("first XFF request = %d, want 200", rec1.Code)
+func checkRateLimitProblem(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	checkProblem(t, rec, http.StatusTooManyRequests, "Too Many Requests", "rate limit exceeded; respect Retry-After")
+	for name, want := range map[string]string{
+		"RateLimit-Limit": "1", "RateLimit-Remaining": "0", "RateLimit-Reset": "1", "Retry-After": "1",
+	} {
+		if got := rec.Header().Get(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestDatabaseErrorsAreLoggedAndSanitized(t *testing.T) {
+	cause := errors.New("db-b1.internal: SELECT from private_editions failed")
+	err := fmt.Errorf("database operation: %w", cause)
+	st := newMemStore()
+	st.ping = func(context.Context) error { return err }
+	st.dailyErr, st.histErr, st.wordsErr, st.quotesErr, st.lookupErr = err, err, err, err, err
+	clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+	mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{}).Routes()
+	logs := captureLogs(t)
+
+	for _, tc := range []struct {
+		path, operation, title string
+		status                 int
+	}{
+		{"/api/v1/daily", "daily resolve", "Daily Resolution Error", http.StatusInternalServerError},
+		{"/api/v1/daily/history?before=2026-11-28", "daily history query", "History Query Error", http.StatusInternalServerError},
+		{"/api/v1/words/random", "random words query", "Word Query Error", http.StatusInternalServerError},
+		{"/api/v1/quotes/random", "random quotes query", "Quote Query Error", http.StatusInternalServerError},
+		{"/api/v1/words/serendipity", "word lookup", "Lookup Error", http.StatusInternalServerError},
+		{"/healthz", "database readiness probe", "Database Unavailable", http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			logs.Reset()
+			rec := get(mux, tc.path)
+			detail := "An internal error occurred."
+			if tc.status == http.StatusServiceUnavailable {
+				detail = "The service is temporarily unavailable."
+			}
+			checkProblem(t, rec, tc.status, tc.title, detail)
+			if strings.Contains(rec.Body.String(), cause.Error()) {
+				t.Errorf("database error leaked in %s", rec.Body.String())
+			}
+			var record struct {
+				Operation string
+				Status    int
+				RequestID string `json:"request_id"`
+				Error     string
+			}
+			if decodeErr := json.NewDecoder(strings.NewReader(logs.String())).Decode(&record); decodeErr != nil ||
+				record.Operation != tc.operation || record.Status != tc.status || record.Error != err.Error() ||
+				record.RequestID == "" || record.RequestID != rec.Header().Get("X-Request-ID") {
+				t.Errorf("error record = %+v (%v), logs = %s", record, decodeErr, logs)
+			}
+		})
+	}
+}
+
+func TestDailyHistoryWarmupErrorIsLogged(t *testing.T) {
+	st := newMemStore()
+	clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+	mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{}).Routes()
+	want := get(mux, "/api/v1/daily/history")
+
+	logs := captureLogs(t)
+	st.dailyErr = errors.New("daily materialization denied")
+	got := get(mux, "/api/v1/daily/history")
+	if got.Code != http.StatusOK || got.Body.String() != want.Body.String() {
+		t.Errorf("history after failed warm-up = %d %s, want 200 %s", got.Code, got.Body, want.Body)
+	}
+	if !strings.Contains(logs.String(), `"error":"daily materialization denied"`) {
+		t.Errorf("failed warm-up log = %q", logs.String())
+	}
+}
+
+func TestHealthzSharesProbeAndCachesFailureAndRecovery(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		err := errors.New("readiness regression: DB unavailable")
+		clk := &fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "Asia/Shanghai"}
+		st := newMemStore()
+		release := make(chan struct{})
+		var pings atomic.Int32
+		st.ping = func(context.Context) error {
+			pings.Add(1)
+			<-release
+			return err
+		}
+		mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{}).Routes()
+		results := make(chan *httptest.ResponseRecorder, 8)
+		for range cap(results) {
+			go func() { results <- get(mux, "/healthz") }()
+		}
+		synctest.Wait()
+		beforeRelease := pings.Load()
+		close(release)
+		for range cap(results) {
+			checkProblem(t, <-results, http.StatusServiceUnavailable,
+				"Database Unavailable", "The service is temporarily unavailable.")
+		}
+		if got := pings.Load(); beforeRelease != 1 || got != 1 {
+			t.Fatalf("concurrent requests triggered %d probes before release and %d total, want 1", beforeRelease, got)
 		}
 
-		req2 := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
-		req2.Header.Set("X-Real-IP", "203.0.113.9")
-		rec2 := httptest.NewRecorder()
-		limited.ServeHTTP(rec2, req2)
-		if rec2.Code != http.StatusTooManyRequests || rec2.Header().Get("Retry-After") == "" {
-			t.Errorf("second request from same client IP = (%d, Retry-After=%q), want 429", rec2.Code, rec2.Header().Get("Retry-After"))
+		st.ping = func(context.Context) error {
+			pings.Add(1)
+			return nil
+		}
+		clk.now = clk.now.Add(time.Second - time.Nanosecond)
+		checkProblem(t, get(mux, "/healthz"), http.StatusServiceUnavailable,
+			"Database Unavailable", "The service is temporarily unavailable.")
+		if got := pings.Load(); got != 1 || strings.Count(logs.String(), err.Error()) != 1 {
+			t.Errorf("cached failure: probes = %d, log = %q; want one probe and one failure log", got, logs.String())
+		}
+
+		clk.now = clk.now.Add(time.Nanosecond)
+		checkHealthy(t, get(mux, "/healthz"))
+		checkHealthy(t, get(mux, "/healthz"))
+		if got := pings.Load(); got != 2 {
+			t.Errorf("recovery with cached success: probes = %d, want 2", got)
 		}
 	})
+}
+
+func TestHealthzProbeTimeoutAndCallerCancellation(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "Asia/Shanghai"}
+		st := newMemStore()
+		st.ping = func(ctx context.Context) error {
+			if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) != 2*time.Second {
+				t.Errorf("probe deadline = %v, want 2 seconds from start", deadline)
+				return errors.New("incorrect probe deadline")
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{}).Routes()
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		firstDone := make(chan struct{})
+		go func() {
+			defer close(firstDone)
+			mux.ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))
+		}()
+
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case <-firstDone:
+		default:
+			t.Error("canceled caller is still waiting for the probe")
+		}
+		if strings.Contains(logs.String(), "API operation failed") {
+			t.Errorf("caller cancellation affected shared probe: %s", logs)
+		}
+		start := time.Now()
+		checkProblem(t, get(mux, "/healthz"), http.StatusServiceUnavailable,
+			"Database Unavailable", "The service is temporarily unavailable.")
+		if elapsed := time.Since(start); elapsed != 2*time.Second {
+			t.Errorf("probe finished after %v, want 2 seconds", elapsed)
+		}
+		if got := logs.String(); !strings.Contains(got, context.DeadlineExceeded.Error()) {
+			t.Errorf("timeout log = %q", got)
+		}
+	})
+}
+
+// logBuffer collects log output. Its mutex orders the test's reads against
+// writes from background goroutines, such as the shared readiness probe, so
+// the race detector sees a happens-before edge between them.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *logBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
+func captureLogs(t *testing.T) *logBuffer {
+	t.Helper()
+	buf := &logBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return buf
+}
+
+func get(mux http.Handler, path string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	return rec
+}
+
+func checkProblem(t *testing.T, rec *httptest.ResponseRecorder, status int, title, detail string) {
+	t.Helper()
+	if rec.Code != status || rec.Header().Get("Content-Type") != "application/problem+json; charset=utf-8" ||
+		rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("response = %d, %v, want status %d, problem+json and no-store", rec.Code, rec.Header(), status)
+	}
+	want := lexicon.ProblemDetails{
+		Type: "about:blank", Title: title, Status: status, Detail: detail,
+	}
+	var got lexicon.ProblemDetails
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got != want {
+		t.Errorf("problem = %s, %v; want %+v", rec.Body, err, want)
+	}
+}
+
+func checkHealthy(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json; charset=utf-8" ||
+		rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("healthy response = %d, %v; want 200, JSON and no-store", rec.Code, rec.Header())
+	}
+	want := fmt.Sprintf(`{"status":"ok","version":%q,"dataset_version":5,"server_timezone":"Asia/Shanghai"}`+"\n", version.Current().Version)
+	if rec.Body.String() != want {
+		t.Errorf("healthy JSON = %s, want %s", rec.Body, want)
+	}
+}
+
+func TestDictionaryAndLegacyRoutes(t *testing.T) {
+	st := newMemStore()
+	st.words[2] = lexicon.Word{ID: 2, Word: "random"}
+	mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
+	for _, tc := range []struct{ target, contentType, want string }{
+		{"/api/v1/dictionary/random", "application/json", `"word": "random"`},
+		{"/api/v1/dictionary/random.json", "application/json", `"word": "random"`},
+		{"/api/v1/dictionary/random.svg", "image/svg+xml", "random"},
+		{"/api/v1/dictionary/random.md", "text/markdown", "**random**"},
+		{"/api/v1/dictionary/random.txt", "text/plain", "random"},
+		{"/api/v1/dictionary/random.xml", "application/xml", "<word>random</word>"},
+		{"/api/v1/dictionary/random.yaml", "application/yaml", "word: random"},
+		{"/api/v1/words/random", "application/json", `"word": "serendipity"`},
+		{"/api/v1/words/random.json", "application/json", `"word": "serendipity"`},
+		{"/api/v1/words/serendipity", "application/json", `"word": "serendipity"`},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			rec := get(mux, tc.target)
+			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), tc.contentType) ||
+				!strings.Contains(rec.Body.String(), tc.want) {
+				t.Errorf("GET %s = (%d, %q, %s); want 200, %q and %q", tc.target, rec.Code,
+					rec.Header().Get("Content-Type"), rec.Body, tc.contentType, tc.want)
+			}
+		})
+	}
+}
+
+func TestProbesWithNoSnapshot(t *testing.T) {
+	st := newMemStore()
+	var pings atomic.Int32
+	st.ping = func(context.Context) error { pings.Add(1); return nil }
+	mux := handler.New(st, memSnapProvider{}, fakeClock{tz: "UTC"}, handler.Options{
+		RateLimitEnabled: true, RateLimitRPS: 1, RateLimitBurst: 1,
+	}).Routes()
+	get(mux, "/api/v1/meta") // Exhaust the application bucket.
+	live := get(mux, "/livez")
+	if live.Code != http.StatusOK || live.Body.String() != "{\"status\":\"ok\"}\n" ||
+		live.Header().Get("Cache-Control") != "no-store" || live.Header().Get("RateLimit-Limit") != "" || pings.Load() != 0 {
+		t.Fatalf("/livez = (%d, %s, %v), pings = %d", live.Code, live.Body, live.Header(), pings.Load())
+	}
+	for _, probe := range []string{"/readyz", "/healthz"} {
+		rec := get(mux, probe)
+		checkProblem(t, rec, http.StatusServiceUnavailable, "Snapshot Not Ready", "The service is temporarily unavailable.")
+		if got := rec.Header().Get("RateLimit-Limit"); got != "" {
+			t.Errorf("%s RateLimit-Limit = %q, want empty", probe, got)
+		}
+	}
+	if got := pings.Load(); got != 1 {
+		t.Errorf("readiness probes made %d pings, want 1 shared ping", got)
+	}
+}
+
+func TestDailyCacheControl(t *testing.T) {
+	clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+	mux := handler.New(newMemStore(), memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{}).Routes()
+	for _, tc := range []struct{ date, cacheControl string }{
+		{"2026-11-29", "public, max-age=43200"},
+		{"2026-11-28", "public, max-age=86400, immutable"},
+		{"2026-10-15", "public, max-age=60"},
+		{"1999-01-01", "public, max-age=60"},
+	} {
+		rec := get(mux, "/api/v1/daily?date="+tc.date)
+		if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusOK || got != tc.cacheControl {
+			t.Errorf("date %s = status %d, Cache-Control %q; want 200, %q", tc.date, rec.Code, got, tc.cacheControl)
+		}
+	}
 }

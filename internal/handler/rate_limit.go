@@ -1,0 +1,140 @@
+package handler
+
+import (
+	"container/list"
+	"math"
+	"net"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	maxForwardedForBytes   = 4 * 1024
+	maxForwardedForEntries = 32
+	maxLimiterClients      = 8192
+)
+
+func peerIP(remoteAddr string) netip.Addr {
+	host := remoteAddr
+	if addr, _, err := net.SplitHostPort(host); err == nil {
+		host = addr
+	}
+	client, _ := netip.ParseAddr(host)
+	return client.WithZone("").Unmap()
+}
+
+func extractClientIP(r *http.Request, trustedProxies []netip.Prefix) string {
+	client := peerIP(r.RemoteAddr)
+	if !client.IsValid() {
+		// Requests without a valid peer share a bucket and cannot use forwarding headers.
+		return ""
+	}
+	if !isTrustedProxy(client, trustedProxies) {
+		return client.String()
+	}
+
+	values := r.Header.Values("X-Forwarded-For")
+	if len(values) == 0 {
+		return client.String()
+	}
+	// Validate the size of the whole chain before trusting any of it.
+	bytes, entries := len(values)-1, 0 // Account for commas between header lines.
+	for _, value := range values {
+		bytes += len(value)
+		if bytes > maxForwardedForBytes {
+			return client.String()
+		}
+		entries += strings.Count(value, ",") + 1
+		if entries > maxForwardedForEntries {
+			return client.String()
+		}
+	}
+
+	for _, entry := range slices.Backward(strings.Split(strings.Join(values, ","), ",")) {
+		hop, err := netip.ParseAddr(strings.TrimSpace(entry))
+		if err != nil {
+			break
+		}
+		client = hop.WithZone("").Unmap()
+		if !isTrustedProxy(client, trustedProxies) {
+			break
+		}
+	}
+	return client.String()
+}
+
+func isTrustedProxy(addr netip.Addr, prefixes []netip.Prefix) bool {
+	for _, prefix := range prefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+type bucketState struct {
+	ip     string
+	tokens float64
+	last   time.Time
+}
+
+type ipLimiter struct {
+	mu      sync.Mutex
+	rps     float64
+	burst   int
+	clients map[string]*list.Element
+	recent  list.List // Most recently used first.
+}
+
+func newIPLimiter(rps float64, burst int) *ipLimiter {
+	if rps <= 0 {
+		rps = 25
+	}
+	if burst <= 0 {
+		burst = 50
+	}
+	return &ipLimiter{
+		rps:     rps,
+		burst:   burst,
+		clients: make(map[string]*list.Element),
+	}
+}
+
+func (l *ipLimiter) allow(ip string) (bool, int, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	now := time.Now()
+	elem, exists := l.clients[ip]
+	if !exists {
+		if len(l.clients) == maxLimiterClients {
+			oldest := l.recent.Back()
+			st := oldest.Value.(*bucketState)
+			// Evict only after the oldest bucket would have completely refilled.
+			if now.Sub(st.last).Seconds() < float64(l.burst)/l.rps {
+				return false, 0, 1
+			}
+			delete(l.clients, st.ip)
+			l.recent.Remove(oldest)
+		}
+		st := &bucketState{ip: ip, tokens: float64(l.burst - 1), last: now}
+		l.clients[ip] = l.recent.PushFront(st)
+		return true, l.burst - 1, 1
+	}
+
+	st := elem.Value.(*bucketState)
+	l.recent.MoveToFront(elem)
+	elapsed := now.Sub(st.last).Seconds()
+	st.last = now
+	st.tokens = math.Min(float64(l.burst), st.tokens+elapsed*l.rps)
+	if st.tokens >= 1.0 {
+		st.tokens -= 1.0
+		return true, int(st.tokens), 1
+	}
+	needed := (1.0 - st.tokens) / l.rps
+	return false, 0, int(math.Ceil(needed))
+}

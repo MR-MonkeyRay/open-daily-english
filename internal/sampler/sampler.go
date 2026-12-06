@@ -25,7 +25,9 @@ var POSBitMap = map[string]uint16{
 	"phrase": 256,
 }
 
-// WordEntry stores compact in-memory filter attributes (~32 bytes/entry) for fast sampling.
+// WordEntry holds the filter attributes used to build a snapshot.
+// CEFR and NGSLTier are the database enum values. NewSnapshot stores
+// the filter attributes in a compact, immutable index.
 type WordEntry struct {
 	ID            uint32
 	WordLen       uint8
@@ -37,6 +39,18 @@ type WordEntry struct {
 	DailyEligible bool
 }
 
+// wordIndexEntry is 16 bytes. Its tag range indexes the snapshot's flat slice of tag IDs.
+type wordIndexEntry struct {
+	id       uint32
+	tagStart uint32
+	tagCount uint16
+	posMask  uint16
+	cefr     uint8
+	ngsl     uint8
+	wordLen  uint8
+	diff     uint8
+}
+
 // QuoteEntry stores compact quote filter attributes in memory.
 type QuoteEntry struct {
 	ID       uint32
@@ -46,14 +60,15 @@ type QuoteEntry struct {
 
 // WordFilter defines multi-dimensional random word sampling constraints.
 type WordFilter struct {
-	Count   int
-	Seed    string
-	CEFRs   map[string]bool
-	Tags    map[string]bool
-	POSMask uint16
-	Diff    int // 0 = unset, 1..5
-	MinLen  int
-	MaxLen  int
+	CoreOnly bool // Limit sampling to daily-eligible words, when there are any.
+	Count    int
+	Seed     string
+	CEFRs    map[string]bool
+	Tags     map[string]bool
+	POSMask  uint16
+	Diff     int // 0 = unset, 1..5
+	MinLen   int
+	MaxLen   int
 }
 
 // QuoteFilter defines random quote sampling constraints.
@@ -72,7 +87,12 @@ type Snapshot struct {
 	ExampleCount  int
 	QuoteCount    int
 	UpdatedAt     string
-	Words         []WordEntry
+	words         []wordIndexEntry
+	coreIndexes   []uint32
+	cefrNames     []string
+	ngslNames     []string
+	tagIDs        []uint32
+	tagNames      []string
 	AllWordIDs    []uint32
 	DailyWordIDs  []uint32
 	Quotes        []QuoteEntry
@@ -83,7 +103,7 @@ type Snapshot struct {
 	QuoteCatStats []lexicon.TagStat
 }
 
-// NewSnapshot constructs an immutable Snapshot and precomputes tag statistics and ID pools.
+// NewSnapshot constructs an immutable Snapshot and precomputes statistics and ID pools.
 func NewSnapshot(
 	version uint64,
 	wordCount, exampleCount, quoteCount int,
@@ -91,36 +111,108 @@ func NewSnapshot(
 	words []WordEntry,
 	quotes []QuoteEntry,
 ) *Snapshot {
-	cefrCounts := map[string]int{}
-	posCounts := map[string]int{}
-	tagCounts := map[string]int{}
+	builder := NewWordIndexBuilder(len(words))
+	for _, w := range words {
+		builder.Add(w)
+	}
+	return builder.Snapshot(version, wordCount, exampleCount, quoteCount, updatedAt, quotes)
+}
+
+// WordIndexBuilder builds the word index incrementally so the loader can stream rows.
+type WordIndexBuilder struct {
+	index      *Snapshot
+	cefrCounts map[string]int
+	posCounts  map[string]int
+	tagCounts  map[string]int
+	cefrIDs    map[string]uint8
+	ngslIDs    map[string]uint8
+	tagIDs     map[string]uint32
+}
+
+// NewWordIndexBuilder reserves room for the given number of words.
+func NewWordIndexBuilder(capacity int) *WordIndexBuilder {
+	return &WordIndexBuilder{
+		index: &Snapshot{
+			words:      make([]wordIndexEntry, 0, capacity),
+			AllWordIDs: make([]uint32, 0, capacity),
+			cefrNames:  []string{""},
+			ngslNames:  []string{""},
+		},
+		cefrCounts: make(map[string]int),
+		posCounts:  make(map[string]int),
+		tagCounts:  make(map[string]int),
+		cefrIDs:    map[string]uint8{"": 0},
+		ngslIDs:    map[string]uint8{"": 0},
+		tagIDs:     make(map[string]uint32),
+	}
+}
+
+// Add indexes one word in input order.
+func (b *WordIndexBuilder) Add(w WordEntry) {
+	s := b.index
+	if w.DailyEligible {
+		s.DailyWordIDs = append(s.DailyWordIDs, w.ID)
+		s.coreIndexes = append(s.coreIndexes, uint32(len(s.words)))
+	}
+	s.AllWordIDs = append(s.AllWordIDs, w.ID)
+
+	entry := wordIndexEntry{
+		id: w.ID, wordLen: w.WordLen, posMask: w.POSMask, diff: uint8(diffTier(w)),
+		cefr:     intern(strings.ToUpper(w.CEFR), b.cefrIDs, &s.cefrNames),
+		ngsl:     intern(strings.ToLower(w.NGSLTier), b.ngslIDs, &s.ngslNames),
+		tagStart: uint32(len(s.tagIDs)), tagCount: uint16(len(w.Tags)),
+	}
+	for _, tag := range w.Tags {
+		s.tagIDs = append(s.tagIDs, intern(tag, b.tagIDs, &s.tagNames))
+		if tag != "" {
+			b.tagCounts[tag]++
+		}
+	}
+	s.words = append(s.words, entry)
+
+	if w.CEFR != "" {
+		b.cefrCounts[w.CEFR]++
+	}
+	for posName, bit := range POSBitMap {
+		if w.POSMask&bit != 0 {
+			b.posCounts[posName]++
+		}
+	}
+}
+
+// intern shares the names behind the snapshot's filter codes.
+func intern[T uint8 | uint32](name string, ids map[string]T, names *[]string) T {
+	if code, ok := ids[name]; ok {
+		return code
+	}
+	code := T(len(*names))
+	ids[name] = code
+	*names = append(*names, name)
+	return code
+}
+
+// WordCount returns the number of words added to the builder.
+func (b *WordIndexBuilder) WordCount() int { return len(b.index.words) }
+
+// Snapshot finalizes the index. Do not reuse the builder after this call.
+func (b *WordIndexBuilder) Snapshot(
+	version uint64, wordCount, exampleCount, quoteCount int, updatedAt string, quotes []QuoteEntry,
+) *Snapshot {
+	s := b.index
+	s.Version = version
+	s.WordCount = wordCount
+	s.ExampleCount = exampleCount
+	s.QuoteCount = quoteCount
+	s.UpdatedAt = updatedAt
+	if len(s.DailyWordIDs) == 0 || len(s.DailyWordIDs) == len(s.AllWordIDs) {
+		s.DailyWordIDs = s.AllWordIDs
+		s.coreIndexes = nil
+	}
+	s.CEFRStats = sortedTagStats(b.cefrCounts, true)
+	s.POSStats = sortedTagStats(b.posCounts, false)
+	s.TagStats = sortedTagStats(b.tagCounts, false)
+
 	catCounts := map[string]int{}
-
-	allWordIDs := make([]uint32, len(words))
-	dailyIDs := make([]uint32, 0, len(words)/2+1)
-
-	for i, w := range words {
-		allWordIDs[i] = w.ID
-		if w.DailyEligible {
-			dailyIDs = append(dailyIDs, w.ID)
-		}
-		if w.CEFR != "" {
-			cefrCounts[w.CEFR]++
-		}
-		for posName, bit := range POSBitMap {
-			if (w.POSMask & bit) != 0 {
-				posCounts[posName]++
-			}
-		}
-		for _, t := range w.Tags {
-			if t != "" {
-				tagCounts[t]++
-			}
-		}
-	}
-	if len(dailyIDs) == 0 {
-		dailyIDs = allWordIDs
-	}
 
 	allQuoteIDs := make([]uint32, len(quotes))
 	for i, q := range quotes {
@@ -130,43 +222,44 @@ func NewSnapshot(
 		}
 	}
 
-	return &Snapshot{
-		Version:       version,
-		WordCount:     wordCount,
-		ExampleCount:  exampleCount,
-		QuoteCount:    quoteCount,
-		UpdatedAt:     updatedAt,
-		Words:         words,
-		AllWordIDs:    allWordIDs,
-		DailyWordIDs:  dailyIDs,
-		Quotes:        quotes,
-		AllQuoteIDs:   allQuoteIDs,
-		CEFRStats:     sortedTagStats(cefrCounts, true),
-		POSStats:      sortedTagStats(posCounts, false),
-		TagStats:      sortedTagStats(tagCounts, false),
-		QuoteCatStats: sortedTagStats(catCounts, false),
-	}
+	s.Quotes = quotes
+	s.AllQuoteIDs = allQuoteIDs
+	s.QuoteCatStats = sortedTagStats(catCounts, false)
+	return s
 }
+
+// HasWords reports whether the in-memory index contains any words.
+func (s *Snapshot) HasWords() bool { return len(s.words) > 0 }
 
 // SampleWords returns up to f.Count uniformly sampled word IDs matching f without replacement.
 // If no entries match f, SampleWords returns nil without silently degrading to unfiltered words.
 func (s *Snapshot) SampleWords(f WordFilter) []uint32 {
-	if s == nil || len(s.Words) == 0 || f.Count <= 0 {
+	if s == nil || !s.HasWords() || f.Count <= 0 {
 		return nil
+	}
+	pool := s.AllWordIDs
+	if f.CoreOnly {
+		pool = s.DailyWordIDs
 	}
 	hasFilter := len(f.CEFRs) > 0 || len(f.Tags) > 0 || f.POSMask != 0 || f.Diff > 0 || f.MinLen > 0 || f.MaxLen > 0
 	if !hasFilter {
-		return pickUniform(s.AllWordIDs, f.Count, f.Seed)
+		return pickUniform(pool, f.Count, f.Seed)
 	}
 
+	match := s.wordMatcher(f)
 	candidates := make([]uint32, 0, 256)
-	for _, w := range s.Words {
-		if matchesWord(w, f) {
-			candidates = append(candidates, w.ID)
+	if f.CoreOnly && s.coreIndexes != nil {
+		for _, idx := range s.coreIndexes {
+			if w := s.words[idx]; match.matches(w, s.tagIDs) {
+				candidates = append(candidates, w.id)
+			}
 		}
-	}
-	if len(candidates) == 0 {
-		return nil
+	} else {
+		for _, w := range s.words {
+			if match.matches(w, s.tagIDs) {
+				candidates = append(candidates, w.id)
+			}
+		}
 	}
 	return pickUniform(candidates, f.Count, f.Seed)
 }
@@ -201,10 +294,11 @@ func (s *Snapshot) SampleQuotes(f QuoteFilter) []uint32 {
 }
 
 // PickDaily deterministically selects one eligible word ID and one quote ID from HMAC(salt, dateStr),
-// excluding IDs present in recentWords and recentQuotes whenever unshown entries remain.
+// preferring IDs absent from the recent history, then IDs with the oldest last-seen date.
+// Recent appearances are YYYY-MM-DD dates, keyed by ID.
 func (s *Snapshot) PickDaily(
 	salt, dateStr string,
-	recentWords, recentQuotes map[uint32]bool,
+	recentWords, recentQuotes map[uint32]string,
 ) (wordID uint32, quoteID uint32) {
 	if s == nil {
 		return 0, 0
@@ -215,66 +309,81 @@ func (s *Snapshot) PickDaily(
 	wHash := binary.BigEndian.Uint64(sum[0:8])
 	qHash := binary.BigEndian.Uint64(sum[8:16])
 
-	if len(s.DailyWordIDs) > 0 {
-		eligibleW := make([]uint32, 0, len(s.DailyWordIDs))
-		for _, id := range s.DailyWordIDs {
-			if !recentWords[id] {
-				eligibleW = append(eligibleW, id)
-			}
-		}
-		if len(eligibleW) == 0 {
-			eligibleW = s.DailyWordIDs
-		}
-		wordID = eligibleW[wHash%uint64(len(eligibleW))]
-	}
-
-	if len(s.Quotes) > 0 {
-		eligibleQ := make([]uint32, 0, len(s.Quotes))
-		for _, q := range s.Quotes {
-			if !recentQuotes[q.ID] {
-				eligibleQ = append(eligibleQ, q.ID)
-			}
-		}
-		if len(eligibleQ) == 0 {
-			eligibleQ = s.AllQuoteIDs
-		}
-		quoteID = eligibleQ[qHash%uint64(len(eligibleQ))]
-	}
-	return wordID, quoteID
+	return pickLeastRecent(s.DailyWordIDs, recentWords, wHash), pickLeastRecent(s.AllQuoteIDs, recentQuotes, qHash)
 }
 
-func matchesWord(w WordEntry, f WordFilter) bool {
-	if f.MinLen > 0 && int(w.WordLen) < f.MinLen {
-		return false
+func pickLeastRecent(ids []uint32, lastSeen map[uint32]string, hash uint64) uint32 {
+	if len(ids) == 0 {
+		return 0
 	}
-	if f.MaxLen > 0 && int(w.WordLen) > f.MaxLen {
-		return false
+	if len(lastSeen) == 0 {
+		return ids[hash%uint64(len(ids))]
 	}
-	if f.POSMask != 0 && (w.POSMask&f.POSMask) == 0 {
-		return false
-	}
-	if len(f.CEFRs) > 0 && !f.CEFRs[strings.ToUpper(w.CEFR)] {
-		return false
-	}
-	if f.Diff > 0 && diffTier(w) != f.Diff {
-		return false
-	}
-	if len(f.Tags) > 0 {
-		matched := false
-		for _, t := range w.Tags {
-			if f.Tags[t] {
-				matched = true
-				break
-			}
+	candidates := make([]uint32, 0, len(ids))
+	oldest := lastSeen[ids[0]]
+	for _, id := range ids {
+		seen := lastSeen[id] // An absent ID sorts before all dates.
+		if seen < oldest {
+			oldest = seen
+			candidates = candidates[:0]
 		}
-		if !matched && w.NGSLTier != "" && f.Tags[strings.ToLower(w.NGSLTier)] {
-			matched = true
-		}
-		if !matched {
-			return false
+		if seen == oldest {
+			candidates = append(candidates, id)
 		}
 	}
-	return true
+	return candidates[hash%uint64(len(candidates))]
+}
+
+type wordMatcher struct {
+	cefrs, ngsl [256]bool
+	tags        []bool
+	posMask     uint16
+	checkCEFR   bool
+	checkTags   bool
+	diff        int
+	minLen      int
+	maxLen      int
+}
+
+func (s *Snapshot) wordMatcher(f WordFilter) wordMatcher {
+	m := wordMatcher{
+		checkCEFR: len(f.CEFRs) != 0, checkTags: len(f.Tags) != 0,
+		posMask: f.POSMask, diff: f.Diff, minLen: f.MinLen, maxLen: f.MaxLen,
+	}
+	if m.checkCEFR {
+		for code, name := range s.cefrNames {
+			m.cefrs[code] = f.CEFRs[name]
+		}
+	}
+	if m.checkTags {
+		m.tags = make([]bool, len(s.tagNames))
+		for id, tag := range s.tagNames {
+			m.tags[id] = f.Tags[tag]
+		}
+		for code, name := range s.ngslNames {
+			m.ngsl[code] = name != "" && f.Tags[name]
+		}
+	}
+	return m
+}
+
+func (m *wordMatcher) matches(w wordIndexEntry, tagIDs []uint32) bool {
+	if m.minLen > 0 && int(w.wordLen) < m.minLen || m.maxLen > 0 && int(w.wordLen) > m.maxLen {
+		return false
+	}
+	if m.posMask != 0 && w.posMask&m.posMask == 0 || m.checkCEFR && !m.cefrs[w.cefr] ||
+		m.diff > 0 && int(w.diff) != m.diff {
+		return false
+	}
+	if !m.checkTags || m.ngsl[w.ngsl] {
+		return true
+	}
+	for _, id := range tagIDs[w.tagStart : w.tagStart+uint32(w.tagCount)] {
+		if m.tags[id] {
+			return true
+		}
+	}
+	return false
 }
 
 func diffTier(w WordEntry) int {

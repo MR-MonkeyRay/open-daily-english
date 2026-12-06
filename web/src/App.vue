@@ -4,12 +4,12 @@
       <div class="brand-group">
         <h1 class="brand-title">Open Daily English · 开放每日英语</h1>
         <p class="brand-subtitle">
-          免鉴权中英双语每日一词、0ms 随机探索与 8 格式公共开放 API
+          免鉴权中英双语每日一词、随机探索与 8 格式公共开放 API
         </p>
       </div>
       <div class="status-strip">
-        <span class="status-pill status-pill-accent">
-          {{ serviceMeta?.version ?? 'v0.1.1' }} · Dataset v{{ serviceMeta?.dataset_version ?? dailyMeta?.dataset_version ?? 1 }}
+        <span v-if="versionBadgeLabel" class="status-pill status-pill-accent">
+          {{ versionBadgeLabel }}
         </span>
         <span v-if="serviceMeta" class="status-pill">
           词条 {{ serviceMeta.word_count }} · 例句 {{ serviceMeta.example_count }} · 名言 {{ serviceMeta.quote_count }}
@@ -20,11 +20,19 @@
         <span class="status-pill">
           距零点更新 {{ formattedRollover }}
         </span>
+        <button
+          type="button"
+          class="chip-btn theme-toggle-btn"
+          :aria-label="`切换主题，当前：${theme.themeLabel.value}`"
+          @click="theme.cycleTheme"
+        >
+          主题：{{ theme.themeLabel.value }}
+        </button>
       </div>
     </header>
 
     <main class="main-grid">
-      <!-- Left Column: Authoritative Daily Edition -->
+      <!-- Left Column: Daily Edition -->
       <section class="surface-panel" aria-labelledby="daily-heading">
         <div class="panel-header">
           <div class="panel-title-group">
@@ -39,7 +47,7 @@
               class="control-input"
               type="date"
               :max="maxSelectableDate"
-              @change="loadDailyEdition(selectedDate)"
+              @change="onDateInputChange"
             >
             <button
               type="button"
@@ -69,111 +77,31 @@
           {{ dailyError }}
         </div>
 
-        <div v-if="dailyMeta?.fallback_from_date" class="notice-banner">
-          历史日期 {{ dailyMeta.fallback_from_date }} 未预生成独立刊期，已按确定性种子为您呈现当日词卡。
+        <div
+          v-if="dailyMeta?.fallback_from_date"
+          class="notice-banner"
+          role="status"
+        >
+          <template
+            v-if="dailyEdition && dailyEdition.date !== dailyMeta.fallback_from_date"
+          >
+            历史日期 {{ dailyMeta.fallback_from_date }} 未留存独立刊期，已为您回退至最近一期已发布刊期（{{ dailyEdition.date }}）。
+          </template>
+          <template v-else>
+            历史日期 {{ dailyMeta.fallback_from_date }} 未留存独立刊期，已为您呈现回退刊期。
+          </template>
         </div>
 
-        <article v-if="dailyEdition" class="word-card">
-          <div class="word-headline-row">
-            <h3 class="headword">{{ dailyEdition.word.word }}</h3>
-            <div class="badge-row">
-              <span
-                v-if="dailyEdition.word.cefr"
-                class="meta-badge meta-badge-cefr"
-              >
-                CEFR {{ dailyEdition.word.cefr }}
-              </span>
-              <span
-                v-if="dailyEdition.word.oxford_3000"
-                class="meta-badge meta-badge-oxford"
-              >
-                Oxford 3000
-              </span>
-              <span v-if="dailyEdition.word.collins" class="meta-badge">
-                Collins {{ dailyEdition.word.collins }}★
-              </span>
-              <span v-if="dailyEdition.word.ngsl_tier" class="meta-badge">
-                {{ dailyEdition.word.ngsl_tier }}
-              </span>
-            </div>
-          </div>
-
-          <div v-if="dailyEdition.word.ipa" class="ipa-row">
-            <button
-              v-if="dailyEdition.word.ipa.uk"
-              type="button"
-              class="ipa-btn"
-              @click="speakWord(dailyEdition.word.word, 'en-GB')"
-            >
-              <span>UK {{ dailyEdition.word.ipa.uk }}</span>
-              <span aria-hidden="true">🔊</span>
-            </button>
-            <button
-              v-if="dailyEdition.word.ipa.us"
-              type="button"
-              class="ipa-btn"
-              @click="speakWord(dailyEdition.word.word, 'en-US')"
-            >
-              <span>US {{ dailyEdition.word.ipa.us }}</span>
-              <span aria-hidden="true">🔊</span>
-            </button>
-          </div>
-
-          <ul v-if="dailyEdition.word.senses?.length" class="sense-list">
-            <li
-              v-for="(sense, idx) in dailyEdition.word.senses"
-              :key="idx"
-              class="sense-item"
-            >
-              <span class="sense-pos">{{ sense.pos }}</span>
-              <span v-if="sense.zh" class="sense-zh">{{ sense.zh }}</span>
-              <span v-if="sense.en" class="sense-en">{{ sense.en }}</span>
-            </li>
-          </ul>
-
-          <div v-if="dailyEdition.word.exchange" class="exchange-row">
-            <span>词形变化:</span>
-            <span
-              v-for="(val, key) in dailyEdition.word.exchange"
-              :key="key"
-            >
-              {{ formatExchangeLabel(String(key)) }}: {{ val }}
-            </span>
-          </div>
-
-          <template v-if="dailyEdition.word.examples?.length">
-            <p class="section-subhead">双语例句 · Attributed Examples</p>
-            <ul class="example-list">
-              <li
-                v-for="(ex, idx) in dailyEdition.word.examples"
-                :key="idx"
-                class="example-item"
-              >
-                <p class="example-en">{{ ex.en }}</p>
-                <p class="example-zh">{{ ex.zh }}</p>
-                <p class="attribution-line">
-                  来源: {{ ex.source }} · {{ ex.license }} ({{ ex.attribution }})
-                </p>
-              </li>
-            </ul>
-          </template>
-
-          <div class="quote-box">
-            <p class="quote-en">“{{ dailyEdition.quote.en }}”</p>
-            <p class="quote-zh">{{ dailyEdition.quote.zh }}</p>
-            <div class="quote-meta-row">
-              <span>— {{ dailyEdition.quote.author }} · {{ dailyEdition.quote.category }}</span>
-              <span>{{ dailyEdition.quote.source }} ({{ dailyEdition.quote.license }})</span>
-            </div>
-          </div>
-        </article>
+        <WordCard v-if="dailyEdition" :word="dailyEdition.word">
+          <QuoteBox :quote="dailyEdition.quote" />
+        </WordCard>
       </section>
 
-      <!-- Right Column: 0ms Prefetch Random Explorer -->
+      <!-- Right Column: Prefetched Random Explorer -->
       <section class="surface-panel" aria-labelledby="random-heading">
         <div class="panel-header">
           <div class="panel-title-group">
-            <p class="panel-kicker">Random Explorer · 内存分桶采样 + 滑动预取</p>
+            <p class="panel-kicker">Random Explorer · 内存快照随机抽样 + 滑动预取</p>
             <h2 id="random-heading" class="panel-title">随机词卡与词典检索</h2>
           </div>
           <span class="queue-indicator">
@@ -266,8 +194,8 @@
             <button
               type="button"
               class="btn btn-secondary"
-              :disabled="!prefetch.canGoBack.value"
-              @click="prefetch.previousWord()"
+              :disabled="!canGoBackRandom"
+              @click="showPreviousRandomWord"
             >
               ← 上一词
             </button>
@@ -277,7 +205,7 @@
               :disabled="prefetch.isLoading.value"
               @click="showNextRandomWord"
             >
-              换一词 (0ms) →
+              换一词 →
             </button>
           </div>
           <button
@@ -297,179 +225,29 @@
           {{ lookupError || prefetch.errorMessage.value }}
         </div>
 
-        <article v-if="displayedRandomWord" class="word-card">
-          <div class="word-headline-row">
-            <h3 class="headword">{{ displayedRandomWord.word }}</h3>
-            <div class="badge-row">
-              <span
-                v-if="displayedRandomWord.cefr"
-                class="meta-badge meta-badge-cefr"
-              >
-                CEFR {{ displayedRandomWord.cefr }}
-              </span>
-              <span
-                v-if="displayedRandomWord.oxford_3000"
-                class="meta-badge meta-badge-oxford"
-              >
-                Oxford 3000
-              </span>
-              <span
-                v-for="tag in displayedRandomWord.tags ?? []"
-                :key="tag"
-                class="meta-badge"
-              >
-                {{ tag }}
-              </span>
-            </div>
-          </div>
+        <WordCard v-if="displayedRandomWord" :word="displayedRandomWord" />
 
-          <div v-if="displayedRandomWord.ipa" class="ipa-row">
-            <button
-              v-if="displayedRandomWord.ipa.uk"
-              type="button"
-              class="ipa-btn"
-              @click="speakWord(displayedRandomWord.word, 'en-GB')"
-            >
-              <span>UK {{ displayedRandomWord.ipa.uk }}</span>
-              <span aria-hidden="true">🔊</span>
-            </button>
-            <button
-              v-if="displayedRandomWord.ipa.us"
-              type="button"
-              class="ipa-btn"
-              @click="speakWord(displayedRandomWord.word, 'en-US')"
-            >
-              <span>US {{ displayedRandomWord.ipa.us }}</span>
-              <span aria-hidden="true">🔊</span>
-            </button>
-          </div>
-
-          <ul v-if="displayedRandomWord.senses?.length" class="sense-list">
-            <li
-              v-for="(sense, idx) in displayedRandomWord.senses"
-              :key="idx"
-              class="sense-item"
-            >
-              <span class="sense-pos">{{ sense.pos }}</span>
-              <span v-if="sense.zh" class="sense-zh">{{ sense.zh }}</span>
-              <span v-if="sense.en" class="sense-en">{{ sense.en }}</span>
-            </li>
-          </ul>
-
-          <template v-if="displayedRandomWord.examples?.length">
-            <p class="section-subhead">双语例句 · Attributed Examples</p>
-            <ul class="example-list">
-              <li
-                v-for="(ex, idx) in displayedRandomWord.examples"
-                :key="idx"
-                class="example-item"
-              >
-                <p class="example-en">{{ ex.en }}</p>
-                <p class="example-zh">{{ ex.zh }}</p>
-                <p class="attribution-line">
-                  来源: {{ ex.source }} · {{ ex.license }}
-                </p>
-              </li>
-            </ul>
-          </template>
-        </article>
-
-        <div v-if="randomQuote" class="quote-box">
-          <p class="quote-en">“{{ randomQuote.en }}”</p>
-          <p class="quote-zh">{{ randomQuote.zh }}</p>
-          <div class="quote-meta-row">
-            <span>— {{ randomQuote.author }} · {{ randomQuote.category }}</span>
-            <span>{{ randomQuote.source }} ({{ randomQuote.license }})</span>
-          </div>
-        </div>
+        <QuoteBox v-if="randomQuote" :quote="randomQuote" />
       </section>
     </main>
 
     <!-- Live Multi-Format API Playground -->
-    <section class="surface-panel" aria-labelledby="playground-heading">
-      <div class="panel-header">
-        <div class="panel-title-group">
-          <p class="panel-kicker">Dual-Track Content Negotiation · 8 种输出格式</p>
-          <h2 id="playground-heading" class="panel-title">
-            多格式公共 API 实时调试台
-          </h2>
-        </div>
-        <div class="playground-controls">
-          <div class="field-group">
-            <label class="field-label" for="pg-endpoint">API 端点</label>
-            <select
-              id="pg-endpoint"
-              v-model="playgroundEndpoint"
-              class="control-select"
-              @change="onEndpointChange"
-            >
-              <option value="/api/v1/daily">GET /api/v1/daily (今日英语)</option>
-              <option value="/api/v1/words/random">GET /api/v1/words/random (随机单词)</option>
-              <option value="/api/v1/quotes/random">GET /api/v1/quotes/random (随机名言)</option>
-              <option value="/api/v1/daily/history">GET /api/v1/daily/history (历史刊期)</option>
-              <option value="/api/v1/meta">GET /api/v1/meta (数据集元数据)</option>
-            </select>
-          </div>
-          <button
-            type="button"
-            class="btn btn-primary"
-            :disabled="playgroundLoading"
-            @click="runPlaygroundRequest"
-          >
-            {{ playgroundLoading ? '请求中...' : '发送实时请求' }}
-          </button>
-        </div>
-      </div>
-
-      <div class="format-tabs" role="tablist" aria-label="输出格式切换">
-        <button
-          v-for="fmt in supportedPlaygroundFormats"
-          :key="fmt"
-          type="button"
-          class="chip-btn"
-          :class="{'chip-btn-active': playgroundFormat === fmt}"
-          @click="selectPlaygroundFormat(fmt)"
-        >
-          {{ fmt.toUpperCase() }}
-        </button>
-      </div>
-
-      <div class="curl-bar">
-        <code class="curl-text">{{ curlPreview }}</code>
-        <button
-          type="button"
-          class="btn btn-secondary"
-          @click="copyCurlCommand"
-        >
-          {{ copiedCurl ? '已复制' : '复制 cURL' }}
-        </button>
-      </div>
-
-      <div v-if="playgroundHeaders.length > 0" class="headers-bar">
-        <span
-          v-for="hdr in playgroundHeaders"
-          :key="hdr"
-          class="status-pill"
-        >
-          {{ hdr }}
-        </span>
-      </div>
-
-      <div v-if="playgroundFormat === 'svg'" class="svg-preview-box">
-        <img
-          :src="playgroundRequestUrl"
-          alt="Open Daily English SVG Card Preview"
-          class="svg-preview-img"
-        >
-      </div>
-
-      <pre class="code-viewer"><code>{{ playgroundOutput }}</code></pre>
-    </section>
+    <ApiPlayground :effective-theme="theme.effectiveTheme.value" />
 
     <footer class="site-footer">
       <div>
         <strong>开源语料署名 (Open Corpus Attribution):</strong>
-        词典底座融合自 skywind3000/ECDICT (MIT)、Kaikki.org / Wiktionary (CC BY-SA 4.0)、Open English WordNet 2025+ (CC BY 4.0)、Chinese Open Wordnet v1.1、CEFR-J v1.5 &amp; NGSL 1.2 (CC BY-SA 4.0)，双语例句与名言源自 Tatoeba / ManyThings.org (CC BY 2.0 FR / CC0 1.0) 及 Wikiquote (CC BY-SA 4.0)。
+        <template v-if="footerAttributions.length > 0">
+          {{ footerAttributions.join('；') }}
+        </template>
+        <template v-else>
+          开源语料署名清单暂时无法加载，请参阅项目 README 的<a
+            class="footer-link"
+            href="https://github.com/MR-MonkeyRay/open-daily-english#引用数据与合规说明"
+            target="_blank"
+            rel="noopener noreferrer"
+          >「引用数据与合规说明」</a>。
+        </template>
       </div>
       <div class="footer-links">
         <a class="footer-link" href="/api/v1/meta" target="_blank" rel="noopener noreferrer">
@@ -493,62 +271,23 @@
 
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, reactive, ref} from 'vue';
+import ApiPlayground from './components/ApiPlayground.vue';
+import QuoteBox from './components/QuoteBox.vue';
+import WordCard from './components/WordCard.vue';
 import {useWordPrefetchQueue} from './composables/prefetch_queue';
+import {useTheme} from './composables/theme';
 import type {
   ApiEnvelope,
   BilingualQuote,
   DailyEdition,
   LexicalWord,
-  OutputFormat,
   RandomFilterOptions,
   ResponseMeta,
   ServiceMeta,
   TagStat,
 } from './types';
 
-const ALL_FORMATS: readonly OutputFormat[] = [
-  'json',
-  'text',
-  'csv',
-  'xml',
-  'yaml',
-  'markdown',
-  'svg',
-  'js',
-];
-
-const HISTORY_FORMATS: readonly OutputFormat[] = [
-  'json',
-  'csv',
-  'xml',
-  'yaml',
-  'markdown',
-];
-
-const META_FORMATS: readonly OutputFormat[] = ['json', 'yaml'];
-
-const FORMAT_ACCEPT_MAP: Record<OutputFormat, string> = {
-  json: 'application/json',
-  text: 'text/plain',
-  csv: 'text/csv',
-  xml: 'application/xml',
-  yaml: 'application/yaml',
-  markdown: 'text/markdown',
-  svg: 'image/svg+xml',
-  js: 'application/javascript',
-};
-
-const EXCHANGE_LABELS: Record<string, string> = {
-  p: '过去式',
-  d: '过去分词',
-  i: '现在分词',
-  '3': '三单',
-  r: '比较级',
-  t: '最高级',
-  s: '复数',
-  '0': '词干',
-};
-
+const theme = useTheme();
 const serviceMeta = ref<ServiceMeta | null>(null);
 const dailyEdition = ref<DailyEdition | null>(null);
 const dailyMeta = ref<ResponseMeta | null>(null);
@@ -570,14 +309,26 @@ const lookupQuery = ref<string>('');
 const lookupError = ref<string>('');
 const randomQuote = ref<BilingualQuote | null>(null);
 
-const playgroundEndpoint = ref<string>('/api/v1/daily');
-const playgroundFormat = ref<OutputFormat>('json');
-const playgroundOutput = ref<string>('');
-const playgroundHeaders = ref<string[]>([]);
-const playgroundLoading = ref<boolean>(false);
-const copiedCurl = ref<boolean>(false);
-
 let countdownTimer: number | null = null;
+let rolloverDeadlineMs: number | null = null;
+let rolloverRefreshInFlight = false;
+let rolloverRefreshPending = false;
+let dailySeq = 0;
+let lookupSeq = 0;
+
+const versionBadgeLabel = computed<string>(() => {
+  const parts: string[] = [];
+  const version = serviceMeta.value?.version?.trim();
+  if (version) {
+    parts.push(version);
+  }
+  const datasetVersion =
+    serviceMeta.value?.dataset_version ?? dailyMeta.value?.dataset_version;
+  if (typeof datasetVersion === 'number' && Number.isFinite(datasetVersion)) {
+    parts.push(`Dataset v${datasetVersion}`);
+  }
+  return parts.join(' · ');
+});
 
 const serverDateLabel = computed<string>(
   () =>
@@ -601,8 +352,22 @@ const availableTags = computed<TagStat[]>(
   () => serviceMeta.value?.tags ?? [],
 );
 
+const footerAttributions = computed<string[]>(() => {
+  const items = serviceMeta.value?.attributions;
+  if (!Array.isArray(items)) {
+    return [];
+  }
+  return items.map((item) => item.trim()).filter((item) => item.length > 0);
+});
+
 const displayedRandomWord = computed<LexicalWord | null>(
   () => lookedUpWord.value ?? prefetch.currentWord.value,
+);
+
+const canGoBackRandom = computed<boolean>(
+  () =>
+    prefetch.canGoBack.value ||
+    (lookedUpWord.value !== null && prefetch.currentWord.value !== null),
 );
 
 const formattedRollover = computed<string>(() => {
@@ -612,49 +377,6 @@ const formattedRollover = computed<string>(() => {
   const secs = String(total % 60).padStart(2, '0');
   return `${hrs}:${mins}:${secs}`;
 });
-
-const supportedPlaygroundFormats = computed<readonly OutputFormat[]>(() => {
-  if (playgroundEndpoint.value === '/api/v1/meta') {
-    return META_FORMATS;
-  }
-  if (playgroundEndpoint.value === '/api/v1/daily/history') {
-    return HISTORY_FORMATS;
-  }
-  return ALL_FORMATS;
-});
-
-const playgroundRequestUrl = computed<string>(() => {
-  const params = new URLSearchParams();
-  params.set('format', playgroundFormat.value);
-  if (playgroundEndpoint.value === '/api/v1/words/random') {
-    params.set('count', '2');
-  } else if (playgroundEndpoint.value === '/api/v1/daily/history') {
-    params.set('days', '5');
-  }
-  return `${playgroundEndpoint.value}?${params.toString()}`;
-});
-
-const curlPreview = computed<string>(() => {
-  const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:10620';
-  const accept = FORMAT_ACCEPT_MAP[playgroundFormat.value];
-  return `curl -i -H 'Accept: ${accept}' '${origin}${playgroundRequestUrl.value}'`;
-});
-
-function formatExchangeLabel(code: string): string {
-  return EXCHANGE_LABELS[code] ?? code;
-}
-
-function speakWord(text: string, lang: 'en-GB' | 'en-US'): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    return;
-  }
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = lang;
-  utterance.rate = 0.94;
-  window.speechSynthesis.speak(utterance);
-}
 
 async function loadServiceMeta(): Promise<void> {
   try {
@@ -688,29 +410,139 @@ async function loadDailyHistory(): Promise<void> {
   }
 }
 
-async function loadDailyEdition(dateParam = ''): Promise<void> {
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidIsoDate(raw: string): boolean {
+  if (!ISO_DATE_RE.test(raw)) {
+    return false;
+  }
+  const [yearStr, monthStr, dayStr] = raw.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+function readInitialDateFromUrl(): {date: string; hadInvalid: boolean} {
+  if (typeof window === 'undefined') {
+    return {date: '', hadInvalid: false};
+  }
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get('date');
+  if (raw === null) {
+    return {date: '', hadInvalid: false};
+  }
+  const trimmed = raw.trim();
+  if (!isValidIsoDate(trimmed)) {
+    return {date: '', hadInvalid: true};
+  }
+  return {date: trimmed, hadInvalid: false};
+}
+
+function syncDateQueryParam(dateStr: string | null): void {
+  if (typeof window === 'undefined' || !window.history?.replaceState) {
+    return;
+  }
+  const url = new URL(window.location.href);
+  if (dateStr) {
+    url.searchParams.set('date', dateStr);
+  } else {
+    url.searchParams.delete('date');
+  }
+  const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (nextUrl !== currentUrl) {
+    window.history.replaceState(window.history.state, '', nextUrl);
+  }
+}
+
+async function loadDailyEdition(
+  dateParam = '',
+  options: {fromInitialUrl?: boolean} = {},
+): Promise<void> {
+  const reqSeq = ++dailySeq;
   dailyError.value = '';
+  if (
+    options.fromInitialUrl &&
+    dateParam &&
+    maxSelectableDate.value &&
+    dateParam > maxSelectableDate.value
+  ) {
+    syncDateQueryParam(null);
+    await loadDailyEdition('');
+    return;
+  }
   const query = dateParam ? `?date=${encodeURIComponent(dateParam)}` : '';
   try {
     const resp = await fetch(`/api/v1/daily${query}`, {
       headers: {Accept: 'application/json'},
     });
+    if (reqSeq !== dailySeq) {
+      return;
+    }
     if (!resp.ok) {
+      if (options.fromInitialUrl && dateParam && resp.status === 400) {
+        syncDateQueryParam(null);
+        await loadDailyEdition('');
+        return;
+      }
       const errBody = (await resp.json().catch(() => null)) as {detail?: string} | null;
+      if (reqSeq !== dailySeq) {
+        return;
+      }
       dailyError.value = errBody?.detail ?? `加载每日英语失败 (HTTP ${resp.status})`;
       return;
     }
     const env = (await resp.json()) as ApiEnvelope<DailyEdition>;
+    if (reqSeq !== dailySeq) {
+      return;
+    }
+    if (
+      options.fromInitialUrl &&
+      dateParam &&
+      env.meta.server_date &&
+      dateParam > env.meta.server_date
+    ) {
+      syncDateQueryParam(null);
+      await loadDailyEdition('');
+      return;
+    }
     dailyEdition.value = env.data;
     dailyMeta.value = env.meta;
     selectedDate.value = env.data.date;
-    if (typeof env.meta.next_rollover_in_sec === 'number') {
-      rolloverRemainingSec.value = env.meta.next_rollover_in_sec;
+    if (!dateParam || env.data.date === env.meta.server_date) {
+      syncDateQueryParam(null);
+    } else {
+      syncDateQueryParam(env.data.date);
+    }
+    if (
+      typeof env.meta.next_rollover_in_sec === 'number' &&
+      Number.isFinite(env.meta.next_rollover_in_sec)
+    ) {
+      const remaining = Math.max(1, Math.floor(env.meta.next_rollover_in_sec));
+      rolloverDeadlineMs = Date.now() + remaining * 1000;
+      rolloverRemainingSec.value = remaining;
+      rolloverRefreshPending = false;
     }
   } catch (err: unknown) {
-    dailyError.value =
-      err instanceof Error ? err.message : '无法连接至后端 API 服务';
+    if (reqSeq === dailySeq) {
+      dailyError.value =
+        err instanceof Error ? err.message : '无法连接至后端 API 服务';
+    }
   }
+}
+
+function onDateInputChange(): void {
+  if (!selectedDate.value) {
+    resetToToday();
+    return;
+  }
+  void loadDailyEdition(selectedDate.value);
 }
 
 function selectHistoryDate(dateStr: string): void {
@@ -720,40 +552,91 @@ function selectHistoryDate(dateStr: string): void {
 
 function resetToToday(): void {
   selectedDate.value = maxSelectableDate.value;
+  syncDateQueryParam(null);
   void loadDailyEdition('');
 }
 
+function isLexicalWord(value: unknown): value is LexicalWord {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.word === 'string' && candidate.word.trim().length > 0;
+}
+
 async function applyRandomFilters(): Promise<void> {
+  lookupSeq += 1;
   lookedUpWord.value = null;
   lookupError.value = '';
   await prefetch.resetWithFilters(filters);
 }
 
+function showPreviousRandomWord(): void {
+  lookupSeq += 1;
+  lookupError.value = '';
+  if (lookedUpWord.value !== null && prefetch.currentWord.value !== null) {
+    lookedUpWord.value = null;
+    return;
+  }
+  lookedUpWord.value = null;
+  prefetch.previousWord();
+}
+
 async function showNextRandomWord(): Promise<void> {
+  lookupSeq += 1;
   lookedUpWord.value = null;
   lookupError.value = '';
   await prefetch.nextWord();
 }
 
 async function lookupExactWord(): Promise<void> {
+  const reqSeq = ++lookupSeq;
+  const query = lookupQuery.value;
   lookupError.value = '';
-  if (!lookupQuery.value) {
+  if (!query) {
     lookedUpWord.value = null;
     return;
   }
   try {
-    const encoded = encodeURIComponent(lookupQuery.value.toLowerCase());
-    const resp = await fetch(`/api/v1/words/${encoded}`, {
+    // Keep the original case: the API matches case-exact headwords first
+    // (e.g. Polish vs polish) and falls back to the lowercase stripword.
+    const encoded = encodeURIComponent(query);
+    const resp = await fetch(`/api/v1/dictionary/${encoded}`, {
       headers: {Accept: 'application/json'},
     });
-    if (!resp.ok) {
-      lookupError.value = `未在词库中找到 “${lookupQuery.value}”`;
+    if (reqSeq !== lookupSeq) {
       return;
     }
-    const env = (await resp.json()) as ApiEnvelope<LexicalWord>;
-    lookedUpWord.value = env.data;
+    if (!resp.ok) {
+      if (resp.status === 404) {
+        lookupError.value = `未在词库中找到 “${query}”`;
+        return;
+      }
+      const errBody = (await resp.json().catch(() => null)) as {
+        detail?: string;
+      } | null;
+      if (reqSeq !== lookupSeq) {
+        return;
+      }
+      lookupError.value =
+        errBody?.detail ?? `查词请求失败 (HTTP ${resp.status})`;
+      return;
+    }
+    const parsed = (await resp.json().catch(() => null)) as {
+      data?: unknown;
+    } | null;
+    if (reqSeq !== lookupSeq) {
+      return;
+    }
+    if (parsed === null || !isLexicalWord(parsed.data)) {
+      lookupError.value = `暂无法精准查询 “${query}”（接口返回格式异常）。`;
+      return;
+    }
+    lookedUpWord.value = parsed.data;
   } catch (err: unknown) {
-    lookupError.value = err instanceof Error ? err.message : '查词请求异常';
+    if (reqSeq === lookupSeq) {
+      lookupError.value = err instanceof Error ? err.message : '查词请求异常';
+    }
   }
 }
 
@@ -772,95 +655,70 @@ async function loadRandomQuote(): Promise<void> {
   }
 }
 
-async function runPlaygroundRequest(): Promise<void> {
-  playgroundLoading.value = true;
-  try {
-    const resp = await fetch(playgroundRequestUrl.value, {
-      headers: {Accept: FORMAT_ACCEPT_MAP[playgroundFormat.value]},
-    });
-    const text = await resp.text();
-    if (playgroundFormat.value === 'json') {
-      try {
-        playgroundOutput.value = JSON.stringify(JSON.parse(text), null, 2);
-      } catch {
-        playgroundOutput.value = text;
-      }
-    } else {
-      playgroundOutput.value = text;
-    }
-
-    const interestingHeaders = [
-      'content-type',
-      'vary',
-      'cache-control',
-      'ratelimit-remaining',
-      'x-service-version',
-      'x-dataset-version',
-      'x-server-timezone',
-    ];
-    const collected: string[] = [`HTTP ${resp.status}`];
-    for (const h of interestingHeaders) {
-      const val = resp.headers.get(h);
-      if (val !== null) {
-        collected.push(`${h}: ${val}`);
-      }
-    }
-    playgroundHeaders.value = collected;
-  } catch (err: unknown) {
-    playgroundOutput.value =
-      err instanceof Error ? err.message : '请求调试接口失败';
-  } finally {
-    playgroundLoading.value = false;
-  }
-}
-
-function onEndpointChange(): void {
-  if (!supportedPlaygroundFormats.value.includes(playgroundFormat.value)) {
-    playgroundFormat.value = 'json';
-  }
-  void runPlaygroundRequest();
-}
-
-function selectPlaygroundFormat(fmt: OutputFormat): void {
-  playgroundFormat.value = fmt;
-  void runPlaygroundRequest();
-}
-
-async function copyCurlCommand(): Promise<void> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard) {
+function triggerRolloverRefresh(): void {
+  if (rolloverRefreshInFlight) {
     return;
   }
-  await navigator.clipboard.writeText(curlPreview.value);
-  copiedCurl.value = true;
-  window.setTimeout(() => {
-    copiedCurl.value = false;
-  }, 1600);
+  rolloverDeadlineMs = null;
+  rolloverRemainingSec.value = 0;
+  rolloverRefreshInFlight = true;
+  rolloverRefreshPending = false;
+  void Promise.all([loadDailyEdition(''), loadDailyHistory()]).finally(() => {
+    rolloverRefreshInFlight = false;
+    if (rolloverDeadlineMs === null) {
+      // Retry on the next visibilitychange if the midnight refresh failed.
+      rolloverRefreshPending = true;
+    }
+  });
+}
+
+function syncRolloverCountdown(): void {
+  if (rolloverDeadlineMs === null) {
+    return;
+  }
+  const remaining = Math.ceil((rolloverDeadlineMs - Date.now()) / 1000);
+  if (remaining > 0) {
+    rolloverRemainingSec.value = remaining;
+  } else {
+    triggerRolloverRefresh();
+  }
+}
+
+function handleVisibilityChange(): void {
+  if (typeof document === 'undefined' || document.visibilityState !== 'visible') {
+    return;
+  }
+  if (rolloverDeadlineMs !== null) {
+    syncRolloverCountdown();
+  } else if (rolloverRefreshPending) {
+    triggerRolloverRefresh();
+  }
 }
 
 onMounted(() => {
+  const initialDate = readInitialDateFromUrl();
+  if (initialDate.hadInvalid) {
+    syncDateQueryParam(null);
+  }
   void Promise.all([
     loadServiceMeta(),
-    loadDailyEdition(''),
+    loadDailyEdition(initialDate.date, {
+      fromInitialUrl: initialDate.date.length > 0,
+    }),
     loadDailyHistory(),
     prefetch.resetWithFilters(filters),
     loadRandomQuote(),
-    runPlaygroundRequest(),
   ]);
 
-  countdownTimer = window.setInterval(() => {
-    if (rolloverRemainingSec.value > 1) {
-      rolloverRemainingSec.value -= 1;
-    } else if (rolloverRemainingSec.value === 1) {
-      rolloverRemainingSec.value = 0;
-      void loadDailyEdition('');
-      void loadDailyHistory();
-    }
-  }, 1000);
+  countdownTimer = window.setInterval(syncRolloverCountdown, 1000);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
 });
 
 onUnmounted(() => {
   if (countdownTimer !== null) {
     window.clearInterval(countdownTimer);
+    countdownTimer = null;
   }
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
 });
 </script>

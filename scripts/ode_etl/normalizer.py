@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Container
+from collections.abc import Iterable
+from collections.abc import Mapping
 import hashlib
 import re
 import unicodedata
@@ -280,12 +282,14 @@ def infer_cefr_level(
 def tokenize_and_lemmatize(
     sentence: str,
     lemma_lookup: Mapping[str, str],
+    known_headwords: Container[str] = frozenset(),
 ) -> set[str]:
     """Extracts English tokens and maps inflected forms to canonical headwords.
 
     Args:
         sentence: English example sentence text.
         lemma_lookup: Mapping of inflected surface form -> base lemma.
+        known_headwords: Lowercase spellings that should not be guessed at.
 
     Returns:
         Set of matched lowercase surface forms and resolved base lemmas.
@@ -298,6 +302,9 @@ def tokenize_and_lemmatize(
         matched.add(low_tok)
         if low_tok in lemma_lookup:
             matched.add(lemma_lookup[low_tok])
+            continue
+        if low_tok in known_headwords:
+            continue
         if low_tok.endswith('ies') and len(low_tok) > 4:
             matched.add(f'{low_tok[:-3]}y')
         elif low_tok.endswith('es') and len(low_tok) > 4:
@@ -353,17 +360,3 @@ def sha1_hex(text: str) -> str:
         40-character lowercase hexadecimal SHA-1 digest.
     """
     return hashlib.sha1(text.strip().lower().encode('utf-8')).hexdigest()
-
-
-def deterministic_rand_key(word: str) -> float:
-    """Computes a deterministic float in `[0, 1)` from a headword digest.
-
-    Args:
-        word: Headword string.
-
-    Returns:
-        Float value in `[0.0, 1.0)`.
-    """
-    digest = hashlib.blake2b(word.encode('utf-8'), digest_size=8).digest()
-    uint64_val = int.from_bytes(digest, 'big')
-    return (uint64_val % 10_000_000) / 10_000_000.0

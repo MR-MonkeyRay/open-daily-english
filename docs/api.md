@@ -8,13 +8,14 @@
 - [双轨内容协商与输出格式](#双轨内容协商与输出格式)
 - [公共响应信封、响应头与缓存限流](#公共响应信封响应头与缓存限流)
 - [端点详细参考](#端点详细参考)
-  - [存活与数据库健康探针：`GET /healthz`](#存活与数据库健康探针get-healthz)
+  - [存活与就绪探针](#存活与就绪探针)
+  - [内部指标：`GET /metrics`](#内部指标get-metrics)
   - [服务能力与词库全局统计：`GET /api/v1/meta`](#服务能力与词库全局统计get-apiv1meta)
   - [每日双语一词与名言：`GET /api/v1/daily`](#每日双语一词与名言get-apiv1daily)
   - [近期固化每日刊期列表：`GET /api/v1/daily/history`](#近期固化每日刊期列表get-apiv1dailyhistory)
-  - [分桶随机单词抽样：`GET /api/v1/words/random`](#分桶随机单词抽样get-apiv1wordsrandom)
+  - [随机单词抽样：`GET /api/v1/words/random`](#随机单词抽样get-apiv1wordsrandom)
   - [随机双语名言抽样：`GET /api/v1/quotes/random`](#随机双语名言抽样get-apiv1quotesrandom)
-  - [精准单词词典查询：`GET /api/v1/words/{word}`](#精准单词词典查询get-apiv1wordsword)
+  - [精准单词词典查询：`GET /api/v1/dictionary/{word}`](#精准单词词典查询get-apiv1dictionaryword)
 - [错误处理与状态码速查](#错误处理与状态码速查)
 
 ## 服务概览与基础地址
@@ -24,19 +25,21 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 | 访问入口 | 默认基础地址（Base URL） | 说明 |
 | :--- | :--- | :--- |
 | **Web 网关入口（推荐）** | `http://localhost:10620` | 前置非特权 Nginx（`web-gateway`），托管前端单页应用、公开暴露 `/openapi.yaml`，并对 `/api/` 实施单 IP `25r/s`（突发 `50`）限流与 Gzip 压缩 |
-| **API 服务直连入口** | `http://localhost:10621` | 后端无状态 Go 服务（`api-server`），默认关闭应用层限流（可在 `configs/api.yaml` 中开启 `security.rate_limit.enabled: true`） |
+| **API 服务直连入口** | `http://127.0.0.1:10621` | Compose 默认只向宿主机开放；网关通过 Compose 网络连接 `api-server` |
 
 ### 端点速查总表
 
 | 端点路径 | 功能说明 | 允许的输出格式 | 支持 `.ext` 路径后缀 |
 | :--- | :--- | :--- | :--- |
-| `GET /healthz` | 进程存活与外部 MySQL 连通性实时探针 | 固定 `json`（不包裹信封） | 否 |
+| `GET /livez` | 进程存活探针，不访问数据库 | 固定 `json`（不包裹信封） | 否 |
+| `GET /readyz`（别名 `/healthz`） | 检查 MySQL 连通性和词库快照是否已加载 | 固定 `json`（不包裹信封） | 否 |
 | `GET /api/v1/meta` | 服务版本、词库规模、服务端时区与筛选项统计 | `json`, `yaml` | 是（如 `/api/v1/meta.yaml`） |
-| `GET /api/v1/daily` | 获取当日（或指定历史日期）权威双语一词与名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/daily.svg`） |
+| `GET /api/v1/daily` | 获取当日（或指定历史日期）的双语一词与名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/daily.svg`） |
 | `GET /api/v1/daily/history` | 获取截止指定日期的近期已固化每日刊期列表 | `json`, `csv`, `xml`, `yaml`, `markdown` | 是（如 `/api/v1/daily/history.csv`） |
-| `GET /api/v1/words/random` | 基于内存快照的 O(1) 多维过滤无放回随机抽词 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/words/random.md`） |
+| `GET /api/v1/words/random` | 基于内存快照的多维过滤无放回随机抽词，默认使用核心词池 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/words/random.md`） |
 | `GET /api/v1/quotes/random` | 基于内存快照的无放回随机双语名言与谚语抽样 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/quotes/random.txt`） |
-| `GET /api/v1/words/{word}` | 按词头或词干（stripword）精准查询双语词卡 | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` | 是（如 `/api/v1/words/resilience.svg`） |
+| `GET /api/v1/dictionary/{word}` | 按词头或词干（stripword）精准查询双语词卡 | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` | 是（如 `/api/v1/dictionary/resilience.svg`） |
+| `GET /api/v1/words/{word}` | 已弃用的词典查询别名，`random` 保留给随机抽样 | 同词典查询 | 是 |
 
 ## 双轨内容协商与输出格式
 
@@ -83,7 +86,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 
 ### 标准响应信封（`Envelope`）
 
-除 `/healthz` 及非结构化纯视图格式（`text`、`csv`、`markdown`、`svg`、`js`）外，`json`、`yaml` 与 `xml` 格式均采用顶层 `{data, meta}` 信封结构：
+除探针（`/livez`、`/readyz`、`/healthz`）及非结构化纯视图格式（`text`、`csv`、`markdown`、`svg`、`js`）外，`json`、`yaml` 与 `xml` 格式均采用顶层 `{data, meta}` 信封结构：
 
 ```json
 {
@@ -94,15 +97,15 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
     "server_timezone": "Asia/Shanghai",
     "utc_offset": "+08:00",
     "next_rollover_in_sec": 41205,
-    "license_notice": "ECDICT (MIT), Kaikki/Wiktionary (CC BY-SA 4.0), OEWN 2025+ (CC BY 4.0), COW v1.1, CEFR-J v1.5 / Octanove & NGSL 1.2 (CC BY-SA 4.0), Tatoeba / ManyThings (CC BY 2.0 FR / CC0 1.0), Wikiquote (CC BY-SA 4.0)."
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
 }
 ```
 
 | `meta` 字段名 | 类型 | 出现条件 | 含义说明 |
 | :--- | :--- | :--- | :--- |
-| `dataset_version` | `uint64` | 始终返回 | 当前内存词库快照的单调递增版本号（随 `etl-worker` 发布原子递增） |
-| `server_date` | `string` | 始终返回 | 服务端权威本地日期（`YYYY-MM-DD`） |
+| `dataset_version` | `uint64` | 始终返回 | 当前内存词库快照的版本号。ETL 完成语料切换和刊期引用修复后递增数据库版本，API 在下一次成功轮询后载入新快照（数据库重建后版本可能回到较小值） |
+| `server_date` | `string` | 始终返回 | 服务端本地日期（`YYYY-MM-DD`） |
 | `server_timezone` | `string` | 始终返回 | 服务端生效的 IANA 时区名称（默认 `Asia/Shanghai`） |
 | `utc_offset` | `string` | 始终返回 | 当前时刻相对于 UTC 的偏移量（如 `+08:00`） |
 | `next_rollover_in_sec` | `int64` | 仅当日 `/api/v1/daily` | 距离服务端本地次日 `00:00:00` 刊期自动切换的剩余秒数（`1`–`86400`） |
@@ -111,14 +114,18 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 | `fallback_from_date` | `string` | 历史日期发生近邻回退时 | 记录客户端原始请求但未单独落库的历史日期（`YYYY-MM-DD`） |
 | `license_notice` | `string` | 始终返回 | 上游开源词典与双语语料的署名与许可证摘要 |
 
+### 词条的 CEFR 等级来源
+
+所有返回词条的接口都可在 `cefr` 旁返回 `cefr_source`：`cefrj`（CEFR-J）、`octanove`（Octanove）、`curated`（人工标注）或 `inferred`（推断）。数据库尚未执行迁移 004，或词条未记录来源时，JSON、YAML 和 XML 省略该字段。CSV 在原有列之后追加 `cefr_source`，无来源时该列为空。字段投影不影响等级和来源。
+
 ### 公共响应头与跨域（CORS）
 
 | 响应头名称 | 示例值 | 说明 |
 | :--- | :--- | :--- |
 | `Vary` | `Accept`（经网关压缩时附加 `Accept-Encoding`） | 确保 CDN 与浏览器按协商格式分别缓存响应 |
-| `X-Service-Version` | `v0.1.1` | 后端二进制编译版本号（与根级 `VERSION` 一致） |
+| `X-Service-Version` | `vX.Y.Z` | 后端二进制编译版本号（发行版与根目录 `VERSION` 一致） |
 | `X-Dataset-Version` | `1` | 当前生效的内存词库快照版本号 |
-| `X-Server-Timezone` | `Asia/Shanghai` | 服务端权威时区标识 |
+| `X-Server-Timezone` | `Asia/Shanghai` | 服务端时区标识 |
 | `X-Content-Type-Options` | `nosniff` | 禁止客户端嗅探篡改响应 MIME 类型 |
 | `Access-Control-Allow-Origin` | `*` | 默认允许任意前端跨域调用（可通过 `security.cors_allow_origin` 指定域名） |
 | `Access-Control-Allow-Methods` | `GET, HEAD, OPTIONS` | 允许的跨域请求方法（`OPTIONS` 预检直接返回 `204 No Content`） |
@@ -128,39 +135,61 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 
 | 接口场景 | `Cache-Control` 响应头 | 设计说明 |
 | :--- | :--- | :--- |
-| `GET /healthz` 及所有 `4xx`/`5xx` 错误响应 | `no-store` | 实时健康状态与异常结果禁止任何中间层缓存 |
+| 存活与就绪探针及所有 `4xx`/`5xx` 错误响应 | `no-store` | 健康状态与异常结果禁止任何中间层缓存 |
 | `GET /api/v1/meta` | `public, max-age=60` | 60 秒短缓存，兼顾高频访问性能与热更新感知 |
 | `GET /api/v1/daily`（当日刊期） | `public, max-age=<next_rollover_in_sec>` | 动态精确对齐至服务端本地午夜 `00:00:00` 准时失效 |
-| `GET /api/v1/daily?date=YYYY-MM-DD`（历史日期） | `public, max-age=86400, immutable` | 历史刊期恒定不变，启用 24 小时强缓存与 `immutable` |
+| `GET /api/v1/daily?date=YYYY-MM-DD`（返回请求日期自身的落库刊期） | `public, max-age=86400, immutable` | 已落库的历史刊期可缓存 24 小时
+| `GET /api/v1/daily?date=YYYY-MM-DD`（回退或即时合成） | `public, max-age=60` | 短缓存，便于重新检查历史缺口或数据集更新 |
 | `GET /api/v1/daily/history` | `public, max-age=300` | 5 分钟公共缓存 |
 | `GET /api/v1/words/random` / `quotes/random`（未传 `seed`） | `no-store` | 真随机探索每次请求均需返回全新抽样结果 |
-| `GET /api/v1/words/random` / `quotes/random`（携带 `seed`） | `public, max-age=86400` | 相同种子抽样结果确定性可复现，允许缓存 24 小时 |
-| `GET /api/v1/words/{word}`（命中词条） | `public, max-age=3600` | 单条词典释义缓存 1 小时 |
+| `GET /api/v1/words/random` / `quotes/random`（携带 `seed`） | `public, max-age=86400` | 相同种子和筛选条件只在同一数据集版本（`meta.dataset_version`）内可复现，允许缓存 24 小时 |
+| `GET /api/v1/dictionary/{word}`（命中词条，含旧别名） | `public, max-age=86400` | 单条词典释义缓存 24 小时 |
+
+每日刊期、历史列表、元数据、词典查询（含旧别名）以及显式传入非空 `seed` 的随机抽样，成功时会附带 `ETag`。API 根据协商后的媒体类型和实际响应内容生成强校验标签；网关使用 Gzip 压缩时可能将其转换为弱标签。把收到的标签原样传给 `If-None-Match`；匹配时返回无响应体的 `304 Not Modified`，仍带有 `ETag`、`Cache-Control` 和 `Vary`。带倒计时的表示会随时间变化，因此标签也可能变化。错误和 `no-store` 响应不提供标签，也不返回 `304`。
 
 ### 限流策略说明
 
-- **网关层限流（默认启用）**：`deployments/nginx/nginx.conf` 对 `/api/` 路径配置了 `limit_req_zone`（单客户端 IP 平均 `25r/s`，瞬时突发 `burst=50 nodelay`）；超限时返回 HTTP `429`（`application/problem+json`）并附带 `Retry-After: 1`（`/healthz` 不计入限流）。
-- **应用层限流（默认关闭，按需开启）**：若绕过 Nginx 直接对外暴露 `10621` 端口，可在 `configs/api.yaml` 中设置 `security.rate_limit.enabled: true`，开启后服务端按 `X-Real-IP` > `X-Forwarded-For` 首地址 > `RemoteAddr` 提取客户端 IP，并在响应中附加 `RateLimit-Limit`、`RateLimit-Remaining`、`RateLimit-Reset`（超限时额外附加 `Retry-After`）。
+- **网关层限流（默认启用）**：`deployments/nginx/nginx.conf` 对 `/api/` 路径及三个探针配置了 `limit_req_zone`（单客户端 IP 平均 `25r/s`，瞬时突发 `burst=50 nodelay`）；超限时返回 HTTP `429`（`application/problem+json`）并附带 `Retry-After: 1`。
+- **应用层限流（默认关闭）**：若需对外开放 `10621`，请先在 `configs/api.yaml` 中设置 `security.rate_limit.enabled: true`。若在 `web-gateway` 后启用限流，可用 `docker network inspect` 查看由可信服务独占的 Compose 子网并加入 `security.trusted_proxy_cidrs`；切勿加入公网网段。
+- 默认按连接对端 IP 限流。对端可信时，从右向左检查 `X-Forwarded-For`，使用第一个非可信地址；整条链均可信时使用最左侧地址。遇到无效项就停止并保留上一个已确认的地址；超过 4 KiB 或 32 项时使用连接对端。始终忽略 `X-Real-IP`。
+- 应用层限流响应包含 `RateLimit-Limit`、`RateLimit-Remaining`、`RateLimit-Reset`；返回 `429` 时还包含 `Retry-After`。最多记录 8192 个 IP；容量已满时，只有最久未使用的桶空闲至少 `burst / requests_per_second` 秒才腾出位置，否则新 IP 收到 `429` 和 `Retry-After: 1`。`/livez`、`/readyz` 和 `/healthz` 不计入应用层限流。
 
 ## 端点详细参考
 
 > **严格参数白名单提示**：所有 `/api/v1/*` 端点均对 Query 参数名执行区分大小写的白名单校验，传入未在下表列出的未知参数名（如 `?foo=1`）将直接返回 `400 Invalid Query Parameter`。
 
-### 存活与数据库健康探针：`GET /healthz`
+### 请求 ID 与访问日志
 
-实时执行数据库 `Ping` 检测并返回当前服务版本、活跃词库快照版本及服务端时区。
+每个 API 响应包含 `X-Request-ID`，可用它关联写入标准错误的 JSON 访问日志和请求错误日志。只有来自 `security.trusted_proxy_cidrs` 中可信代理的单个请求 ID 才会被采用，且必须为 1–64 个 ASCII 字符，只允许字母、数字、`.`、`_` 和 `-`；否则 API 生成随机 ID。Nginx 转发自己的请求 ID，不转发客户端提交的值。
 
-```bash
-curl -sS http://localhost:10620/healthz
-```
+### 存活与就绪探针
 
-响应示例（`200 OK`）：
+- `GET /livez` 只检查 API 进程是否正在响应请求，不访问数据库，成功时返回 `{"status":"ok"}`。
+- `GET /readyz` 检查 MySQL 是否可达且词库快照是否已加载。数据库探测最多等待 2 秒；并发请求共享探测，成功或失败的结果均在进程内复用 1 秒。如果条件未满足，返回 `503 Service Unavailable`，响应不暴露内部错误详情。
+- `GET /healthz` 是 `/readyz` 的兼容别名。
+
+三个探针的响应均为 `Cache-Control: no-store`。就绪探针成功时的响应示例（`200 OK`）：
 
 ```json
-{"status":"ok","version":"v0.1.1","dataset_version":1,"server_timezone":"Asia/Shanghai"}
+{"status":"ok","version":"vX.Y.Z","dataset_version":1,"server_timezone":"Asia/Shanghai"}
 ```
 
-当外部 MySQL 不可达或连接超时时返回 `503 Service Unavailable`（`application/problem+json`）。
+### 内部指标：`GET /metrics`
+
+从 Compose 宿主机抓取 `http://127.0.0.1:10621/metrics`。Compose 只把 API 端口发布到宿主机的 `127.0.0.1`；同网络中的监控容器也可直接访问 API。公网网关不代理此路径并返回 `404`。指标不受应用层限流，使用 Prometheus 文本格式 `text/plain; version=0.0.4`。
+
+| 指标 | 类型与含义 |
+| :--- | :--- |
+| `ode_http_requests_total` | 计数器；按路由模板（`route`）、方法（`method`）和状态码（`status`）统计已完成的 API 请求 |
+| `ode_http_request_duration_seconds` | 直方图；按路由模板统计耗时（秒） |
+| `ode_dataset_version` | 量表；当前已加载的数据集版本，未加载时为 0 |
+| `ode_snapshot_reload_failures_total` | 计数器；数据集版本检查或快照重载失败次数 |
+| `ode_readiness_probe_failures_total` | 计数器；`/readyz` 和 `/healthz` 返回 `503` 的次数 |
+| `ode_rate_limited_requests_total` | 计数器；应用层限流拒绝的请求数，不含 Nginx 拒绝的请求 |
+| `go_goroutines` | 量表；存活 goroutine 数 |
+| `go_memstats_heap_inuse_bytes` | 量表；活跃 Go 堆内存跨度占用的字节数 |
+
+未匹配的请求归入 `route="unmatched"`，非标准 HTTP 方法归入 `method="OTHER"`；标签中不含原始 URL。
 
 ### 服务能力与词库全局统计：`GET /api/v1/meta`
 
@@ -178,12 +207,12 @@ curl -sS "http://localhost:10620/api/v1/meta?format=yaml"
 
 ### 每日双语一词与名言：`GET /api/v1/daily`
 
-按服务端本地时区（默认 `Asia/Shanghai`）`00:00:00` 切换每日刊期。当日首次请求时使用 `HMAC-SHA256(daily_secret_salt, "daily:" + date)` 在剔除近 365 天已展示记录后确定性抽取一词与一句名言，并通过 `INSERT IGNORE` 幂等持久化至 `daily_editions` 表。
+按服务端本地时区（默认 `Asia/Shanghai`）`00:00:00` 切换每日刊期。当日首次请求时使用 `HMAC-SHA256(daily_secret_salt, "daily:" + date)` 确定性抽取一词与一句名言。两者各自优先从近 365 天未展示的候选项中抽取；候选用尽后，选择最近一次展示日期最早的项。同一候选池至少有两项时，不会连续两天展示同一项。结果通过 `INSERT IGNORE` 幂等持久化至 `daily_editions` 表；只有抽中的词条和名言仍存在时才会写入，若旧快照抽到了已在全量导入中下线的记录，服务会重载一次快照后重试。
 
 | 参数名 | 位置 | 类型 | 必填 / 默认值 | 取值范围与行为说明 |
 | :--- | :--- | :--- | :--- | :--- |
 | `date` | Query | `string` | 否（默认服务端今日） | 历史日期 `YYYY-MM-DD`，不得晚于服务端当前日期；若该历史日未单独落库但存在更早固化记录，则回退至最近一期并在 `meta.fallback_from_date` 标注原请求日期；若早于所有落库记录则按确定性种子即时合成 |
-| `include` | Query | `string` | 否（默认返回全部字段） | 逗号分隔的词条投影字段：`ipa`, `senses`, `zh`, `en`, `examples`, `exchange`, `tags`（核心标识 `id`/`word`/`cefr`/`collins`/`oxford_3000`/`ngsl_tier` 始终保留） |
+| `include` | Query | `string` | 否（默认返回全部字段） | 逗号分隔的词条投影字段：`ipa`, `senses`, `zh`, `en`, `examples`, `exchange`, `tags`（核心标识 `id`/`word`/`cefr`/`cefr_source`（如有）/`collins`/`oxford_3000`/`ngsl_tier` 始终保留） |
 | `examples` | Query | `boolean` | 否（默认 `true`） | 是否加载双语例句（最多 3 条），可选 `true`/`1` 或 `false`/`0`；显式传入时覆盖 `include` 中的 `examples` 开关 |
 | `ipa_variant` | Query | `string` | 否（默认 `both`） | 音标变体过滤：`both`（英美双音标）、`uk`（仅英式）、`us`（仅美式） |
 | `format` | Query | `string` | 否（默认走 `Accept`） | 支持全部 8 种格式：`json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
@@ -218,6 +247,7 @@ JSON 响应示例（`200 OK`）：
         "us": "/ˌser.ənˈdɪp.ə.t̬i/"
       },
       "cefr": "C1",
+      "cefr_source": "octanove",
       "ngsl_tier": "NAWL",
       "collins": 3,
       "oxford_3000": true,
@@ -260,7 +290,7 @@ JSON 响应示例（`200 OK`）：
     "server_timezone": "Asia/Shanghai",
     "utc_offset": "+08:00",
     "next_rollover_in_sec": 39600,
-    "license_notice": "ECDICT (MIT), Kaikki/Wiktionary (CC BY-SA 4.0), OEWN 2025+ (CC BY 4.0), COW v1.1, CEFR-J v1.5 / Octanove & NGSL 1.2 (CC BY-SA 4.0), Tatoeba / ManyThings (CC BY 2.0 FR / CC0 1.0), Wikiquote (CC BY-SA 4.0)."
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
 }
 ```
@@ -281,14 +311,15 @@ JSON 响应示例（`200 OK`）：
 curl -sS "http://localhost:10620/api/v1/daily/history?days=5&format=csv"
 ```
 
-### 分桶随机单词抽样：`GET /api/v1/words/random`
+### 随机单词抽样：`GET /api/v1/words/random`
 
-在进程内存不可变词库快照（`sampler.Snapshot`）上执行无放回均匀随机抽样，完全不触发慢速 SQL `ORDER BY RAND()`。同一维度内多值（逗号分隔）按 **OR** 匹配，跨维度条件按 **AND** 取交集；若交集为空则返回空数组 `[]`（HTTP `200`）。
+默认从可入选每日刊期的核心词池中均匀、无放回地抽词。若当前词库没有可入选每日刊期的词条，核心词池使用全词库。客户端若要恢复原来的全词库抽样，请传 `pool=all`。筛选只在选定词池内进行：同一维度内的多个值（逗号分隔）按 **OR** 匹配，跨维度按 **AND** 取交集；没有匹配时返回空数组 `[]`（HTTP `200`），不会换池。
 
 | 参数名 | 位置 | 类型 | 必填 / 默认值 | 取值范围与行为说明 |
 | :--- | :--- | :--- | :--- | :--- |
+| `pool` | Query | `string` | 否（默认 `core`） | `core`（核心词池）或 `all`（全词库） |
 | `count` | Query | `integer` | 否（默认 `1`） | 抽取词条数量，取值范围 `1`–`50`（候选池不足时返回全部匹配项） |
-| `seed` | Query | `string` | 否（默认真随机） | 任意非空字符串种子（基于 `ChaCha8` 流密码 PRNG 100% 复现抽样结果） |
+| `seed` | Query | `string` | 否（默认真随机） | 任意非空字符串种子（基于 `ChaCha8` 流密码 PRNG 在同一数据集版本、词池及筛选条件下复现抽样结果） |
 | `cefr` | Query | `string` | 否（默认不限） | 逗号分隔的 CEFR 等级过滤：`A1`, `A2`, `B1`, `B2`, `C1`, `C2` |
 | `pos` | Query | `string` | 否（默认不限） | 逗号分隔的词性过滤：`n`, `v`, `adj`, `adv`, `prep`, `pron`, `conj`, `interj`, `phrase` |
 | `tag` | Query | `string` | 否（默认不限） | 逗号分隔的词书或核心词表标签（如 `cet4`, `cet6`, `ielts`, `toefl`, `gre`, `kaoyan`, `zk`, `gk`, `ngsl`, `nawl`, `bsl`；可通过 `/api/v1/meta` 查询实时列表） |
@@ -330,13 +361,17 @@ curl -sS "http://localhost:10620/api/v1/words/random?count=3&cefr=C1,C2&pos=n,ad
 curl -sS "http://localhost:10620/api/v1/quotes/random?count=2&category=wisdom&format=text"
 ```
 
-### 精准单词词典查询：`GET /api/v1/words/{word}`
+### 精准单词词典查询：`GET /api/v1/dictionary/{word}`
 
-优先按大小写不敏感精确匹配 `words.word`；若未直接命中（例如带有连字符或标点变体），自动剥离非字母数字字符转换为小写 `stripword` 并按柯林斯星级优先回退检索。当路径末尾带有可识别的格式扩展名（如 `.svg`、`.md`、`.yaml`）时自动剥离后缀并切换输出格式；对于含点号缩写词（如 `e.g.`、`ph.d`），非格式后缀将安全保留为词头本身。
+旧路径 `/api/v1/words/{word}` 仍可用，但已弃用。旧路径的 `random`（包括带格式后缀的请求）保留给随机抽样；查询单词 random 请用 `/api/v1/dictionary/random`。
+
+优先按大小写精确匹配词头（如 `Polish` 和 `polish` 可分别命中不同词条）。若未命中，则只保留 ASCII 字母和数字并转为小写，以 `stripword` 回退检索；优先返回柯林斯星级较高的词条，星级相同时选择 ID 较小的词条。带重音和不带重音的拼写不一定匹配同一词条。
+
+当路径末尾带有可识别的格式扩展名（如 `.svg`、`.md`、`.yaml`）时自动剥离后缀并切换输出格式；对于含点号缩写词（如 `e.g.`、`ph.d`），非格式后缀将安全保留为词头本身。
 
 | 参数名 | 位置 | 类型 | 必填 / 默认值 | 取值范围与行为说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `word` | Path | `string` | **是** | 待查询的英文单词词头（需进行 URL 编码，如 `/api/v1/words/resilience`） |
+| `word` | Path | `string` | **是** | 待查询的英文单词词头（需进行 URL 编码，如 `/api/v1/dictionary/resilience`） |
 | `include` | Query | `string` | 否（默认全部字段） | 逗号分隔的裁剪字段：`ipa`, `senses`, `zh`, `en`, `examples`, `exchange`, `tags` |
 | `examples` | Query | `boolean` | 否（默认 `true`） | 是否返回双语例句（`true`/`1` 或 `false`/`0`） |
 | `ipa_variant` | Query | `string` | 否（默认 `both`） | 音标偏好：`both`、`uk` 或 `us` |
@@ -347,16 +382,16 @@ curl -sS "http://localhost:10620/api/v1/quotes/random?count=2&category=wisdom&fo
 
 ```bash
 # 查询 resilience 并直接生成 SVG 词卡
-curl -sS "http://localhost:10620/api/v1/words/resilience.svg?theme=light"
+curl -sS "http://localhost:10620/api/v1/dictionary/resilience.svg?theme=light"
 ```
 
 ## 错误处理与状态码速查
 
-所有业务异常统一遵循 [RFC 9457 Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) 规范，响应 `Content-Type` 固定为 `application/problem+json; charset=utf-8` 且 `Cache-Control: no-store`：
+所有业务异常统一遵循 [RFC 9457 Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) 规范，响应 `Content-Type` 固定为 `application/problem+json; charset=utf-8` 且 `Cache-Control: no-store`。API 和网关的 `type` 始终为 `about:blank`；`title` 是简短、稳定的错误摘要：
 
 ```json
 {
-  "type": "https://httpstatuses.com/400",
+  "type": "about:blank",
   "title": "Future Date Forbidden",
   "status": 400,
   "detail": "requested date 2099-01-01 exceeds server local date 2026-11-29 (Asia/Shanghai)"
@@ -365,8 +400,8 @@ curl -sS "http://localhost:10620/api/v1/words/resilience.svg?theme=light"
 
 | HTTP 状态码 | 典型 `title` | 触发条件 | 客户端处理建议 |
 | :--- | :--- | :--- | :--- |
-| `400 Bad Request` | `Invalid Query Parameter` / `Unsupported Format` / `Future Date Forbidden` / `Invalid Count Parameter` / `Invalid CEFR Parameter` / `Invalid POS Parameter` / `Invalid Projection Parameter` | 传入未知参数名、显式请求的 `?format=` 或 `.ext` 后缀不受支持、日期超前于服务端今日、数值越界或枚举非法 | 根据 `detail` 提示修正查询参数后重试 |
-| `404 Not Found` | `Word Not Found` | `/api/v1/words/{word}` 未在词库中匹配到目标单词，或访问了不存在的路由路径 | 检查单词拼写与请求路径 |
+| `400 Bad Request` | `Invalid Query Parameter` / `Unsupported Format` / `Future Date Forbidden` / `Invalid Count Parameter` / `Invalid CEFR Parameter` / `Invalid Pool Parameter` / `Invalid POS Parameter` / `Invalid Projection Parameter` | 传入未知参数名、显式请求的 `?format=` 或 `.ext` 后缀不受支持、日期超前于服务端今日、数值越界或枚举非法 | 根据 `detail` 提示修正查询参数后重试 |
+| `404 Not Found` | `Word Not Found` | `/api/v1/dictionary/{word}` 未在词库中匹配到目标单词，或访问了不存在的路由路径 | 检查单词拼写与请求路径 |
 | `405 Method Not Allowed` | `Method Not Allowed` | 使用了 `POST`、`PUT`、`DELETE`、`PATCH` 等非只读方法（响应附带 `Allow: GET, HEAD, OPTIONS`） | 改用 `GET` 或 `HEAD` 请求 |
 | `406 Not Acceptable` | `Not Acceptable` | 客户端请求头 `Accept` 显式指定了当前端点不支持的媒体类型（如 `Accept: image/png`） | 改用受支持的 `Accept` 类型或移除该请求头 |
 | `429 Too Many Requests` | `Too Many Requests` | 触发前置 Nginx 网关限流或应用层单 IP 令牌桶限流 | 读取响应头 `Retry-After`（秒）等待后退避重试 |

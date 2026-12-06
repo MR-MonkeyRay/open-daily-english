@@ -28,7 +28,8 @@ resolve_version() {
     raw="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
   fi
   if [[ -z "${raw}" ]]; then
-    raw="v0.1.1"
+    err "No release version found. Set VERSION or add a version to ${REPO_ROOT}/VERSION."
+    return 1
   fi
   if [[ "${raw}" != v* ]]; then
     raw="v${raw}"
@@ -125,6 +126,7 @@ build_release_packages() {
     cp -a "${REPO_ROOT}/scripts/ode_etl" "${stage_dir}/scripts/ode_etl"
     cp -a "${REPO_ROOT}/scripts/run_etl.py" "${REPO_ROOT}/scripts/schema.sql" \
       "${REPO_ROOT}/scripts/grants.example.sql" "${REPO_ROOT}/scripts/requirements.txt" \
+      "${REPO_ROOT}/scripts/migrations" \
       "${stage_dir}/scripts/"
     rm -rf "${stage_dir}/scripts/ode_etl/__pycache__"
 

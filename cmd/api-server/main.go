@@ -7,7 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -34,6 +34,12 @@ func defaultConfigPath() string {
 	return "deployments/configs/api.example.yaml"
 }
 
+func warnIfDefaultDailySecretSalt(salt string) {
+	if salt == config.DefaultDailySecretSalt {
+		slog.Warn("lexicon.daily_secret_salt uses the public default, so daily picks are predictable. Changing the salt changes picks for dates not yet stored in daily_editions; stored editions stay unchanged.")
+	}
+}
+
 func run(ctx context.Context, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("api-server", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -52,6 +58,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
+	warnIfDefaultDailySecretSalt(cfg.Lexicon.DailySecretSalt)
+
 	clk, err := clock.New(cfg.Server.Timezone)
 	if err != nil {
 		return fmt.Errorf("initialize clock: %w", err)
@@ -66,7 +74,11 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("initialize mysql: %w", err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			slog.Error("Database close failed", "error", err)
+		}
+	}()
 
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	if err := db.Ping(pingCtx); err != nil {
@@ -85,11 +97,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	mgr.Start(ctx)
 
 	api := handler.New(db, mgr, clk, handler.Options{
-		Salt:             cfg.Lexicon.DailySecretSalt,
-		CORSAllowOrigin:  cfg.Security.CORSAllowOrigin,
-		RateLimitEnabled: cfg.Security.RateLimit.Enabled,
-		RateLimitRPS:     cfg.Security.RateLimit.RequestsPerSecond,
-		RateLimitBurst:   cfg.Security.RateLimit.Burst,
+		Salt:                 cfg.Lexicon.DailySecretSalt,
+		CORSAllowOrigin:      cfg.Security.CORSAllowOrigin,
+		TrustedProxyPrefixes: cfg.Security.TrustedProxyPrefixes,
+		RateLimitEnabled:     cfg.Security.RateLimit.Enabled,
+		RateLimitRPS:         cfg.Security.RateLimit.RequestsPerSecond,
+		RateLimitBurst:       cfg.Security.RateLimit.Burst,
 	})
 
 	srv := &http.Server{
@@ -104,14 +117,13 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	errCh := make(chan error, 1)
 	verInfo := version.Current()
 	go func() {
-		log.Printf(
-			"[api-server] version=%s commit=%s listening on %s (tz=%s, rate_limit=%v, reload_poll=%s)",
-			verInfo.Version,
-			verInfo.GitCommit,
-			cfg.Server.ListenAddr(),
-			clk.TimezoneName(),
-			cfg.Security.RateLimit.Enabled,
-			cfg.Lexicon.ReloadPollInterval,
+		slog.InfoContext(ctx, "Starting API server",
+			"version", verInfo.Version,
+			"commit", verInfo.GitCommit,
+			"listen_addr", cfg.Server.ListenAddr(),
+			"timezone", clk.TimezoneName(),
+			"rate_limit", cfg.Security.RateLimit.Enabled,
+			"reload_poll_interval", cfg.Lexicon.ReloadPollInterval.String(),
 		)
 		if serveErr := srv.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("http server: %w", serveErr)
@@ -126,7 +138,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		return nil
 	case <-ctx.Done():
-		log.Println("[api-server] shutting down gracefully...")
+		slog.Info("Shutting down API server")
 		shutCtx, shutCancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 		defer shutCancel()
 		return srv.Shutdown(shutCtx)
@@ -134,10 +146,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 }
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
-		log.Fatalf("[api-server] %v", err)
+		slog.Error("API server stopped", "error", err)
+		os.Exit(1)
 	}
 }

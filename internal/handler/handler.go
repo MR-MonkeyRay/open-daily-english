@@ -5,16 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
-	"net"
+	"log/slog"
 	"net/http"
+	"net/netip"
 	"path"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/formatter"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
@@ -26,7 +26,7 @@ type ctxKey string
 const pathExtKey ctxKey = "ode_path_ext"
 
 // LicenseNotice summarizes upstream open-license corpus attributions in response metadata.
-const LicenseNotice = "ECDICT (MIT), Kaikki/Wiktionary (CC BY-SA 4.0), OEWN 2025+ (CC BY 4.0), COW v1.1, CEFR-J v1.5 / Octanove & NGSL 1.2 (CC BY-SA 4.0), Tatoeba / ManyThings (CC BY 2.0 FR / CC0 1.0), Wikiquote (CC BY-SA 4.0)."
+const LicenseNotice = "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
 
 var (
 	allFormatsSet = stringSet(formatter.AllFormats)
@@ -57,7 +57,7 @@ type dataStore interface {
 		targetDate, todayDate, serverTZ, salt string,
 		snap *sampler.Snapshot,
 		includeExamples bool,
-	) (*lexicon.DailyEdition, string, error)
+	) (lexicon.DailyResolution, error)
 	FetchDailyHistory(ctx context.Context, beforeDate string, days int) ([]lexicon.DailyEdition, error)
 	FetchWordsByIDs(ctx context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error)
 	FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error)
@@ -67,25 +67,31 @@ type dataStore interface {
 // snapshotProvider returns the active lock-free lexical snapshot (satisfied by *store.Reloader).
 type snapshotProvider interface {
 	Snapshot() *sampler.Snapshot
+	SnapshotReloadFailures() uint64
 }
 
 // Options configures security, CORS, and optional application-level rate limiting on API.
 type Options struct {
-	Salt             string
-	CORSAllowOrigin  string
-	RateLimitEnabled bool
-	RateLimitRPS     float64
-	RateLimitBurst   int
+	Salt                 string
+	CORSAllowOrigin      string
+	TrustedProxyPrefixes []netip.Prefix
+	RateLimitEnabled     bool
+	RateLimitRPS         float64
+	RateLimitBurst       int
 }
 
 // API serves the auth-free public REST endpoints for Open Daily English.
 type API struct {
-	db         dataStore
-	mgr        snapshotProvider
-	clk        clockSource
-	salt       string
-	corsOrigin string
-	limiter    *ipLimiter
+	db             dataStore
+	mgr            snapshotProvider
+	clk            clockSource
+	salt           string
+	corsOrigin     string
+	trustedProxies []netip.Prefix
+	limiter        *ipLimiter
+	health         healthState
+	dailyCache     dailyCache
+	metrics        apiMetrics
 }
 
 // New constructs an API handler wired to db, mgr, clk, and opts.
@@ -102,19 +108,24 @@ func New(
 	}
 	salt := strings.TrimSpace(opts.Salt)
 	if salt == "" {
-		salt = "open-daily-english-v1"
+		salt = config.DefaultDailySecretSalt
 	}
 	var lim *ipLimiter
 	if opts.RateLimitEnabled {
 		lim = newIPLimiter(opts.RateLimitRPS, opts.RateLimitBurst)
 	}
 	return &API{
-		db:         db,
-		mgr:        mgr,
-		clk:        clk,
-		salt:       salt,
-		corsOrigin: corsOrigin,
-		limiter:    lim,
+		db:             db,
+		mgr:            mgr,
+		clk:            clk,
+		salt:           salt,
+		corsOrigin:     corsOrigin,
+		trustedProxies: opts.TrustedProxyPrefixes,
+		limiter:        lim,
+		metrics: apiMetrics{
+			requests:  make(map[requestSeries]uint64),
+			durations: make(map[string]*durationHistogram),
+		},
 	}
 }
 
@@ -122,7 +133,10 @@ func New(
 func (a *API) Routes() http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /healthz", a.handleHealthz)
+	mux.HandleFunc("GET /metrics", a.handleMetrics)
+	mux.HandleFunc("GET /livez", a.handleLivez)
+	mux.HandleFunc("GET /readyz", a.handleReadyz)
+	mux.HandleFunc("GET /healthz", a.handleReadyz)
 	mux.HandleFunc("GET /api/v1/meta", a.handleMeta)
 
 	mux.HandleFunc("GET /api/v1/daily", a.handleDaily)
@@ -132,9 +146,10 @@ func (a *API) Routes() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/quotes/random", a.handleRandomQuotes)
 
+	mux.HandleFunc("GET /api/v1/dictionary/{word}", a.handleWordLookup)
 	mux.HandleFunc("GET /api/v1/words/{word}", a.handleWordLookup)
 
-	return a.withMiddlewares(mux)
+	return a.observeRequest(mux, a.withMiddlewares(mux))
 }
 
 func pathExtFromContext(r *http.Request) string {
@@ -144,19 +159,26 @@ func pathExtFromContext(r *http.Request) string {
 	return ""
 }
 
-func (a *API) handleHealthz(w http.ResponseWriter, r *http.Request) {
-	if err := a.db.Ping(r.Context()); err != nil {
-		formatter.WriteProblem(w, http.StatusServiceUnavailable, "Database Unavailable", err.Error())
+func (a *API) handleLivez(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = fmt.Fprintln(w, `{"status":"ok"}`)
+}
+
+func (a *API) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	if !a.databaseReady(r.Context()) {
+		// The shared probe has its own failure log; waiters only write a response.
+		writeServerError(w, r, http.StatusServiceUnavailable, "Database Unavailable", healthProbeOp, nil)
 		return
 	}
 	snap := a.mgr.Snapshot()
-	var ver uint64
-	if snap != nil {
-		ver = snap.Version
+	if snap == nil {
+		writeServerError(w, r, http.StatusServiceUnavailable, "Snapshot Not Ready", "snapshot readiness", nil)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = fmt.Fprintf(w, `{"status":"ok","version":%q,"dataset_version":%d,"server_timezone":%q}`+"\n", version.Current().Version, ver, a.clk.TimezoneName())
+	_, _ = fmt.Fprintf(w, `{"status":"ok","version":%q,"dataset_version":%d,"server_timezone":%q}`+"\n", version.Current().Version, snap.Version, a.clk.TimezoneName())
 }
 
 func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
@@ -196,10 +218,13 @@ func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
 		Attributions: []string{
 			"skywind3000/ECDICT (MIT License)",
 			"Kaikki.org / Wiktionary via Wiktextract (CC BY-SA 4.0)",
-			"Open English WordNet 2025+ (CC BY 4.0) & Chinese Open Wordnet v1.1",
-			"CEFR-J v1.5 (Tono Lab) & Octanove C1/C2 / NGSL 1.2 (CC BY-SA 4.0)",
-			"Tatoeba & ManyThings.org Bilingual Sentences (CC BY 2.0 FR / CC0 1.0)",
-			"Wikiquote Bilingual Proverbs & Quotes (CC BY-SA 4.0)",
+			"Open English WordNet (CC BY 4.0)",
+			"CEFR-J Vocabulary Profile v1.5 (Tono Lab, TUFS; attribution required)",
+			"Octanove Vocabulary Profile C1/C2 v1.0 (CC BY-SA 4.0)",
+			"New General Service List 1.2 (CC BY-SA 4.0)",
+			"Tatoeba & ManyThings.org bilingual sentences (CC BY 2.0 FR)",
+			"English Wikiquote (CC BY-SA 4.0)",
+			"Open Daily English curated entries (CC0 1.0 / public domain where marked)",
 		},
 	}
 
@@ -208,7 +233,7 @@ func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
 		Data: payload,
 		Meta: a.buildMeta(now, snap.Version, 0, "", ""),
 	}
-	_ = formatter.Render(w, format, env, formatter.Options{})
+	renderResponse(w, r, format, env, formatter.Options{})
 }
 
 func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
@@ -255,33 +280,28 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ed, fallbackFrom, err := a.db.ResolveDailyEdition(
-		r.Context(),
-		targetDate,
-		today,
-		a.clk.TimezoneName(),
-		a.salt,
-		snap,
-		includeEx,
-	)
+	resolved, err := a.resolveDailyEdition(r.Context(), targetDate, today, snap, includeEx)
 	if err != nil {
-		formatter.WriteProblem(w, http.StatusInternalServerError, "Daily Resolution Error", err.Error())
+		writeServerError(w, r, http.StatusInternalServerError, "Daily Resolution Error", "daily resolve", err)
 		return
 	}
 
+	ed := resolved.Edition
 	ed.Word = lexicon.ProjectWord(ed.Word, includeSet, ipaVar)
 
 	if targetDate == today {
 		remSec := clock.SecondsUntilNextMidnight(now)
 		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", remSec))
-	} else {
+	} else if resolved.Persisted && resolved.FallbackFrom == "" && ed.Date == targetDate {
 		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=60")
 	}
 
-	meta := a.buildMeta(now, snap.Version, 1, "", fallbackFrom)
+	meta := a.buildMeta(now, snap.Version, 1, "", resolved.FallbackFrom)
 	meta.NextRolloverInSec = clock.SecondsUntilNextMidnight(now)
 
-	_ = formatter.Render(w, format, lexicon.Envelope{Data: ed, Meta: meta}, formatter.Options{
+	renderResponse(w, r, format, lexicon.Envelope{Data: &ed, Meta: meta}, formatter.Options{
 		Selector: r.URL.Query().Get("select"),
 		Theme:    r.URL.Query().Get("theme"),
 	})
@@ -324,24 +344,26 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if before == today {
-		_, _, _ = a.db.ResolveDailyEdition(r.Context(), today, today, a.clk.TimezoneName(), a.salt, snap, false)
+		if _, err := a.db.ResolveDailyEdition(r.Context(), today, today, a.clk.TimezoneName(), a.salt, snap, false); err != nil {
+			slog.WarnContext(r.Context(), "Daily history warm-up failed", "request_id", requestID(r.Context()), "error", err)
+		}
 	}
 
 	items, err := a.db.FetchDailyHistory(r.Context(), before, days)
 	if err != nil {
-		formatter.WriteProblem(w, http.StatusInternalServerError, "History Query Error", err.Error())
+		writeServerError(w, r, http.StatusInternalServerError, "History Query Error", "daily history query", err)
 		return
 	}
 
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	meta := a.buildMeta(now, snap.Version, len(items), "", "")
-	_ = formatter.Render(w, format, lexicon.Envelope{Data: items, Meta: meta}, formatter.Options{})
+	renderResponse(w, r, format, lexicon.Envelope{Data: items, Meta: meta}, formatter.Options{})
 }
 
 func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 	if err := validateAllowedParams(
 		r,
-		"count", "seed", "cefr", "tag", "pos", "diff",
+		"pool", "count", "seed", "cefr", "tag", "pos", "diff",
 		"min_len", "max_len", "include", "examples", "ipa_variant",
 		"format", "theme", "select",
 	); err != nil {
@@ -353,6 +375,14 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+
+	query := r.URL.Query()
+	pool, specified := query["pool"]
+	if specified && (len(pool) != 1 || (pool[0] != "core" && pool[0] != "all")) {
+		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Pool Parameter", "pool must be core or all")
+		return
+	}
+	coreOnly := !specified || pool[0] == "core"
 
 	count, err := parseIntParam(r, "count", 1, 1, 50)
 	if err != nil {
@@ -379,17 +409,17 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	posMask, err := parsePOSMask(r.URL.Query().Get("pos"))
+	posMask, err := parsePOSMask(query.Get("pos"))
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid POS Parameter", err.Error())
 		return
 	}
-	cefrSet, err := parseCEFRSet(r.URL.Query().Get("cefr"))
+	cefrSet, err := parseCEFRSet(query.Get("cefr"))
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid CEFR Parameter", err.Error())
 		return
 	}
-	tagSet := parseCSVSet(r.URL.Query().Get("tag"), true)
+	tagSet := parseCSVSet(query.Get("tag"), true)
 	includeSet, ipaVar, includeEx, err := parseProjectionParams(r, true)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Projection Parameter", err.Error())
@@ -402,21 +432,22 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	seed := strings.TrimSpace(r.URL.Query().Get("seed"))
+	seed := strings.TrimSpace(query.Get("seed"))
 	ids := snap.SampleWords(sampler.WordFilter{
-		Count:   count,
-		Seed:    seed,
-		CEFRs:   cefrSet,
-		Tags:    tagSet,
-		POSMask: posMask,
-		Diff:    diff,
-		MinLen:  minLen,
-		MaxLen:  maxLen,
+		CoreOnly: coreOnly,
+		Count:    count,
+		Seed:     seed,
+		CEFRs:    cefrSet,
+		Tags:     tagSet,
+		POSMask:  posMask,
+		Diff:     diff,
+		MinLen:   minLen,
+		MaxLen:   maxLen,
 	})
 
 	words, err := a.db.FetchWordsByIDs(r.Context(), ids, includeEx)
 	if err != nil {
-		formatter.WriteProblem(w, http.StatusInternalServerError, "Word Query Error", err.Error())
+		writeServerError(w, r, http.StatusInternalServerError, "Word Query Error", "random words query", err)
 		return
 	}
 	for i := range words {
@@ -431,9 +462,9 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 
 	now := a.clk.Now()
 	meta := a.buildMeta(now, snap.Version, len(words), seed, "")
-	_ = formatter.Render(w, format, lexicon.Envelope{Data: words, Meta: meta}, formatter.Options{
-		Selector: r.URL.Query().Get("select"),
-		Theme:    r.URL.Query().Get("theme"),
+	renderResponse(w, r, format, lexicon.Envelope{Data: words, Meta: meta}, formatter.Options{
+		Selector: query.Get("select"),
+		Theme:    query.Get("theme"),
 	})
 }
 
@@ -486,7 +517,7 @@ func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
 
 	quotes, err := a.db.FetchQuotesByIDs(r.Context(), ids)
 	if err != nil {
-		formatter.WriteProblem(w, http.StatusInternalServerError, "Quote Query Error", err.Error())
+		writeServerError(w, r, http.StatusInternalServerError, "Quote Query Error", "random quotes query", err)
 		return
 	}
 
@@ -498,7 +529,7 @@ func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
 
 	now := a.clk.Now()
 	meta := a.buildMeta(now, snap.Version, len(quotes), seed, "")
-	_ = formatter.Render(w, format, lexicon.Envelope{Data: quotes, Meta: meta}, formatter.Options{
+	renderResponse(w, r, format, lexicon.Envelope{Data: quotes, Meta: meta}, formatter.Options{
 		Selector: r.URL.Query().Get("select"),
 		Theme:    r.URL.Query().Get("theme"),
 	})
@@ -538,7 +569,7 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
 
 	item, err := a.db.FetchWordByHeadword(r.Context(), rawParam, includeEx)
 	if err != nil {
-		formatter.WriteProblem(w, http.StatusInternalServerError, "Lookup Error", err.Error())
+		writeServerError(w, r, http.StatusInternalServerError, "Lookup Error", "word lookup", err)
 		return
 	}
 	if item == nil {
@@ -550,7 +581,7 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	now := a.clk.Now()
 	meta := a.buildMeta(now, ver, 1, "", "")
-	_ = formatter.Render(w, format, lexicon.Envelope{Data: &projected, Meta: meta}, formatter.Options{
+	renderResponse(w, r, format, lexicon.Envelope{Data: &projected, Meta: meta}, formatter.Options{
 		Theme: r.URL.Query().Get("theme"),
 	})
 }
@@ -572,12 +603,12 @@ func (a *API) withMiddlewares(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", a.corsOrigin)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type, If-None-Match")
 		w.Header().Set("Access-Control-Max-Age", "86400")
 		if a.limiter != nil {
-			w.Header().Set("Access-Control-Expose-Headers", "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Dataset-Version, X-Server-Timezone, X-Service-Version")
+			w.Header().Set("Access-Control-Expose-Headers", "RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After, X-Dataset-Version, X-Server-Timezone, X-Service-Version, ETag, X-Request-ID")
 		} else {
-			w.Header().Set("Access-Control-Expose-Headers", "X-Dataset-Version, X-Server-Timezone, X-Service-Version")
+			w.Header().Set("Access-Control-Expose-Headers", "X-Dataset-Version, X-Server-Timezone, X-Service-Version, ETag, X-Request-ID")
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Server-Timezone", a.clk.TimezoneName())
@@ -595,8 +626,8 @@ func (a *API) withMiddlewares(next http.Handler) http.Handler {
 			return
 		}
 
-		if a.limiter != nil && r.URL.Path != "/healthz" {
-			ip := extractClientIP(r)
+		if a.limiter != nil && !rateLimitExempt(r.URL.Path) {
+			ip := extractClientIP(r, a.trustedProxies)
 			ok, rem, retryAfter := a.limiter.allow(ip)
 			w.Header().Set("RateLimit-Limit", strconv.Itoa(a.limiter.burst))
 			w.Header().Set("RateLimit-Remaining", strconv.Itoa(rem))
@@ -608,18 +639,27 @@ func (a *API) withMiddlewares(next http.Handler) http.Handler {
 			}
 		}
 
-		if dotExt := path.Ext(r.URL.Path); dotExt != "" {
-			basePath := strings.TrimSuffix(r.URL.Path, dotExt)
-			if extEndpoints[basePath] {
-				r2 := r.Clone(context.WithValue(r.Context(), pathExtKey, dotExt))
-				r2.URL.Path = basePath
-				next.ServeHTTP(w, r2)
-				return
-			}
-		}
-
 		next.ServeHTTP(w, r)
 	})
+}
+
+func withPathExtension(r *http.Request) *http.Request {
+	if dotExt := path.Ext(r.URL.Path); dotExt != "" {
+		basePath := strings.TrimSuffix(r.URL.Path, dotExt)
+		if extEndpoints[basePath] {
+			r = r.Clone(context.WithValue(r.Context(), pathExtKey, dotExt))
+			r.URL.Path = basePath
+		}
+	}
+	return r
+}
+
+func rateLimitExempt(path string) bool {
+	switch path {
+	case "/livez", "/readyz", "/healthz", "/metrics":
+		return true
+	}
+	return false
 }
 
 func validateAllowedParams(r *http.Request, allowed ...string) error {
@@ -753,81 +793,22 @@ func writeNegotiationProblem(w http.ResponseWriter, err error) {
 	formatter.WriteProblem(w, http.StatusBadRequest, "Unsupported Format", err.Error())
 }
 
+func writeServerError(w http.ResponseWriter, r *http.Request, status int, title, operation string, err error) {
+	if err != nil {
+		slog.ErrorContext(r.Context(), "API operation failed", "operation", operation, "status", status,
+			"request_id", requestID(r.Context()), "error", err)
+	}
+	detail := "An internal error occurred."
+	if status == http.StatusServiceUnavailable {
+		detail = "The service is temporarily unavailable."
+	}
+	formatter.WriteProblem(w, status, title, detail)
+}
+
 func stringSet(items []string) map[string]bool {
 	m := make(map[string]bool, len(items))
 	for _, item := range items {
 		m[item] = true
 	}
 	return m
-}
-
-func extractClientIP(r *http.Request) string {
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-		return xri
-	}
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		return strings.TrimSpace(strings.Split(xff, ",")[0])
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil && host != "" {
-		return host
-	}
-	return r.RemoteAddr
-}
-
-type bucketState struct {
-	tokens float64
-	last   time.Time
-}
-
-type ipLimiter struct {
-	mu      sync.Mutex
-	rps     float64
-	burst   int
-	clients map[string]*bucketState
-}
-
-func newIPLimiter(rps float64, burst int) *ipLimiter {
-	if rps <= 0 {
-		rps = 25
-	}
-	if burst <= 0 {
-		burst = 50
-	}
-	return &ipLimiter{
-		rps:     rps,
-		burst:   burst,
-		clients: make(map[string]*bucketState),
-	}
-}
-
-func (l *ipLimiter) allow(ip string) (bool, int, int) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	now := time.Now()
-	if len(l.clients) > 8192 {
-		for k, v := range l.clients {
-			if now.Sub(v.last) > 5*time.Minute {
-				delete(l.clients, k)
-			}
-		}
-	}
-
-	st, exists := l.clients[ip]
-	if !exists {
-		st = &bucketState{tokens: float64(l.burst - 1), last: now}
-		l.clients[ip] = st
-		return true, l.burst - 1, 1
-	}
-
-	elapsed := now.Sub(st.last).Seconds()
-	st.last = now
-	st.tokens = math.Min(float64(l.burst), st.tokens+elapsed*l.rps)
-	if st.tokens >= 1.0 {
-		st.tokens -= 1.0
-		return true, int(st.tokens), 1
-	}
-	needed := (1.0 - st.tokens) / l.rps
-	return false, 0, int(math.Ceil(needed))
 }

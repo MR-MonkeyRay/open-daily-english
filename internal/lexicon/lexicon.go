@@ -27,17 +27,18 @@ type Example struct {
 
 // Word represents a bilingual lexical card with phonetics, tags, senses, and examples.
 type Word struct {
-	ID       uint32            `json:"id" yaml:"id" xml:"id"`
-	Word     string            `json:"word" yaml:"word" xml:"word"`
-	IPA      *IPA              `json:"ipa,omitempty" yaml:"ipa,omitempty" xml:"ipa,omitempty"`
-	CEFR     string            `json:"cefr,omitempty" yaml:"cefr,omitempty" xml:"cefr,omitempty"`
-	NGSLTier string            `json:"ngsl_tier,omitempty" yaml:"ngsl_tier,omitempty" xml:"ngsl_tier,omitempty"`
-	Collins  uint8             `json:"collins,omitempty" yaml:"collins,omitempty" xml:"collins,omitempty"`
-	Oxford   bool              `json:"oxford_3000,omitempty" yaml:"oxford_3000,omitempty" xml:"oxford_3000,omitempty"`
-	Tags     []string          `json:"tags,omitempty" yaml:"tags,omitempty" xml:"tags>tag,omitempty"`
-	Exchange map[string]string `json:"exchange,omitempty" yaml:"exchange,omitempty" xml:"-"`
-	Senses   []Sense           `json:"senses,omitempty" yaml:"senses,omitempty" xml:"senses>sense,omitempty"`
-	Examples []Example         `json:"examples,omitempty" yaml:"examples,omitempty" xml:"examples>example,omitempty"`
+	ID         uint32            `json:"id" yaml:"id" xml:"id"`
+	Word       string            `json:"word" yaml:"word" xml:"word"`
+	IPA        *IPA              `json:"ipa,omitempty" yaml:"ipa,omitempty" xml:"ipa,omitempty"`
+	CEFR       string            `json:"cefr,omitempty" yaml:"cefr,omitempty" xml:"cefr,omitempty"`
+	CEFRSource string            `json:"cefr_source,omitempty" yaml:"cefr_source,omitempty" xml:"cefr_source,omitempty"`
+	NGSLTier   string            `json:"ngsl_tier,omitempty" yaml:"ngsl_tier,omitempty" xml:"ngsl_tier,omitempty"`
+	Collins    uint8             `json:"collins,omitempty" yaml:"collins,omitempty" xml:"collins,omitempty"`
+	Oxford     bool              `json:"oxford_3000,omitempty" yaml:"oxford_3000,omitempty" xml:"oxford_3000,omitempty"`
+	Tags       []string          `json:"tags,omitempty" yaml:"tags,omitempty" xml:"tags>tag,omitempty"`
+	Exchange   map[string]string `json:"exchange,omitempty" yaml:"exchange,omitempty" xml:"-"`
+	Senses     []Sense           `json:"senses,omitempty" yaml:"senses,omitempty" xml:"senses>sense,omitempty"`
+	Examples   []Example         `json:"examples,omitempty" yaml:"examples,omitempty" xml:"examples>example,omitempty"`
 }
 
 // Quote represents a bilingual proverb or daily inspirational quote.
@@ -58,6 +59,13 @@ type DailyEdition struct {
 	ServerTZ string `json:"server_tz" yaml:"server_tz" xml:"server_tz"`
 	Word     Word   `json:"word" yaml:"word" xml:"word"`
 	Quote    Quote  `json:"quote" yaml:"quote" xml:"quote"`
+}
+
+// DailyResolution describes a resolved edition and its persistence status.
+type DailyResolution struct {
+	Edition      DailyEdition
+	FallbackFrom string // Requested date if an earlier edition was returned.
+	Persisted    bool   // Whether the returned edition has a row in daily_editions.
 }
 
 // ResponseMeta carries server timezone, dataset version, seed, and attribution metadata.
