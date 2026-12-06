@@ -453,6 +453,10 @@ components:
           $ref: '#/components/schemas/IPA'
         cefr:
           type: string
+        cefr_source:
+          type: string
+          enum: [cefrj, octanove, curated, inferred]
+          description: Source of the CEFR level. Omitted when unknown or migration 004 is not installed.
         ngsl_tier:
           type: string
         collins:

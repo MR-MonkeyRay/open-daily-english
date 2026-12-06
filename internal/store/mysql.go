@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
@@ -163,17 +163,18 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 	}
 	placeholders, args := buildUint32InClause(ids)
 
-	wRows, err := s.db.QueryContext(
-		ctx,
-		fmt.Sprintf(
-			`SELECT id, word, COALESCE(ipa_uk,''), COALESCE(ipa_us,''),
-			        COALESCE(cefr,''), COALESCE(ngsl_tier,''), collins, oxford_3000,
-			        COALESCE(tag_csv,''), COALESCE(CAST(exchange_json AS CHAR),'')
-			 FROM words WHERE id IN (%s)`,
-			placeholders,
-		),
-		args...,
-	)
+	const wordQuery = `SELECT id, word, COALESCE(ipa_uk,''), COALESCE(ipa_us,''),
+	                          COALESCE(cefr,''), %s, COALESCE(ngsl_tier,''), collins, oxford_3000,
+	                          COALESCE(tag_csv,''), COALESCE(CAST(exchange_json AS CHAR),'')
+	                   FROM words WHERE id IN (%s)`
+	wRows, err := s.db.QueryContext(ctx, fmt.Sprintf(wordQuery, "COALESCE(cefr_source,'')", placeholders), args...)
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1054 {
+		// Migration 004 is optional. Retry only unknown-column errors; the legacy
+		// query still fails if a required column is missing. No cached schema
+		// state can lag an online migration or a database restore.
+		wRows, err = s.db.QueryContext(ctx, fmt.Sprintf(wordQuery, "''", placeholders), args...)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("query words by id: %w", err)
 	}
@@ -189,7 +190,7 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 		)
 		if err := wRows.Scan(
 			&item.ID, &item.Word, &ipaUK, &ipaUS,
-			&item.CEFR, &item.NGSLTier, &item.Collins, &oxford,
+			&item.CEFR, &item.CEFRSource, &item.NGSLTier, &item.Collins, &oxford,
 			&tagCSV, &exJSON,
 		); err != nil {
 			return nil, fmt.Errorf("scan word row: %w", err)

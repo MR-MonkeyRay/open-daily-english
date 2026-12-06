@@ -1,6 +1,7 @@
 package formatter_test
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -92,11 +93,12 @@ func TestResolveAndNormalize(t *testing.T) {
 
 func TestRenderAllFormatsAndPayloads(t *testing.T) {
 	word := lexicon.Word{
-		ID:     7,
-		Word:   "serendipity",
-		IPA:    &lexicon.IPA{UK: "/ˌser.ənˈdɪp.ə.ti/", US: "/ˌser.ənˈdɪp.ə.t̬i/"},
-		CEFR:   "C1",
-		Senses: []lexicon.Sense{{POS: "n", ZH: "机缘巧合", EN: "happy chance"}},
+		ID:         7,
+		Word:       "serendipity",
+		IPA:        &lexicon.IPA{UK: "/ˌser.ənˈdɪp.ə.ti/", US: "/ˌser.ənˈdɪp.ə.t̬i/"},
+		CEFR:       "C1",
+		CEFRSource: "octanove",
+		Senses:     []lexicon.Sense{{POS: "n", ZH: "机缘巧合", EN: "happy chance"}},
 		Examples: []lexicon.Example{{
 			EN: "Pure serendipity.", ZH: "纯属机缘。", Source: "tatoeba", Attribution: "CC BY", License: "CC-BY-2.0-FR",
 		}},
@@ -139,8 +141,36 @@ func TestRenderAllFormatsAndPayloads(t *testing.T) {
 				if gotVary := rec.Header().Get("Vary"); gotVary != "Accept" {
 					t.Errorf("Header[Vary] = %q, want Accept", gotVary)
 				}
+				if p.name != "quote_slice" && !strings.Contains(rec.Body.String(), "octanove") {
+					t.Errorf("%s representation missing CEFR source: %s", p.name, rec.Body)
+				}
+				if fmtName == formatter.FormatCSV && p.name != "quote_slice" {
+					rows, err := csv.NewReader(rec.Body).ReadAll()
+					if err != nil || len(rows) != 2 {
+						t.Fatalf("reading CSV yielded %d rows, err = %v; want 2 rows", len(rows), err)
+					}
+					last := len(rows[0]) - 1
+					if rows[0][last] != "cefr_source" || rows[1][last] != "octanove" {
+						t.Errorf("last CSV column = (%q, %q), want (cefr_source, octanove)", rows[0][last], rows[1][last])
+					}
+				}
 			})
 		}
+	}
+}
+
+func TestRenderOmitsUnknownCEFRSource(t *testing.T) {
+	env := lexicon.Envelope{Data: &lexicon.Word{ID: 1, Word: "legacy", CEFR: "A1"}}
+	for _, format := range []string{formatter.FormatJSON, formatter.FormatXML, formatter.FormatYAML} {
+		t.Run(format, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			if err := formatter.Render(rec, format, env, formatter.Options{}); err != nil {
+				t.Fatalf("Render(%s) failed: %v", format, err)
+			}
+			if got := rec.Body.String(); strings.Contains(got, "cefr_source") || !strings.Contains(got, "A1") {
+				t.Errorf("Render(%s) = %q, want legacy CEFR level without source", format, got)
+			}
+		})
 	}
 }
 

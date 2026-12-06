@@ -114,6 +114,10 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 | `fallback_from_date` | `string` | 历史日期发生近邻回退时 | 记录客户端原始请求但未单独落库的历史日期（`YYYY-MM-DD`） |
 | `license_notice` | `string` | 始终返回 | 上游开源词典与双语语料的署名与许可证摘要 |
 
+### 词条的 CEFR 等级来源
+
+所有返回词条的接口都可在 `cefr` 旁返回 `cefr_source`：`cefrj`（CEFR-J）、`octanove`（Octanove）、`curated`（人工标注）或 `inferred`（推断）。数据库尚未执行迁移 004，或词条未记录来源时，JSON、YAML 和 XML 省略该字段。CSV 在原有列之后追加 `cefr_source`，无来源时该列为空。字段投影不影响等级和来源。
+
 ### 公共响应头与跨域（CORS）
 
 | 响应头名称 | 示例值 | 说明 |
@@ -208,7 +212,7 @@ curl -sS "http://localhost:10620/api/v1/meta?format=yaml"
 | 参数名 | 位置 | 类型 | 必填 / 默认值 | 取值范围与行为说明 |
 | :--- | :--- | :--- | :--- | :--- |
 | `date` | Query | `string` | 否（默认服务端今日） | 历史日期 `YYYY-MM-DD`，不得晚于服务端当前日期；若该历史日未单独落库但存在更早固化记录，则回退至最近一期并在 `meta.fallback_from_date` 标注原请求日期；若早于所有落库记录则按确定性种子即时合成 |
-| `include` | Query | `string` | 否（默认返回全部字段） | 逗号分隔的词条投影字段：`ipa`, `senses`, `zh`, `en`, `examples`, `exchange`, `tags`（核心标识 `id`/`word`/`cefr`/`collins`/`oxford_3000`/`ngsl_tier` 始终保留） |
+| `include` | Query | `string` | 否（默认返回全部字段） | 逗号分隔的词条投影字段：`ipa`, `senses`, `zh`, `en`, `examples`, `exchange`, `tags`（核心标识 `id`/`word`/`cefr`/`cefr_source`（如有）/`collins`/`oxford_3000`/`ngsl_tier` 始终保留） |
 | `examples` | Query | `boolean` | 否（默认 `true`） | 是否加载双语例句（最多 3 条），可选 `true`/`1` 或 `false`/`0`；显式传入时覆盖 `include` 中的 `examples` 开关 |
 | `ipa_variant` | Query | `string` | 否（默认 `both`） | 音标变体过滤：`both`（英美双音标）、`uk`（仅英式）、`us`（仅美式） |
 | `format` | Query | `string` | 否（默认走 `Accept`） | 支持全部 8 种格式：`json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
@@ -243,6 +247,7 @@ JSON 响应示例（`200 OK`）：
         "us": "/ˌser.ənˈdɪp.ə.t̬i/"
       },
       "cefr": "C1",
+      "cefr_source": "octanove",
       "ngsl_tier": "NAWL",
       "collins": 3,
       "oxford_3000": true,

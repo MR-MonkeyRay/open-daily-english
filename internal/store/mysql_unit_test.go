@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
+
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 )
 
@@ -167,6 +169,43 @@ func TestResolveDailyEditionWithPrunedSnapshot(t *testing.T) {
 	}
 }
 
+func TestFetchWordsByIDsCEFRSource(t *testing.T) {
+	dbErr := errors.New("no access to word details")
+	for _, tc := range []struct {
+		name        string
+		source      string
+		queryErr    error
+		wantQueries int
+	}{
+		{name: "migrated", source: "cefrj", wantQueries: 1},
+		{name: "legacy null row", wantQueries: 1},
+		{name: "before migration", queryErr: &mysql.MySQLError{Number: 1054}, wantQueries: 2},
+		{name: "unrelated error", queryErr: dbErr, wantQueries: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn := &editionPublishConn{liveWordID: 1, cefrSource: tc.source, wordQueryErr: tc.queryErr}
+			db := sql.OpenDB(editionPublishConnector{conn})
+			t.Cleanup(func() {
+				if err := db.Close(); err != nil {
+					t.Errorf("db.Close() failed: %v", err)
+				}
+			})
+
+			words, err := (&MySQL{db: db}).FetchWordsByIDs(t.Context(), []uint32{1}, false)
+			if errors.Is(tc.queryErr, dbErr) {
+				if !errors.Is(err, dbErr) {
+					t.Fatalf("FetchWordsByIDs error = %v, want %v", err, dbErr)
+				}
+			} else if err != nil || len(words) != 1 || words[0].CEFR != "B1" || words[0].CEFRSource != tc.source {
+				t.Fatalf("FetchWordsByIDs = (%+v, %v), want one B1 word with source %q", words, err, tc.source)
+			}
+			if conn.wordQueries != tc.wantQueries {
+				t.Errorf("word detail queries = %d, want %d", conn.wordQueries, tc.wantQueries)
+			}
+		})
+	}
+}
+
 type editionPublishConnector struct{ conn *editionPublishConn }
 
 func (c editionPublishConnector) Connect(context.Context) (driver.Conn, error) { return c.conn, nil }
@@ -175,12 +214,15 @@ func (c editionPublishConnector) Open(string) (driver.Conn, error)             {
 
 type editionPublishConn struct {
 	editionErrorConn
-	liveWordID  int64
-	date        time.Time
-	inserted    bool
-	picks       [][2]int64
-	reloads     int
-	recentReads int
+	liveWordID   int64
+	date         time.Time
+	inserted     bool
+	picks        [][2]int64
+	reloads      int
+	recentReads  int
+	cefrSource   string
+	wordQueryErr error
+	wordQueries  int
 }
 
 func (c *editionPublishConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
@@ -213,9 +255,19 @@ func (c *editionPublishConn) QueryContext(_ context.Context, query string, _ []d
 			[]driver.Value{int64(13), "wisdom", int64(11)},
 		), nil
 	case strings.Contains(query, "FROM words WHERE id IN"):
+		c.wordQueries++
+		var source string
+		if strings.Contains(query, "COALESCE(cefr_source,'')") {
+			if c.wordQueryErr != nil {
+				return nil, c.wordQueryErr
+			}
+			source = c.cefrSource
+		} else if !strings.Contains(query, "COALESCE(cefr,''), '',") {
+			return nil, fmt.Errorf("missing CEFR source expression in %s", query)
+		}
 		return editionRows(
-			[]string{"id", "word", "ipa_uk", "ipa_us", "cefr", "ngsl_tier", "collins", "oxford_3000", "tag_csv", "exchange_json"},
-			[]driver.Value{c.liveWordID, "live", "", "", "B1", "", int64(4), int64(0), "", ""},
+			[]string{"id", "word", "ipa_uk", "ipa_us", "cefr", "cefr_source", "ngsl_tier", "collins", "oxford_3000", "tag_csv", "exchange_json"},
+			[]driver.Value{c.liveWordID, "live", "", "", "B1", source, "", int64(4), int64(0), "", ""},
 		), nil
 	case strings.Contains(query, "FROM word_senses"):
 		return emptyEditionRows{"word_id", "pos", "zh_def", "en_def", "source"}, nil
