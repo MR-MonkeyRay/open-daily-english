@@ -1,6 +1,6 @@
 <template>
   <div class="docs-layout">
-    <aside class="docs-toc" aria-label="文档目录">
+    <aside class="docs-toc" :aria-label="t('docs.tocAria')">
       <nav class="toc-nav">
         <a
           v-for="item in TOC_ITEMS"
@@ -10,23 +10,23 @@
           :class="{'toc-link-active': activeSection === item.id}"
           @click.prevent="scrollToSection(item.id)"
         >
-          {{ item.label }}
+          {{ t(item.labelKey) }}
         </a>
       </nav>
     </aside>
 
     <div class="docs-main">
-      <!-- 1. 快速上手 -->
+      <!-- 1. Quickstart -->
       <section id="quickstart" class="doc-section" aria-labelledby="doc-quickstart-title">
         <div class="doc-section-head">
           <div>
-            <h2 id="doc-quickstart-title" class="doc-section-title">快速上手</h2>
-            <p class="doc-lead">免鉴权、只读 CORS，支持 8 种内容协商输出。</p>
+            <h2 id="doc-quickstart-title" class="doc-section-title">{{ t('docs.quickstart.title') }}</h2>
+            <p class="doc-lead">{{ t('docs.quickstart.lead') }}</p>
           </div>
           <div class="doc-pills">
-            <span class="doc-pill">免鉴权</span>
-            <span class="doc-pill">CORS</span>
-            <span class="doc-pill">8 格式</span>
+            <span class="doc-pill">{{ t('docs.pill.noAuth') }}</span>
+            <span class="doc-pill">{{ t('docs.pill.cors') }}</span>
+            <span class="doc-pill">{{ t('docs.pill.formats') }}</span>
           </div>
         </div>
 
@@ -36,20 +36,20 @@
           <button
             type="button"
             class="btn btn-ghost btn-sm copy-btn"
-            :aria-label="copiedKey === 'base' ? '已复制 Base URL' : '复制 Base URL'"
+            :aria-label="copiedKey === 'base' ? t('docs.copiedBaseAria') : t('docs.copyBaseAria')"
             @click="copyText('base', apiOrigin)"
           >
             <Transition name="icon-swap" mode="out-in">
               <AppIcon v-if="copiedKey === 'base'" key="ok" name="check" :size="14" class="icon-success" />
               <AppIcon v-else key="copy" name="copy" :size="14" />
             </Transition>
-            <span>{{ copiedKey === 'base' ? '已复制' : '复制' }}</span>
+            <span>{{ copiedKey === 'base' ? t('docs.copied') : t('docs.copy') }}</span>
           </button>
         </div>
 
         <div class="code-card">
           <div class="code-card-head">
-            <div class="code-tabs" role="tablist" aria-label="示例代码语言">
+            <div class="code-tabs" role="tablist" :aria-label="t('docs.codeTabsAria')">
               <button
                 v-for="(tab, idx) in QUICKSTART_TABS"
                 :key="tab.id"
@@ -69,26 +69,26 @@
             <button
               type="button"
               class="btn-code-copy"
-              :aria-label="copiedKey === 'quick' ? '已复制示例代码' : '复制示例代码'"
+              :aria-label="copiedKey === 'quick' ? t('docs.copiedCodeAria') : t('docs.copyCodeAria')"
               @click="copyText('quick', quickstartCode)"
             >
               <Transition name="icon-swap" mode="out-in">
                 <AppIcon v-if="copiedKey === 'quick'" key="ok" name="check" :size="14" class="icon-success" />
                 <AppIcon v-else key="copy" name="copy" :size="14" />
               </Transition>
-              <span>{{ copiedKey === 'quick' ? '已复制' : '复制' }}</span>
+              <span>{{ copiedKey === 'quick' ? t('docs.copied') : t('docs.copy') }}</span>
             </button>
           </div>
           <pre class="code-viewer code-viewer-card"><code>{{ quickstartCode }}</code></pre>
         </div>
       </section>
 
-      <!-- 2. 端点速查 -->
+      <!-- 2. Endpoints -->
       <section id="endpoints" class="doc-section" aria-labelledby="doc-endpoints-title">
         <div class="doc-section-head">
           <div>
-            <h2 id="doc-endpoints-title" class="doc-section-title">端点速查</h2>
-            <p class="doc-lead">点击行内「调试」自动载入下方实时调试台。</p>
+            <h2 id="doc-endpoints-title" class="doc-section-title">{{ t('docs.endpoints.title') }}</h2>
+            <p class="doc-lead">{{ t('docs.endpoints.lead') }}</p>
           </div>
         </div>
 
@@ -96,11 +96,11 @@
           <table class="doc-table">
             <thead>
               <tr>
-                <th>端点</th>
-                <th>说明</th>
-                <th>常用参数</th>
-                <th>格式</th>
-                <th class="col-action">操作</th>
+                <th>{{ t('docs.table.endpoint') }}</th>
+                <th>{{ t('docs.table.desc') }}</th>
+                <th>{{ t('docs.table.params') }}</th>
+                <th>{{ t('docs.table.formats') }}</th>
+                <th class="col-action">{{ t('docs.table.action') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -109,20 +109,22 @@
                   <span class="method-badge">GET</span>
                   <code class="mono-path">{{ ep.path }}</code>
                 </td>
-                <td>{{ ep.summary }}</td>
+                <td>{{ t(ep.summaryKey) }}</td>
                 <td class="col-params">
                   <code v-for="p in ep.params" :key="p" class="param-chip">{{ p }}</code>
                 </td>
-                <td class="col-formats">{{ ep.formatsLabel }}</td>
+                <td class="col-formats">
+                  {{ ep.formatsCount ? t('docs.formatsCount', {n: ep.formatsCount}) : 'json' }}
+                </td>
                 <td class="col-action">
                   <button
                     v-if="ep.playgroundEndpoint"
                     type="button"
                     class="btn-link"
-                    :aria-label="`调试 ${ep.path}`"
+                    :aria-label="t('docs.table.tryAria', {path: ep.path})"
                     @click="tryInPlayground(ep.playgroundEndpoint)"
                   >
-                    调试
+                    {{ t('docs.table.try') }}
                   </button>
                   <span v-else class="muted-dash">—</span>
                 </td>
@@ -132,23 +134,23 @@
         </div>
       </section>
 
-      <!-- 3. 输出格式与内容协商 -->
+      <!-- 3. Output Formats -->
       <section id="formats" class="doc-section" aria-labelledby="doc-formats-title">
         <div class="doc-section-head">
           <div>
-            <h2 id="doc-formats-title" class="doc-section-title">输出格式</h2>
-            <p class="doc-lead">优先级：路径后缀 → 查询参数 → Accept 头 → 默认 JSON。</p>
+            <h2 id="doc-formats-title" class="doc-section-title">{{ t('docs.formats.title') }}</h2>
+            <p class="doc-lead">{{ t('docs.formats.lead') }}</p>
           </div>
         </div>
 
-        <ol class="negotiation-chain" aria-label="内容协商优先级">
+        <ol class="negotiation-chain" :aria-label="t('docs.formats.chainAria')">
           <li><span class="step-idx">1</span><code>.ext</code> <span class="step-eg">/daily.svg</span></li>
           <li class="chain-sep" aria-hidden="true">→</li>
           <li><span class="step-idx">2</span><code>?format=</code> <span class="step-eg">md / yml / txt</span></li>
           <li class="chain-sep" aria-hidden="true">→</li>
           <li><span class="step-idx">3</span><code>Accept</code> <span class="step-eg">RFC 9110</span></li>
           <li class="chain-sep" aria-hidden="true">→</li>
-          <li><span class="step-idx">4</span><code>json</code> <span class="step-eg">默认信封</span></li>
+          <li><span class="step-idx">4</span><code>json</code> <span class="step-eg">{{ t('docs.formats.defaultEnvelope') }}</span></li>
         </ol>
 
         <div class="format-grid">
@@ -157,27 +159,27 @@
               <code class="format-name">{{ item.name }}</code>
               <span class="format-mime">{{ item.mime }}</span>
             </div>
-            <p class="format-desc">{{ item.note }}</p>
+            <p class="format-desc">{{ t(item.noteKey) }}</p>
           </article>
         </div>
       </section>
 
-      <!-- 4. README 徽章与网页挂件 -->
+      <!-- 4. Badges & Widgets -->
       <section id="embed" class="doc-section" aria-labelledby="doc-embed-title">
         <div class="doc-section-head">
           <div>
-            <h2 id="doc-embed-title" class="doc-section-title">徽章与挂件</h2>
-            <p class="doc-lead">可直接嵌入 GitHub README 或静态网页。</p>
+            <h2 id="doc-embed-title" class="doc-section-title">{{ t('docs.embed.title') }}</h2>
+            <p class="doc-lead">{{ t('docs.embed.lead') }}</p>
           </div>
           <div class="embed-controls">
-            <div class="segmented-control" role="group" aria-label="SVG 预览主题">
+            <div class="segmented-control" role="group" :aria-label="t('docs.embed.themeAria')">
               <button
                 type="button"
                 class="seg-btn"
                 :class="{'seg-btn-active': svgTheme === 'light'}"
                 @click="svgTheme = 'light'"
               >
-                浅色
+                {{ t('docs.embed.light') }}
               </button>
               <button
                 type="button"
@@ -185,13 +187,13 @@
                 :class="{'seg-btn-active': svgTheme === 'dark'}"
                 @click="svgTheme = 'dark'"
               >
-                深色
+                {{ t('docs.embed.dark') }}
               </button>
             </div>
-            <select v-model="embedSource" class="control-select" aria-label="选择 SVG 数据源">
-              <option value="/api/v1/daily.svg">今日精选</option>
-              <option value="/api/v1/dictionary/serendipity.svg">固定词卡</option>
-              <option value="/api/v1/quotes/random.svg">随机名言</option>
+            <select v-model="embedSource" class="control-select" :aria-label="t('docs.embed.sourceAria')">
+              <option value="/api/v1/daily.svg">{{ t('docs.embed.srcDaily') }}</option>
+              <option value="/api/v1/dictionary/serendipity.svg">{{ t('docs.embed.srcWord') }}</option>
+              <option value="/api/v1/quotes/random.svg">{{ t('docs.embed.srcQuote') }}</option>
             </select>
           </div>
         </div>
@@ -199,14 +201,16 @@
         <div class="embed-grid">
           <div class="svg-stage" :class="{'svg-stage-dark': svgTheme === 'dark'}">
             <div v-if="svgError" class="embed-fallback" role="status">
-              <span>预览暂不可用</span>
-              <button type="button" class="btn-link" @click="reloadSvgPreview">重试</button>
+              <span>{{ t('docs.embed.unavailable') }}</span>
+              <button type="button" class="btn-link" @click="reloadSvgPreview">
+                {{ t('today.retry') }}
+              </button>
             </div>
             <img
               v-else
               :key="svgPreviewSrc"
               :src="svgPreviewSrc"
-              alt="Open Daily English SVG 实时词卡预览"
+              :alt="t('docs.embed.imgAlt')"
               class="svg-live-img"
               width="560"
               height="210"
@@ -217,18 +221,18 @@
           <div class="embed-snippets">
             <div class="code-card">
               <div class="code-card-head">
-                <span class="code-card-label">Markdown (README)</span>
+                <span class="code-card-label">{{ t('docs.embed.mdLabel') }}</span>
                 <button
                   type="button"
                   class="btn-code-copy"
-                  :aria-label="copiedKey === 'md' ? '已复制 Markdown 代码' : '复制 Markdown 代码'"
+                  :aria-label="copiedKey === 'md' ? t('docs.embed.copiedMdAria') : t('docs.embed.copyMdAria')"
                   @click="copyText('md', markdownEmbed)"
                 >
                   <Transition name="icon-swap" mode="out-in">
                     <AppIcon v-if="copiedKey === 'md'" key="ok" name="check" :size="14" class="icon-success" />
                     <AppIcon v-else key="copy" name="copy" :size="14" />
                   </Transition>
-                  <span>{{ copiedKey === 'md' ? '已复制' : '复制' }}</span>
+                  <span>{{ copiedKey === 'md' ? t('docs.copied') : t('docs.copy') }}</span>
                 </button>
               </div>
               <pre class="code-viewer code-viewer-card"><code>{{ markdownEmbed }}</code></pre>
@@ -236,18 +240,18 @@
 
             <div class="code-card">
               <div class="code-card-head">
-                <span class="code-card-label">HTML / JS 挂件</span>
+                <span class="code-card-label">{{ t('docs.embed.jsLabel') }}</span>
                 <button
                   type="button"
                   class="btn-code-copy"
-                  :aria-label="copiedKey === 'js' ? '已复制 JS 挂件代码' : '复制 JS 挂件代码'"
+                  :aria-label="copiedKey === 'js' ? t('docs.embed.copiedJsAria') : t('docs.embed.copyJsAria')"
                   @click="copyText('js', jsWidgetEmbed)"
                 >
                   <Transition name="icon-swap" mode="out-in">
                     <AppIcon v-if="copiedKey === 'js'" key="ok" name="check" :size="14" class="icon-success" />
                     <AppIcon v-else key="copy" name="copy" :size="14" />
                   </Transition>
-                  <span>{{ copiedKey === 'js' ? '已复制' : '复制' }}</span>
+                  <span>{{ copiedKey === 'js' ? t('docs.copied') : t('docs.copy') }}</span>
                 </button>
               </div>
               <pre class="code-viewer code-viewer-card"><code>{{ jsWidgetEmbed }}</code></pre>
@@ -256,8 +260,8 @@
         </div>
       </section>
 
-      <!-- 5. 实时调试台 -->
-      <section id="playground" class="doc-section" aria-label="实时调试台">
+      <!-- 5. Live Playground -->
+      <section id="playground" class="doc-section" :aria-label="t('pg.title')">
         <ApiPlayground
           :effective-theme="effectiveTheme"
           :initial-endpoint="selectedPlaygroundEndpoint"
@@ -269,6 +273,7 @@
 
 <script setup lang="ts">
 import {computed, onUnmounted, ref, watch, type ComponentPublicInstance} from 'vue';
+import {useI18n, type MessageKey} from '../composables/i18n';
 import type {EffectiveTheme} from '../composables/theme';
 import ApiPlayground from './ApiPlayground.vue';
 import AppIcon from './AppIcon.vue';
@@ -282,13 +287,15 @@ const props = withDefaults(
   },
 );
 
-const TOC_ITEMS = [
-  {id: 'quickstart', label: '快速上手'},
-  {id: 'endpoints', label: '端点速查'},
-  {id: 'formats', label: '输出格式'},
-  {id: 'embed', label: '徽章与挂件'},
-  {id: 'playground', label: '实时调试'},
-] as const;
+const {t} = useI18n();
+
+const TOC_ITEMS: ReadonlyArray<{id: string; labelKey: MessageKey}> = [
+  {id: 'quickstart', labelKey: 'docs.toc.quickstart'},
+  {id: 'endpoints', labelKey: 'docs.toc.endpoints'},
+  {id: 'formats', labelKey: 'docs.toc.formats'},
+  {id: 'embed', labelKey: 'docs.toc.embed'},
+  {id: 'playground', labelKey: 'docs.toc.playground'},
+];
 
 const QUICKSTART_TABS = [
   {id: 'curl', label: 'cURL'},
@@ -298,71 +305,83 @@ const QUICKSTART_TABS = [
 
 type QuickLang = (typeof QUICKSTART_TABS)[number]['id'];
 
-const ENDPOINTS = [
+const ENDPOINTS: ReadonlyArray<{
+  path: string;
+  summaryKey: MessageKey;
+  params: readonly string[];
+  formatsCount: number;
+  playgroundEndpoint: string;
+}> = [
   {
     path: '/api/v1/daily',
-    summary: '当日或历史双语一词与名言',
+    summaryKey: 'docs.ep.daily',
     params: ['date', 'examples', 'ipa_variant', 'theme'],
-    formatsLabel: '8 种',
+    formatsCount: 8,
     playgroundEndpoint: '/api/v1/daily',
   },
   {
     path: '/api/v1/daily/history',
-    summary: '近期每日刊期列表',
+    summaryKey: 'docs.ep.history',
     params: ['days', 'before'],
-    formatsLabel: '5 种',
+    formatsCount: 5,
     playgroundEndpoint: '/api/v1/daily/history',
   },
   {
     path: '/api/v1/words/random',
-    summary: '按等级/词性/词表随机抽词',
+    summaryKey: 'docs.ep.randomWords',
     params: ['count', 'cefr', 'pos', 'tag', 'seed'],
-    formatsLabel: '8 种',
+    formatsCount: 8,
     playgroundEndpoint: '/api/v1/words/random',
   },
   {
     path: '/api/v1/quotes/random',
-    summary: '随机双语名言',
+    summaryKey: 'docs.ep.randomQuotes',
     params: ['count', 'category', 'seed'],
-    formatsLabel: '8 种',
+    formatsCount: 8,
     playgroundEndpoint: '/api/v1/quotes/random',
   },
   {
     path: '/api/v1/dictionary/{word}',
-    summary: '精准查词（支持词形回退）',
+    summaryKey: 'docs.ep.dictionary',
     params: ['examples', 'ipa_variant', 'theme'],
-    formatsLabel: '6 种',
+    formatsCount: 6,
     playgroundEndpoint: '/api/v1/dictionary/serendipity',
   },
   {
     path: '/api/v1/meta',
-    summary: '版本、词库规模与标签分布',
+    summaryKey: 'docs.ep.meta',
     params: ['format'],
-    formatsLabel: '2 种',
+    formatsCount: 2,
     playgroundEndpoint: '/api/v1/meta',
   },
   {
     path: '/healthz',
-    summary: '健康检查探针',
+    summaryKey: 'docs.ep.healthz',
     params: ['—'],
-    formatsLabel: 'json',
+    formatsCount: 0,
     playgroundEndpoint: '',
   },
-] as const;
+];
 
-const FORMAT_SPECS = [
-  {name: 'json', mime: 'application/json', note: '默认 {data, meta} 信封，不转义音标字符。'},
-  {name: 'text', mime: 'text/plain', note: '终端纯文本，适合 curl 与 Shell 启动提示。'},
-  {name: 'csv', mime: 'text/csv', note: 'RFC 4180 带表头，内置公式注入转义。'},
-  {name: 'xml', mime: 'application/xml', note: '标准 <response> 结构输出。'},
-  {name: 'yaml', mime: 'application/yaml', note: '与 JSON 一致的 YAML 序列化（别名 yml）。'},
-  {name: 'markdown', mime: 'text/markdown', note: '适配 Obsidian、Notion 与静态文档（别名 md）。'},
-  {name: 'svg', mime: 'image/svg+xml', note: '560×210 矢量词卡，支持 ?theme=light|dark。'},
-  {name: 'js', mime: 'application/javascript', note: '零依赖脚本，纯文本安全注入页面容器。'},
-] as const;
+const FORMAT_SPECS: ReadonlyArray<{
+  name: string;
+  mime: string;
+  noteKey: MessageKey;
+}> = [
+  {name: 'json', mime: 'application/json', noteKey: 'docs.fmt.json'},
+  {name: 'text', mime: 'text/plain', noteKey: 'docs.fmt.text'},
+  {name: 'csv', mime: 'text/csv', noteKey: 'docs.fmt.csv'},
+  {name: 'xml', mime: 'application/xml', noteKey: 'docs.fmt.xml'},
+  {name: 'yaml', mime: 'application/yaml', noteKey: 'docs.fmt.yaml'},
+  {name: 'markdown', mime: 'text/markdown', noteKey: 'docs.fmt.markdown'},
+  {name: 'svg', mime: 'image/svg+xml', noteKey: 'docs.fmt.svg'},
+  {name: 'js', mime: 'application/javascript', noteKey: 'docs.fmt.js'},
+];
 
 const apiOrigin = computed<string>(() =>
-  typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null' ? window.location.origin : 'http://localhost:10620',
+  typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null'
+    ? window.location.origin
+    : 'http://localhost:10620',
 );
 
 const activeSection = ref<string>('quickstart');

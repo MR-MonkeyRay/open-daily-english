@@ -2,7 +2,7 @@
   <section class="playground-card" aria-labelledby="playground-heading">
     <div class="playground-head">
       <div class="playground-title-wrap">
-        <h3 id="playground-heading" class="doc-section-title">实时调试</h3>
+        <h3 id="playground-heading" class="doc-section-title">{{ t('pg.title') }}</h3>
       </div>
 
       <div class="playground-request-bar">
@@ -11,15 +11,15 @@
           id="pg-endpoint"
           v-model="endpoint"
           class="control-select pg-endpoint-select"
-          aria-label="选择 API 端点"
+          :aria-label="t('pg.endpointAria')"
           @change="onEndpointChange"
         >
-          <option value="/api/v1/daily">/api/v1/daily · 今日英语</option>
-          <option value="/api/v1/dictionary/serendipity">/api/v1/dictionary/{word} · 精准查词</option>
-          <option value="/api/v1/words/random">/api/v1/words/random · 随机单词</option>
-          <option value="/api/v1/quotes/random">/api/v1/quotes/random · 随机名言</option>
-          <option value="/api/v1/daily/history">/api/v1/daily/history · 历史刊期</option>
-          <option value="/api/v1/meta">/api/v1/meta · 元数据</option>
+          <option value="/api/v1/daily">{{ t('pg.ep.daily') }}</option>
+          <option value="/api/v1/dictionary/serendipity">{{ t('pg.ep.dictionary') }}</option>
+          <option value="/api/v1/words/random">{{ t('pg.ep.words') }}</option>
+          <option value="/api/v1/quotes/random">{{ t('pg.ep.quotes') }}</option>
+          <option value="/api/v1/daily/history">{{ t('pg.ep.history') }}</option>
+          <option value="/api/v1/meta">{{ t('pg.ep.meta') }}</option>
         </select>
 
         <input
@@ -28,7 +28,7 @@
           type="text"
           class="control-input pg-word-input"
           placeholder="serendipity"
-          aria-label="查询词头"
+          :aria-label="t('pg.wordAria')"
           @keydown.enter.prevent="runRequest"
         >
 
@@ -38,12 +38,12 @@
           :disabled="loading"
           @click="runRequest"
         >
-          {{ loading ? '请求中…' : '发送' }}
+          {{ loading ? t('pg.sending') : t('pg.send') }}
         </button>
       </div>
     </div>
 
-    <div class="format-tabs" role="tablist" aria-label="输出格式切换">
+    <div class="format-tabs" role="tablist" :aria-label="t('pg.formatTabsAria')">
       <button
         v-for="(fmt, idx) in supportedFormats"
         :id="`pg-tab-${fmt}`"
@@ -68,14 +68,14 @@
       <button
         type="button"
         class="btn btn-ghost btn-sm copy-btn"
-        :aria-label="copiedCurl ? '已复制 cURL 命令' : '复制 cURL 命令'"
+        :aria-label="copiedCurl ? t('pg.copiedCurlAria') : t('pg.copyCurlAria')"
         @click="copyCurlCommand"
       >
         <Transition name="icon-swap" mode="out-in">
           <AppIcon v-if="copiedCurl" key="ok" name="check" :size="14" class="icon-success" />
           <AppIcon v-else key="copy" name="copy" :size="14" />
         </Transition>
-        <span>{{ copiedCurl ? '已复制' : '复制' }}</span>
+        <span>{{ copiedCurl ? t('docs.copied') : t('docs.copy') }}</span>
       </button>
     </div>
 
@@ -130,7 +130,7 @@
         </div>
       </Transition>
 
-      <div v-if="loading && !output" class="skeleton-code" aria-busy="true" aria-label="加载响应内容">
+      <div v-if="loading && !output" class="skeleton-code" aria-busy="true" :aria-label="t('pg.loadingAria')">
         <div class="skeleton-line skeleton-w-45" />
         <div class="skeleton-line skeleton-w-85" />
         <div class="skeleton-line skeleton-w-70" />
@@ -141,7 +141,7 @@
         <div v-if="format === 'svg' && svgPreviewUrl" class="svg-preview-box">
           <img
             :src="svgPreviewUrl"
-            alt="Open Daily English SVG Card Preview"
+            :alt="t('docs.embed.imgAlt')"
             class="svg-preview-img"
           >
         </div>
@@ -154,6 +154,7 @@
 
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance} from 'vue';
+import {useI18n} from '../composables/i18n';
 import type {EffectiveTheme} from '../composables/theme';
 import type {OutputFormat} from '../types';
 import AppIcon from './AppIcon.vue';
@@ -220,6 +221,7 @@ const props = withDefaults(
   },
 );
 
+const {t} = useI18n();
 const endpoint = ref<string>(props.initialEndpoint || '/api/v1/daily');
 const dictionaryWord = ref<string>('serendipity');
 const format = ref<OutputFormat>('json');
@@ -288,7 +290,9 @@ const requestUrl = computed<string>(() => {
 
 const curlPreview = computed<string>(() => {
   const origin =
-    typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null' ? window.location.origin : 'http://localhost:10620';
+    typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null'
+      ? window.location.origin
+      : 'http://localhost:10620';
   const accept = FORMAT_ACCEPT_MAP[format.value];
   return `curl -i -H 'Accept: ${accept}' '${origin}${requestUrl.value}'`;
 });
@@ -372,7 +376,7 @@ async function runRequest(): Promise<void> {
     statusCode.value = null;
     contentTypeHeader.value = '';
     extraHeaders.value = [];
-    output.value = err instanceof Error ? err.message : '请求失败，请重试';
+    output.value = err instanceof Error ? err.message : t('pg.requestError');
   } finally {
     if (reqSeq === requestSeq) {
       loading.value = false;
@@ -455,7 +459,7 @@ async function copyCurlCommand(): Promise<void> {
     typeof navigator.clipboard.writeText !== 'function'
   ) {
     copiedCurl.value = false;
-    copyError.value = '复制失败，请手动复制';
+    copyError.value = t('pg.copyError');
     return;
   }
   try {
@@ -473,7 +477,7 @@ async function copyCurlCommand(): Promise<void> {
       return;
     }
     copiedCurl.value = false;
-    copyError.value = '复制失败，请手动复制';
+    copyError.value = t('pg.copyError');
   }
 }
 

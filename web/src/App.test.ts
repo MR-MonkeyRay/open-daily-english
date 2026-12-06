@@ -5,6 +5,7 @@
 import {flushPromises, mount, type VueWrapper} from '@vue/test-utils';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import App from './App.vue';
+import {initLocalePreference, LOCALE_STORAGE_KEY} from './composables/i18n';
 import {initThemePreference, THEME_STORAGE_KEY} from './composables/theme';
 
 const MOCK_DAILY = {
@@ -159,6 +160,14 @@ describe('App.vue integration', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/');
     document.documentElement.removeAttribute('data-theme');
+    Object.defineProperty(navigator, 'languages', {configurable: true, value: ['zh-CN']});
+    Object.defineProperty(navigator, 'language', {configurable: true, value: 'zh-CN'});
+    try {
+      window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    } catch {
+      // Ignore if storage is stubbed.
+    }
+    initLocalePreference();
     try {
       window.localStorage.removeItem(THEME_STORAGE_KEY);
     } catch {
@@ -790,6 +799,35 @@ describe('App.vue integration', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(wrapper.find('.footer-meta').text()).toBe('Dataset v20');
     expect(wrapper.find('.footer-meta').text()).not.toContain('v0.1.2');
+
+    wrapper.unmount();
+  });
+
+  it('auto-adapts to English browser locale and toggles live between English and Chinese', async () => {
+    Object.defineProperty(navigator, 'languages', {configurable: true, value: ['en-US', 'en']});
+    Object.defineProperty(navigator, 'language', {configurable: true, value: 'en-US'});
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    initLocalePreference();
+
+    const wrapper = mount(App);
+    await flushPromises();
+
+    // Auto-detected English UI
+    expect(document.documentElement.lang).toBe('en');
+    expect(wrapper.find('.primary-nav').text()).toContain('Today');
+    expect(wrapper.find('.primary-nav').text()).toContain('Explore');
+    expect(wrapper.find('.primary-nav').text()).toContain('Docs');
+    expect(wrapper.text()).toContain('Updates in 01:01:01');
+    expect(wrapper.find('.locale-toggle-btn').text().trim()).toBe('中');
+
+    // Toggle to Chinese
+    await wrapper.find('.locale-toggle-btn').trigger('click');
+    await flushPromises();
+    expect(document.documentElement.lang).toBe('zh-CN');
+    expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('zh-CN');
+    expect(wrapper.find('.primary-nav').text()).toContain('今日');
+    expect(wrapper.text()).toContain('01:01:01 后更新');
+    expect(wrapper.find('.locale-toggle-btn').text().trim()).toBe('EN');
 
     wrapper.unmount();
   });

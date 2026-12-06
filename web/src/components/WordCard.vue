@@ -9,7 +9,7 @@
           :class="isInferredCefr ? 'meta-badge-cefr-inferred' : 'meta-badge-cefr'"
           :title="cefrTitle"
         >
-          CEFR {{ word.cefr }}<template v-if="isInferredCefr"> · 推断</template>
+          CEFR {{ word.cefr }}<template v-if="isInferredCefr">{{ t('word.cefrInferredSuffix') }}</template>
           <span v-if="isInferredCefr" class="sr-only">
             （{{ cefrTitle }}）
           </span>
@@ -29,7 +29,7 @@
           type="button"
           class="ipa-btn"
           :class="{'is-speaking': speakingAccent === 'en-GB'}"
-          :aria-label="`朗读 ${word.word} 英式发音`"
+          :aria-label="t('word.pronounceUkAria', {word: word.word})"
           @click="speakWord(word.word, 'en-GB')"
         >
           <span class="ipa-region">UK</span>
@@ -41,7 +41,7 @@
           type="button"
           class="ipa-btn"
           :class="{'is-speaking': speakingAccent === 'en-US'}"
-          :aria-label="`朗读 ${word.word} 美式发音`"
+          :aria-label="t('word.pronounceUsAria', {word: word.word})"
           @click="speakWord(word.word, 'en-US')"
         >
           <span class="ipa-region">US</span>
@@ -63,7 +63,7 @@
 
     <details v-if="exchangeEntries.length > 0" class="exchange-disclosure">
       <summary class="exchange-summary">
-        <span>词形变化（{{ exchangeEntries.length }}）</span>
+        <span>{{ t('word.inflections', {count: exchangeEntries.length}) }}</span>
         <AppIcon name="chevron-down" :size="14" class="disclosure-chevron" />
       </summary>
       <div class="exchange-row">
@@ -74,8 +74,8 @@
       </div>
     </details>
 
-    <section v-if="word.examples?.length" class="examples-section" aria-label="双语例句">
-      <h3 class="section-label">例句</h3>
+    <section v-if="word.examples?.length" class="examples-section" :aria-label="t('word.examplesAria')">
+      <h3 class="section-label">{{ t('word.examplesHeading') }}</h3>
       <ul class="example-list">
         <li
           v-for="(ex, idx) in word.examples"
@@ -97,31 +97,33 @@
 
 <script setup lang="ts">
 import {computed, onUnmounted, ref} from 'vue';
+import {useI18n, type MessageKey} from '../composables/i18n';
 import type {CefrSource, ExampleSentence, LexicalWord} from '../types';
 import AppIcon from './AppIcon.vue';
 
-const CEFR_SOURCE_TITLES: Record<CefrSource, string> = {
-  cefrj: 'CEFR-J 词表',
-  octanove: 'Octanove C1/C2 词表',
-  curated: '人工标注',
-  inferred: '等级根据词频、柯林斯星级和考试标签推断，非官方标注',
+const CEFR_SOURCE_KEYS: Record<CefrSource, MessageKey> = {
+  cefrj: 'word.cefrSource.cefrj',
+  octanove: 'word.cefrSource.octanove',
+  curated: 'word.cefrSource.curated',
+  inferred: 'word.cefrSource.inferred',
 };
 
-const EXCHANGE_LABELS: Record<string, string> = {
-  p: '过去式',
-  d: '过去分词',
-  i: '现在分词',
-  '3': '三单',
-  r: '比较级',
-  t: '最高级',
-  s: '复数',
-  '0': '词干',
+const EXCHANGE_KEYS: Record<string, MessageKey> = {
+  p: 'word.exchange.p',
+  d: 'word.exchange.d',
+  i: 'word.exchange.i',
+  '3': 'word.exchange.3',
+  r: 'word.exchange.r',
+  t: 'word.exchange.t',
+  s: 'word.exchange.s',
+  '0': 'word.exchange.0',
 };
 
 const props = defineProps<{
   word: LexicalWord;
 }>();
 
+const {t} = useI18n();
 const speakingAccent = ref<'en-GB' | 'en-US' | null>(null);
 let speakResetTimer: number | null = null;
 
@@ -130,7 +132,7 @@ const isInferredCefr = computed<boolean>(
 );
 
 const cefrTitle = computed<string | undefined>(() =>
-  props.word.cefr_source ? CEFR_SOURCE_TITLES[props.word.cefr_source] : undefined,
+  props.word.cefr_source ? t(CEFR_SOURCE_KEYS[props.word.cefr_source]) : undefined,
 );
 
 const displayTags = computed<string[]>(() => {
@@ -169,7 +171,8 @@ const exchangeEntries = computed<[string, string][]>(() => {
 });
 
 function formatExchangeLabel(code: string): string {
-  return EXCHANGE_LABELS[code] ?? code;
+  const key = EXCHANGE_KEYS[code];
+  return key ? t(key) : code;
 }
 
 function formatExampleAttribution(ex: ExampleSentence): string {

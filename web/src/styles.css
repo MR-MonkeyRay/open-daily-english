@@ -1941,3 +1941,11 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+.locale-toggle-text {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}

@@ -5,13 +5,13 @@
         <a
           href="/"
           class="brand-mark"
-          aria-label="Open Daily English 首页"
+          :aria-label="t('brand.homeAria')"
           @click.prevent="setView('today')"
         >
           <span class="brand-wordmark">Open Daily English</span>
         </a>
 
-        <nav class="primary-nav" aria-label="主导航">
+        <nav class="primary-nav" :aria-label="t('nav.aria')">
           <button
             v-for="tab in NAV_TABS"
             :key="tab.id"
@@ -21,7 +21,7 @@
             :aria-current="activeView === tab.id ? 'page' : undefined"
             @click="setView(tab.id)"
           >
-            {{ tab.label }}
+            {{ t(tab.labelKey) }}
           </button>
         </nav>
 
@@ -29,17 +29,30 @@
           <button
             type="button"
             class="icon-btn"
-            aria-label="快速查词（快捷键 /）"
-            title="快速查词 (/)"
+            :aria-label="t('topbar.searchAria')"
+            :title="t('topbar.searchTitle')"
             @click="focusQuickSearch"
           >
             <AppIcon name="search" :size="17" />
           </button>
           <button
             type="button"
+            class="icon-btn locale-toggle-btn"
+            :aria-label="t('topbar.localeSwitchAria')"
+            :title="t('topbar.localeSwitchTitle')"
+            @click="i18n.toggleLocale"
+          >
+            <Transition name="icon-swap" mode="out-in">
+              <span :key="i18n.locale.value" class="locale-toggle-text">
+                {{ t('topbar.localeToggleLabel') }}
+              </span>
+            </Transition>
+          </button>
+          <button
+            type="button"
             class="icon-btn theme-toggle-btn"
-            :aria-label="`切换主题，当前：${theme.themeLabel.value}`"
-            :title="`主题：${theme.themeLabel.value}`"
+            :aria-label="t('topbar.themeAria', {label: localizedThemeLabel})"
+            :title="t('topbar.themeTitle', {label: localizedThemeLabel})"
             @click="theme.cycleTheme"
           >
             <Transition name="icon-swap" mode="out-in">
@@ -64,23 +77,23 @@
           v-if="activeView === 'today'"
           key="today"
           class="reading-stage"
-          aria-label="今日一词"
+          :aria-label="t('today.stageAria')"
         >
           <div class="edition-strip">
             <div class="edition-date-group">
-              <label class="date-picker-wrap" :title="`选择日期（${serverTimezoneLabel}）`">
+              <label class="date-picker-wrap" :title="t('today.dateTitle', {tz: serverTimezoneLabel})">
                 <input
                   id="daily-date-input"
                   v-model="selectedDate"
                   class="date-input"
                   type="date"
                   :max="maxSelectableDate"
-                  aria-label="选择刊期日期"
+                  :aria-label="t('today.dateAria')"
                   @change="onDateInputChange"
                 >
               </label>
 
-              <div v-if="historyDates.length > 0" class="history-pills" aria-label="近期刊期">
+              <div v-if="historyDates.length > 0" class="history-pills" :aria-label="t('today.historyAria')">
                 <button
                   v-for="d in historyDates"
                   :key="d"
@@ -88,7 +101,7 @@
                   class="date-chip tabular-nums"
                   :class="{'date-chip-active': selectedDate === d}"
                   :title="d"
-                  :aria-label="`查看 ${d} 刊期`"
+                  :aria-label="t('today.viewDateAria', {date: d})"
                   @click="selectHistoryDate(d)"
                 >
                   {{ formatShortDate(d) }}
@@ -101,15 +114,15 @@
                 class="btn-link"
                 @click="resetToToday"
               >
-                回今日
+                {{ t('today.backToToday') }}
               </button>
             </div>
 
             <span
               class="rollover-label tabular-nums"
-              :title="`服务端时区：${serverTimezoneLabel}`"
+              :title="t('today.rolloverTooltip', {tz: serverTimezoneLabel})"
             >
-              {{ formattedRollover }} 后更新
+              {{ t('today.rolloverLabel', {time: formattedRollover}) }}
             </span>
           </div>
 
@@ -117,7 +130,7 @@
             <AppIcon name="alert" :size="15" />
             <span>{{ dailyError }}</span>
             <button type="button" class="btn-link alert-retry" @click="loadDailyEdition(selectedDate)">
-              重试
+              {{ t('today.retry') }}
             </button>
           </div>
 
@@ -129,10 +142,10 @@
             <template
               v-if="dailyEdition && dailyEdition.date !== dailyMeta.fallback_from_date"
             >
-              {{ dailyMeta.fallback_from_date }} 暂无刊期，当前显示 {{ dailyEdition.date }}。
+              {{ t('today.fallbackWithDate', {from: dailyMeta.fallback_from_date, to: dailyEdition.date}) }}
             </template>
             <template v-else>
-              {{ dailyMeta.fallback_from_date }} 暂无刊期，当前显示最近一期。
+              {{ t('today.fallbackLatest', {from: dailyMeta.fallback_from_date}) }}
             </template>
           </div>
 
@@ -142,7 +155,7 @@
                 <QuoteBox :quote="dailyEdition.quote" />
               </WordCard>
             </div>
-            <div v-else-if="!dailyError" key="daily-skeleton" class="word-card skeleton-word" aria-busy="true" aria-label="加载今日一词">
+            <div v-else-if="!dailyError" key="daily-skeleton" class="word-card skeleton-word" aria-busy="true" :aria-label="t('today.loadingAria')">
               <div class="skeleton-line skeleton-title" />
               <div class="skeleton-line skeleton-w-45" />
               <div class="skeleton-line skeleton-w-85" />
@@ -156,7 +169,7 @@
           v-else-if="activeView === 'explore'"
           key="explore"
           class="reading-stage"
-          aria-label="词库探索"
+          :aria-label="t('explore.stageAria')"
         >
           <div class="explorer-toolbar">
             <form class="search-form" @submit.prevent="lookupExactWord">
@@ -167,21 +180,21 @@
                   v-model.trim="lookupQuery"
                   class="search-input"
                   type="search"
-                  placeholder="查词，如 serendipity…"
-                  aria-label="精准查词输入"
+                  :placeholder="t('explore.searchPlaceholder')"
+                  :aria-label="t('explore.searchAria')"
                   @input="onLookupInput"
                 >
                 <button
                   v-if="lookupQuery"
                   type="button"
                   class="search-clear-btn"
-                  aria-label="清除搜索"
+                  :aria-label="t('explore.clearSearchAria')"
                   @click="clearLookup"
                 >
                   <AppIcon name="x" :size="14" />
                 </button>
               </div>
-              <button type="submit" class="btn btn-secondary">查询</button>
+              <button type="submit" class="btn btn-secondary">{{ t('explore.searchBtn') }}</button>
             </form>
 
             <button
@@ -193,7 +206,7 @@
               @click="filterDrawerOpen = !filterDrawerOpen"
             >
               <AppIcon name="sliders" :size="15" />
-              <span>筛选</span>
+              <span>{{ t('explore.filterBtn') }}</span>
               <span v-if="activeFilterCount > 0" class="filter-count-dot tabular-nums">
                 {{ activeFilterCount }}
               </span>
@@ -205,47 +218,47 @@
               v-if="filterDrawerOpen"
               id="explore-filter-drawer"
               class="filter-drawer"
-              aria-label="筛选条件"
+              :aria-label="t('explore.filterDrawerAria')"
             >
               <div class="filter-grid">
                 <select
                   id="filter-cefr"
                   v-model="filters.cefr"
                   class="control-select"
-                  aria-label="CEFR 等级"
+                  :aria-label="t('explore.cefrAria')"
                   @change="applyRandomFilters"
                 >
-                  <option value="">全部等级</option>
-                  <option value="A1">A1 入门</option>
-                  <option value="A2">A2 基础</option>
-                  <option value="B1">B1 进阶</option>
-                  <option value="B2">B2 高阶</option>
-                  <option value="C1">C1 流利</option>
-                  <option value="C2">C2 精通</option>
+                  <option value="">{{ t('explore.cefrAll') }}</option>
+                  <option value="A1">{{ t('explore.cefrA1') }}</option>
+                  <option value="A2">{{ t('explore.cefrA2') }}</option>
+                  <option value="B1">{{ t('explore.cefrB1') }}</option>
+                  <option value="B2">{{ t('explore.cefrB2') }}</option>
+                  <option value="C1">{{ t('explore.cefrC1') }}</option>
+                  <option value="C2">{{ t('explore.cefrC2') }}</option>
                 </select>
 
                 <select
                   id="filter-pos"
                   v-model="filters.pos"
                   class="control-select"
-                  aria-label="词性"
+                  :aria-label="t('explore.posAria')"
                   @change="applyRandomFilters"
                 >
-                  <option value="">全部词性</option>
-                  <option value="n">名词 (n.)</option>
-                  <option value="v">动词 (v.)</option>
-                  <option value="adj">形容词 (adj.)</option>
-                  <option value="adv">副词 (adv.)</option>
+                  <option value="">{{ t('explore.posAll') }}</option>
+                  <option value="n">{{ t('explore.posN') }}</option>
+                  <option value="v">{{ t('explore.posV') }}</option>
+                  <option value="adj">{{ t('explore.posAdj') }}</option>
+                  <option value="adv">{{ t('explore.posAdv') }}</option>
                 </select>
 
                 <select
                   id="filter-tag"
                   v-model="filters.tag"
                   class="control-select"
-                  aria-label="词表"
+                  :aria-label="t('explore.tagAria')"
                   @change="applyRandomFilters"
                 >
-                  <option value="">全部词表</option>
+                  <option value="">{{ t('explore.tagAll') }}</option>
                   <option
                     v-for="tagItem in availableTags"
                     :key="tagItem.name"
@@ -259,18 +272,18 @@
                   id="filter-ipa"
                   v-model="filters.ipaVariant"
                   class="control-select"
-                  aria-label="音标偏好"
+                  :aria-label="t('explore.ipaAria')"
                   @change="applyRandomFilters"
                 >
-                  <option value="both">英美双音标</option>
-                  <option value="us">仅美式</option>
-                  <option value="uk">仅英式</option>
+                  <option value="both">{{ t('explore.ipaBoth') }}</option>
+                  <option value="us">{{ t('explore.ipaUs') }}</option>
+                  <option value="uk">{{ t('explore.ipaUk') }}</option>
                 </select>
               </div>
 
               <div v-if="activeFilterCount > 0" class="filter-drawer-footer">
                 <button type="button" class="btn-link" @click="resetAllFilters">
-                  重置全部筛选
+                  {{ t('explore.resetFilters') }}
                 </button>
               </div>
             </div>
@@ -282,7 +295,7 @@
               :key="chip.key"
               type="button"
               class="filter-chip"
-              :aria-label="`移除筛选：${chip.label}`"
+              :aria-label="t('explore.removeFilterAria', {label: chip.label})"
               @click="removeFilter(chip.key)"
             >
               <span>{{ chip.label }}</span>
@@ -311,7 +324,7 @@
               key="random-skeleton"
               class="word-card skeleton-word"
               aria-busy="true"
-              aria-label="加载随机词卡"
+              :aria-label="t('explore.loadingAria')"
             >
               <div class="skeleton-line skeleton-title" />
               <div class="skeleton-line skeleton-w-45" />
@@ -325,20 +338,20 @@
                 type="button"
                 class="btn btn-secondary"
                 :disabled="!canGoBackRandom"
-                title="上一词 (快捷键 ←)"
+                :title="t('explore.prevWordTitle')"
                 @click="showPreviousRandomWord"
               >
                 <AppIcon name="arrow-left" :size="15" />
-                <span>上一词</span>
+                <span>{{ t('explore.prevWord') }}</span>
               </button>
               <button
                 type="button"
                 class="btn btn-primary"
                 :disabled="prefetch.isLoading.value"
-                title="换一词 (快捷键 →)"
+                :title="t('explore.nextWordTitle')"
                 @click="showNextRandomWord"
               >
-                <span>换一词</span>
+                <span>{{ t('explore.nextWord') }}</span>
                 <AppIcon name="arrow-right" :size="15" />
               </button>
             </div>
@@ -349,7 +362,7 @@
               @click="loadRandomQuote"
             >
               <AppIcon name="refresh" :size="14" />
-              <span>换句名言</span>
+              <span>{{ t('explore.refreshQuote') }}</span>
             </button>
           </div>
 
@@ -378,12 +391,12 @@
             {{ footerAttributions.join(' · ') }}
           </template>
           <template v-else>
-            语料署名请参阅项目 README 的<a
+            {{ t('footer.attributionFallbackPrefix') }}<a
               class="footer-link"
               href="https://github.com/MR-MonkeyRay/open-daily-english#引用数据与合规说明"
               target="_blank"
               rel="noopener noreferrer"
-            >引用数据与合规说明</a>。
+            >{{ t('footer.attributionFallbackLink') }}</a>{{ t('footer.attributionFallbackSuffix') }}
           </template>
         </p>
         <div class="footer-links">
@@ -398,7 +411,7 @@
             Meta API
           </a>
           <a class="footer-link" href="/api/v1/daily.svg" target="_blank" rel="noopener noreferrer">
-            SVG 徽章
+            {{ t('footer.svgBadge') }}
           </a>
           <a
             class="footer-link"
@@ -420,6 +433,12 @@ import AppIcon, {type IconName} from './components/AppIcon.vue';
 import DocsView from './components/DocsView.vue';
 import QuoteBox from './components/QuoteBox.vue';
 import WordCard from './components/WordCard.vue';
+import {
+  initLocalePreference,
+  translateThemeLabel,
+  useI18n,
+  type MessageKey,
+} from './composables/i18n';
 import {useWordPrefetchQueue} from './composables/prefetch_queue';
 import {useTheme} from './composables/theme';
 import type {
@@ -436,17 +455,14 @@ import type {
 type ActiveView = 'today' | 'explore' | 'docs';
 type FilterKey = 'cefr' | 'pos' | 'tag' | 'ipaVariant';
 
-const NAV_TABS: readonly {id: ActiveView; label: string}[] = [
-  {id: 'today', label: '今日'},
-  {id: 'explore', label: '词库'},
-  {id: 'docs', label: '文档'},
+const NAV_TABS: readonly {id: ActiveView; labelKey: MessageKey}[] = [
+  {id: 'today', labelKey: 'nav.today'},
+  {id: 'explore', labelKey: 'nav.explore'},
+  {id: 'docs', labelKey: 'nav.docs'},
 ];
 
-const IPA_VARIANT_LABELS: Record<'us' | 'uk', string> = {
-  us: '仅美式音标',
-  uk: '仅英式音标',
-};
-
+const i18n = useI18n();
+const {t} = i18n;
 const theme = useTheme();
 const activeView = ref<ActiveView>('today');
 const serviceMeta = ref<ServiceMeta | null>(null);
@@ -481,6 +497,10 @@ let rolloverRefreshPending = false;
 let dailySeq = 0;
 let lookupSeq = 0;
 
+const localizedThemeLabel = computed<string>(() =>
+  translateThemeLabel(theme.preference.value),
+);
+
 const themeIconName = computed<IconName>(() => {
   if (theme.preference.value === 'light') {
     return 'sun';
@@ -509,7 +529,11 @@ const corpusInventoryTooltip = computed<string | undefined>(() => {
   if (!serviceMeta.value) {
     return undefined;
   }
-  return `词条 ${serviceMeta.value.word_count} · 例句 ${serviceMeta.value.example_count} · 名言 ${serviceMeta.value.quote_count}`;
+  return t('footer.inventoryTooltip', {
+    words: serviceMeta.value.word_count,
+    examples: serviceMeta.value.example_count,
+    quotes: serviceMeta.value.quote_count,
+  });
 });
 
 const serverTimezoneLabel = computed<string>(
@@ -540,13 +564,16 @@ const activeFilterChips = computed<Array<{key: FilterKey; label: string}>>(() =>
     chips.push({key: 'cefr', label: `CEFR ${filters.cefr}`});
   }
   if (filters.pos) {
-    chips.push({key: 'pos', label: `词性 ${filters.pos}`});
+    chips.push({key: 'pos', label: t('explore.posChip', {pos: filters.pos})});
   }
   if (filters.tag) {
     chips.push({key: 'tag', label: filters.tag});
   }
   if (filters.ipaVariant !== 'both') {
-    chips.push({key: 'ipaVariant', label: IPA_VARIANT_LABELS[filters.ipaVariant]});
+    chips.push({
+      key: 'ipaVariant',
+      label: filters.ipaVariant === 'us' ? t('explore.ipaUsChip') : t('explore.ipaUkChip'),
+    });
   }
   return chips;
 });
@@ -742,7 +769,7 @@ async function loadDailyEdition(
       if (reqSeq !== dailySeq) {
         return;
       }
-      dailyError.value = errBody?.detail ?? `加载失败 (HTTP ${resp.status})`;
+      dailyError.value = errBody?.detail ?? t('today.loadFailed', {status: resp.status});
       return;
     }
     const env = (await resp.json()) as ApiEnvelope<DailyEdition>;
@@ -779,7 +806,7 @@ async function loadDailyEdition(
   } catch (err: unknown) {
     if (reqSeq === dailySeq) {
       dailyError.value =
-        err instanceof Error ? err.message : '无法连接至后端 API 服务';
+        err instanceof Error ? err.message : t('today.networkError');
     }
   }
 }
@@ -887,7 +914,7 @@ async function lookupExactWord(): Promise<void> {
     }
     if (!resp.ok) {
       if (resp.status === 404) {
-        lookupError.value = `未找到 “${query}”`;
+        lookupError.value = t('explore.notFound', {query});
         return;
       }
       const errBody = (await resp.json().catch(() => null)) as {
@@ -897,7 +924,7 @@ async function lookupExactWord(): Promise<void> {
         return;
       }
       lookupError.value =
-        errBody?.detail ?? `查询失败 (HTTP ${resp.status})`;
+        errBody?.detail ?? t('explore.lookupFailedStatus', {status: resp.status});
       return;
     }
     const parsed = (await resp.json().catch(() => null)) as {
@@ -907,13 +934,13 @@ async function lookupExactWord(): Promise<void> {
       return;
     }
     if (parsed === null || !isLexicalWord(parsed.data)) {
-      lookupError.value = `查询 “${query}” 失败，请重试`;
+      lookupError.value = t('explore.lookupFailedFormat', {query});
       return;
     }
     lookedUpWord.value = parsed.data;
   } catch (err: unknown) {
     if (reqSeq === lookupSeq) {
-      lookupError.value = err instanceof Error ? err.message : '查词请求异常';
+      lookupError.value = err instanceof Error ? err.message : t('explore.lookupError');
     }
   }
 }
@@ -1000,6 +1027,7 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
+  initLocalePreference();
   activeView.value = readInitialViewFromUrl();
   const initialDate = readInitialDateFromUrl();
   if (initialDate.hadInvalid) {
