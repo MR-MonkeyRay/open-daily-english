@@ -63,6 +63,7 @@ type dataStore interface {
 	FetchWordsByIDs(ctx context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error)
 	FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error)
 	FetchWordByHeadword(ctx context.Context, headword string, includeExamples bool) (*lexicon.Word, error)
+	SearchWords(ctx context.Context, query string, limit int) ([]lexicon.Word, error)
 }
 
 // snapshotProvider returns the active lock-free lexical snapshot (satisfied by *store.Reloader).
@@ -147,6 +148,7 @@ func (a *API) Routes() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/quotes/random", a.handleRandomQuotes)
 
+	mux.HandleFunc("GET /api/v1/dictionary", a.handleWordSearch)
 	mux.HandleFunc("GET /api/v1/dictionary/{word}", a.handleWordLookup)
 	mux.HandleFunc("GET /api/v1/words/{word}", a.handleWordLookup)
 
@@ -536,6 +538,68 @@ func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
 		Selector: query.Get("select"),
 		Theme:    query.Get("theme"),
 	})
+}
+
+func countASCIILetters(s string) int {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			n++
+		}
+	}
+	return n
+}
+
+func (a *API) handleWordSearch(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	if err := validateAllowedParams(query, "q", "limit", "ipa_variant"); err != nil {
+		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
+		return
+	}
+
+	rawQ := strings.TrimSpace(query.Get("q"))
+	if countASCIILetters(rawQ) < 3 {
+		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", "q must contain at least 3 letters")
+		return
+	}
+
+	limit := 8
+	if rawLimit := strings.TrimSpace(query.Get("limit")); rawLimit != "" {
+		v, err := strconv.Atoi(rawLimit)
+		if err != nil || v < 1 || v > 20 {
+			formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", "limit must be an integer between 1 and 20")
+			return
+		}
+		limit = v
+	}
+
+	includeSet, ipaVar, _, err := parseProjectionParams(query)
+	if err != nil {
+		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Projection Parameter", err.Error())
+		return
+	}
+
+	items, err := a.db.SearchWords(r.Context(), rawQ, limit)
+	if err != nil {
+		writeServerError(w, r, http.StatusInternalServerError, "Lookup Error", "word search", err)
+		return
+	}
+
+	projected := make([]lexicon.Word, 0, len(items))
+	for _, item := range items {
+		projected = append(projected, lexicon.ProjectWord(item, includeSet, ipaVar))
+	}
+
+	var ver uint64
+	if snap := a.mgr.Snapshot(); snap != nil {
+		ver = snap.Version
+	}
+
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	now := a.clk.Now()
+	meta := a.buildMeta(now, ver, len(projected), "", "")
+	renderResponse(w, r, formatter.FormatJSON, lexicon.Envelope{Data: projected, Meta: meta}, formatter.Options{})
 }
 
 func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
