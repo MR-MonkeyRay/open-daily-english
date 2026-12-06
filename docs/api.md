@@ -140,6 +140,8 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 | `GET /api/v1/words/random` / `quotes/random`（携带 `seed`） | `public, max-age=86400` | 相同种子和筛选条件只在同一数据集版本（`meta.dataset_version`）内可复现，允许缓存 24 小时 |
 | `GET /api/v1/dictionary/{word}`（命中词条，含旧别名） | `public, max-age=86400` | 单条词典释义缓存 24 小时 |
 
+每日刊期、历史列表、元数据、词典查询（含旧别名）以及显式传入非空 `seed` 的随机抽样，成功时会附带 `ETag`。API 根据协商后的媒体类型和实际响应内容生成强校验标签；网关使用 Gzip 压缩时可能将其转换为弱标签。把收到的标签原样传给 `If-None-Match`；匹配时返回无响应体的 `304 Not Modified`，仍带有 `ETag`、`Cache-Control` 和 `Vary`。带倒计时的表示会随时间变化，因此标签也可能变化。错误和 `no-store` 响应不提供标签，也不返回 `304`。
+
 ### 限流策略说明
 
 - **网关层限流（默认启用）**：`deployments/nginx/nginx.conf` 对 `/api/` 路径及三个探针配置了 `limit_req_zone`（单客户端 IP 平均 `25r/s`，瞬时突发 `burst=50 nodelay`）；超限时返回 HTTP `429`（`application/problem+json`）并附带 `Retry-After: 1`。

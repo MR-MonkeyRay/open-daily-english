@@ -226,7 +226,7 @@ func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
 		Data: payload,
 		Meta: a.buildMeta(now, snap.Version, 0, "", ""),
 	}
-	_ = formatter.Render(w, format, env, formatter.Options{})
+	renderResponse(w, r, format, env, formatter.Options{})
 }
 
 func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
@@ -294,7 +294,7 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 	meta := a.buildMeta(now, snap.Version, 1, "", resolved.FallbackFrom)
 	meta.NextRolloverInSec = clock.SecondsUntilNextMidnight(now)
 
-	_ = formatter.Render(w, format, lexicon.Envelope{Data: &ed, Meta: meta}, formatter.Options{
+	renderResponse(w, r, format, lexicon.Envelope{Data: &ed, Meta: meta}, formatter.Options{
 		Selector: r.URL.Query().Get("select"),
 		Theme:    r.URL.Query().Get("theme"),
 	})
@@ -350,7 +350,7 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	meta := a.buildMeta(now, snap.Version, len(items), "", "")
-	_ = formatter.Render(w, format, lexicon.Envelope{Data: items, Meta: meta}, formatter.Options{})
+	renderResponse(w, r, format, lexicon.Envelope{Data: items, Meta: meta}, formatter.Options{})
 }
 
 func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
@@ -446,7 +446,7 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 
 	now := a.clk.Now()
 	meta := a.buildMeta(now, snap.Version, len(words), seed, "")
-	_ = formatter.Render(w, format, lexicon.Envelope{Data: words, Meta: meta}, formatter.Options{
+	renderResponse(w, r, format, lexicon.Envelope{Data: words, Meta: meta}, formatter.Options{
 		Selector: r.URL.Query().Get("select"),
 		Theme:    r.URL.Query().Get("theme"),
 	})
@@ -513,7 +513,7 @@ func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
 
 	now := a.clk.Now()
 	meta := a.buildMeta(now, snap.Version, len(quotes), seed, "")
-	_ = formatter.Render(w, format, lexicon.Envelope{Data: quotes, Meta: meta}, formatter.Options{
+	renderResponse(w, r, format, lexicon.Envelope{Data: quotes, Meta: meta}, formatter.Options{
 		Selector: r.URL.Query().Get("select"),
 		Theme:    r.URL.Query().Get("theme"),
 	})
@@ -565,7 +565,7 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	now := a.clk.Now()
 	meta := a.buildMeta(now, ver, 1, "", "")
-	_ = formatter.Render(w, format, lexicon.Envelope{Data: &projected, Meta: meta}, formatter.Options{
+	renderResponse(w, r, format, lexicon.Envelope{Data: &projected, Meta: meta}, formatter.Options{
 		Theme: r.URL.Query().Get("theme"),
 	})
 }
