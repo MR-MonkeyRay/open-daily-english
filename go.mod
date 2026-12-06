@@ -2,6 +2,8 @@ module github.com/MR-MonkeyRay/open-daily-english
 
 go 1.27
 
+toolchain go1.27.4
+
 require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/google/go-cmp v0.7.0

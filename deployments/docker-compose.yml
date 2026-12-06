@@ -5,6 +5,9 @@ name: open-daily-english
 # - 权限说明：所有容器默认强制以非特权用户 "1000:1000" 运行（宿主机 ./data/etl 目录需具备 1000:1000 写权限）
 # - 端口规划：10620 为前端网关（web-gateway），10621 为后端接口服务（api-server）
 #
+# - 版本说明：镜像固定为发行版本号（默认值与仓库根目录 VERSION 一致），可通过环境变量 ODE_VERSION 覆盖，
+#   例如 `ODE_VERSION=v0.1.2 docker compose up -d`；升级时修改该值后重新执行 pull 与 up
+#
 # 快速启动步骤（在 deployments/ 目录下执行）：
 #   mkdir -p data/etl
 #   cp configs/api.example.yaml configs/api.yaml
@@ -14,16 +17,16 @@ name: open-daily-english
 
 services:
   api-server:
-    image: ghcr.io/mr-monkeyray/open-daily-english/api-server:latest
-    # 镜像拉取策略（可选值：always 总是检查最新镜像 | missing 本地不存在时拉取 | never 仅用本地镜像）
-    pull_policy: always
+    image: ghcr.io/mr-monkeyray/open-daily-english/api-server:${ODE_VERSION:-v0.1.2}
+    # 镜像拉取策略（可选值：missing 本地不存在时拉取 | always 总是检查远端 | never 仅用本地镜像；版本已固定，默认 missing）
+    pull_policy: missing
     # 容器运行 UID:GID（默认非 root 账号 "1000:1000"）
     user: "1000:1000"
     # 重启策略（可选值：unless-stopped | always | on-failure | "no"）
     restart: unless-stopped
     ports:
-      # 宿主机端口:容器端口（若仅允许通过 web-gateway 访问，可改为 "127.0.0.1:10621:10621"）
-      - "10621:10621"
+      # 网关通过 Compose 网络访问 API；若需将 10621 对外公开，必须启用 security.rate_limit。
+      - "127.0.0.1:10621:10621"
     volumes:
       - ./configs/api.yaml:/etc/open-daily-english/api.yaml:ro
     extra_hosts:
@@ -31,8 +34,8 @@ services:
       - "host.docker.internal:host-gateway"
 
   web-gateway:
-    image: ghcr.io/mr-monkeyray/open-daily-english/web-gateway:latest
-    pull_policy: always
+    image: ghcr.io/mr-monkeyray/open-daily-english/web-gateway:${ODE_VERSION:-v0.1.2}
+    pull_policy: missing
     user: "1000:1000"
     restart: unless-stopped
     depends_on:
@@ -45,8 +48,8 @@ services:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
 
   etl-worker:
-    image: ghcr.io/mr-monkeyray/open-daily-english/etl-worker:latest
-    pull_policy: always
+    image: ghcr.io/mr-monkeyray/open-daily-english/etl-worker:${ODE_VERSION:-v0.1.2}
+    pull_policy: missing
     user: "1000:1000"
     # 按需激活分组：默认 docker compose up 不会常驻启动，仅在指定 --profile etl 时运行并在完成后自动退出
     profiles: ["etl"]

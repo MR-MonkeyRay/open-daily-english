@@ -1,7 +1,9 @@
 package formatter_test
 
 import (
+	"encoding/csv"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -91,11 +93,12 @@ func TestResolveAndNormalize(t *testing.T) {
 
 func TestRenderAllFormatsAndPayloads(t *testing.T) {
 	word := lexicon.Word{
-		ID:     7,
-		Word:   "serendipity",
-		IPA:    &lexicon.IPA{UK: "/ˌser.ənˈdɪp.ə.ti/", US: "/ˌser.ənˈdɪp.ə.t̬i/"},
-		CEFR:   "C1",
-		Senses: []lexicon.Sense{{POS: "n", ZH: "机缘巧合", EN: "happy chance"}},
+		ID:         7,
+		Word:       "serendipity",
+		IPA:        &lexicon.IPA{UK: "/ˌser.ənˈdɪp.ə.ti/", US: "/ˌser.ənˈdɪp.ə.t̬i/"},
+		CEFR:       "C1",
+		CEFRSource: "octanove",
+		Senses:     []lexicon.Sense{{POS: "n", ZH: "机缘巧合", EN: "happy chance"}},
 		Examples: []lexicon.Example{{
 			EN: "Pure serendipity.", ZH: "纯属机缘。", Source: "tatoeba", Attribution: "CC BY", License: "CC-BY-2.0-FR",
 		}},
@@ -138,9 +141,60 @@ func TestRenderAllFormatsAndPayloads(t *testing.T) {
 				if gotVary := rec.Header().Get("Vary"); gotVary != "Accept" {
 					t.Errorf("Header[Vary] = %q, want Accept", gotVary)
 				}
+				if p.name != "quote_slice" && !strings.Contains(rec.Body.String(), "octanove") {
+					t.Errorf("%s representation missing CEFR source: %s", p.name, rec.Body)
+				}
+				if fmtName == formatter.FormatCSV && p.name != "quote_slice" {
+					rows, err := csv.NewReader(rec.Body).ReadAll()
+					if err != nil || len(rows) != 2 {
+						t.Fatalf("reading CSV yielded %d rows, err = %v; want 2 rows", len(rows), err)
+					}
+					last := len(rows[0]) - 1
+					if rows[0][last] != "cefr_source" || rows[1][last] != "octanove" {
+						t.Errorf("last CSV column = (%q, %q), want (cefr_source, octanove)", rows[0][last], rows[1][last])
+					}
+				}
 			})
 		}
 	}
+}
+
+func TestRenderOmitsUnknownCEFRSource(t *testing.T) {
+	env := lexicon.Envelope{Data: &lexicon.Word{ID: 1, Word: "legacy", CEFR: "A1"}}
+	for _, format := range []string{formatter.FormatJSON, formatter.FormatXML, formatter.FormatYAML} {
+		t.Run(format, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			if err := formatter.Render(rec, format, env, formatter.Options{}); err != nil {
+				t.Fatalf("Render(%s) failed: %v", format, err)
+			}
+			if got := rec.Body.String(); strings.Contains(got, "cefr_source") || !strings.Contains(got, "A1") {
+				t.Errorf("Render(%s) = %q, want legacy CEFR level without source", format, got)
+			}
+		})
+	}
+}
+
+type failingYAMLValue struct{ err error }
+
+func (v failingYAMLValue) MarshalYAML() (any, error) { return nil, v.err }
+
+func TestRenderPreservesEncodingErrors(t *testing.T) {
+	t.Run("YAML", func(t *testing.T) {
+		cause := errors.New("cannot marshal test payload")
+		env := lexicon.Envelope{Data: failingYAMLValue{err: cause}}
+		err := formatter.Render(httptest.NewRecorder(), formatter.FormatYAML, env, formatter.Options{})
+		if !errors.Is(err, cause) || !strings.HasPrefix(err.Error(), "marshal yaml: ") {
+			t.Errorf("Render(yaml) = %v, want wrapped YAML marshal error", err)
+		}
+	})
+	t.Run("XML", func(t *testing.T) {
+		env := lexicon.Envelope{Data: map[string]string{"key": "value"}}
+		err := formatter.Render(httptest.NewRecorder(), formatter.FormatXML, env, formatter.Options{})
+		var cause *xml.UnsupportedTypeError
+		if !errors.As(err, &cause) || !strings.HasPrefix(err.Error(), "encode xml: ") {
+			t.Errorf("Render(xml) = %v, want wrapped *xml.UnsupportedTypeError", err)
+		}
+	})
 }
 
 func TestRenderSecurityEscapingAndProblemDetails(t *testing.T) {
@@ -187,7 +241,50 @@ func TestRenderSecurityEscapingAndProblemDetails(t *testing.T) {
 		t.Errorf("WriteProblem status = %d, want 400", probRec.Code)
 	}
 	var pd lexicon.ProblemDetails
-	if err := json.Unmarshal(probRec.Body.Bytes(), &pd); err != nil || pd.Status != 400 || pd.Title != "Invalid Input" {
+	if err := json.Unmarshal(probRec.Body.Bytes(), &pd); err != nil || pd.Type != "about:blank" || pd.Status != 400 || pd.Title != "Invalid Input" {
 		t.Errorf("WriteProblem body = %+v (err=%v)", pd, err)
 	}
+}
+
+func FuzzResolve(f *testing.F) {
+	f.Add("format=yaml", "", "text/csv", false)
+	f.Add("", ".svg", "application/json", false)
+	f.Add("", "", "text/csv;q=0.4, text/markdown;q=0.9, application/xml;q=0.7", false)
+	f.Add("", "", "*/*", false)
+	f.Add("format=svg", "", "", true)
+	f.Add("format=protobuf", "", "", false)
+	f.Add("", "", "image/png", false)
+	f.Add("", "", "", false)
+
+	all := make(map[string]bool, len(formatter.AllFormats))
+	for _, format := range formatter.AllFormats {
+		all[format] = true
+	}
+	meta := map[string]bool{formatter.FormatJSON: true, formatter.FormatYAML: true}
+
+	f.Fuzz(func(t *testing.T, rawQuery, pathExt, accept string, metaOnly bool) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/daily", nil)
+		req.URL.RawQuery = rawQuery
+		req.Header.Set("Accept", accept)
+
+		allowed := all
+		if metaOnly {
+			allowed = meta
+		}
+		got, err := formatter.Resolve(req, pathExt, allowed)
+		switch {
+		case pathExt == "" && req.URL.Query().Get("format") == "" && strings.TrimSpace(accept) == "":
+			if got != formatter.FormatJSON || err != nil {
+				t.Fatalf("Resolve without preferences = (%q, %v), want JSON fallback", got, err)
+			}
+		case err == nil:
+			if !allowed[got] {
+				t.Fatalf("Resolve returned unsupported format %q", got)
+			}
+		default:
+			if got != "" || (!errors.Is(err, formatter.ErrUnsupportedFormat) && !errors.Is(err, formatter.ErrNotAcceptable)) {
+				t.Fatalf("Resolve = (%q, %v), want empty format and a negotiation error", got, err)
+			}
+		}
+	})
 }

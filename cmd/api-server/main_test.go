@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -11,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
 func TestDefaultConfigPathFallback(t *testing.T) {
@@ -43,6 +47,31 @@ func TestDefaultConfigPathFallback(t *testing.T) {
 	}
 }
 
+func TestWarnIfDefaultDailySecretSalt(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	warnIfDefaultDailySecretSalt(config.Default().Lexicon.DailySecretSalt)
+	got := logs.String()
+	if strings.Count(got, "\n") != 1 || !strings.Contains(got, `"level":"WARN","msg":"lexicon.daily_secret_salt uses the public default`) {
+		t.Errorf("default salt should log one warning; got %q", got)
+	}
+	if !strings.Contains(got, "dates not yet stored in daily_editions; stored editions stay unchanged") {
+		t.Errorf("warning should explain the effect of changing the salt; got %q", got)
+	}
+	if strings.Contains(got, config.DefaultDailySecretSalt) {
+		t.Error("warning should not log the salt")
+	}
+
+	logs.Reset()
+	warnIfDefaultDailySecretSalt("custom-salt")
+	if logs.Len() != 0 {
+		t.Error("custom salt should not log a warning")
+	}
+}
+
 func TestRunFlagsConfigAndDatabaseErrors(t *testing.T) {
 	ctx := context.Background()
 
@@ -51,8 +80,8 @@ func TestRunFlagsConfigAndDatabaseErrors(t *testing.T) {
 	if err := run(ctx, []string{"--version"}, &verOut); err != nil {
 		t.Fatalf("run(--version) unexpected error: %v", err)
 	}
-	if !strings.Contains(verOut.String(), "open-daily-english v") {
-		t.Errorf("run(--version) output = %q, want version banner", verOut.String())
+	if got, want := verOut.String(), version.Current().String()+"\n"; got != want {
+		t.Errorf("run(--version) output = %q, want %q", got, want)
 	}
 
 	// 2. Unknown CLI flag returns parse error.

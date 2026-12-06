@@ -3,38 +3,30 @@
 --
 -- Database Schema (MySQL 8.0+ / MariaDB 10.6+ Compatible)
 -- Charset: utf8mb4 / utf8mb4_unicode_ci
+-- Select an existing database before running this script.
 
 SET NAMES utf8mb4;
-
-CREATE DATABASE IF NOT EXISTS open_daily_english
-    CHARACTER SET utf8mb4
-    COLLATE utf8mb4_unicode_ci;
-
-USE open_daily_english;
 
 -- 1. Core Lexicon Table
 CREATE TABLE IF NOT EXISTS words (
     id                INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    word              VARCHAR(128) NOT NULL COMMENT 'Canonical headword (case-preserved)',
+    word              VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'Canonical headword (case-preserved)',
     sw                VARCHAR(128) NOT NULL COMMENT 'ECDICT-compatible alphanumeric lowercase stripword',
     word_len          TINYINT UNSIGNED NOT NULL COMMENT 'Headword length for min_len/max_len filtering',
     ipa_uk            VARCHAR(128) DEFAULT NULL COMMENT 'British IPA transcription',
     ipa_us            VARCHAR(128) DEFAULT NULL COMMENT 'American IPA transcription',
-    cefr              ENUM('A1','A2','B1','B2','C1','C2') DEFAULT NULL COMMENT 'CEFR-J / Octanove level',
+    cefr              ENUM('A1','A2','B1','B2','C1','C2') DEFAULT NULL COMMENT 'CEFR difficulty level',
+    cefr_source       ENUM('cefrj','octanove','curated','inferred') DEFAULT NULL COMMENT 'Origin of CEFR level',
     ngsl_tier         ENUM('NGSL','NGSL_SPOKEN','NAWL','TSL','BSL') DEFAULT NULL COMMENT 'NGSL 1.2 tier',
     collins           TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Collins star rating (0-5)',
     oxford_3000       TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'Oxford 3000 indicator',
-    bnc_rank          INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'BNC frequency rank',
-    frq_rank          INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Contemporary frequency rank',
     pos_mask          SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Bitmask: 1=n,2=v,4=adj,8=adv,16=prep,32=pron,64=conj,128=interj,256=phrase',
     tag_csv           VARCHAR(128) DEFAULT NULL COMMENT 'Comma-separated exam/domain tags',
     exchange_json     JSON DEFAULT NULL COMMENT 'Inflected forms map',
     is_daily_eligible TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 when eligible for Daily English',
-    rand_key          DOUBLE NOT NULL DEFAULT 0 COMMENT 'Uniform [0,1) float for SQL fallback sampling',
     updated_at        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uk_word (word),
     KEY idx_sw (sw),
-    KEY idx_cefr_rand (cefr, rand_key),
     KEY idx_len (word_len),
     KEY idx_daily_pool (is_daily_eligible, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -105,15 +97,7 @@ CREATE TABLE IF NOT EXISTS daily_editions (
     KEY idx_quote (quote_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 7. Dense Gap-Free Random Sampling Buckets (Swapped via RENAME TABLE)
-CREATE TABLE IF NOT EXISTS word_random_buckets (
-    bucket_key VARCHAR(32) NOT NULL,
-    seq_no     INT UNSIGNED NOT NULL,
-    word_id    INT UNSIGNED NOT NULL,
-    PRIMARY KEY (bucket_key, seq_no)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- 8. Single-Row Dataset Version Beacon
+-- 7. Single-Row Dataset Version Beacon
 CREATE TABLE IF NOT EXISTS dataset_meta (
     id            TINYINT UNSIGNED NOT NULL DEFAULT 1 PRIMARY KEY,
     version       BIGINT UNSIGNED NOT NULL DEFAULT 0,

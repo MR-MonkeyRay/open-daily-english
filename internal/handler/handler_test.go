@@ -26,6 +26,13 @@ type fakeClock struct {
 func (f fakeClock) Now() time.Time       { return f.now }
 func (f fakeClock) TimezoneName() string { return f.tz }
 
+func checkClose(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Errorf("Close() failed: %v", err)
+	}
+}
+
 func mustOpenStore(t *testing.T, port string) *store.MySQL {
 	t.Helper()
 	dsn := fmt.Sprintf("ode_api_ro:api_pass_test@tcp(127.0.0.1:%s)/open_daily_english?charset=utf8mb4&parseTime=true&loc=UTC", port)
@@ -33,7 +40,7 @@ func mustOpenStore(t *testing.T, port string) *store.MySQL {
 	if err != nil {
 		t.Fatalf("store.NewMySQL() failed: %v", err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(func() { checkClose(t, db.Close()) })
 	return db
 }
 
@@ -71,7 +78,7 @@ func TestLiveEndToEndAndHotSwap(t *testing.T) {
 			if err != nil {
 				t.Fatalf("http.Get(%q) failed: %v", url, err)
 			}
-			defer resp.Body.Close()
+			defer func() { checkClose(t, resp.Body.Close()) }()
 
 			if resp.StatusCode != http.StatusOK {
 				t.Errorf("GET /api/v1/daily?format=%s status = %d, want %d", f, resp.StatusCode, http.StatusOK)
@@ -122,7 +129,7 @@ func TestLiveEndToEndAndHotSwap(t *testing.T) {
 			if err != nil {
 				t.Fatalf("http.Get(%q) failed: %v", tc.path, err)
 			}
-			_ = resp.Body.Close()
+			checkClose(t, resp.Body.Close())
 			if resp.StatusCode != tc.wantStatus {
 				t.Errorf("GET %q status = %d, want %d", tc.path, resp.StatusCode, tc.wantStatus)
 			}
@@ -130,11 +137,11 @@ func TestLiveEndToEndAndHotSwap(t *testing.T) {
 	}
 
 	t.Run("random_words_unseeded_no_store", func(t *testing.T) {
-		resp, err := http.Get(srv.URL + "/api/v1/words/random?count=5&cefr=B2,C1")
+		resp, err := http.Get(srv.URL + "/api/v1/words/random?pool=all&count=5&cefr=B2,C1")
 		if err != nil {
 			t.Fatalf("http.Get(/api/v1/words/random) failed: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { checkClose(t, resp.Body.Close()) }()
 
 		if gotCC := resp.Header.Get("Cache-Control"); gotCC != "no-store" {
 			t.Errorf("GET /api/v1/words/random Header[Cache-Control] = %q, want %q", gotCC, "no-store")
@@ -162,7 +169,7 @@ func TestLiveEndToEndAndHotSwap(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sql.Open(rwDSN) failed: %v", err)
 		}
-		defer rwDB.Close()
+		defer func() { checkClose(t, rwDB.Close()) }()
 
 		if _, err := rwDB.Exec("UPDATE dataset_meta SET version = version + 1 WHERE id = 1"); err != nil {
 			t.Fatalf("UPDATE dataset_meta failed: %v", err)
@@ -180,7 +187,7 @@ func TestLiveEndToEndAndHotSwap(t *testing.T) {
 		if err != nil {
 			t.Fatalf("http.Get(/api/v1/meta) failed: %v", err)
 		}
-		_ = resp.Body.Close()
+		checkClose(t, resp.Body.Close())
 		if got := resp.Header.Get("RateLimit-Limit"); got != "" {
 			t.Errorf("default disabled limiter emitted RateLimit-Limit = %q, want empty", got)
 		}
@@ -198,7 +205,7 @@ func TestLiveEndToEndAndHotSwap(t *testing.T) {
 		if err != nil {
 			t.Fatalf("first opt-in request failed: %v", err)
 		}
-		_ = r1.Body.Close()
+		checkClose(t, r1.Body.Close())
 		if r1.StatusCode != http.StatusOK || r1.Header.Get("RateLimit-Limit") != "1" {
 			t.Errorf("first opt-in response = (%d, %q), want (200, \"1\")", r1.StatusCode, r1.Header.Get("RateLimit-Limit"))
 		}
@@ -207,7 +214,7 @@ func TestLiveEndToEndAndHotSwap(t *testing.T) {
 		if err != nil {
 			t.Fatalf("second opt-in request failed: %v", err)
 		}
-		_ = r2.Body.Close()
+		checkClose(t, r2.Body.Close())
 		if r2.StatusCode != http.StatusTooManyRequests {
 			t.Errorf("second opt-in status = %d, want %d", r2.StatusCode, http.StatusTooManyRequests)
 		}

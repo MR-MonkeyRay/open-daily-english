@@ -6,14 +6,17 @@ from __future__ import annotations
 
 import contextlib
 import gzip
-import io
 import json
 import os
 import pathlib
+import re
+import sqlite3
 from unittest import mock
 import zipfile
 
 import httpx
+from pymysql import connections
+from pymysql import err
 import pytest
 
 from ode_etl import config as etl_config
@@ -22,6 +25,20 @@ from ode_etl import normalizer
 from ode_etl import publisher
 from ode_etl import seed_corpus
 import run_etl
+
+_SCHEMA_PATH = pathlib.Path(run_etl.__file__).resolve().with_name('schema.sql')
+_HEADWORD_MIGRATION_PATH = (
+    _SCHEMA_PATH.parent / 'migrations' / '001_case_sensitive_headwords.sql'
+)
+_CEFR_MIGRATION_PATH = _SCHEMA_PATH.parent / 'migrations' / '004_add_cefr_source.sql'
+_DATABASE_TARGET_STATEMENT = re.compile(
+    r'(?:^|;)\s*(?:CREATE\s+(?:DATABASE|SCHEMA)|USE)\b',
+    re.IGNORECASE | re.MULTILINE,
+)
+_CASE_DISTINCT_WORDS = [
+    {'word': 'Polish', 'senses': [('adj', '波兰的', 'of Poland', 'curated')]},
+    {'word': 'polish', 'senses': [('v', '擦亮', 'make shiny', 'curated')]},
+]
 
 
 def test_strip_word_and_nfkc_normalization() -> None:
@@ -54,6 +71,17 @@ def test_exchange_and_lemmatization() -> None:
     )
     assert 'scrutinize' in tokens
     assert 'serendipity' in tokens
+
+
+def test_suffix_guesses_only_apply_without_headword_or_lemma() -> None:
+    tokens = normalizer.tokenize_and_lemmatize(
+        'News evening during series cats went running.',
+        {'went': 'go', 'running': 'run'},
+        {'news', 'evening', 'during', 'series', 'cat', 'go', 'run'},
+    )
+    assert tokens == {
+        'news', 'evening', 'during', 'series', 'cats', 'cat', 'went', 'go', 'running', 'run',
+    }
 
 
 def test_cefr_inference_and_sentence_scoring() -> None:
@@ -119,8 +147,18 @@ def test_fetcher_streaming_parsers_and_etag_cache(
 
     cefr_csv = tmp_path / 'cefr.csv'
     cefr_csv.write_text('headword,CEFR\nresilience,C1\nresilience,B2\n', encoding='utf-8')
-    cefr_map = fetcher.load_cefr_map(cefr_csv)
-    assert cefr_map['resilience'] == 'B2'
+    octanove_csv = tmp_path / 'octanove.csv'
+    octanove_csv.write_text(
+        'headword,CEFR\nresilience,C1\nchallenging,C1\nobscure/arcane,C2\n',
+        encoding='utf-8',
+    )
+    cefr_map = fetcher.load_cefr_map(cefr_csv, octanove_csv)
+    assert cefr_map == {
+        'resilience': ('B2', 'cefrj'),
+        'challenging': ('C1', 'octanove'),
+        'obscure': ('C2', 'octanove'),
+        'arcane': ('C2', 'octanove'),
+    }
 
     # 2. ECDICT CSV streaming parser
     ecdict_csv = tmp_path / 'ecdict.csv'
@@ -131,9 +169,10 @@ def test_fetcher_streaming_parsers_and_etag_cache(
     )
     ec_items = list(fetcher.iter_ecdict_csv(ecdict_csv, cefr_map=cefr_map))
     assert len(ec_items) == 1
-    assert ec_items[0]['cefr'] == 'B2'
+    assert (ec_items[0]['cefr'], ec_items[0]['cefr_source']) == ('B2', 'cefrj')
     assert ec_items[0]['oxford_3000'] == 1
     assert ec_items[0]['ipa_uk'] == '/rɪˈzɪljəns/'
+    assert ec_items[0]['ipa_us'] is None
 
     # 3. Kaikki Wiktionary .jsonl.gz parser
     kaikki_gz = tmp_path / 'kaikki.jsonl.gz'
@@ -159,6 +198,7 @@ def test_fetcher_streaming_parsers_and_etag_cache(
     assert kk_items[0]['word'] == 'ephemeral'
     assert kk_items[0]['ipa_uk'] == '/ɪˈfɛm.ə.ɹəl/'
     assert kk_items[0]['ipa_us'] == '/əˈfɛm.ɚ.əl/'
+    assert (kk_items[0]['cefr'], kk_items[0]['cefr_source']) == (None, None)
     assert kk_items[0]['senses'][0][1] == '短暂的'
 
     # 4. ManyThings cmn-eng.zip parser with attribution preservation
@@ -167,7 +207,8 @@ def test_fetcher_streaming_parsers_and_etag_cache(
         zf.writestr('_about.txt', 'License header')
         zf.writestr(
             'cmn.txt',
-            'Small daily steps build lasting fluency.\t每天的一小步造就持久的流利度。\tCC-BY 2.0 (France) Attribution: tatoeba.org #123\n'
+            'Small daily steps build lasting fluency.\t每天的一小步造就持久的流利度。\t'
+            'CC-BY 2.0 (France) Attribution: tatoeba.org #123\n'
             'Small daily steps build lasting fluency.\t重复句子会被自动去重。\tCC-BY 2.0\n'
             'Hi!\t太短被过滤。\tCC-BY 2.0\n',
         )
@@ -196,37 +237,561 @@ def test_fetcher_streaming_parsers_and_etag_cache(
         'httpx.Client',
         side_effect=lambda **kw: real_client(transport=transport, **kw),
     ):
-        p1 = fetcher.fetch_with_etag('https://example.org/sample.csv', dest_file)
+        source = fetcher.UpstreamSource(dest_file.name, 'https://example.org/sample.csv')
+        p1 = fetcher.fetch_upstream(source, dest_file.parent)
         assert p1.read_bytes() == b'cached-corpus-payload'
-        p2 = fetcher.fetch_with_etag('https://example.org/sample.csv', dest_file)
+        p2 = fetcher.fetch_upstream(source, dest_file.parent)
         assert p2.read_bytes() == b'cached-corpus-payload'
     assert len(calls) == 2
     assert calls[1].get('if-none-match') == '"v1-etag"'
 
+    # 6. Default User-Agent identifies this project and never impersonates crawlers.
+    assert calls[0].get('user-agent') == fetcher.DEFAULT_USER_AGENT
+    assert fetcher.DEFAULT_USER_AGENT.startswith('OpenDailyEnglish-ETL')
+    assert 'google' not in fetcher.DEFAULT_USER_AGENT.lower()
 
-def test_verify_database_rejects_broken_invariants() -> None:
-    """Verifies publisher.verify_database raises VerificationError on bad state."""
-    fake_conn = mock.MagicMock()
-    cursor = fake_conn.cursor.return_value.__enter__.return_value
 
-    # Missing dataset_meta row
-    cursor.fetchone.return_value = None
-    with pytest.raises(publisher.VerificationError):
-        publisher.verify_database(fake_conn)
+def test_schema_sql_does_not_create_or_select_database() -> None:
+    """Keeps the shipped SQL relative to the client's selected database."""
+    sql = _SCHEMA_PATH.read_text(encoding='utf-8')
+    assert not _DATABASE_TARGET_STATEMENT.search(sql)
 
-    # Sequence gap in word_random_buckets
+
+def test_schema_and_migration_declare_binary_headword_collation() -> None:
+    """Keeps new and migrated databases on the same headword definition."""
+    column = (
+        "word VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin "
+        "NOT NULL COMMENT 'Canonical headword (case-preserved)'"
+    )
+    schema_sql = ' '.join(_SCHEMA_PATH.read_text(encoding='utf-8').split())
+    assert re.search(
+        r'CREATE TABLE IF NOT EXISTS words \([^;]*\b' + re.escape(column + ','),
+        schema_sql,
+    )
+    migration_sql = _HEADWORD_MIGRATION_PATH.read_text(encoding='utf-8')
+    assert not _DATABASE_TARGET_STATEMENT.search(migration_sql)
+    assert f'ALTER TABLE words MODIFY COLUMN {column};' in ' '.join(
+        migration_sql.split()
+    )
+
+
+def test_apply_schema_does_not_create_or_select_database() -> None:
+    """Checks the statements sent to the already-connected database."""
+    conn = mock.MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
+
+    publisher.apply_schema(conn, _SCHEMA_PATH)
+
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    assert any(stmt.upper().startswith('CREATE TABLE ') for stmt in statements)
+    for stmt in statements:
+        assert not _DATABASE_TARGET_STATEMENT.search(stmt), stmt
+
+
+@pytest.mark.parametrize(
+    ('collation', 'init_schema', 'verify_only', 'migration_expected', 'blocked'),
+    [
+        (None, True, False, False, False),
+        (None, False, False, False, False),
+        ('utf8mb4_bin', True, False, False, False),
+        ('utf8mb4_bin', False, False, False, False),
+        ('utf8mb4_unicode_ci', True, False, True, False),
+        ('utf8mb4_unicode_ci', False, False, False, True),
+        ('utf8mb4_unicode_ci', True, True, False, False),
+    ],
+)
+def test_etl_headword_collation_preflight(
+    collation: str | None,
+    init_schema: bool,
+    verify_only: bool,
+    migration_expected: bool,
+    blocked: bool,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Exercises the write guard and read-only CLI mode on the selected DB."""
+    cfg_path = tmp_path / 'etl.yaml'
+    cfg_path.write_text(
+        f'etl:\n  init_schema: {str(init_schema).lower()}\n',
+        encoding='utf-8',
+    )
+    conn = mock.MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
+    pending = (
+        {'collation_name': collation} if collation and collation != 'utf8mb4_bin'
+        else None
+    )
+    cursor.fetchone.side_effect = [{'acquired': 1}, pending, None, None, None]
+    monkeypatch.setattr(publisher, 'connect_mysql', lambda **_: conn)
+    publish = mock.Mock(return_value={})
+    monkeypatch.setattr(publisher, 'publish_corpus', publish)
+    verify_database = mock.Mock(return_value={})
+    monkeypatch.setattr(publisher, 'verify_database', verify_database)
+    args = ['--config', str(cfg_path)]
+    if verify_only:
+        args.append('--verify-only')
+
+    with caplog.at_level('INFO'):
+        if blocked:
+            migration_ref = f'scripts/migrations/{_HEADWORD_MIGRATION_PATH.name}'
+            with pytest.raises(RuntimeError, match=re.escape(migration_ref)):
+                run_etl.main(args)
+        else:
+            assert run_etl.main(args) == 0
+
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    if verify_only:
+        assert not statements
+        verify_database.assert_called_once_with(conn)
+    else:
+        assert 'GET_LOCK' in statements[0]
+        assert 'FROM information_schema.COLUMNS' in statements[2]
+        assert 'TABLE_SCHEMA = DATABASE()' in statements[2]
+        assert 'RELEASE_LOCK' in statements[-1]
+    if blocked or verify_only:
+        publish.assert_not_called()
+    else:
+        publish.assert_called_once()
+    alter_statements = [
+        sql for sql in statements if sql.startswith('ALTER TABLE words')
+    ]
+    if migration_expected:
+        assert len(alter_statements) == 1
+        assert alter_statements[0] in _HEADWORD_MIGRATION_PATH.read_text(
+            encoding='utf-8'
+        )
+        assert _HEADWORD_MIGRATION_PATH.name in caplog.text
+    else:
+        assert not alter_statements
+    if blocked:
+        assert len(statements) == 4
+        conn.commit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ('buckets', 'columns', 'init_schema', 'expected'),
+    [
+        (True, True, True, ['002', '003']),
+        (True, True, False, ['002']),
+        (False, True, False, ['003']),
+        (False, False, True, []),
+        (False, False, False, []),
+    ],
+)
+def test_legacy_sampling_migrations(
+    buckets: bool,
+    columns: bool,
+    init_schema: bool,
+    expected: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn = mock.MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
     cursor.fetchone.side_effect = [
-        {'version': 1, 'word_count': 10, 'example_count': 5, 'quote_count': 3},
-        {'bad': 0},
-        {'bad': 0},
+        None,
+        {'TABLE_NAME': 'word_random_buckets'} if buckets else None,
+        {'COLUMN_NAME': 'rand_key'} if columns else None,
+        None,
     ]
+    apply = mock.Mock()
+    monkeypatch.setattr(publisher, 'apply_schema', apply)
+    if expected and not init_schema:
+        with pytest.raises(RuntimeError, match=f'scripts/migrations/{expected[0]}_'):
+            publisher.apply_pending_migrations(conn, _SCHEMA_PATH.parent, init_schema=False)
+        apply.assert_not_called()
+        conn.commit.assert_not_called()
+    else:
+        publisher.apply_pending_migrations(conn, _SCHEMA_PATH.parent, init_schema=init_schema)
+        assert [call.args[1].name[:3] for call in apply.call_args_list] == expected
+
+
+@pytest.mark.parametrize(
+    ('init_schema', 'pending'), [(True, True), (True, False), (False, True), (False, False)],
+)
+def test_cefr_source_migration_preflight(
+    init_schema: bool, pending: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchone.side_effect = [None, None, None, {'TABLE_NAME': 'words'} if pending else None]
+    apply = mock.Mock()
+    monkeypatch.setattr(publisher, 'apply_schema', apply)
+    if pending and not init_schema:
+        with pytest.raises(RuntimeError, match=r'scripts/migrations/004_add_cefr_source\.sql'):
+            publisher.apply_pending_migrations(conn, _SCHEMA_PATH.parent, init_schema=False)
+    else:
+        publisher.apply_pending_migrations(conn, _SCHEMA_PATH.parent, init_schema=init_schema)
+    if pending and init_schema:
+        apply.assert_called_once_with(conn, _CEFR_MIGRATION_PATH)
+    else:
+        apply.assert_not_called()
+
+    probe = cur.execute.call_args.args[0]
+    assert "TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'words'" in probe
+    assert "COLUMN_NAME = 'cefr_source'" in probe
+
+
+def test_etl_lock_held_fails_before_any_write(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg_path = tmp_path / 'etl.yaml'
+    cfg_path.write_text('etl:\n  init_schema: true\n', encoding='utf-8')
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchone.return_value = {'acquired': 0}
+    monkeypatch.setattr(publisher, 'connect_mysql', lambda **_: conn)
+
+    with pytest.raises(RuntimeError, match='another ETL run holds the lock'):
+        run_etl.main(['--config', str(cfg_path)])
+
+    cur.execute.assert_called_once_with(
+        "SELECT GET_LOCK(CONCAT('ode_etl:', DATABASE()), 0) AS acquired"
+    )
+    cur.executemany.assert_not_called()
+    conn.commit.assert_not_called()
+    conn.close.assert_called_once()
+
+
+def test_failed_import_cleans_staging_without_swapping_or_versioning() -> None:
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchone.side_effect = [
+        {'acquired': 1}, {'n': 0},
+        *[{'Create Table': 'AUTO_INCREMENT=19'}] * 4,
+    ]
+
+    with (
+        pytest.raises(ValueError, match='Headword must not be empty'),
+        publisher.etl_lock(conn),
+    ):
+        publisher.publish_corpus(
+            conn, mode='seed', words=[{'word': ' '}], examples=(),
+            quotes=(), lemma_lookup={},
+        )
+
+    statements = [call.args[0] for call in cur.execute.call_args_list]
+    assert 'ALTER TABLE words_staging AUTO_INCREMENT = 19' in statements
+    assert not any('RENAME TABLE' in sql or 'dataset_meta' in sql for sql in statements)
+    assert statements[-2] == (
+        'DROP TABLE IF EXISTS words_staging, word_senses_staging, examples_staging, '
+        'word_example_map_staging, daily_quotes_staging'
+    )
+    assert 'RELEASE_LOCK' in statements[-1]
+    conn.rollback.assert_called_once()
+
+
+def test_atomic_publish_renames_all_tables_before_repair_and_version() -> None:
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchone.side_effect = [{'n': 7}, {'n': 8}, {'n': 9}, {'version': 3}]
+
+    assert publisher._atomic_publish(conn, 'mode:seed') == {
+        'version': 3, 'word_count': 7, 'example_count': 8, 'quote_count': 9,
+    }
+
+    statements = [call.args[0].strip() for call in cur.execute.call_args_list]
+    tables = ('words', 'word_senses', 'examples', 'word_example_map', 'daily_quotes')
+    assert [sql for sql in statements if sql.startswith('RENAME TABLE ')] == [
+        'RENAME TABLE ' + ', '.join(
+            f'{t} TO {t}_old, {t}_staging TO {t}' for t in tables
+        )
+    ]
+    assert statements[0].startswith('RENAME TABLE ')
+    assert [sql.split()[2] for sql in statements[1:4]] == [
+        'word_senses', 'words', 'daily_quotes',
+    ]
+    assert all('daily_editions' in sql for sql in statements[1:4])
+    assert statements[-3].startswith('INSERT INTO dataset_meta')
+    assert statements[-1] == 'DROP TABLE ' + ', '.join(f'{t}_old' for t in tables)
+    assert conn.mock_calls.index(mock.call.commit()) < conn.mock_calls.index(
+        mock.call.cursor().__enter__().execute(statements[-1])
+    )
+
+
+def test_missing_id_batches_scan_sparse_ids_without_loading_all_deletions() -> None:
+    conn = mock.MagicMock()
+    cursor = conn.cursor.return_value
+    cur = cursor.__enter__.return_value
+    cur.fetchall.side_effect = [
+        [{'id': 2}, {'id': 100}],
+        [{'id': 150}, {'id': 801}],
+        [{'id': 900}],
+    ]
+
+    batches = publisher._missing_id_batches(conn, 'words_staging', 'id', {100, 900}, 2)
+    assert next(batches) == [2]
+    cursor.__exit__.assert_called_once()
+    assert cur.fetchall.call_count == 1  # The caller can delete this batch now.
+    assert list(batches) == [[150, 801]]
+    assert [call.args for call in cur.execute.call_args_list] == [
+        ('SELECT id FROM words_staging WHERE id > %s ORDER BY id LIMIT %s', (after, 2))
+        for after in (0, 100, 801)
+    ]
+
+
+def test_full_prune_preserves_edition_references(monkeypatch: pytest.MonkeyPatch) -> None:
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    monkeypatch.setattr(
+        publisher, '_missing_id_batches', mock.Mock(side_effect=[[[1]], [[2]], [[3]]]),
+    )
+    cur.execute.return_value = 0
+    publisher.prune_full_corpus(conn, publisher._STAGING, {5}, {'sample'}, {'hash'})
+
+    deletes = [call.args for call in cur.execute.call_args_list]
+    assert deletes[:3] == [
+        ('DELETE FROM words_staging WHERE id IN (%s) AND NOT EXISTS '
+         '(SELECT 1 FROM daily_editions d WHERE d.word_id = words_staging.id)', [1]),
+        ('DELETE FROM examples_staging WHERE id IN (%s)', [2]),
+        ('DELETE FROM daily_quotes_staging WHERE id IN (%s) AND NOT EXISTS '
+         '(SELECT 1 FROM daily_editions d WHERE d.quote_id = daily_quotes_staging.id)', [3]),
+    ]
+    assert 'LEFT JOIN words_staging' in deletes[3][0]
+    assert 'LEFT JOIN examples_staging' in deletes[4][0]
+
+
+@pytest.mark.parametrize(('words', 'quotes'), [(set(), {'hash'}), ({5}, set())])
+def test_full_prune_rejects_empty_words_or_quotes(
+    words: set[int], quotes: set[str],
+) -> None:
+    conn = mock.MagicMock()
+    with pytest.raises(ValueError, match='at least one word and one quote'):
+        publisher.prune_full_corpus(conn, publisher._STAGING, words, set(), quotes)
+    conn.cursor.assert_not_called()
+
+
+def test_full_prune_cannot_remove_all_senses(monkeypatch: pytest.MonkeyPatch) -> None:
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.execute.side_effect = [1, 0]
+    cur.fetchone.return_value = None
+    monkeypatch.setattr(publisher, '_missing_id_batches', mock.Mock(return_value=[]))
+
+    with pytest.raises(ValueError, match='cannot empty word_senses_staging'):
+        publisher.prune_full_corpus(conn, publisher._STAGING, {5}, set(), {'hash'})
+
+    conn.commit.assert_not_called()
+
+
+def test_upsert_attaches_senses_to_trimmed_case_distinct_headwords() -> None:
+    """Resolves both spellings in a single batch without mutating input."""
+    conn = mock.MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
     cursor.fetchall.return_value = [
-        {'bucket_key': 'all', 'cnt': 2, 'min_seq': 1, 'max_seq': 3},
-        {'bucket_key': 'daily', 'cnt': 1, 'min_seq': 1, 'max_seq': 1},
-        {'bucket_key': 'pos:n', 'cnt': 1, 'min_seq': 1, 'max_seq': 1},
+        {'word': 'polish', 'id': 41},
+        {'word': 'Polish', 'id': 42},
     ]
-    with pytest.raises(publisher.VerificationError, match='sequence gaps'):
-        publisher.verify_database(fake_conn)
+    records = [
+        {**_CASE_DISTINCT_WORDS[0], 'word': ' Polish '},
+        _CASE_DISTINCT_WORDS[1],
+    ]
+
+    written: set[int] = set()
+    assert publisher.upsert_words_and_senses(conn, records, written=written) == 2
+    assert written == {41, 42}
+
+    word_call, sense_call = cursor.executemany.call_args_list
+    assert [params[:3] for params in word_call.args[1]] == [
+        ('Polish', 'polish', 6),
+        ('polish', 'polish', 6),
+    ]
+    assert 'INSERT INTO words_staging' in word_call.args[0]
+    assert 'INSERT INTO word_senses_staging' in sense_call.args[0]
+    assert cursor.execute.call_args.args[1] == ['Polish', 'polish']
+    assert sense_call.args[1] == [
+        (42, 'adj', '波兰的', 'of Poland', None, 'curated', 0),
+        (41, 'v', '擦亮', 'make shiny', None, 'curated', 0),
+    ]
+    assert records[0]['word'] == ' Polish '
+    conn.commit.assert_called_once()
+
+
+def test_word_upsert_carries_cefr_and_source_together() -> None:
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    curated = seed_corpus.SEED_WORDS[0]
+    cur.fetchall.return_value = [{'word': curated['word'], 'id': 42}]
+    records = [
+        {'word': curated['word'], 'cefr': 'A2', 'cefr_source': 'cefrj'},
+        curated,
+        {'word': curated['word'], 'cefr': None, 'cefr_source': None},
+    ]
+
+    assert publisher.upsert_words_and_senses(conn, records) == 3
+    sql, params = cur.executemany.call_args_list[0].args
+    assert 'ipa_us, cefr, cefr_source, ngsl_tier' in sql
+    assert [row[5:7] for row in params] == [
+        ('A2', 'cefrj'), (curated['cefr'], 'curated'), (None, None),
+    ]
+
+
+def test_upsert_rolls_back_when_headword_id_is_missing() -> None:
+    """Rejects an incomplete ID lookup instead of losing a spelling's senses."""
+    conn = mock.MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
+    cursor.fetchall.return_value = [{'word': 'Polish', 'id': 42}]
+
+    with pytest.raises(RuntimeError, match="'polish'"):
+        publisher.upsert_words_and_senses(conn, _CASE_DISTINCT_WORDS)
+
+    cursor.executemany.assert_called_once()
+    conn.rollback.assert_called_once()
+    conn.commit.assert_not_called()
+
+
+def test_upsert_rejects_whitespace_only_headwords() -> None:
+    """Rejects an empty trimmed spelling before inserting the batch."""
+    conn = mock.MagicMock()
+
+    with pytest.raises(ValueError, match='Headword must not be empty'):
+        publisher.upsert_words_and_senses(conn, [{'word': ' \t '}])
+
+    conn.cursor.assert_not_called()
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_example_alignment_prefers_lowercase_then_unique_variant(
+    reverse: bool,
+) -> None:
+    """Keeps exact lowercase and unique variants, skipping ambiguous tokens."""
+    conn = mock.MagicMock()
+    stream_cursor = mock.MagicMock()
+    cursor = mock.MagicMock()
+    conn.cursor.side_effect = [stream_cursor, cursor]
+    words = ['Polish', 'POLISH', 'polish', 'English', 'May', 'MAY']
+    rows = [
+        {'word': word, 'id': idx, 'exchange_json': None}
+        for idx, word in enumerate(words, start=1)
+    ]
+    stream_cursor.__enter__.return_value.__iter__.return_value = (
+        rows[::-1] if reverse else rows
+    )
+    cur = cursor.__enter__.return_value
+    cur.fetchall.return_value = [{'source_key': 'sample', 'id': 21}]
+    example = {
+        'source_key': 'sample',
+        'en': 'English speakers may polish silver.',
+        'zh': '讲英语的人可能会擦亮银器。',
+        'source': 'curated_cc0',
+        'attribution': 'Open Daily English',
+        'license': 'CC0-1.0',
+    }
+
+    assert publisher.upsert_examples_and_align(conn, [example], {}) == (1, 2)
+    stream_cursor.__enter__.return_value.execute.assert_called_once_with(
+        'SELECT id, word, exchange_json FROM words_staging'
+    )
+
+    assert {
+        (word_id, example_id)
+        for word_id, example_id, _ in cur.executemany.call_args.args[1]
+    } == {(3, 21), (4, 21)}
+
+
+def test_example_alignment_refreshes_links_with_headwords_and_exchange() -> None:
+    conn = mock.MagicMock()
+    stream = conn.cursor.return_value.__enter__.return_value
+    words = [
+        'News', 'new', 'evening', 'even', 'during', 'dur', 'dure', 'series', 'sery',
+        'cat', 'go', 'run', 'runn', 'runne',
+    ]
+    ids = {word: index for index, word in enumerate(words, start=1)}
+    stream.__iter__.return_value = [
+        {'word': word, 'id': wid, 'exchange_json': '{"i":"running"}' if word == 'run' else None}
+        for word, wid in ids.items()
+    ]
+    stream.fetchall.return_value = [{'source_key': 'sample', 'id': 21}]
+    example = {
+        **seed_corpus.SEED_EXAMPLES[0],
+        'source_key': 'sample',
+        'en': 'The news that evening: during the series, cats went running.',
+    }
+    lemmas = {'went': 'go', 'running': 'runn'}
+    assert publisher.upsert_examples_and_align(conn, [example], lemmas) == (1, 7)
+    assert lemmas == {'went': 'go', 'running': 'runn'}
+    assert stream.execute.call_args == mock.call(
+        'DELETE FROM word_example_map_staging WHERE example_id IN (%s)', [21],
+    )
+    assert {
+        (word_id, example_id)
+        for word_id, example_id, _ in stream.executemany.call_args.args[1]
+    } == {(ids[word], 21) for word in ('News', 'evening', 'during', 'series', 'cat', 'go', 'run')}
+
+
+def test_daily_eligibility_requires_learner_relevance_and_bilingual_sense() -> None:
+    seed = seed_corpus.SEED_WORDS[0]
+    words = [
+        # ID, CEFR, source, Oxford, Collins, tags
+        (1, 'B1', 'inferred', 0, 0, None),  # Like Tom: an example alone is insufficient.
+        (2, 'B1', 'inferred', 0, 1, None),  # No example; inferred CEFR cannot qualify.
+        (3, 'B1', None, 1, 0, None),  # Legacy level without provenance cannot qualify.
+        (4, 'B1', 'cefrj', 0, 0, None),
+        (5, 'C1', 'octanove', 0, 0, None),
+        (6, 'B2', 'curated', 0, 0, None),
+        (7, None, None, 1, 0, None),  # Oxford and example.
+        (8, None, None, 0, 3, None),  # Collins supplies both signals.
+        (9, None, None, 0, 0, 'business,ky'),  # Exam tag and example.
+        (10, None, None, 0, 0, 'business,notgre,ngsl'),  # No standalone exam tag.
+        (11, None, None, 0, 0, ''),  # Empty tags do not count.
+        (12, None, None, 1, 5, 'cet4'),  # English and Chinese in separate senses.
+        (13, 'B2', 'inferred', 0, 1, None),  # An example can still qualify.
+        (14, 'A2', 'cefrj', 0, 0, None),  # Learner relevance alone is insufficient.
+        (15, seed['cefr'], seed['cefr_source'], seed['oxford_3000'], seed['collins'], seed['tags']),
+    ]
+    conn = mock.MagicMock()
+    publisher.recompute_daily_eligibility(conn, publisher._STAGING)
+    args = conn.cursor.return_value.__enter__.return_value.execute.call_args.args
+    sql = args[0].replace('UPDATE words_staging w', 'UPDATE words_staging AS w')
+    sql = sql.replace('SET w.is_daily_eligible', 'SET is_daily_eligible').replace('%s', '?')
+
+    with contextlib.closing(sqlite3.connect(':memory:')) as db:
+        db.create_function('regexp', 2, lambda pattern, value: (
+            bool(re.search(pattern, value)) if value is not None else None
+        ))
+        db.executescript('''
+            CREATE TABLE words_staging (
+                id, cefr, cefr_source, oxford_3000, collins, tag_csv, is_daily_eligible
+            );
+            CREATE TABLE word_senses_staging (word_id, zh_def, en_def);
+            CREATE TABLE word_example_map_staging (word_id);
+        ''')
+        db.executemany('INSERT INTO words_staging VALUES (?, ?, ?, ?, ?, ?, 1)', words)
+        db.executemany(
+            'INSERT INTO word_senses_staging VALUES (?, ?, ?)',
+            [(ident, '中文', 'English') for ident in range(1, 15) if ident != 12]
+            + [(12, '中文', None), (12, None, 'English')]
+            + [(15, zh, en) for _, zh, en, _ in seed['senses']],
+        )
+        db.executemany(
+            'INSERT INTO word_example_map_staging VALUES (?)',
+            [(ident,) for ident in (1, 7, 9, 10, 11, 12, 13)],
+        )
+        db.execute(sql, *(args[1:]))
+        assert {row[0] for row in db.execute(
+            'SELECT id FROM words_staging WHERE is_daily_eligible = 1',
+        )} == {4, 5, 6, 7, 8, 9, 13, 15}
+    conn.commit.assert_called_once()
+
+
+@pytest.mark.parametrize(('responses', 'message'), [
+    ([None], 'dataset_meta'),
+    ([{'version': 1}, {'bad': 1}], 'attribution/license'),
+    ([{'version': 1}, None, None, {'n': 0}], 'words is empty'),
+    ([{'version': 1}, None, None, {'n': 2}, {'n': 0}, {'n': 0}], 'daily_quotes is empty'),
+    ([{'version': 1}, None, None, *[{'n': 2}] * 3, None], 'no daily-eligible word'),
+    ([{'version': 1}, None, None, *[{'n': 2}] * 3, {}, {'edition_date': '2026-11-28'}],
+     'missing word or quote'),
+    ([{'version': 1}, None, None, *[{'n': 2}] * 3, {}, None, {'name': 'words_staging'}],
+     'leftover corpus swap table'),
+])
+def test_verify_database_rejects_broken_invariants(
+    responses: list[dict[str, object] | None], message: str,
+) -> None:
+    conn = mock.MagicMock()
+    conn.cursor.return_value.__enter__.return_value.fetchone.side_effect = responses
+    with pytest.raises(publisher.VerificationError, match=message):
+        publisher.verify_database(conn)
 
 
 @pytest.mark.skipif(
@@ -261,25 +826,209 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
         encoding='utf-8',
     )
 
-    assert run_etl.main(['--config', str(cfg_file)]) == 0
-    assert run_etl.main(['--config', str(cfg_file), '--verify-only']) == 0
-
+    args = ['--config', str(cfg_file)]
+    legacy_quote = {**seed_corpus.SEED_QUOTES[0], 'en': 'Legacy edition quote.'}
+    late_quote = {**legacy_quote, 'en': 'Last-minute edition quote.'}
+    retired_quote = {**legacy_quote, 'en': 'Retired corpus quote.'}
+    retired_example = {
+        **seed_corpus.SEED_EXAMPLES[0],
+        'source_key': 'test:retired-example',
+        'en': 'Please polish the clean silverware.',
+    }
+    seed_ipa = seed_corpus.SEED_WORDS[0]
+    duplicate_without_us = {
+        'word': seed_ipa['word'],
+        'ipa_uk': '/test/',
+        'ipa_us': None,
+    }
+    late_word = {
+        'word': 'lateword',
+        'senses': [('n', '临时词', 'word used by a late edition', 'curated')],
+    }
     with contextlib.closing(
+        publisher.connect_mysql(host, port, rw_user, rw_pass, db)
+    ) as rw_conn, contextlib.closing(
         publisher.connect_mysql(host, port, ro_user, ro_pass, db)
     ) as ro_conn:
-        with ro_conn.cursor() as cur:
-            cur.execute('SELECT id FROM words LIMIT 1')
-            w_id = cur.fetchone()['id']
-            cur.execute('SELECT id FROM daily_quotes LIMIT 1')
-            q_id = cur.fetchone()['id']
+        # Re-create the old schema shape and the recovery tables from an interrupted swap.
+        with rw_conn.cursor() as cur:
+            cur.execute('ALTER TABLE words DROP COLUMN cefr_source')
+            for table in ('words', 'word_senses', 'daily_quotes'):
+                cur.execute(f'CREATE TABLE {table}_old LIKE {table}')
             cur.execute(
-                'INSERT IGNORE INTO daily_editions '
-                '(edition_date, word_id, quote_id, server_tz) '
-                "VALUES ('2026-11-28', %s, %s, 'Asia/Shanghai')",
-                (w_id, q_id),
+                'CREATE TABLE word_random_buckets ('
+                'bucket_key VARCHAR(32), seq_no INT, word_id INT)'
             )
+            cur.execute(
+                'ALTER TABLE words ADD COLUMN rand_key DOUBLE NOT NULL DEFAULT 0, '
+                'ADD COLUMN bnc_rank INT UNSIGNED NOT NULL DEFAULT 0, '
+                'ADD COLUMN frq_rank INT UNSIGNED NOT NULL DEFAULT 0, '
+                'ADD INDEX idx_cefr_rand (cefr, rand_key)'
+            )
+        rw_conn.commit()
+
+        publish_corpus = publisher.publish_corpus
+
+        def check_migrated_words(conn: connections.Connection, **kwargs) -> dict[str, int]:
+            # Observe the actual CLI migration before staging writes any data.
+            with conn.cursor() as cur:
+                cur.execute(
+                    'SELECT cefr, cefr_source FROM words WHERE word = %s', (seed_ipa['word'],),
+                )
+                assert cur.fetchone() == {'cefr': seed_ipa['cefr'], 'cefr_source': None}
+                cur.execute('SELECT cefr_source FROM words_old LIMIT 1')
+            # The standalone migration is also safe to rerun with the restricted account.
+            publisher.apply_schema(conn, _CEFR_MIGRATION_PATH)
+            return publish_corpus(conn, **kwargs)
+
+        with mock.patch.object(
+            publisher, 'publish_corpus', side_effect=check_migrated_words,
+        ), mock.patch.multiple(
+            seed_corpus,
+            SEED_WORDS=[
+                {**seed_ipa, 'cefr': 'A1', 'cefr_source': 'cefrj'},
+                *seed_corpus.SEED_WORDS, *_CASE_DISTINCT_WORDS, late_word, duplicate_without_us,
+            ],
+            SEED_EXAMPLES=[*seed_corpus.SEED_EXAMPLES, retired_example],
+            SEED_QUOTES=[
+                *seed_corpus.SEED_QUOTES, legacy_quote, late_quote, retired_quote,
+            ],
+        ):
+            assert run_etl.main(args) == 0
+
+        def word_ids() -> dict[str, int]:
+            with ro_conn.cursor() as cur:
+                cur.execute('SELECT word, id FROM words')
+                ids = {row['word']: row['id'] for row in cur.fetchall()}
+            ro_conn.commit()
+            return ids
+
+        with ro_conn.cursor() as cur:
+            cur.execute(
+                'SELECT ipa_uk, ipa_us, cefr, cefr_source FROM words WHERE word = %s',
+                (seed_ipa['word'],),
+            )
+            assert cur.fetchone() == {
+                'ipa_uk': '/test/',
+                'ipa_us': seed_ipa['ipa_us'],
+                'cefr': seed_ipa['cefr'],
+                'cefr_source': 'curated',
+            }
+            cur.execute('SELECT cefr, cefr_source FROM words WHERE word = %s', (late_word['word'],))
+            assert cur.fetchone() == {'cefr': None, 'cefr_source': None}
         ro_conn.commit()
 
-        with pytest.raises(Exception):
+        original_ids = word_ids()
+        assert original_ids['Polish'] != original_ids['polish']
+        assert run_etl.main(args) == 0
+        assert word_ids() == original_ids
+        assert run_etl.main([*args, '--verify-only']) == 0
+
+        with rw_conn.cursor() as cur:
+            cur.execute('SELECT quote_hash, id FROM daily_quotes')
+            quotes = {row['quote_hash']: row['id'] for row in cur.fetchall()}
+            cur.execute(
+                'SELECT id FROM examples WHERE source_key = %s',
+                (retired_example['source_key'],),
+            )
+            retired_example_id = cur.fetchone()['id']
+            cur.execute(
+                'SELECT 1 FROM word_example_map WHERE word_id = %s AND example_id = %s',
+                (original_ids['polish'], retired_example_id),
+            )
+            assert cur.fetchone() is not None
+        rw_conn.commit()
+        legacy_quote_id = quotes[normalizer.sha1_hex(legacy_quote['en'])]
+        late_quote_id = quotes[normalizer.sha1_hex(late_quote['en'])]
+        retired_quote_id = quotes[normalizer.sha1_hex(retired_quote['en'])]
+
+        def insert_edition(date: str, word_id: int, quote_id: int) -> None:
             with ro_conn.cursor() as cur:
-                cur.execute('DELETE FROM words WHERE id = %s', (w_id,))
+                cur.execute(
+                    'INSERT IGNORE INTO daily_editions '
+                    '(edition_date, word_id, quote_id, server_tz) '
+                    "VALUES (%s, %s, %s, 'Asia/Shanghai')",
+                    (date, word_id, quote_id),
+                )
+            ro_conn.commit()
+
+        insert_edition('2026-11-27', original_ids['Polish'], legacy_quote_id)
+        with pytest.raises(err.OperationalError), ro_conn.cursor() as cur:
+            cur.execute('DELETE FROM words WHERE id = %s', (original_ids['Polish'],))
+        ro_conn.rollback()
+
+        with (
+            publisher.etl_lock(rw_conn),
+            pytest.raises(RuntimeError, match='another ETL run holds the lock'),
+        ):
+            run_etl.main(args)
+
+        atomic_publish = publisher._atomic_publish
+
+        def insert_late_edition(
+            conn: connections.Connection, source_tag: str,
+        ) -> dict[str, int]:
+            # Still visible to the API after staging pruning and before RENAME.
+            with conn.cursor() as cur:
+                cur.execute(
+                    'SELECT COUNT(*) AS n FROM words_staging WHERE id = %s',
+                    (original_ids['lateword'],),
+                )
+                assert cur.fetchone()['n'] == 0
+            insert_edition('2026-11-28', original_ids['lateword'], late_quote_id)
+            return atomic_publish(conn, source_tag)
+
+        before_full = publisher.verify_database(rw_conn)
+        rw_conn.commit()
+        with publisher.etl_lock(rw_conn), mock.patch.object(
+            publisher, '_atomic_publish', side_effect=insert_late_edition
+        ):
+            summary = publisher.publish_corpus(
+                rw_conn, mode='full', words=seed_corpus.SEED_WORDS,
+                examples=seed_corpus.SEED_EXAMPLES, quotes=seed_corpus.SEED_QUOTES,
+                lemma_lookup={},
+            )
+
+        assert summary['version'] == before_full['dataset_version'] + 1
+        assert word_ids() == {
+            word: ident for word, ident in original_ids.items() if word != 'polish'
+        }
+        report = publisher.verify_database(rw_conn)
+        assert report['status'] == 'OK'
+        assert report['dataset_version'] == summary['version']
+        with rw_conn.cursor() as cur:
+            cur.execute(
+                'SELECT w.word, s.en_def FROM words w '
+                'JOIN word_senses s ON s.word_id = w.id '
+                'WHERE w.word IN (%s, %s, %s)',
+                ('Polish', 'polish', 'lateword'),
+            )
+            assert {row['word']: row['en_def'] for row in cur.fetchall()} == {
+                'Polish': 'of Poland', 'lateword': 'word used by a late edition',
+            }
+            cur.execute(
+                'SELECT id FROM daily_quotes WHERE id IN (%s, %s, %s)',
+                (legacy_quote_id, late_quote_id, retired_quote_id),
+            )
+            assert {row['id'] for row in cur.fetchall()} == {legacy_quote_id, late_quote_id}
+            for query, param in (
+                ('SELECT 1 FROM word_senses WHERE word_id = %s', original_ids['polish']),
+                ('SELECT 1 FROM word_example_map WHERE word_id = %s', original_ids['polish']),
+                ('SELECT 1 FROM word_example_map WHERE example_id = %s', retired_example_id),
+                ('SELECT 1 FROM examples WHERE id = %s', retired_example_id),
+            ):
+                cur.execute(query, (param,))
+                assert cur.fetchone() is None
+            cur.execute(
+                'SELECT TABLE_NAME FROM information_schema.TABLES '
+                'WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s',
+                ('word_random_buckets',),
+            )
+            assert cur.fetchone() is None
+            cur.execute(
+                'SELECT COLUMN_NAME FROM information_schema.COLUMNS '
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'words' "
+                "AND COLUMN_NAME IN ('rand_key', 'bnc_rank', 'frq_rank')"
+            )
+            assert cur.fetchone() is None
+        rw_conn.commit()

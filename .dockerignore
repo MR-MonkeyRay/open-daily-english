@@ -4,7 +4,6 @@
 .github
 .idea
 .vscode
-LICENSE
 Makefile
 README.md
 docs/

@@ -2,7 +2,7 @@ package store
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"sync/atomic"
 	"time"
 
@@ -26,16 +26,17 @@ type snapshotStore interface {
 		targetDate, todayDate, serverTZ, salt string,
 		snap *sampler.Snapshot,
 		includeExamples bool,
-	) (*lexicon.DailyEdition, string, error)
+	) (lexicon.DailyResolution, error)
 }
 
 // Reloader coordinates lock-free atomic.Pointer[sampler.Snapshot] swaps driven by dataset_meta.version.
 type Reloader struct {
-	db           snapshotStore
-	clk          clockSource
-	salt         string
-	pollInterval time.Duration
-	snapPtr      atomic.Pointer[sampler.Snapshot]
+	db             snapshotStore
+	clk            clockSource
+	salt           string
+	pollInterval   time.Duration
+	snapPtr        atomic.Pointer[sampler.Snapshot]
+	reloadFailures atomic.Uint64
 }
 
 // NewReloader constructs a Reloader without starting background goroutines.
@@ -60,10 +61,8 @@ func (r *Reloader) Init(ctx context.Context) error {
 		return err
 	}
 	r.snapPtr.Store(snap)
-	log.Printf(
-		"[reloader] initialized snapshot v%d (words=%d, quotes=%d, tz=%s)",
-		snap.Version, snap.WordCount, snap.QuoteCount, r.clk.TimezoneName(),
-	)
+	slog.InfoContext(ctx, "Initialized snapshot", "dataset_version", snap.Version,
+		"words", snap.WordCount, "quotes", snap.QuoteCount, "timezone", r.clk.TimezoneName())
 	r.ensureTodayMaterialized(ctx, snap)
 	return nil
 }
@@ -73,13 +72,21 @@ func (r *Reloader) Snapshot() *sampler.Snapshot {
 	return r.snapPtr.Load()
 }
 
+// SnapshotReloadFailures returns the number of failed version checks or reloads.
+func (r *Reloader) SnapshotReloadFailures() uint64 {
+	return r.reloadFailures.Load()
+}
+
 // Start launches background version polling and local-midnight rollover goroutines bound to ctx.
 func (r *Reloader) Start(ctx context.Context) {
 	go r.pollLoop(ctx)
 	go r.midnightRolloverLoop(ctx)
 }
 
-// CheckAndReloadOnce checks dataset_meta.version and swaps the active Snapshot if incremented.
+// CheckAndReloadOnce checks dataset_meta.version and swaps the active Snapshot
+// when it differs from the active version. A lower version (for example after
+// the database was rebuilt) also reloads; version 0 means the marker is absent
+// and keeps the current Snapshot.
 func (r *Reloader) CheckAndReloadOnce(ctx context.Context) bool {
 	cur := r.snapPtr.Load()
 	var curVer uint64
@@ -91,10 +98,11 @@ func (r *Reloader) CheckAndReloadOnce(ctx context.Context) bool {
 	dbVer, err := r.db.FetchDatasetVersion(checkCtx)
 	cancel()
 	if err != nil {
-		log.Printf("[reloader] dataset_meta poll warning: %v", err)
+		r.reloadFailures.Add(1)
+		slog.WarnContext(ctx, "Dataset version poll failed", "error", err)
 		return false
 	}
-	if dbVer <= curVer {
+	if dbVer == 0 || dbVer == curVer {
 		return false
 	}
 
@@ -102,15 +110,14 @@ func (r *Reloader) CheckAndReloadOnce(ctx context.Context) bool {
 	nextSnap, err := r.db.LoadSnapshot(loadCtx)
 	loadCancel()
 	if err != nil {
-		log.Printf("[reloader] snapshot reload error (target v%d): %v", dbVer, err)
+		r.reloadFailures.Add(1)
+		slog.ErrorContext(ctx, "Snapshot reload failed", "target_version", dbVer, "error", err)
 		return false
 	}
 
 	r.snapPtr.Store(nextSnap)
-	log.Printf(
-		"[reloader] hot-swapped snapshot v%d -> v%d (words=%d, quotes=%d)",
-		curVer, nextSnap.Version, nextSnap.WordCount, nextSnap.QuoteCount,
-	)
+	slog.InfoContext(ctx, "Reloaded snapshot", "previous_version", curVer,
+		"dataset_version", nextSnap.Version, "words", nextSnap.WordCount, "quotes", nextSnap.QuoteCount)
 	r.ensureTodayMaterialized(ctx, nextSnap)
 	return true
 }
@@ -146,14 +153,14 @@ func (r *Reloader) midnightRolloverLoop(ctx context.Context) {
 }
 
 func (r *Reloader) ensureTodayMaterialized(ctx context.Context, snap *sampler.Snapshot) {
-	if snap == nil || len(snap.Words) == 0 || len(snap.Quotes) == 0 {
+	if snap == nil || !snap.HasWords() || len(snap.Quotes) == 0 {
 		return
 	}
 	now := r.clk.Now()
 	today := clock.FormatDate(now)
 	mCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if _, _, err := r.db.ResolveDailyEdition(mCtx, today, today, r.clk.TimezoneName(), r.salt, snap, false); err != nil {
-		log.Printf("[reloader] pre-materialize warning for %s: %v", today, err)
+	if _, err := r.db.ResolveDailyEdition(mCtx, today, today, r.clk.TimezoneName(), r.salt, snap, false); err != nil {
+		slog.WarnContext(ctx, "Daily edition pre-materialization failed", "date", today, "error", err)
 	}
 }

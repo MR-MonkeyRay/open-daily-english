@@ -1,5 +1,5 @@
 /**
- * @fileoverview Sliding prefetch buffer composable for 0ms random word cards.
+ * @fileoverview Sliding prefetch buffer composable for random word cards.
  * Maintains a pre-fetched queue of random lexical entries and replenishes
  * asynchronously when remaining items drop to or below `LOW_WATERMARK`.
  */
@@ -60,6 +60,7 @@ export function useWordPrefetchQueue(
 
   let activeFilters: RandomFilterOptions = {...initialFilters};
   let inflightPromise: Promise<void> | null = null;
+  let lastReplenishError: string | null = null;
   let generation = 0;
 
   async function fetchBatch(
@@ -80,32 +81,44 @@ export function useWordPrefetchQueue(
   }
 
   async function replenishIfNeeded(): Promise<void> {
-    if (queue.value.length > LOW_WATERMARK || inflightPromise !== null) {
+    if (queue.value.length > LOW_WATERMARK) {
+      return;
+    }
+    if (inflightPromise !== null) {
+      await inflightPromise;
       return;
     }
     const reqGen = generation;
+    lastReplenishError = null;
     inflightPromise = (async () => {
       try {
         const items = await fetchBatch(reqGen, BUFFER_BATCH_SIZE);
-        if (reqGen === generation && items.length > 0) {
-          const seenIds = new Set<number>(queue.value.map((w) => w.id));
-          if (currentWord.value) {
-            seenIds.add(currentWord.value.id);
-          }
-          for (const item of items) {
-            if (!seenIds.has(item.id)) {
-              queue.value.push(item);
-              seenIds.add(item.id);
+        if (reqGen === generation) {
+          lastReplenishError = null;
+          if (items.length > 0) {
+            const seenIds = new Set<number>(queue.value.map((w) => w.id));
+            if (currentWord.value) {
+              seenIds.add(currentWord.value.id);
             }
-          }
-          if (queue.value.length === 0) {
-            queue.value.push(...items);
+            for (const item of items) {
+              if (!seenIds.has(item.id)) {
+                queue.value.push(item);
+                seenIds.add(item.id);
+              }
+            }
+            if (queue.value.length === 0) {
+              queue.value.push(...items);
+            }
           }
         }
       } catch (err: unknown) {
-        if (reqGen === generation && currentWord.value === null) {
-          errorMessage.value =
+        if (reqGen === generation) {
+          const msg =
             err instanceof Error ? err.message : 'Failed to load random words';
+          lastReplenishError = msg;
+          if (currentWord.value === null) {
+            errorMessage.value = msg;
+          }
         }
       } finally {
         if (reqGen === generation) {
@@ -128,14 +141,15 @@ export function useWordPrefetchQueue(
   }
 
   async function nextWord(): Promise<void> {
-    errorMessage.value = '';
     if (historyIndex.value >= 0 && historyIndex.value < history.value.length - 1) {
+      errorMessage.value = '';
       historyIndex.value += 1;
       currentWord.value = history.value[historyIndex.value] ?? null;
       return;
     }
 
     if (queue.value.length > 0) {
+      errorMessage.value = '';
       const shifted = queue.value.shift() ?? null;
       if (shifted !== null) {
         currentWord.value = shifted;
@@ -145,19 +159,32 @@ export function useWordPrefetchQueue(
       return;
     }
 
+    if (isLoading.value) {
+      return;
+    }
+
+    errorMessage.value = '';
+    const reqGen = generation;
     isLoading.value = true;
     try {
       await replenishIfNeeded();
+      if (reqGen !== generation) {
+        return;
+      }
       const shifted = queue.value.shift() ?? null;
       if (shifted !== null) {
         currentWord.value = shifted;
         pushToHistory(shifted);
         void replenishIfNeeded();
       } else {
-        errorMessage.value = '当前筛选条件下暂无匹配词条，请放宽筛选条件重试。';
+        errorMessage.value =
+          lastReplenishError ??
+          '当前筛选条件下暂无匹配词条，请放宽筛选条件重试。';
       }
     } finally {
-      isLoading.value = false;
+      if (reqGen === generation) {
+        isLoading.value = false;
+      }
     }
   }
 
@@ -172,6 +199,7 @@ export function useWordPrefetchQueue(
   async function resetWithFilters(filters: RandomFilterOptions): Promise<void> {
     generation += 1;
     inflightPromise = null;
+    lastReplenishError = null;
     activeFilters = {...filters};
     queue.value = [];
     history.value = [];

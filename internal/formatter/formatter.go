@@ -165,7 +165,7 @@ func WriteProblem(w http.ResponseWriter, status int, title, detail string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	prob := lexicon.ProblemDetails{
-		Type:   fmt.Sprintf("https://httpstatuses.com/%d", status),
+		Type:   "about:blank",
 		Title:  title,
 		Status: status,
 		Detail: detail,
@@ -191,7 +191,7 @@ func Render(w http.ResponseWriter, format string, env lexicon.Envelope, opts Opt
 		w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 		out, err := yaml.Marshal(env)
 		if err != nil {
-			return fmt.Errorf("marshal yaml: %v", err)
+			return fmt.Errorf("marshal yaml: %w", err)
 		}
 		_, err = w.Write(out)
 		return err
@@ -241,7 +241,7 @@ func renderXML(w http.ResponseWriter, env lexicon.Envelope) error {
 	enc := xml.NewEncoder(&buf)
 	enc.Indent("", "  ")
 	if err := enc.Encode(xmlEnvelope{Data: env.Data, Meta: env.Meta}); err != nil {
-		return fmt.Errorf("encode xml: %v", err)
+		return fmt.Errorf("encode xml: %w", err)
 	}
 	buf.WriteByte('\n')
 	_, err := w.Write(buf.Bytes())
@@ -291,7 +291,7 @@ func writeWordText(b *strings.Builder, w lexicon.Word) {
 	ipaStr := formatIPACompact(w.IPA)
 	lvl := ""
 	if w.CEFR != "" {
-		lvl = " (" + w.CEFR + ")"
+		lvl = " (" + formatCEFR(w) + ")"
 	}
 	fmt.Fprintf(b, "%s%s%s\n", w.Word, ipaStr, lvl)
 	for _, s := range w.Senses {
@@ -332,7 +332,7 @@ func renderCSV(w http.ResponseWriter, data any) error {
 	}
 
 	writeWordsCSV := func(words []lexicon.Word) error {
-		_ = writeRow("word", "ipa_uk", "ipa_us", "cefr", "pos", "zh_def", "en_def", "tags", "example_en", "example_zh")
+		_ = writeRow("word", "ipa_uk", "ipa_us", "cefr", "pos", "zh_def", "en_def", "tags", "example_en", "example_zh", "cefr_source")
 		for _, item := range words {
 			uk, us := splitIPA(item.IPA)
 			pos, zh, en := primarySense(item.Senses)
@@ -340,7 +340,7 @@ func renderCSV(w http.ResponseWriter, data any) error {
 			if len(item.Examples) > 0 {
 				exEN, exZH = item.Examples[0].EN, item.Examples[0].ZH
 			}
-			if err := writeRow(item.Word, uk, us, item.CEFR, pos, zh, en, strings.Join(item.Tags, "|"), exEN, exZH); err != nil {
+			if err := writeRow(item.Word, uk, us, item.CEFR, pos, zh, en, strings.Join(item.Tags, "|"), exEN, exZH, item.CEFRSource); err != nil {
 				return err
 			}
 		}
@@ -352,16 +352,16 @@ func renderCSV(w http.ResponseWriter, data any) error {
 		if v == nil {
 			return nil
 		}
-		_ = writeRow("date", "word", "ipa_uk", "ipa_us", "cefr", "pos", "zh_def", "en_def", "quote_en", "quote_zh", "quote_author")
+		_ = writeRow("date", "word", "ipa_uk", "ipa_us", "cefr", "pos", "zh_def", "en_def", "quote_en", "quote_zh", "quote_author", "cefr_source")
 		uk, us := splitIPA(v.Word.IPA)
 		pos, zh, en := primarySense(v.Word.Senses)
-		return writeRow(v.Date, v.Word.Word, uk, us, v.Word.CEFR, pos, zh, en, v.Quote.EN, v.Quote.ZH, v.Quote.Author)
+		return writeRow(v.Date, v.Word.Word, uk, us, v.Word.CEFR, pos, zh, en, v.Quote.EN, v.Quote.ZH, v.Quote.Author, v.Word.CEFRSource)
 
 	case []lexicon.DailyEdition:
-		_ = writeRow("date", "word", "cefr", "pos", "zh_def", "quote_en", "quote_zh", "quote_author")
+		_ = writeRow("date", "word", "cefr", "pos", "zh_def", "quote_en", "quote_zh", "quote_author", "cefr_source")
 		for _, d := range v {
 			pos, zh, _ := primarySense(d.Word.Senses)
-			if err := writeRow(d.Date, d.Word.Word, d.Word.CEFR, pos, zh, d.Quote.EN, d.Quote.ZH, d.Quote.Author); err != nil {
+			if err := writeRow(d.Date, d.Word.Word, d.Word.CEFR, pos, zh, d.Quote.EN, d.Quote.ZH, d.Quote.Author, d.Word.CEFRSource); err != nil {
 				return err
 			}
 		}
@@ -434,7 +434,7 @@ func writeWordMarkdown(b *strings.Builder, w lexicon.Word) {
 	ipaStr := formatIPACompact(w.IPA)
 	badge := ""
 	if w.CEFR != "" {
-		badge = fmt.Sprintf(" `%s`", w.CEFR)
+		badge = " `" + formatCEFR(w) + "`"
 	}
 	fmt.Fprintf(b, "**%s**%s%s\n", w.Word, ipaStr, badge)
 	for _, s := range w.Senses {
@@ -449,6 +449,13 @@ func writeWordMarkdown(b *strings.Builder, w lexicon.Word) {
 	}
 }
 
+func formatCEFR(w lexicon.Word) string {
+	if w.CEFRSource != "" {
+		return w.CEFR + " · " + w.CEFRSource
+	}
+	return w.CEFR
+}
+
 func renderSVGCard(env lexicon.Envelope, theme string) string {
 	isDark := strings.EqualFold(theme, "dark")
 	bg, border, ink, sub, accent, badgeBg := "#ffffff", "#cbd5e1", "#0f172a", "#475569", "#0d9488", "#f1f5f9"
@@ -457,6 +464,7 @@ func renderSVGCard(env lexicon.Envelope, theme string) string {
 	}
 
 	title, phonetic, badge, line1, line2, footer := "Open Daily English", "", "", "", "", "open-daily-english"
+	var cefrSource string
 
 	switch v := env.Data.(type) {
 	case *lexicon.DailyEdition:
@@ -464,6 +472,7 @@ func renderSVGCard(env lexicon.Envelope, theme string) string {
 			title = v.Word.Word
 			phonetic = strings.TrimSpace(formatIPACompact(v.Word.IPA))
 			badge = v.Date + " · " + v.Word.CEFR
+			cefrSource = v.Word.CEFRSource
 			pos, zh, en := primarySense(v.Word.Senses)
 			if pos != "" {
 				line1 = pos + ". " + truncateRunes(zh, 34)
@@ -479,6 +488,7 @@ func renderSVGCard(env lexicon.Envelope, theme string) string {
 			title = w.Word
 			phonetic = strings.TrimSpace(formatIPACompact(w.IPA))
 			badge = w.CEFR
+			cefrSource = w.CEFRSource
 			pos, zh, en := primarySense(w.Senses)
 			line1 = strings.TrimSpace(pos + ". " + truncateRunes(zh, 36))
 			line2 = truncateRunes(en, 68)
@@ -491,6 +501,7 @@ func renderSVGCard(env lexicon.Envelope, theme string) string {
 			title = v.Word
 			phonetic = strings.TrimSpace(formatIPACompact(v.IPA))
 			badge = v.CEFR
+			cefrSource = v.CEFRSource
 			pos, zh, en := primarySense(v.Senses)
 			line1 = strings.TrimSpace(pos + ". " + truncateRunes(zh, 36))
 			line2 = truncateRunes(en, 68)
@@ -506,13 +517,19 @@ func renderSVGCard(env lexicon.Envelope, theme string) string {
 		}
 	}
 
+	sourceLabel := ""
+	if cefrSource != "" {
+		sourceLabel = fmt.Sprintf(`
+  <text x="480" y="84" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" fill="%s">%s</text>`,
+			sub, html.EscapeString(cefrSource))
+	}
 	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="560" height="210" viewBox="0 0 560 210" role="img" aria-label="%s">
   <rect x="1" y="1" width="558" height="208" rx="14" fill="%s" stroke="%s" stroke-width="1.5"/>
   <rect x="24" y="24" width="4" height="34" rx="2" fill="%s"/>
   <text x="38" y="48" font-family="system-ui, -apple-system, sans-serif" font-size="26" font-weight="700" fill="%s">%s</text>
   <text x="38" y="72" font-family="ui-monospace, monospace" font-size="13" fill="%s">%s</text>
   <rect x="424" y="24" width="112" height="26" rx="13" fill="%s"/>
-  <text x="480" y="41" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" fill="%s">%s</text>
+  <text x="480" y="41" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" fill="%s">%s</text>%s
   <text x="24" y="112" font-family="system-ui, -apple-system, sans-serif" font-size="15.5" font-weight="500" fill="%s">%s</text>
   <text x="24" y="144" font-family="system-ui, -apple-system, sans-serif" font-size="13.5" fill="%s">%s</text>
   <line x1="24" y1="168" x2="536" y2="168" stroke="%s" stroke-width="1"/>
@@ -522,7 +539,7 @@ func renderSVGCard(env lexicon.Envelope, theme string) string {
 		bg, border, accent,
 		ink, html.EscapeString(title),
 		sub, html.EscapeString(phonetic),
-		badgeBg, accent, html.EscapeString(strings.Trim(badge, " ·")),
+		badgeBg, accent, html.EscapeString(strings.Trim(badge, " ·")), sourceLabel,
 		ink, html.EscapeString(line1),
 		sub, html.EscapeString(line2),
 		border,

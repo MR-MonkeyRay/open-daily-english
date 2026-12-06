@@ -25,12 +25,16 @@ export interface ExampleSentence {
   license: string;
 }
 
+/** Origin of a word's CEFR difficulty level. */
+export type CefrSource = 'cefrj' | 'octanove' | 'curated' | 'inferred';
+
 /** Bilingual lexical card returned by daily, random, and headword endpoints. */
 export interface LexicalWord {
   id: number;
   word: string;
   ipa?: IpaTranscription;
   cefr?: string;
+  cefr_source?: CefrSource;
   ngsl_tier?: string;
   collins?: number;
   oxford_3000?: boolean;
@@ -42,15 +46,17 @@ export interface LexicalWord {
 
 /** Bilingual proverb or inspirational quote entry. */
 export interface BilingualQuote {
+  id: number;
   en: string;
   zh: string;
   author: string;
   category: string;
   source: string;
+  attribution: string;
   license: string;
 }
 
-/** Authoritative daily edition pairing one word and one quote for a date. */
+/** Daily edition pairing one word and one quote for a date. */
 export interface DailyEdition {
   date: string;
   word: LexicalWord;
@@ -88,6 +94,7 @@ export interface ServiceMeta {
   server_date: string;
   server_timezone: string;
   tags: TagStat[];
+  attributions?: string[];
 }
 
 /** Supported output formats exposed by the dual-track content negotiator. */
