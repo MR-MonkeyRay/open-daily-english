@@ -34,6 +34,7 @@ var (
 	historyFmtSet = stringSet([]string{"json", "csv", "xml", "yaml", "markdown"})
 	metaFmtSet    = stringSet([]string{"json", "yaml"})
 	wordFmtSet    = stringSet([]string{"json", "text", "markdown", "xml", "yaml", "svg"})
+	searchFmtSet  = stringSet([]string{formatter.FormatJSON})
 	validInclude  = stringSet([]string{"ipa", "senses", "zh", "en", "examples", "exchange", "tags"})
 	extEndpoints  = map[string]bool{
 		"/api/v1/daily":         true,
@@ -557,6 +558,11 @@ func (a *API) handleWordSearch(w http.ResponseWriter, r *http.Request) {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
 	}
+	format, err := formatter.Resolve(r, "", searchFmtSet)
+	if err != nil {
+		writeNegotiationProblem(w, err)
+		return
+	}
 
 	rawQ := strings.TrimSpace(query.Get("q"))
 	if countASCIILetters(rawQ) < 3 {
@@ -599,7 +605,7 @@ func (a *API) handleWordSearch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	now := a.clk.Now()
 	meta := a.buildMeta(now, ver, len(projected), "", "")
-	renderResponse(w, r, formatter.FormatJSON, lexicon.Envelope{Data: projected, Meta: meta}, formatter.Options{})
+	renderResponse(w, r, format, lexicon.Envelope{Data: projected, Meta: meta}, formatter.Options{})
 }
 
 func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {

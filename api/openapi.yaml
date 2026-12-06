@@ -413,6 +413,66 @@ paths:
         '503':
           $ref: '#/components/responses/ProblemResponse'
 
+  /api/v1/dictionary:
+    get:
+      operationId: searchWords
+      summary: Fuzzy dictionary search for autocomplete suggestions
+      description: >
+        Matches words case-insensitively against the normalized alphanumeric
+        stripword (sw), prioritizing exact and prefix hits first and filling
+        remaining slots with substring hits (ordered by higher Collins rating,
+        shorter headword, and lower ID). Only JSON output is supported via
+        Accept negotiation; ?format= and path extensions are not accepted.
+        Returned word entries omit example sentences to keep autocomplete fast.
+        Responses include Cache-Control: public, max-age=300 and ETag.
+      parameters:
+        - name: q
+          in: query
+          description: Search query; trimmed value must contain at least 3 ASCII letters (a-z, A-Z).
+          required: true
+          schema:
+            type: string
+            minLength: 3
+        - name: limit
+          in: query
+          description: Maximum number of matching word entries to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 8
+        - $ref: '#/components/parameters/IpaVariantParam'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Matching lexical entries without example sentences (Cache-Control is public, max-age=300)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: public, max-age=300
+            Vary:
+              schema:
+                type: string
+                example: Accept, Accept-Encoding
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WordsEnvelope'
+        '304':
+          $ref: '#/components/responses/NotModifiedResponse'
+        '400':
+          $ref: '#/components/responses/ProblemResponse'
+        '406':
+          $ref: '#/components/responses/ProblemResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+        '500':
+          $ref: '#/components/responses/ProblemResponse'
+
   /api/v1/dictionary/{word}:
     get:
       operationId: getWordByHeadword

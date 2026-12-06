@@ -15,6 +15,7 @@
   - [近期固化每日刊期列表：`GET /api/v1/daily/history`](#近期固化每日刊期列表get-apiv1dailyhistory)
   - [随机单词抽样：`GET /api/v1/words/random`](#随机单词抽样get-apiv1wordsrandom)
   - [随机双语名言抽样：`GET /api/v1/quotes/random`](#随机双语名言抽样get-apiv1quotesrandom)
+  - [模糊单词搜索与输入联想：`GET /api/v1/dictionary`](#模糊单词搜索与输入联想get-apiv1dictionary)
   - [精准单词词典查询：`GET /api/v1/dictionary/{word}`](#精准单词词典查询get-apiv1dictionaryword)
 - [错误处理与状态码速查](#错误处理与状态码速查)
 
@@ -38,6 +39,7 @@
 | `GET /api/v1/daily/history` | 获取截止指定日期的近期已固化每日刊期列表 | `json`, `csv`, `xml`, `yaml`, `markdown` | 是（如 `/api/v1/daily/history.csv`） |
 | `GET /api/v1/words/random` | 基于内存快照的多维过滤无放回随机抽词，默认使用核心词池 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/words/random.md`） |
 | `GET /api/v1/quotes/random` | 基于内存快照的无放回随机双语名言与谚语抽样 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/quotes/random.txt`） |
+| `GET /api/v1/dictionary` | 按规范化词头模糊搜索与输入联想（前缀优先、子串补足，不含例句） | 仅 `json`（按 `Accept` 协商，不支持 `?format=`） | 否 |
 | `GET /api/v1/dictionary/{word}` | 按词头查询双语词卡，支持规范化拼写回退 | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` | 是（如 `/api/v1/dictionary/serendipity.svg`） |
 | `GET /api/v1/words/{word}` | 已弃用的词典查询别名，`random` 保留给随机抽样 | 同词典查询 | 是 |
 
@@ -123,9 +125,10 @@
 | `GET /api/v1/daily/history` | `public, max-age=300` | 5 分钟公共缓存 |
 | `GET /api/v1/words/random` / `quotes/random`（`seed` 未传、为空或仅含空白） | `no-store` | 每次重新抽样，结果可能重复 |
 | `GET /api/v1/words/random` / `quotes/random`（`seed` 去除首尾空白后非空） | `public, max-age=86400` | 相同种子和筛选条件只在同一数据集版本（`meta.dataset_version`）内可复现，允许缓存 24 小时 |
+| `GET /api/v1/dictionary`（模糊搜索） | `public, max-age=300` | 5 分钟公共缓存，兼顾输入联想响应速度与数据更新感知 |
 | `GET /api/v1/dictionary/{word}`（命中词条，含旧别名） | `public, max-age=86400` | 单条词典释义缓存 24 小时 |
 
-每日刊期、历史列表、元数据、词典查询（含旧别名）以及传入去除首尾空白后非空的 `seed` 的随机抽样，成功时会附带 `ETag`。API 根据协商后的媒体类型和实际响应内容生成强校验标签；网关使用 Gzip 压缩时可能将其转换为弱标签。把收到的标签原样传给 `If-None-Match`；匹配时返回无响应体的 `304 Not Modified`，仍带有 `ETag`、`Cache-Control` 和 `Vary`。带倒计时的表示会随时间变化，因此标签也可能变化。错误和 `no-store` 响应不提供标签，也不返回 `304`。
+每日刊期、历史列表、元数据、词典查询（含模糊搜索与旧别名）以及传入去除首尾空白后非空的 `seed` 的随机抽样，成功时会附带 `ETag`。API 根据协商后的媒体类型和实际响应内容生成强校验标签；网关使用 Gzip 压缩时可能将其转换为弱标签。把收到的标签原样传给 `If-None-Match`；匹配时返回无响应体的 `304 Not Modified`，仍带有 `ETag`、`Cache-Control` 和 `Vary`。带倒计时的表示会随时间变化，因此标签也可能变化。错误和 `no-store` 响应不提供标签，也不返回 `304`。
 
 ### 限流策略说明
 
@@ -294,6 +297,61 @@ curl -sS "http://localhost:10620/api/v1/words/random?count=3&cefr=C1,C2&pos=n,ad
 
 ```bash
 curl -sS "http://localhost:10620/api/v1/quotes/random?count=2&category=wisdom&format=text"
+```
+
+### 模糊单词搜索与输入联想：`GET /api/v1/dictionary`
+
+面向实时输入联想的轻量模糊搜索接口，仅支持 `json` 输出（按 `Accept` 请求头协商；不支持 `?format=` 与 `.ext` 路径后缀；当非空白 `Accept` 不接受 JSON 时返回 `406 Not Acceptable`）。查询参数白名单仅允许：
+
+- `q`（必填）：搜索关键词，去除首尾空白后须包含至少 3 个 ASCII 字母（`a-z` / `A-Z`），否则返回 `400 Bad Request`。检索时仅保留 ASCII 字母与数字并转为小写，作为规范化 `stripword`（`sw`）进行匹配。
+- `limit`（可选）：最大返回条数，整数 `1–20`，默认 `8`。
+- `ipa_variant`（可选）：音标变体筛选，支持 `both`（默认）、`us`、`uk`。
+
+匹配与排序规则（按 `sw` 索引执行两段式查询并去重）：
+
+1. **前缀匹配优先**：先查询 `sw LIKE '<sw>%'`，按「规范化完全匹配（`sw = <sw>`）优先 → 柯林斯星级降序（`collins DESC`）→ 词头字符长度升序（`CHAR_LENGTH(word) ASC`）→ 词条 ID 升序（`id ASC`）」排序。
+2. **子串匹配补足**：若前缀结果不足 `limit`，再查询 `sw LIKE '%<sw>%' AND sw NOT LIKE '<sw>%'` 补齐剩余名额，按 `collins DESC`、`CHAR_LENGTH(word) ASC`、`id ASC` 排序后拼接在前缀结果之后。
+
+为控制联想查询延迟，返回词条**不包含例句（`examples`）**；无匹配项时返回空数组（HTTP `200`）。响应附带 `Cache-Control: public, max-age=300` 与强 `ETag`。
+
+请求示例：
+
+```bash
+curl -sS "http://localhost:10620/api/v1/dictionary?q=ser&limit=5&ipa_variant=us"
+```
+
+JSON 响应示例（`200 OK`）：
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "word": "serendipity",
+      "ipa": {
+        "us": "/ˌser.ənˈdɪp.ə.t̬i/"
+      },
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "senses": [
+        {
+          "pos": "n",
+          "zh": "意外发现珍奇事物的本领；机缘巧合",
+          "en": "the occurrence and development of events by chance in a happy or beneficial way",
+          "source": "kaikki+oewn"
+        }
+      ]
+    }
+  ],
+  "meta": {
+    "dataset_version": 1,
+    "server_date": "2026-11-29",
+    "server_timezone": "Asia/Shanghai",
+    "utc_offset": "+08:00",
+    "count": 1,
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
+  }
+}
 ```
 
 ### 精准单词词典查询：`GET /api/v1/dictionary/{word}`
