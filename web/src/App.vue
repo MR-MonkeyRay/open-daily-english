@@ -18,6 +18,7 @@
             type="button"
             class="nav-link"
             :class="{'nav-link-active': activeView === tab.id}"
+            :data-label="t(tab.labelKey)"
             :aria-current="activeView === tab.id ? 'page' : undefined"
             @click="setView(tab.id)"
           >
@@ -79,39 +80,104 @@
           class="reading-stage"
           :aria-label="t('today.stageAria')"
         >
-          <div class="edition-strip">
-            <div class="edition-date-group">
-              <label class="date-picker-wrap" :title="t('today.dateTitle', {tz: serverTimezoneLabel})">
-                <input
-                  id="daily-date-input"
-                  v-model="selectedDate"
-                  class="date-input"
-                  type="date"
-                  :max="maxSelectableDate"
-                  :aria-label="t('today.dateAria')"
-                  @change="onDateInputChange"
-                >
-              </label>
+          <div class="edition-bar">
+            <div class="edition-nav" role="group" :aria-label="t('today.dateAria')">
+              <button
+                type="button"
+                class="edition-step-btn"
+                :disabled="!selectedDate"
+                :aria-label="t('today.prevDayAria')"
+                :title="t('today.prevDayTitle')"
+                @click="stepEditionDate(-1)"
+              >
+                <AppIcon name="chevron-left" :size="15" />
+              </button>
 
-              <div v-if="historyDates.length > 0" class="history-pills" :aria-label="t('today.historyAria')">
+              <div ref="dateMenuRef" class="edition-date-popover-wrap">
                 <button
-                  v-for="d in historyDates"
-                  :key="d"
                   type="button"
-                  class="date-chip tabular-nums"
-                  :class="{'date-chip-active': selectedDate === d}"
-                  :title="d"
-                  :aria-label="t('today.viewDateAria', {date: d})"
-                  @click="selectHistoryDate(d)"
+                  class="edition-date-trigger"
+                  :class="{'is-open': dateMenuOpen}"
+                  :aria-expanded="dateMenuOpen"
+                  aria-haspopup="dialog"
+                  :title="t('today.dateTitle', {tz: serverTimezoneLabel})"
+                  @click="dateMenuOpen = !dateMenuOpen"
                 >
-                  {{ formatShortDate(d) }}
+                  <AppIcon name="calendar" :size="14" class="edition-cal-icon" />
+                  <span class="edition-date-label tabular-nums">{{ formattedEditionDate }}</span>
+                  <span v-if="formattedEditionWeekday" class="edition-weekday">
+                    {{ formattedEditionWeekday }}
+                  </span>
+                  <AppIcon
+                    name="chevron-down"
+                    :size="13"
+                    class="edition-caret"
+                    :class="{'is-open': dateMenuOpen}"
+                  />
                 </button>
+
+                <Transition name="popover-fade">
+                  <div
+                    v-if="dateMenuOpen"
+                    class="edition-popover"
+                    role="dialog"
+                    :aria-label="t('today.historyAria')"
+                  >
+                    <div v-if="historyEditions.length > 0" class="edition-popover-section">
+                      <span class="edition-popover-heading">{{ t('today.recentEditions') }}</span>
+                      <div class="edition-popover-list">
+                        <button
+                          v-for="item in historyEditions"
+                          :key="item.date"
+                          type="button"
+                          class="edition-history-row"
+                          :class="{'is-active': selectedDate === item.date}"
+                          :aria-label="t('today.viewDateAria', {date: item.date})"
+                          @click="selectHistoryDate(item.date)"
+                        >
+                          <span class="history-row-date tabular-nums">{{ formatShortDate(item.date) }}</span>
+                          <span class="history-row-word">{{ item.word || '—' }}</span>
+                          <span v-if="item.date === maxSelectableDate" class="history-row-tag">
+                            {{ t('today.todayTag') }}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="edition-popover-footer">
+                      <label class="edition-native-picker">
+                        <AppIcon name="calendar" :size="13" />
+                        <span>{{ t('today.pickAnyDate') }}</span>
+                        <input
+                          id="daily-date-input"
+                          v-model="selectedDate"
+                          class="edition-hidden-date-input"
+                          type="date"
+                          :max="maxSelectableDate"
+                          :aria-label="t('today.dateAria')"
+                          @change="onDateInputChange"
+                        >
+                      </label>
+                    </div>
+                  </div>
+                </Transition>
               </div>
+
+              <button
+                type="button"
+                class="edition-step-btn"
+                :disabled="!isViewingHistoryDate"
+                :aria-label="t('today.nextDayAria')"
+                :title="t('today.nextDayTitle')"
+                @click="stepEditionDate(1)"
+              >
+                <AppIcon name="chevron-right" :size="15" />
+              </button>
 
               <button
                 v-if="isViewingHistoryDate"
                 type="button"
-                class="btn-link"
+                class="edition-today-pill"
                 @click="resetToToday"
               >
                 {{ t('today.backToToday') }}
@@ -119,10 +185,12 @@
             </div>
 
             <span
-              class="rollover-label tabular-nums"
+              class="edition-rollover tabular-nums"
               :title="t('today.rolloverTooltip', {tz: serverTimezoneLabel})"
             >
-              {{ t('today.rolloverLabel', {time: formattedRollover}) }}
+              <AppIcon name="clock" :size="13" class="rollover-icon" />
+              <span class="rollover-prefix">{{ t('today.rolloverPrefix') }}</span>
+              <span class="rollover-time">{{ formattedRollover }}</span>
             </span>
           </div>
 
@@ -149,7 +217,7 @@
             </template>
           </div>
 
-          <Transition name="card-fade" mode="out-in">
+          <Transition :name="dailyTransitionName" mode="out-in">
             <div v-if="dailyEdition" :key="`${dailyEdition.date}-${dailyEdition.word.id}`">
               <WordCard :word="dailyEdition.word">
                 <QuoteBox :quote="dailyEdition.quote" />
@@ -157,9 +225,14 @@
             </div>
             <div v-else-if="!dailyError" key="daily-skeleton" class="word-card skeleton-word" aria-busy="true" :aria-label="t('today.loadingAria')">
               <div class="skeleton-line skeleton-title" />
-              <div class="skeleton-line skeleton-w-45" />
+              <div class="skeleton-pill-row">
+                <div class="skeleton-line skeleton-pill" />
+                <div class="skeleton-line skeleton-pill" />
+              </div>
+              <div class="skeleton-divider" />
               <div class="skeleton-line skeleton-w-85" />
               <div class="skeleton-line skeleton-w-70" />
+              <div class="skeleton-line skeleton-w-45" />
             </div>
           </Transition>
         </section>
@@ -184,6 +257,7 @@
                   :aria-label="t('explore.searchAria')"
                   @input="onLookupInput"
                 >
+                <kbd v-if="!lookupQuery" class="search-kbd" aria-hidden="true">/</kbd>
                 <button
                   v-if="lookupQuery"
                   type="button"
@@ -194,7 +268,13 @@
                   <AppIcon name="x" :size="14" />
                 </button>
               </div>
-              <button type="submit" class="btn btn-secondary">{{ t('explore.searchBtn') }}</button>
+              <button
+                type="submit"
+                class="btn btn-secondary"
+                :disabled="isLookingUp"
+              >
+                {{ isLookingUp ? t('explore.searchingBtn') : t('explore.searchBtn') }}
+              </button>
             </form>
 
             <button
@@ -221,64 +301,76 @@
               :aria-label="t('explore.filterDrawerAria')"
             >
               <div class="filter-grid">
-                <select
-                  id="filter-cefr"
-                  v-model="filters.cefr"
-                  class="control-select"
-                  :aria-label="t('explore.cefrAria')"
-                  @change="applyRandomFilters"
-                >
-                  <option value="">{{ t('explore.cefrAll') }}</option>
-                  <option value="A1">{{ t('explore.cefrA1') }}</option>
-                  <option value="A2">{{ t('explore.cefrA2') }}</option>
-                  <option value="B1">{{ t('explore.cefrB1') }}</option>
-                  <option value="B2">{{ t('explore.cefrB2') }}</option>
-                  <option value="C1">{{ t('explore.cefrC1') }}</option>
-                  <option value="C2">{{ t('explore.cefrC2') }}</option>
-                </select>
-
-                <select
-                  id="filter-pos"
-                  v-model="filters.pos"
-                  class="control-select"
-                  :aria-label="t('explore.posAria')"
-                  @change="applyRandomFilters"
-                >
-                  <option value="">{{ t('explore.posAll') }}</option>
-                  <option value="n">{{ t('explore.posN') }}</option>
-                  <option value="v">{{ t('explore.posV') }}</option>
-                  <option value="adj">{{ t('explore.posAdj') }}</option>
-                  <option value="adv">{{ t('explore.posAdv') }}</option>
-                </select>
-
-                <select
-                  id="filter-tag"
-                  v-model="filters.tag"
-                  class="control-select"
-                  :aria-label="t('explore.tagAria')"
-                  @change="applyRandomFilters"
-                >
-                  <option value="">{{ t('explore.tagAll') }}</option>
-                  <option
-                    v-for="tagItem in availableTags"
-                    :key="tagItem.name"
-                    :value="tagItem.name"
+                <label class="filter-field">
+                  <span class="filter-field-label">{{ t('explore.cefrLabel') }}</span>
+                  <select
+                    id="filter-cefr"
+                    v-model="filters.cefr"
+                    class="control-select"
+                    :aria-label="t('explore.cefrAria')"
+                    @change="applyRandomFilters"
                   >
-                    {{ tagItem.name }} ({{ tagItem.count }})
-                  </option>
-                </select>
+                    <option value="">{{ t('explore.cefrAll') }}</option>
+                    <option value="A1">{{ t('explore.cefrA1') }}</option>
+                    <option value="A2">{{ t('explore.cefrA2') }}</option>
+                    <option value="B1">{{ t('explore.cefrB1') }}</option>
+                    <option value="B2">{{ t('explore.cefrB2') }}</option>
+                    <option value="C1">{{ t('explore.cefrC1') }}</option>
+                    <option value="C2">{{ t('explore.cefrC2') }}</option>
+                  </select>
+                </label>
 
-                <select
-                  id="filter-ipa"
-                  v-model="filters.ipaVariant"
-                  class="control-select"
-                  :aria-label="t('explore.ipaAria')"
-                  @change="applyRandomFilters"
-                >
-                  <option value="both">{{ t('explore.ipaBoth') }}</option>
-                  <option value="us">{{ t('explore.ipaUs') }}</option>
-                  <option value="uk">{{ t('explore.ipaUk') }}</option>
-                </select>
+                <label class="filter-field">
+                  <span class="filter-field-label">{{ t('explore.posLabel') }}</span>
+                  <select
+                    id="filter-pos"
+                    v-model="filters.pos"
+                    class="control-select"
+                    :aria-label="t('explore.posAria')"
+                    @change="applyRandomFilters"
+                  >
+                    <option value="">{{ t('explore.posAll') }}</option>
+                    <option value="n">{{ t('explore.posN') }}</option>
+                    <option value="v">{{ t('explore.posV') }}</option>
+                    <option value="adj">{{ t('explore.posAdj') }}</option>
+                    <option value="adv">{{ t('explore.posAdv') }}</option>
+                  </select>
+                </label>
+
+                <label class="filter-field">
+                  <span class="filter-field-label">{{ t('explore.tagLabel') }}</span>
+                  <select
+                    id="filter-tag"
+                    v-model="filters.tag"
+                    class="control-select"
+                    :aria-label="t('explore.tagAria')"
+                    @change="applyRandomFilters"
+                  >
+                    <option value="">{{ t('explore.tagAll') }}</option>
+                    <option
+                      v-for="tagItem in availableTags"
+                      :key="tagItem.name"
+                      :value="tagItem.name"
+                    >
+                      {{ tagItem.name }} ({{ tagItem.count }})
+                    </option>
+                  </select>
+                </label>
+
+                <label class="filter-field">
+                  <span class="filter-field-label">{{ t('explore.ipaLabel') }}</span>
+                  <select
+                    id="filter-ipa"
+                    v-model="filters.ipaVariant"
+                    class="control-select"
+                    :aria-label="t('explore.ipaAria')"
+                    @change="applyRandomFilters"
+                  >
+                    <option value="both">{{ t('explore.ipaBoth') }}</option>
+                    <option value="us">{{ t('explore.ipaUs') }}</option>
+                    <option value="uk">{{ t('explore.ipaUk') }}</option>
+                  </select>
+                </label>
               </div>
 
               <div v-if="activeFilterCount > 0" class="filter-drawer-footer">
@@ -304,7 +396,18 @@
           </div>
 
           <div
-            v-if="prefetch.errorMessage.value || lookupError"
+            v-if="lookupNotFoundMessage"
+            class="notice-banner notice-banner-inline"
+            role="status"
+          >
+            <span>{{ lookupNotFoundMessage }}</span>
+            <button type="button" class="btn-link" @click="clearLookup">
+              {{ t('explore.clearLookupBtn') }}
+            </button>
+          </div>
+
+          <div
+            v-else-if="prefetch.errorMessage.value || lookupError"
             class="alert-banner"
             role="alert"
           >
@@ -327,8 +430,29 @@
               :aria-label="t('explore.loadingAria')"
             >
               <div class="skeleton-line skeleton-title" />
-              <div class="skeleton-line skeleton-w-45" />
+              <div class="skeleton-pill-row">
+                <div class="skeleton-line skeleton-pill" />
+                <div class="skeleton-line skeleton-pill" />
+              </div>
+              <div class="skeleton-divider" />
               <div class="skeleton-line skeleton-w-85" />
+              <div class="skeleton-line skeleton-w-70" />
+            </div>
+            <div
+              v-else
+              key="random-empty"
+              class="empty-state-card"
+            >
+              <AppIcon name="search" :size="22" class="empty-state-icon" />
+              <p class="empty-state-text">{{ t('explore.emptyFilter') }}</p>
+              <button
+                v-if="activeFilterCount > 0"
+                type="button"
+                class="btn btn-secondary"
+                @click="resetAllFilters"
+              >
+                {{ t('explore.resetFilters') }}
+              </button>
             </div>
           </Transition>
 
@@ -359,9 +483,14 @@
             <button
               type="button"
               class="btn btn-ghost"
+              :disabled="isLoadingQuote"
               @click="loadRandomQuote"
             >
-              <AppIcon name="refresh" :size="14" />
+              <AppIcon
+                name="refresh"
+                :size="14"
+                :class="{'icon-spin': isLoadingQuote}"
+              />
               <span>{{ t('explore.refreshQuote') }}</span>
             </button>
           </div>
@@ -369,59 +498,33 @@
           <Transition name="quote-fade" mode="out-in">
             <QuoteBox
               v-if="randomQuote"
-              :key="`${randomQuote.id}-${randomQuote.en}`"
+              :key="randomQuote.en"
               :quote="randomQuote"
             />
           </Transition>
         </section>
 
-        <!-- View 3: Docs & Live API Playground -->
-        <DocsView
-          v-else
-          key="docs"
-          :effective-theme="theme.effectiveTheme.value"
-        />
+        <!-- View 3: API Documentation -->
+        <DocsView v-else key="docs" />
       </Transition>
     </main>
 
     <footer class="site-footer">
       <div class="footer-inner">
-        <p class="footer-attribution">
-          <template v-if="footerAttributions.length > 0">
-            {{ footerAttributions.join(' · ') }}
-          </template>
-          <template v-else>
-            {{ t('footer.attributionFallbackPrefix') }}<a
-              class="footer-link"
-              href="https://github.com/MR-MonkeyRay/open-daily-english#引用数据与合规说明"
-              target="_blank"
-              rel="noopener noreferrer"
-            >{{ t('footer.attributionFallbackLink') }}</a>{{ t('footer.attributionFallbackSuffix') }}
-          </template>
-        </p>
-        <div class="footer-links">
-          <span
-            v-if="versionBadgeLabel"
-            class="footer-meta tabular-nums"
-            :title="corpusInventoryTooltip"
-          >
-            {{ versionBadgeLabel }}
-          </span>
-          <a class="footer-link" href="/api/v1/meta" target="_blank" rel="noopener noreferrer">
-            Meta API
-          </a>
-          <a class="footer-link" href="/api/v1/daily.svg" target="_blank" rel="noopener noreferrer">
-            {{ t('footer.svgBadge') }}
-          </a>
-          <a
-            class="footer-link"
-            href="https://github.com/MR-MonkeyRay/open-daily-english"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            GitHub (GPL-3.0)
-          </a>
-        </div>
+        <template v-if="serviceVersion">
+          <span class="footer-version tabular-nums">{{ serviceVersion }}</span>
+          <span class="footer-sep" aria-hidden="true">·</span>
+        </template>
+        <a
+          class="footer-link"
+          href="https://github.com/MR-MonkeyRay/open-daily-english"
+          target="_blank"
+          rel="noopener noreferrer"
+          :aria-label="t('footer.githubAria')"
+        >
+          <AppIcon name="github" :size="14" />
+          <span>GitHub</span>
+        </a>
       </div>
     </footer>
   </div>
@@ -455,6 +558,11 @@ import type {
 type ActiveView = 'today' | 'explore' | 'docs';
 type FilterKey = 'cefr' | 'pos' | 'tag' | 'ipaVariant';
 
+interface HistoryEditionItem {
+  date: string;
+  word: string;
+}
+
 const NAV_TABS: readonly {id: ActiveView; labelKey: MessageKey}[] = [
   {id: 'today', labelKey: 'nav.today'},
   {id: 'explore', labelKey: 'nav.explore'},
@@ -470,8 +578,11 @@ const dailyEdition = ref<DailyEdition | null>(null);
 const dailyMeta = ref<ResponseMeta | null>(null);
 const dailyError = ref<string>('');
 const selectedDate = ref<string>('');
-const historyDates = ref<string[]>([]);
+const historyEditions = ref<HistoryEditionItem[]>([]);
 const rolloverRemainingSec = ref<number>(0);
+const dateMenuOpen = ref<boolean>(false);
+const dateMenuRef = ref<HTMLElement | null>(null);
+const dailyTransitionName = ref<'card-fade' | 'word-next' | 'word-prev'>('card-fade');
 
 const filters = reactive<RandomFilterOptions>({
   cefr: '',
@@ -488,7 +599,10 @@ const prefetch = useWordPrefetchQueue(filters);
 const lookedUpWord = ref<LexicalWord | null>(null);
 const lookupQuery = ref<string>('');
 const lookupError = ref<string>('');
+const lookupNotFoundMessage = ref<string>('');
+const isLookingUp = ref<boolean>(false);
 const randomQuote = ref<BilingualQuote | null>(null);
+const isLoadingQuote = ref<boolean>(false);
 
 let countdownTimer: number | null = null;
 let rolloverDeadlineMs: number | null = null;
@@ -511,30 +625,9 @@ const themeIconName = computed<IconName>(() => {
   return 'monitor';
 });
 
-const versionBadgeLabel = computed<string>(() => {
-  const parts: string[] = [];
-  const version = serviceMeta.value?.version?.trim();
-  if (version) {
-    parts.push(version);
-  }
-  const datasetVersion =
-    serviceMeta.value?.dataset_version ?? dailyMeta.value?.dataset_version;
-  if (typeof datasetVersion === 'number' && Number.isFinite(datasetVersion)) {
-    parts.push(`Dataset v${datasetVersion}`);
-  }
-  return parts.join(' · ');
-});
-
-const corpusInventoryTooltip = computed<string | undefined>(() => {
-  if (!serviceMeta.value) {
-    return undefined;
-  }
-  return t('footer.inventoryTooltip', {
-    words: serviceMeta.value.word_count,
-    examples: serviceMeta.value.example_count,
-    quotes: serviceMeta.value.quote_count,
-  });
-});
+const serviceVersion = computed<string>(
+  () => serviceMeta.value?.version?.trim() ?? '',
+);
 
 const serverTimezoneLabel = computed<string>(
   () =>
@@ -553,6 +646,45 @@ const isViewingHistoryDate = computed<boolean>(
     Boolean(maxSelectableDate.value) &&
     selectedDate.value !== maxSelectableDate.value,
 );
+
+const formattedEditionDate = computed<string>(() => {
+  const iso = selectedDate.value || maxSelectableDate.value;
+  if (!iso || !isValidIsoDate(iso)) {
+    return iso || '—';
+  }
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (i18n.locale.value === 'zh-CN') {
+    return `${y}年${m}月${d}日`;
+  }
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    }).format(dt);
+  } catch {
+    return iso;
+  }
+});
+
+const formattedEditionWeekday = computed<string>(() => {
+  const iso = selectedDate.value || maxSelectableDate.value;
+  if (!iso || !isValidIsoDate(iso)) {
+    return '';
+  }
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  try {
+    return new Intl.DateTimeFormat(
+      i18n.locale.value === 'zh-CN' ? 'zh-CN' : 'en-US',
+      {timeZone: 'UTC', weekday: 'short'},
+    ).format(dt);
+  } catch {
+    return '';
+  }
+});
 
 const availableTags = computed<TagStat[]>(
   () => serviceMeta.value?.tags ?? [],
@@ -580,14 +712,6 @@ const activeFilterChips = computed<Array<{key: FilterKey; label: string}>>(() =>
 
 const activeFilterCount = computed<number>(() => activeFilterChips.value.length);
 
-const footerAttributions = computed<string[]>(() => {
-  const items = serviceMeta.value?.attributions;
-  if (!Array.isArray(items)) {
-    return [];
-  }
-  return items.map((item) => item.trim()).filter((item) => item.length > 0);
-});
-
 const displayedRandomWord = computed<LexicalWord | null>(
   () => lookedUpWord.value ?? prefetch.currentWord.value,
 );
@@ -608,6 +732,15 @@ const formattedRollover = computed<string>(() => {
 
 function formatShortDate(isoDate: string): string {
   return isoDate.length >= 10 ? isoDate.slice(5) : isoDate;
+}
+
+function addDaysIso(isoDate: string, delta: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
 }
 
 function readInitialViewFromUrl(): ActiveView {
@@ -640,6 +773,7 @@ function syncViewQueryParam(view: ActiveView): void {
 }
 
 function setView(view: ActiveView): void {
+  dateMenuOpen.value = false;
   activeView.value = view;
   syncViewQueryParam(view);
 }
@@ -677,7 +811,10 @@ async function loadDailyHistory(): Promise<void> {
     }
     const env = (await resp.json()) as ApiEnvelope<DailyEdition[]>;
     if (Array.isArray(env.data)) {
-      historyDates.value = env.data.map((item) => item.date);
+      historyEditions.value = env.data.map((item) => ({
+        date: item.date,
+        word: item.word?.word ?? '',
+      }));
     }
   } catch {
     // Ignore history load errors.
@@ -811,7 +948,29 @@ async function loadDailyEdition(
   }
 }
 
+function stepEditionDate(delta: number): void {
+  const current = selectedDate.value || maxSelectableDate.value;
+  if (!current || !isValidIsoDate(current)) {
+    return;
+  }
+  const target = addDaysIso(current, delta);
+  if (maxSelectableDate.value && target > maxSelectableDate.value) {
+    return;
+  }
+  dateMenuOpen.value = false;
+  dailyTransitionName.value = delta < 0 ? 'word-prev' : 'word-next';
+  selectedDate.value = target;
+  if (maxSelectableDate.value && target === maxSelectableDate.value) {
+    syncDateQueryParam(null);
+    void loadDailyEdition('');
+  } else {
+    void loadDailyEdition(target);
+  }
+}
+
 function onDateInputChange(): void {
+  dateMenuOpen.value = false;
+  dailyTransitionName.value = 'card-fade';
   if (!selectedDate.value) {
     resetToToday();
     return;
@@ -820,11 +979,19 @@ function onDateInputChange(): void {
 }
 
 function selectHistoryDate(dateStr: string): void {
+  dateMenuOpen.value = false;
+  if (selectedDate.value && dateStr !== selectedDate.value) {
+    dailyTransitionName.value = dateStr < selectedDate.value ? 'word-prev' : 'word-next';
+  } else {
+    dailyTransitionName.value = 'card-fade';
+  }
   selectedDate.value = dateStr;
   void loadDailyEdition(dateStr);
 }
 
 function resetToToday(): void {
+  dateMenuOpen.value = false;
+  dailyTransitionName.value = 'word-next';
   selectedDate.value = maxSelectableDate.value;
   syncDateQueryParam(null);
   void loadDailyEdition('');
@@ -843,6 +1010,7 @@ async function applyRandomFilters(): Promise<void> {
   lookupSeq += 1;
   lookedUpWord.value = null;
   lookupError.value = '';
+  lookupNotFoundMessage.value = '';
   await prefetch.resetWithFilters(filters);
 }
 
@@ -867,6 +1035,7 @@ function showPreviousRandomWord(): void {
   randomTransitionName.value = 'word-prev';
   lookupSeq += 1;
   lookupError.value = '';
+  lookupNotFoundMessage.value = '';
   if (lookedUpWord.value !== null && prefetch.currentWord.value !== null) {
     lookedUpWord.value = null;
     return;
@@ -880,6 +1049,7 @@ async function showNextRandomWord(): Promise<void> {
   lookupSeq += 1;
   lookedUpWord.value = null;
   lookupError.value = '';
+  lookupNotFoundMessage.value = '';
   await prefetch.nextWord();
 }
 
@@ -892,6 +1062,7 @@ function onLookupInput(): void {
 function clearLookup(): void {
   lookupQuery.value = '';
   lookupError.value = '';
+  lookupNotFoundMessage.value = '';
   lookedUpWord.value = null;
 }
 
@@ -899,11 +1070,13 @@ async function lookupExactWord(): Promise<void> {
   const reqSeq = ++lookupSeq;
   const query = lookupQuery.value;
   lookupError.value = '';
+  lookupNotFoundMessage.value = '';
   if (!query) {
     lookedUpWord.value = null;
     return;
   }
   randomTransitionName.value = 'card-fade';
+  isLookingUp.value = true;
   try {
     const encoded = encodeURIComponent(query);
     const resp = await fetch(`/api/v1/dictionary/${encoded}`, {
@@ -914,7 +1087,7 @@ async function lookupExactWord(): Promise<void> {
     }
     if (!resp.ok) {
       if (resp.status === 404) {
-        lookupError.value = t('explore.notFound', {query});
+        lookupNotFoundMessage.value = t('explore.notFound', {query});
         return;
       }
       const errBody = (await resp.json().catch(() => null)) as {
@@ -942,10 +1115,18 @@ async function lookupExactWord(): Promise<void> {
     if (reqSeq === lookupSeq) {
       lookupError.value = err instanceof Error ? err.message : t('explore.lookupError');
     }
+  } finally {
+    if (reqSeq === lookupSeq) {
+      isLookingUp.value = false;
+    }
   }
 }
 
 async function loadRandomQuote(): Promise<void> {
+  if (isLoadingQuote.value) {
+    return;
+  }
+  isLoadingQuote.value = true;
   try {
     const resp = await fetch('/api/v1/quotes/random?count=1', {
       headers: {Accept: 'application/json'},
@@ -957,6 +1138,8 @@ async function loadRandomQuote(): Promise<void> {
     randomQuote.value = env.data[0] ?? null;
   } catch {
     // Keep existing quote if transient network error occurs.
+  } finally {
+    isLoadingQuote.value = false;
   }
 }
 
@@ -999,7 +1182,21 @@ function handleVisibilityChange(): void {
   }
 }
 
+function handleOutsidePointerDown(event: PointerEvent): void {
+  if (!dateMenuOpen.value) {
+    return;
+  }
+  const target = event.target as Node | null;
+  if (dateMenuRef.value && target && !dateMenuRef.value.contains(target)) {
+    dateMenuOpen.value = false;
+  }
+}
+
 function handleGlobalKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && dateMenuOpen.value) {
+    dateMenuOpen.value = false;
+    return;
+  }
   const target = event.target as HTMLElement | null;
   const tagName = target?.tagName;
   const isTyping =
@@ -1045,6 +1242,7 @@ onMounted(() => {
 
   countdownTimer = window.setInterval(syncRolloverCountdown, 1000);
   document.addEventListener('visibilitychange', handleVisibilityChange);
+  document.addEventListener('pointerdown', handleOutsidePointerDown);
   window.addEventListener('keydown', handleGlobalKeydown);
 });
 
@@ -1054,6 +1252,7 @@ onUnmounted(() => {
     countdownTimer = null;
   }
   document.removeEventListener('visibilitychange', handleVisibilityChange);
+  document.removeEventListener('pointerdown', handleOutsidePointerDown);
   window.removeEventListener('keydown', handleGlobalKeydown);
 });
 </script>

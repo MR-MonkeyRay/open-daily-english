@@ -32,7 +32,6 @@ const MOCK_DAILY = {
       ],
     },
     quote: {
-      id: 1,
       en: 'Fortune favors the prepared mind.',
       zh: '机遇偏爱有准备的头脑。',
       author: 'Louis Pasteur',
@@ -52,7 +51,7 @@ const MOCK_DAILY = {
 
 const MOCK_META = {
   data: {
-    version: 'v0.1.2',
+    version: 'v0.1.3',
     dataset_version: 20,
     word_count: 36,
     example_count: 23,
@@ -111,7 +110,6 @@ const MOCK_RANDOM_WORDS = {
 const MOCK_QUOTES = {
   data: [
     {
-      id: 2,
       en: 'Knowledge is power.',
       zh: '知识就是力量。',
       author: 'Francis Bacon',
@@ -131,7 +129,7 @@ const MOCK_QUOTES = {
 const DEFAULT_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
   vary: 'Accept',
-  'x-service-version': 'v0.1.2',
+  'x-service-version': 'v0.1.3',
   'x-dataset-version': '20',
   'x-server-timezone': 'Asia/Shanghai',
 };
@@ -151,11 +149,6 @@ describe('App.vue integration', () => {
   const speakSpy = vi.fn();
   const cancelSpy = vi.fn();
   const writeTextSpy = vi.fn(() => Promise.resolve());
-  let blobUrlSeq = 0;
-  const createObjectUrlSpy = vi.fn(() => `blob:mock-svg-${++blobUrlSeq}`);
-  const revokeObjectUrlSpy = vi.fn();
-  const originalCreateObjectUrl = URL.createObjectURL;
-  const originalRevokeObjectUrl = URL.revokeObjectURL;
 
   beforeEach(() => {
     window.history.replaceState(null, '', '/');
@@ -177,20 +170,6 @@ describe('App.vue integration', () => {
     speakSpy.mockClear();
     cancelSpy.mockClear();
     writeTextSpy.mockClear();
-    blobUrlSeq = 0;
-    createObjectUrlSpy.mockClear();
-    revokeObjectUrlSpy.mockClear();
-
-    Object.defineProperty(URL, 'createObjectURL', {
-      configurable: true,
-      writable: true,
-      value: createObjectUrlSpy,
-    });
-    Object.defineProperty(URL, 'revokeObjectURL', {
-      configurable: true,
-      writable: true,
-      value: revokeObjectUrlSpy,
-    });
 
     vi.stubGlobal(
       'SpeechSynthesisUtterance',
@@ -262,12 +241,6 @@ describe('App.vue integration', () => {
             {status: 200, headers: DEFAULT_HEADERS},
           );
         }
-        if (url.includes('format=svg')) {
-          return new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
-            status: 200,
-            headers: {...DEFAULT_HEADERS, 'content-type': 'image/svg+xml'},
-          });
-        }
         if (url.startsWith('/api/v1/daily')) {
           return new Response(JSON.stringify(MOCK_DAILY), {
             status: 200,
@@ -310,30 +283,32 @@ describe('App.vue integration', () => {
   });
 
   afterEach(() => {
-    Object.defineProperty(URL, 'createObjectURL', {
-      configurable: true,
-      writable: true,
-      value: originalCreateObjectUrl,
-    });
-    Object.defineProperty(URL, 'revokeObjectURL', {
-      configurable: true,
-      writable: true,
-      value: originalRevokeObjectUrl,
-    });
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
-  it('renders today view, switches to explore for lookup/pronunciation, and opens docs playground', async () => {
+  it('renders today view, minimalist footer, explore lookup/pronunciation, and static API docs', async () => {
     const wrapper = mount(App);
     await flushPromises();
 
-    // Default Today view renders word, quote, countdown, and footer metadata
+    // Today view renders word, quote, redesigned date bar, and countdown
     expect(wrapper.text()).toContain('serendipity');
     expect(wrapper.text()).toContain('机缘巧合');
     expect(wrapper.text()).toContain('Fortune favors the prepared mind.');
-    expect(wrapper.text()).toContain('01:01:01 后更新');
-    expect(wrapper.find('.footer-meta').text()).toBe('v0.1.2 · Dataset v20');
+    expect(wrapper.find('.edition-date-label').text()).toBe('2026年11月29日');
+    expect(wrapper.find('.edition-rollover').text()).toContain('01:01:01');
+
+    // Minimalist footer shows ONLY version and GitHub link
+    const footer = wrapper.find('.site-footer');
+    expect(footer.find('.footer-version').text()).toBe('v0.1.3');
+    const footerLinks = footer.findAll('a');
+    expect(footerLinks).toHaveLength(1);
+    expect(footerLinks[0]!.attributes('href')).toBe(
+      'https://github.com/MR-MonkeyRay/open-daily-english',
+    );
+    expect(footer.text()).not.toContain('Dataset');
+    expect(footer.text()).not.toContain('Meta API');
+    expect(footer.text()).not.toContain('SVG');
 
     // Pronunciation buttons use SVG icons (no emoji) and invoke SpeechSynthesis
     expect(wrapper.text()).not.toContain('🔊');
@@ -360,7 +335,7 @@ describe('App.vue integration', () => {
     await flushPromises();
     expect(wrapper.text()).toContain('resilience');
 
-    // Exact lookup success & 404
+    // Exact lookup success & 404 neutral notice
     const lookupInput = wrapper.find('.search-input');
     await lookupInput.setValue('serendipity');
     await wrapper.find('.search-form').trigger('submit');
@@ -370,43 +345,59 @@ describe('App.vue integration', () => {
     await lookupInput.setValue('unknownword');
     await wrapper.find('.search-form').trigger('submit');
     await flushPromises();
-    expect(wrapper.text()).toContain('未找到 “unknownword”');
+    expect(wrapper.find('.notice-banner-inline').text()).toContain('未找到 “unknownword”');
 
-    // Switch to Docs view & test 8-format playground + cURL copy
+    // Switch to Docs view & verify static reference (no Playground, no Badges & Widgets, has Rate Limits)
     await switchView(wrapper, '文档');
     expect(window.location.search).toBe('?view=docs');
-    expect(wrapper.text()).toContain('快速上手');
-    expect(wrapper.text()).toContain('端点速查');
-    expect(wrapper.text()).toContain('徽章与挂件');
+    expect(wrapper.text()).toContain('API 快速上手');
+    expect(wrapper.text()).toContain('端点详细参考');
+    expect(wrapper.text()).toContain('服务端限速与缓存策略');
+    expect(wrapper.text()).toContain('25 req/s');
+    expect(wrapper.text()).toContain('burst=50 nodelay');
+    expect(wrapper.text()).toContain('Retry-After');
+    expect(wrapper.text()).not.toContain('徽章与挂件');
+    expect(wrapper.text()).not.toContain('实时调试');
+    expect(wrapper.find('#playground').exists()).toBe(false);
+    expect(wrapper.find('#embed').exists()).toBe(false);
 
-    const svgTab = wrapper.find('#pg-tab-svg');
-    await svgTab.trigger('click');
-    await flushPromises();
-    expect(wrapper.find('.svg-preview-img').exists()).toBe(true);
-
-    const copyBtn = wrapper.find('.curl-bar .copy-btn');
-    await copyBtn.trigger('click');
+    // Copy Base URL works
+    const copyBaseBtn = wrapper.find('.baseurl-bar .copy-btn');
+    await copyBaseBtn.trigger('click');
     await flushPromises();
     expect(writeTextSpy).toHaveBeenCalledTimes(1);
-    expect(copyBtn.text()).toContain('已复制');
+    expect(copyBaseBtn.text()).toContain('已复制');
 
     wrapper.unmount();
   });
 
-  it('switches history date chips, resets to today, and applies filter drawer with removable chips', async () => {
+  it('navigates dates via stepper, history popover with headwords, native picker, and back-to-today pill', async () => {
     const wrapper = mount(App);
     await flushPromises();
 
-    // Click recent history chip for 2026-11-28 (displayed as 11-28)
-    const historyChip = wrapper
-      .findAll('.history-pills .date-chip')
-      .find((b) => b.attributes('title') === '2026-11-28')!;
-    await historyChip.trigger('click');
+    // Next-day button disabled on today
+    const stepButtons = wrapper.findAll('.edition-step-btn');
+    expect(stepButtons).toHaveLength(2);
+    expect(stepButtons[1]!.attributes('disabled')).toBeDefined();
+
+    // Open date popover and select 2026-11-28 (pragmatic)
+    await wrapper.find('.edition-date-trigger').trigger('click');
+    await flushPromises();
+    const popover = wrapper.find('.edition-popover');
+    expect(popover.exists()).toBe(true);
+    expect(popover.text()).toContain('pragmatic');
+
+    const historyRow = popover
+      .findAll('.edition-history-row')
+      .find((b) => b.text().includes('11-28'))!;
+    await historyRow.trigger('click');
     await flushPromises();
     expect(wrapper.text()).toContain('pragmatic');
-    expect(wrapper.text()).toContain('回今日');
+    expect(wrapper.find('.edition-today-pill').text()).toBe('回今日');
 
-    // Historical fallback date via date input
+    // Re-open popover and pick historical fallback date via native date input
+    await wrapper.find('.edition-date-trigger').trigger('click');
+    await flushPromises();
     const dateInput = wrapper.find('#daily-date-input');
     await dateInput.setValue('2026-10-01');
     await dateInput.trigger('change');
@@ -414,10 +405,15 @@ describe('App.vue integration', () => {
     expect(wrapper.text()).toContain('2026-10-01 暂无刊期，当前显示 2026-09-28');
 
     // Reset back to today
-    const resetBtn = wrapper.findAll('button').find((b) => b.text().trim() === '回今日')!;
-    await resetBtn.trigger('click');
+    await wrapper.find('.edition-today-pill').trigger('click');
     await flushPromises();
     expect(wrapper.text()).toContain('serendipity');
+    expect(wrapper.find('.edition-today-pill').exists()).toBe(false);
+
+    // Step previous day via left arrow
+    await stepButtons[0]!.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('pragmatic');
 
     // Switch to Explore, open filter drawer, apply filter, and remove via active chip
     await switchView(wrapper, '词库');
@@ -444,6 +440,31 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
+  it('switches endpoint request/response example tabs and expands collapsed endpoint samples in DocsView', async () => {
+    window.history.replaceState(null, '', '/?view=docs');
+    const wrapper = mount(App);
+    await flushPromises();
+
+    // First endpoint (/api/v1/daily) is expanded by default; switch to 200 Response tab
+    const dailyCard = wrapper.find('#ep-daily');
+    expect(dailyCard.find('.code-viewer-sample').exists()).toBe(true);
+    const respTab = dailyCard
+      .findAll('.sample-tabs .code-tab')
+      .find((b) => b.text().includes('200'))!;
+    await respTab.trigger('click');
+    await flushPromises();
+    expect(dailyCard.find('.code-viewer-sample').text()).toContain('"serendipity"');
+
+    // Second endpoint (/api/v1/daily/history) starts collapsed; clicking toggle expands it
+    const historyCard = wrapper.find('#ep-history');
+    expect(historyCard.find('.sample-collapsed-line').exists()).toBe(true);
+    await historyCard.find('.btn-code-toggle').trigger('click');
+    await flushPromises();
+    expect(historyCard.find('.code-viewer-sample').exists()).toBe(true);
+
+    wrapper.unmount();
+  });
+
   it('supports keyboard shortcuts (/ for quick search, ArrowRight/ArrowLeft in explore)', async () => {
     const wrapper = mount(App, {attachTo: document.body});
     await flushPromises();
@@ -452,7 +473,6 @@ describe('App.vue integration', () => {
     await flushPromises();
     expect(window.location.search).toBe('?view=explore');
 
-    // Blur search input so ArrowRight / ArrowLeft step words
     (document.activeElement as HTMLElement | null)?.blur();
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', cancelable: true}));
     await flushPromises();
@@ -461,26 +481,6 @@ describe('App.vue integration', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', cancelable: true}));
     await flushPromises();
     expect(wrapper.text()).toContain('resilience');
-
-    wrapper.unmount();
-  });
-
-  it('jumps from docs endpoint table to live playground with selected endpoint', async () => {
-    window.history.replaceState(null, '', '/?view=docs');
-    const wrapper = mount(App);
-    await flushPromises();
-
-    const tryMetaBtn = wrapper
-      .findAll('.doc-table button.btn-link')
-      .find((b) => b.attributes('aria-label') === '调试 /api/v1/meta')!;
-    await tryMetaBtn.trigger('click');
-    await flushPromises();
-
-    const selectEl = wrapper.find('#pg-endpoint').element as HTMLSelectElement;
-    expect(selectEl.value).toBe('/api/v1/meta');
-    expect(wrapper.find('#pg-tab-json').exists()).toBe(true);
-    expect(wrapper.find('#pg-tab-yaml').exists()).toBe(true);
-    expect(wrapper.find('#pg-tab-svg').exists()).toBe(false);
 
     wrapper.unmount();
   });
@@ -546,7 +546,7 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
-  it('falls back to neutral README attribution link when /api/v1/meta attributions are unavailable', async () => {
+  it('hides version cleanly in footer when /api/v1/meta fails while keeping GitHub link', async () => {
     const baseFetch = vi.mocked(fetch);
     const originalImpl = baseFetch.getMockImplementation()!;
     baseFetch.mockImplementation(async (input, init) => {
@@ -559,8 +559,8 @@ describe('App.vue integration', () => {
     const wrapper = mount(App);
     await flushPromises();
     const footer = wrapper.find('.site-footer');
-    expect(footer.text()).toContain('引用数据与合规说明');
-    expect(footer.find('a[href*="#引用数据与合规说明"]').exists()).toBe(true);
+    expect(footer.find('.footer-version').exists()).toBe(false);
+    expect(footer.find('a[href="https://github.com/MR-MonkeyRay/open-daily-english"]').exists()).toBe(true);
     wrapper.unmount();
   });
 
@@ -590,27 +590,7 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
-  it('restores previous random word after lookup and clears lookup errors', async () => {
-    const wrapper = mount(App);
-    await flushPromises();
-    await switchView(wrapper, '词库');
-
-    expect(wrapper.find('.headword').text()).toBe('resilience');
-    await wrapper.find('.search-input').setValue('serendipity');
-    await wrapper.find('.search-form').trigger('submit');
-    await flushPromises();
-    expect(wrapper.find('.headword').text()).toBe('serendipity');
-
-    const prevBtn = wrapper.findAll('button').find((b) => b.text().includes('上一词'))!;
-    expect(prevBtn.attributes('disabled')).toBeUndefined();
-    await prevBtn.trigger('click');
-    await flushPromises();
-    expect(wrapper.find('.headword').text()).toBe('resilience');
-
-    wrapper.unmount();
-  });
-
-  it('guards lookup against malformed payloads and stale responses', async () => {
+  it('restores previous random word after lookup and guards against malformed/stale payloads', async () => {
     let resolveFirst!: (resp: Response) => void;
     const baseFetch = vi.mocked(fetch);
     const originalImpl = baseFetch.getMockImplementation()!;
@@ -655,65 +635,15 @@ describe('App.vue integration', () => {
     await flushPromises();
     expect(wrapper.find('.headword').text()).toBe('serendipity');
 
-    wrapper.unmount();
-  });
-
-  it('supports ARIA tab semantics and roving-tabindex keyboard navigation in the playground', async () => {
-    window.history.replaceState(null, '', '/?view=docs');
-    const wrapper = mount(App, {attachTo: document.body});
+    const prevBtn = wrapper.findAll('button').find((b) => b.text().includes('上一词'))!;
+    await prevBtn.trigger('click');
     await flushPromises();
-
-    const jsonTab = wrapper.find('#pg-tab-json');
-    expect(jsonTab.attributes('role')).toBe('tab');
-    expect(jsonTab.attributes('aria-selected')).toBe('true');
-    expect(jsonTab.attributes('tabindex')).toBe('0');
-
-    await jsonTab.trigger('keydown', {key: 'ArrowRight'});
-    await flushPromises();
-    expect(wrapper.find('#pg-tab-text').attributes('aria-selected')).toBe('true');
-
-    await wrapper.find('#pg-tab-text').trigger('keydown', {key: 'End'});
-    await flushPromises();
-    expect(wrapper.find('#pg-tab-js').attributes('aria-selected')).toBe('true');
-
-    await wrapper.find('#pg-tab-js').trigger('keydown', {key: 'Home'});
-    await flushPromises();
-    expect(wrapper.find('#pg-tab-json').attributes('aria-selected')).toBe('true');
+    expect(wrapper.find('.headword').text()).toBe('resilience');
 
     wrapper.unmount();
   });
 
-  it('renders playground SVG preview from a single fetch via blob URL and revokes old URLs', async () => {
-    window.history.replaceState(null, '', '/?view=docs');
-    const wrapper = mount(App);
-    await flushPromises();
-
-    await wrapper.find('#pg-tab-svg').trigger('click');
-    await flushPromises();
-    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
-    expect(wrapper.find('.svg-preview-img').attributes('src')).toBe('blob:mock-svg-1');
-
-    await wrapper.find('#pg-tab-json').trigger('click');
-    await flushPromises();
-    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-svg-1');
-
-    wrapper.unmount();
-  });
-
-  it('handles clipboard failures gracefully in playground', async () => {
-    writeTextSpy.mockRejectedValueOnce(new Error('denied'));
-    window.history.replaceState(null, '', '/?view=docs');
-    const wrapper = mount(App);
-    await flushPromises();
-
-    await wrapper.find('.curl-bar .copy-btn').trigger('click');
-    await flushPromises();
-    expect(wrapper.text()).toContain('复制失败，请手动复制');
-
-    wrapper.unmount();
-  });
-
-  it('reads valid initial ?date=, strips invalid/future ?date=, and updates URL on chip click', async () => {
+  it('reads valid initial ?date=, strips invalid ?date=, and updates URL on history selection', async () => {
     window.history.replaceState(null, '', '/?ref=nav&date=2026-11-28#top');
     const wrapper1 = mount(App);
     await flushPromises();
@@ -732,73 +662,44 @@ describe('App.vue integration', () => {
     window.history.replaceState(null, '', '/?ref=nav');
     const wrapper3 = mount(App);
     await flushPromises();
-    const chip = wrapper3
-      .findAll('.history-pills .date-chip')
-      .find((b) => b.attributes('title') === '2026-11-28')!;
-    await chip.trigger('click');
+    await wrapper3.find('.edition-date-trigger').trigger('click');
+    await flushPromises();
+    const row = wrapper3
+      .findAll('.edition-history-row')
+      .find((b) => b.text().includes('11-28'))!;
+    await row.trigger('click');
     await flushPromises();
     expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
 
-    const resetBtn = wrapper3.findAll('button').find((b) => b.text().trim() === '回今日')!;
-    await resetBtn.trigger('click');
+    await wrapper3.find('.edition-today-pill').trigger('click');
     await flushPromises();
     expect(window.location.search).toBe('?ref=nav');
     wrapper3.unmount();
   });
 
-  it('cycles theme preference, persists to localStorage, and updates SVG requests to theme=dark', async () => {
-    window.history.replaceState(null, '', '/?view=docs');
+  it('cycles theme preference and persists to localStorage', async () => {
+    window.localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+    expect(initThemePreference()).toBe('dark');
+    window.localStorage.removeItem(THEME_STORAGE_KEY);
+    initThemePreference();
+
     const wrapper = mount(App);
     await flushPromises();
 
     const themeBtn = () => wrapper.find('.theme-toggle-btn');
     expect(themeBtn().attributes('aria-label')).toContain('跟随系统');
-    expect(document.documentElement.getAttribute('data-theme')).toBeNull();
 
-    await wrapper.find('#pg-tab-svg').trigger('click');
-    await flushPromises();
-
-    // system -> light
     await themeBtn().trigger('click');
     await flushPromises();
     expect(themeBtn().attributes('aria-label')).toContain('浅色');
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
 
-    // light -> dark
     await themeBtn().trigger('click');
     await flushPromises();
     expect(themeBtn().attributes('aria-label')).toContain('深色');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
-
-    const fetchMock = vi.mocked(fetch);
-    expect(
-      fetchMock.mock.calls.some(([u]) => String(u).includes('format=svg') && String(u).includes('theme=dark')),
-    ).toBe(true);
-
-    wrapper.unmount();
-  });
-
-  it('applies stored data-theme on startup and renders no hardcoded version fallback when /api/v1/meta fails', async () => {
-    window.localStorage.setItem(THEME_STORAGE_KEY, 'dark');
-    expect(initThemePreference()).toBe('dark');
-
-    const baseFetch = vi.mocked(fetch);
-    const originalImpl = baseFetch.getMockImplementation()!;
-    baseFetch.mockImplementation(async (input, init) => {
-      if (String(input).startsWith('/api/v1/meta')) {
-        return new Response('unavailable', {status: 503});
-      }
-      return originalImpl(input, init);
-    });
-
-    const wrapper = mount(App);
-    await flushPromises();
-    expect(wrapper.find('.theme-toggle-btn').attributes('aria-label')).toContain('深色');
-    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
-    expect(wrapper.find('.footer-meta').text()).toBe('Dataset v20');
-    expect(wrapper.find('.footer-meta').text()).not.toContain('v0.1.2');
 
     wrapper.unmount();
   });
@@ -812,21 +713,21 @@ describe('App.vue integration', () => {
     const wrapper = mount(App);
     await flushPromises();
 
-    // Auto-detected English UI
     expect(document.documentElement.lang).toBe('en');
     expect(wrapper.find('.primary-nav').text()).toContain('Today');
     expect(wrapper.find('.primary-nav').text()).toContain('Explore');
     expect(wrapper.find('.primary-nav').text()).toContain('Docs');
-    expect(wrapper.text()).toContain('Updates in 01:01:01');
+    expect(wrapper.find('.edition-date-label').text()).toBe('Nov 29, 2026');
+    expect(wrapper.find('.edition-rollover').text()).toContain('Next in');
     expect(wrapper.find('.locale-toggle-btn').text().trim()).toBe('中');
 
-    // Toggle to Chinese
     await wrapper.find('.locale-toggle-btn').trigger('click');
     await flushPromises();
     expect(document.documentElement.lang).toBe('zh-CN');
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('zh-CN');
     expect(wrapper.find('.primary-nav').text()).toContain('今日');
-    expect(wrapper.text()).toContain('01:01:01 后更新');
+    expect(wrapper.find('.edition-date-label').text()).toBe('2026年11月29日');
+    expect(wrapper.find('.edition-rollover').text()).toContain('距更新');
     expect(wrapper.find('.locale-toggle-btn').text().trim()).toBe('EN');
 
     wrapper.unmount();
