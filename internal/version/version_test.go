@@ -21,6 +21,20 @@ func TestCurrent(t *testing.T) {
 	}
 }
 
+func TestInfoString(t *testing.T) {
+	info := Info{
+		Version:   "v1.2.3",
+		GitCommit: "0123456789ab",
+		BuildTime: "2026-11-29T12:00:00Z",
+		GoVersion: "go1.27.4",
+		Platform:  "linux/amd64",
+	}
+	const want = "open-daily-english v1.2.3 (commit=0123456789ab, built=2026-11-29T12:00:00Z, go=go1.27.4, platform=linux/amd64)"
+	if got := info.String(); got != want {
+		t.Errorf("Info.String(%+v) = %q, want %q", info, got, want)
+	}
+}
+
 func TestNormalizeVersion(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -61,6 +75,12 @@ func TestNormalizeVersion(t *testing.T) {
 			name:    "dev_ignores_devel_module_version",
 			raw:     "dev",
 			mainMod: "(devel)",
+			want:    "dev",
+		},
+		{
+			name:    "blank_raw_ignores_dirty_tag",
+			raw:     "  ",
+			mainMod: "v1.2.3+dirty",
 			want:    "dev",
 		},
 		{

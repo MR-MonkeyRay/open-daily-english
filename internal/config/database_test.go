@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -142,6 +143,11 @@ func TestLoadDatabaseTLSModes(t *testing.T) {
 		},
 		{
 			name:     "verify-full with system roots and default server name",
+			settings: "  host: db.example.test\n  tls: {mode: verify-full}\n",
+			param:    "ode-api-verify-full", wantTLS: true, verifying: true,
+		},
+		{
+			name:     "verify-full with empty overrides",
 			settings: "  host: db.example.test\n  tls: {mode: verify-full, ca_file: '', server_name: ''}\n",
 			param:    "ode-api-verify-full", wantTLS: true, verifying: true,
 		},
@@ -164,8 +170,16 @@ func TestLoadDatabaseTLSModes(t *testing.T) {
 			if tc.wantTLS && parsed.TLS.InsecureSkipVerify != tc.skip {
 				t.Errorf("TLS InsecureSkipVerify = %v, want %v", parsed.TLS.InsecureSkipVerify, tc.skip)
 			}
-			if tc.verifying && (parsed.TLS.RootCAs != nil || parsed.TLS.ServerName != cfg.Host || parsed.TLS.MinVersion != tls.VersionTLS12) {
-				t.Error("verify-full should use system roots, database.host, and TLS 1.2 minimum")
+			if tc.verifying {
+				if parsed.TLS.RootCAs != nil {
+					t.Error("verify-full RootCAs is non-nil, want nil (system roots)")
+				}
+				if got, want := parsed.TLS.ServerName, cfg.Host; got != want {
+					t.Errorf("verify-full ServerName = %q, want %q", got, want)
+				}
+				if got, want := parsed.TLS.MinVersion, uint16(tls.VersionTLS12); got != want {
+					t.Errorf("verify-full MinVersion = %#x, want %#x", got, want)
+				}
 			}
 		})
 	}
@@ -177,7 +191,7 @@ func TestLoadDatabaseTLSCA(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ecdsa.GenerateKey() failed: %v", err)
 	}
-	now := time.Now()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	tmpl := &x509.Certificate{
 		Subject:               pkix.Name{CommonName: serverName},
 		DNSNames:              []string{serverName},
@@ -206,7 +220,7 @@ func TestLoadDatabaseTLSCA(t *testing.T) {
 	if got == nil || got.RootCAs == nil || got.ServerName != serverName {
 		t.Fatal("verify-full did not register the custom CA and server name")
 	}
-	if _, err := cert.Verify(x509.VerifyOptions{Roots: got.RootCAs, DNSName: got.ServerName}); err != nil {
+	if _, err := cert.Verify(x509.VerifyOptions{Roots: got.RootCAs, DNSName: got.ServerName, CurrentTime: now}); err != nil {
 		t.Errorf("registered CA and server name did not verify the certificate: %v", err)
 	}
 }
@@ -221,6 +235,7 @@ func TestLoadDatabaseTLSValidation(t *testing.T) {
 		settings string
 		want     string
 		path     string
+		cause    error
 	}{
 		{name: "unknown mode", settings: "  tls: {mode: preferred}\n", want: "invalid database.tls.mode"},
 		{name: "empty mode", settings: "  tls: {mode: ''}\n", want: "invalid database.tls.mode"},
@@ -228,7 +243,7 @@ func TestLoadDatabaseTLSValidation(t *testing.T) {
 		{name: "server name with skip-verify", settings: "  tls: {mode: skip-verify, server_name: mysql.test}\n", want: "require database.tls.mode verify-full"},
 		{name: "empty CA option with disabled", settings: "  tls: {mode: disabled, ca_file: ''}\n", want: "require database.tls.mode verify-full"},
 		{name: "invalid PEM", settings: fmt.Sprintf("  tls: {mode: verify-full, ca_file: %q}\n", invalidPEM), want: "contains no valid PEM certificates", path: invalidPEM},
-		{name: "missing PEM", settings: fmt.Sprintf("  tls: {mode: verify-full, ca_file: %q}\n", missingPEM), want: "read database.tls.ca_file", path: missingPEM},
+		{name: "missing PEM", settings: fmt.Sprintf("  tls: {mode: verify-full, ca_file: %q}\n", missingPEM), want: "read database.tls.ca_file", path: missingPEM, cause: os.ErrNotExist},
 		{name: "unknown option", settings: "  tls: {unknown_option: true}\n", want: "unknown_option"},
 		{name: "null TLS", settings: "  tls: null\n", want: `"database.tls" must not be null`},
 		{name: "null TLS mode", settings: "  tls: {mode: null}\n", want: `"database.tls.mode" must not be null`},
@@ -241,6 +256,9 @@ func TestLoadDatabaseTLSValidation(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) ||
 				(tc.path != "" && !strings.Contains(err.Error(), tc.path)) {
 				t.Errorf("config.Load() error = %v, want %q and path %q", err, tc.want, tc.path)
+			}
+			if tc.cause != nil && !errors.Is(err, tc.cause) {
+				t.Errorf("config.Load() error = %v, want wrapped %v", err, tc.cause)
 			}
 		})
 	}

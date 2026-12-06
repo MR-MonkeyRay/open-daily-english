@@ -108,6 +108,33 @@ func TestLoadTrustedProxyCIDRs(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsNullSequenceValues(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{
+			name: "null item",
+			yaml: "security:\n  trusted_proxy_cidrs:\n    - 192.0.2.1/32\n    - null\n",
+			want: `config element "security.trusted_proxy_cidrs[1]" must not be null (line 4)`,
+		},
+		{
+			name: "null in nested item",
+			yaml: "security:\n  trusted_proxy_cidrs:\n    - 192.0.2.1/32\n    - address: null\n",
+			want: `config field "security.trusted_proxy_cidrs[1].address" must not be null (line 4); comment out unused options instead`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "api.yaml")
+			writeTestFile(t, path, []byte(tc.yaml))
+			if _, err := config.Load(path); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("config.Load(%q) error = %v, want text %q", tc.yaml, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadValidationAndUnknownFieldRejection(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -219,6 +246,16 @@ security:
     requests_per_second: 10
     burst: 0
 `,
+			wantErr: true,
+		},
+		{
+			name:    "enabled_rate_limit_with_nan_rate_rejected",
+			yaml:    "security:\n  rate_limit: {enabled: true, requests_per_second: .nan, burst: 1}\n",
+			wantErr: true,
+		},
+		{
+			name:    "enabled_rate_limit_with_infinite_rate_rejected",
+			yaml:    "security:\n  rate_limit: {enabled: true, requests_per_second: .inf, burst: 1}\n",
 			wantErr: true,
 		},
 	}

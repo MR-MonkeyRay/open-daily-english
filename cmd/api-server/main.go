@@ -46,6 +46,11 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	configPath := fs.String("config", defaultConfigPath(), "Path to YAML configuration file")
 	showVersion := fs.Bool("version", false, "Print version information and exit")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fs.SetOutput(stdout)
+			fs.Usage()
+			return nil
+		}
 		return fmt.Errorf("parse flags: %w", err)
 	}
 	if *showVersion {
@@ -94,7 +99,11 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	if err := mgr.Init(ctx); err != nil {
 		return fmt.Errorf("load initial snapshot: %w", err)
 	}
-	mgr.Start(ctx)
+	// Stop the reloader whenever run returns, not only when the caller cancels;
+	// this deferred cancel runs before the database is closed.
+	workerCtx, stopWorkers := context.WithCancel(ctx)
+	defer stopWorkers()
+	mgr.Start(workerCtx)
 
 	api := handler.New(db, mgr, clk, handler.Options{
 		Salt:                 cfg.Lexicon.DailySecretSalt,
@@ -138,7 +147,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		slog.Info("Shutting down API server")
 		shutCtx, shutCancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 		defer shutCancel()
-		return srv.Shutdown(shutCtx)
+		err := srv.Shutdown(shutCtx)
+		if err != nil {
+			// Drop connections still active at the deadline instead of leaving them open.
+			_ = srv.Close()
+		}
+		return err
 	}
 }
 
