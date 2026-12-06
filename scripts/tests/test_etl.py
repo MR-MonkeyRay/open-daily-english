@@ -61,6 +61,12 @@ def test_split_bilingual_senses_and_pos_mask() -> None:
     assert normalizer.compute_pos_mask(s[0] for s in senses) == (1 | 2)
 
 
+def test_split_bilingual_senses_keeps_annotation_only_glosses() -> None:
+    assert normalizer.split_bilingual_senses(None, '[网络] 旅途') == [
+        ('n', '[网络] 旅途', None, 'ecdict'),
+    ]
+
+
 def test_exchange_and_lemmatization() -> None:
     """Verifies morphological exchange parsing and sentence lemmatization."""
     exchange = normalizer.parse_ecdict_exchange('p:went/d:gone/i:going/3:goes')
@@ -96,10 +102,12 @@ def test_cefr_inference_and_sentence_scoring() -> None:
     assert wc == 7 and score >= 90
     _, short_score = normalizer.score_example_sentence('Hi!', '你好！')
     assert short_score == 0
+    assert normalizer.score_example_sentence('Word ' * 17 + 'word.', '示例') == (18, 98)
+    assert normalizer.score_example_sentence('Word ' * 31 + 'word.', '示例') == (32, 63)
+    assert normalizer.score_example_sentence('Word ' * 32 + 'word.', '示例') == (33, 0)
 
 
 def test_yaml_config_validation_branches(tmp_path: pathlib.Path) -> None:
-    """Verifies deployments/configs/etl.example.yaml and all validation errors."""
     deploy_example = (
         pathlib.Path(__file__).resolve().parent.parent.parent
         / 'deployments'
@@ -187,7 +195,12 @@ def test_fetcher_streaming_parsers_and_etag_cache(
                 {'ipa': '/əˈfɛm.ɚ.əl/', 'tags': ['General-American']},
             ],
             'translations': [{'code': 'cmn', 'word': '短暂的'}],
-            'senses': [{'glosses': ['lasting for a very short time']}],
+            'senses': [
+                {'glosses': ['lasting for a very short time']},
+                {'glosses': ['transient']},
+                {'glosses': ['short-lived']},
+                {'glosses': ['fleeting']},
+            ],
         },
     ]
     with gzip.open(kaikki_gz, 'wb') as gz:
@@ -196,10 +209,12 @@ def test_fetcher_streaming_parsers_and_etag_cache(
     kk_items = list(fetcher.iter_kaikki_jsonl(kaikki_gz))
     assert len(kk_items) == 1
     assert kk_items[0]['word'] == 'ephemeral'
+    assert kk_items[0]['word_len'] == len('ephemeral')
     assert kk_items[0]['ipa_uk'] == '/ɪˈfɛm.ə.ɹəl/'
     assert kk_items[0]['ipa_us'] == '/əˈfɛm.ɚ.əl/'
     assert (kk_items[0]['cefr'], kk_items[0]['cefr_source']) == (None, None)
     assert kk_items[0]['senses'][0][1] == '短暂的'
+    assert kk_items[0]['senses'][0][2] == 'lasting for a very short time; transient; short-lived'
 
     # 4. ManyThings cmn-eng.zip parser with attribution preservation
     mt_zip = tmp_path / 'cmn-eng.zip'
@@ -453,20 +468,25 @@ def test_etl_lock_held_fails_before_any_write(
     conn.close.assert_called_once()
 
 
-def test_failed_import_cleans_staging_without_swapping_or_versioning() -> None:
+@pytest.mark.parametrize('interrupt', [False, True])
+def test_failed_import_cleans_staging_without_swapping_or_versioning(interrupt: bool) -> None:
     conn = mock.MagicMock()
     cur = conn.cursor.return_value.__enter__.return_value
     cur.fetchone.side_effect = [
         {'acquired': 1}, {'n': 0},
         *[{'Create Table': 'AUTO_INCREMENT=19'}] * 4,
     ]
+    if interrupt:
+        words = mock.MagicMock()
+        words.__iter__.side_effect = KeyboardInterrupt
+        expected_error = pytest.raises(KeyboardInterrupt)
+    else:
+        words = [{'word': ' '}]
+        expected_error = pytest.raises(ValueError, match='Headword must not be empty')
 
-    with (
-        pytest.raises(ValueError, match='Headword must not be empty'),
-        publisher.etl_lock(conn),
-    ):
+    with expected_error, publisher.etl_lock(conn):
         publisher.publish_corpus(
-            conn, mode='seed', words=[{'word': ' '}], examples=(),
+            conn, mode='seed', words=words, examples=(),
             quotes=(), lemma_lookup={},
         )
 

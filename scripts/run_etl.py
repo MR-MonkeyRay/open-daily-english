@@ -26,7 +26,6 @@ from ode_etl import seed_corpus
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    """Parses command-line flags for the batch ETL job."""
     parser = argparse.ArgumentParser(
         description='Open Daily English batch ETL worker (YAML-configured)'
     )
@@ -39,7 +38,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         '--mode',
         choices=['seed', 'incremental', 'full'],
-        default=None,
         help='Optional CLI override for etl.mode in YAML.',
     )
     parser.add_argument(

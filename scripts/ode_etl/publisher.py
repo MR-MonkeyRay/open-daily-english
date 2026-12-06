@@ -272,7 +272,7 @@ def upsert_words_and_senses(
             return
         word_params = []
         for word, rec in batch:
-            ex_dict = rec.get('exchange') or {}
+            ex_dict = rec.get('exchange')
             senses = rec.get('senses') or []
             pos_mask = rec.get('pos_mask') or normalizer.compute_pos_mask(
                 s[0] for s in senses
@@ -716,7 +716,7 @@ def _restore_edition_references(cur: pymysql.cursors.Cursor) -> None:
 
 
 def _recover_edition_references(conn: connections.Connection) -> None:
-    """Repairs pending editions if a previous run stopped just after RENAME."""
+    """Restores missing edition references if a swap left the old tables in place."""
     old_sources = (_OLD.words, _OLD.senses, _OLD.quotes)
     with conn.cursor() as cur:
         cur.execute(
@@ -783,7 +783,6 @@ def publish_corpus(
 ) -> dict[str, int]:
     """Publishes normalized input records while the caller holds the ETL lock."""
     _recover_edition_references(conn)
-    published = False
     try:
         _create_staging(conn)
         word_ids: set[int] | None = set() if mode == 'full' else None
@@ -805,21 +804,17 @@ def publish_corpus(
         ):
             prune_full_corpus(conn, _STAGING, word_ids, example_keys, quote_keys)
         recompute_daily_eligibility(conn, _STAGING)
-        summary = _atomic_publish(conn, source_tag=f'mode:{mode}')
-        published = True
-        return summary
-    finally:
-        if not published:
-            # RENAME implicitly commits. Roll back incomplete DML, and never
-            # drop _old here: it may be needed to finish a completed swap.
-            try:
-                conn.rollback()
-                with conn.cursor() as cur:
-                    cur.execute(
-                        'DROP TABLE IF EXISTS ' + ', '.join(_STAGING_NAMES)
-                    )
-            except pymysql.MySQLError:
-                logging.exception('Could not clean up ETL staging tables')
+        return _atomic_publish(conn, source_tag=f'mode:{mode}')
+    except BaseException:
+        # RENAME implicitly commits. Roll back incomplete DML, and never
+        # drop _old here: it may be needed to finish a completed swap.
+        try:
+            conn.rollback()
+            with conn.cursor() as cur:
+                cur.execute('DROP TABLE IF EXISTS ' + ', '.join(_STAGING_NAMES))
+        except pymysql.MySQLError:
+            logging.exception('Could not clean up ETL staging tables')
+        raise
 
 
 class VerificationError(RuntimeError):
@@ -831,7 +826,8 @@ def verify_database(conn: connections.Connection) -> dict[str, int | str]:
     with conn.cursor() as cur:
         cur.execute('SELECT version FROM dataset_meta WHERE id = 1')
         meta = cur.fetchone()
-        if not meta or int(meta['version']) < 1:
+        version = int(meta['version']) if meta else 0
+        if version < 1:
             raise VerificationError('dataset_meta row missing or version < 1')
 
         for tbl in (_LIVE.examples, _LIVE.quotes):
@@ -882,4 +878,4 @@ def verify_database(conn: connections.Connection) -> dict[str, int | str]:
         if leftover is not None:
             raise VerificationError(f"leftover corpus swap table: {leftover['name']}")
 
-    return {'status': 'OK', 'dataset_version': int(meta['version']), **counts}
+    return {'status': 'OK', 'dataset_version': version, **counts}

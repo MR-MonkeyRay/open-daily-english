@@ -86,11 +86,11 @@ def default_config_path() -> pathlib.Path:
     container_path = pathlib.Path('/etc/open-daily-english/etl.yaml')
     if container_path.exists():
         return container_path
-    repo_root = pathlib.Path(__file__).resolve().parent.parent.parent
-    active_deploy = repo_root / 'deployments' / 'configs' / 'etl.yaml'
+    config_dir = pathlib.Path(__file__).resolve().parents[2] / 'deployments' / 'configs'
+    active_deploy = config_dir / 'etl.yaml'
     if active_deploy.exists():
         return active_deploy
-    return repo_root / 'deployments' / 'configs' / 'etl.example.yaml'
+    return config_dir / 'etl.example.yaml'
 
 
 def _validate_section(
@@ -158,7 +158,6 @@ class _ServerNameContext(ssl.SSLContext):
         server_hostname: str | None = None,
         session: ssl.SSLSession | None = None,
     ) -> ssl.SSLSocket:
-        """Wraps the socket using the configured name for TLS identity checks."""
         return super().wrap_socket(
             sock,
             server_side=server_side,
@@ -266,6 +265,7 @@ def load_config(path: pathlib.Path) -> EtlConfig:
         )
 
     kaikki_raw = etl_raw.get('kaikki_jsonl_path')
+    user_agent = etl_raw.get('http_user_agent')
     max_words = etl_raw.get('max_upstream_words')
     max_examples = etl_raw.get('max_upstream_examples')
     for key, limit in (
@@ -287,11 +287,7 @@ def load_config(path: pathlib.Path) -> EtlConfig:
         max_upstream_words=max_words,
         max_upstream_examples=max_examples,
         kaikki_jsonl_path=pathlib.Path(kaikki_raw) if kaikki_raw else None,
-        http_user_agent=(
-            etl_raw['http_user_agent'].strip()
-            if etl_raw.get('http_user_agent')
-            else None
-        ),
+        http_user_agent=user_agent.strip() if user_agent else None,
         manythings_sha256=manythings_sha256,
     )
 

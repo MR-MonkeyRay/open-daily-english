@@ -72,28 +72,21 @@ def strip_word(word: str) -> str:
 
 
 def normalize_text(text: str | None) -> str:
-    """Applies Unicode NFKC normalization, strips HTML tags, and cleans spaces.
-
-    Args:
-        text: Raw input text or None.
-
-    Returns:
-        Normalized multiline string with collapsed internal spaces.
-    """
+    """Applies NFKC, strips HTML tags, and keeps nonempty lines with collapsed spaces."""
     if not text:
         return ''
     cleaned = unicodedata.normalize('NFKC', text)
     cleaned = cleaned.replace('\\n', '\n').replace('\\r', '')
     cleaned = _HTML_TAG_RE.sub('', cleaned)
-    lines = [' '.join(line.split()) for line in cleaned.splitlines()]
-    return '\n'.join(line for line in lines if line).strip()
+    lines = (' '.join(line.split()) for line in cleaned.splitlines())
+    return '\n'.join(line for line in lines if line)
 
 
 def canonicalize_pos(raw_pos: str) -> str:
     """Maps heterogeneous dictionary POS labels to canonical short codes.
 
     Args:
-        raw_pos: Raw part-of-speech token such as 'vt. & vi.' or 'adjective'.
+        raw_pos: Raw part-of-speech token such as 'vt & vi.' or 'adjective'.
 
     Returns:
         Canonical short POS code (e.g. 'n', 'v', 'adj', 'phrase').
@@ -122,14 +115,7 @@ def compute_pos_mask(pos_iterable: Iterable[str]) -> int:
 
 
 def parse_ecdict_exchange(exchange_raw: str | None) -> dict[str, str]:
-    """Parses an ECDICT slash-delimited morphological exchange string.
-
-    Args:
-        exchange_raw: Raw exchange string such as 'p:went/d:gone'.
-
-    Returns:
-        Mapping from inflection key ('p', 'd', 'i', '3', 'r', 't', 's') to form.
-    """
+    """Parses an ECDICT exchange string such as 'p:went/d:gone' into inflections."""
     if not exchange_raw:
         return {}
     result: dict[str, str] = {}
@@ -194,8 +180,7 @@ def split_bilingual_senses(
     for pos in pos_order:
         zh_joined = '；'.join(zh_by_pos.get(pos, [])) or None
         en_joined = '; '.join(en_by_pos.get(pos, [])) or None
-        if zh_joined or en_joined:
-            senses.append((pos, zh_joined, en_joined, source))
+        senses.append((pos, zh_joined, en_joined, source))
     return senses
 
 
@@ -243,13 +228,13 @@ def infer_cefr_level(
     Returns:
         CEFR level ('A1'..'C2') or None if unclassifiable.
     """
-    valid_levels = {'A1', 'A2', 'B1', 'B2', 'C1', 'C2'}
-    if explicit_cefr and explicit_cefr.upper() in valid_levels:
-        return explicit_cefr.upper()
+    if explicit_cefr:
+        level = explicit_cefr.upper()
+        if level in {'A1', 'A2', 'B1', 'B2', 'C1', 'C2'}:
+            return level
 
-    ranks = [r for r in (bnc_rank, frq_rank) if r > 0]
-    best_rank = min(ranks, default=0)
-    tag_set = set((tags_csv or '').split(',')) if tags_csv else set()
+    best_rank = min((rank for rank in (bnc_rank, frq_rank) if rank > 0), default=0)
+    tag_set = set(tags_csv.split(',')) if tags_csv else set()
 
     if 'zk' in tag_set or (0 < best_rank <= 1000) or collins == 5:
         return 'A1' if 0 < best_rank <= 500 else 'A2'
@@ -347,16 +332,9 @@ def score_example_sentence(en_text: str, zh_text: str) -> tuple[int, int]:
         score = 55
     if en_text[0].isupper() and en_text[-1] in '.!?':
         score += 8
-    return min(word_count, 255), min(score, 100)
+    return word_count, score
 
 
 def sha1_hex(text: str) -> str:
-    """Returns deterministic SHA-1 hex digest of normalized lowercase text.
-
-    Args:
-        text: Input string to hash.
-
-    Returns:
-        40-character lowercase hexadecimal SHA-1 digest.
-    """
+    """Returns the SHA-1 hex digest after trimming and lowercasing the text."""
     return hashlib.sha1(text.strip().lower().encode('utf-8')).hexdigest()
