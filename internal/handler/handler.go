@@ -603,9 +603,12 @@ func (a *API) buildMeta(now time.Time, ver uint64, count int, seed, fallback str
 	}
 }
 
+// allowedMethods lists every method the API serves, for CORS preflight and 405 responses.
+const allowedMethods = "GET, HEAD, OPTIONS"
+
 func (a *API) serveRequest(w http.ResponseWriter, r *http.Request, clientIP string, next http.Handler) {
 	w.Header().Set("Access-Control-Allow-Origin", a.corsOrigin)
-	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Methods", allowedMethods)
 	w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type, If-None-Match")
 	w.Header().Set("Access-Control-Max-Age", "86400")
 	if a.limiter != nil {
@@ -625,6 +628,7 @@ func (a *API) serveRequest(w http.ResponseWriter, r *http.Request, clientIP stri
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", allowedMethods)
 		formatter.WriteProblem(w, http.StatusMethodNotAllowed, "Method Not Allowed", "only GET, HEAD, and OPTIONS are supported")
 		return
 	}

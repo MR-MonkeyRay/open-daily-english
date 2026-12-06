@@ -252,6 +252,9 @@ func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
 		if postRec.Code != http.StatusMethodNotAllowed {
 			t.Errorf("POST status = %d, want 405", postRec.Code)
 		}
+		if got := postRec.Header().Get("Allow"); got != "GET, HEAD, OPTIONS" {
+			t.Errorf("POST Allow = %q, want %q", got, "GET, HEAD, OPTIONS")
+		}
 	})
 
 	t.Run("healthz_healthy", func(t *testing.T) {

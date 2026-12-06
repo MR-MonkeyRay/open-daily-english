@@ -5,7 +5,7 @@ info:
   description: |
     Unauthenticated bilingual (EN/ZH) dictionary and daily English API.
     The Go API accepts GET and HEAD, returns 204 for OPTIONS (CORS preflight),
-    and returns 405 for other methods. Nginx can throttle requests before they
+    and returns 405 with `Allow: GET, HEAD, OPTIONS` for other methods. Nginx can throttle requests before they
     reach Go, including requests that would return 204 or 405.
     Go business endpoints reject unknown query parameter names. They prefer the
     path format suffix over a nonempty `?format=`, then consult `Accept`.

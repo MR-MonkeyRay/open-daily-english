@@ -20,7 +20,7 @@
 
 ## 服务概览与基础地址
 
-公共接口无需鉴权。使用 `GET` 获取数据、`HEAD` 只取响应头；Go API 对 `OPTIONS` 预检返回 `204`，对其他方法返回 `405`。Nginx 网关可能在这些响应之前就返回 `429`。
+公共接口无需鉴权。使用 `GET` 获取数据、`HEAD` 只取响应头；Go API 对 `OPTIONS` 预检返回 `204`，对其他方法返回 `405` 并附带 `Allow: GET, HEAD, OPTIONS`。Nginx 网关可能在这些响应之前就返回 `429`。
 
 | 访问入口 | 默认基础地址（Base URL） | 说明 |
 | :--- | :--- | :--- |
@@ -328,7 +328,7 @@ API 的业务错误与网关的限流错误采用 [RFC 9457 Problem Details](htt
 | :--- | :--- | :--- | :--- |
 | `400 Bad Request` | `Invalid Query Parameter` / `Unsupported Format` / `Future Date Forbidden` / `Invalid Count Parameter` / `Invalid CEFR Parameter` / `Invalid Pool Parameter` / `Invalid POS Parameter` / `Invalid Projection Parameter` | 未知参数名、不受支持的显式格式（非空 `?format=`、固定路径后缀或词典已识别的后缀）、日期超前于服务端今日、数值越界或枚举非法 | 根据 `detail` 提示修正请求后重试 |
 | `404 Not Found` | `Word Not Found` | 词典未匹配到目标单词；未匹配 API 路由的 404 不使用此错误结构 | 检查单词拼写与请求路径 |
-| `405 Method Not Allowed` | `Method Not Allowed` | 使用了 `POST`、`PUT`、`DELETE`、`PATCH` 等非只读方法 | 改用 `GET` 或 `HEAD` 请求 |
+| `405 Method Not Allowed` | `Method Not Allowed` | 使用了 `POST`、`PUT`、`DELETE`、`PATCH` 等非只读方法；响应头 `Allow` 列出可用方法 | 改用 `GET` 或 `HEAD` 请求 |
 | `406 Not Acceptable` | `Not Acceptable` | 未指定显式格式，且非空白的 `Accept` 中没有当前端点可接受的项（如只指定 `image/png`） | 改用受支持的 `Accept` 类型或移除该请求头 |
 | `429 Too Many Requests` | `Too Many Requests` | 触发 Nginx 网关限流或应用层单 IP 令牌桶限流 | 可读取 `Retry-After` 时，至少等待该值指定的秒数再重试；跨域脚本读不到网关的 `Retry-After`，应自行退避 |
 | `500 Internal Server Error` | `Daily Resolution Error` / `Lookup Error` / `Response Encoding Error` 等 | 业务数据库查询或刊期生成失败，或缓冲编码失败；`no-store` 响应不会将编码失败转换为 `500` | 查看 API 日志，使用 `X-Request-ID` 定位请求 |
