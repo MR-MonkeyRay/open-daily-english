@@ -129,7 +129,7 @@
 
 ### 限流策略说明
 
-- **网关层限流（默认启用）**：`deployments/nginx/nginx.conf` 对 `/api/` 路径及三个探针配置了 `limit_req_zone`（单客户端 IP 平均 `25r/s`，瞬时突发 `burst=50 nodelay`）；超限时返回 HTTP `429`（`application/problem+json`）并附带 `Retry-After: 1`。
+- **网关层限流（默认启用）**：`deployments/nginx/nginx.conf` 对 `/api/` 路径及三个探针配置了 `limit_req_zone`（单客户端 IP 平均 `25r/s`，瞬时突发 `burst=50 nodelay`）；超限时返回 HTTP `429`（`application/problem+json`）并附带 `Retry-After: 1` 和 `X-Request-ID`，两者均对跨域脚本暴露。
 - **应用层限流（默认关闭）**：若需对外开放 `10621`，请先在 `configs/api.yaml` 中设置 `security.rate_limit.enabled: true`。若在 `web-gateway` 后启用限流，可用 `docker network inspect` 查看由可信服务独占的 Compose 子网并加入 `security.trusted_proxy_cidrs`；切勿加入公网网段。
 - 默认按连接对端 IP 限流。对端可信时，从右向左检查 `X-Forwarded-For`，使用第一个非可信地址；整条链均可信时使用最左侧地址。遇到无效项就停止并保留上一个已确认的地址；超过 4 KiB 或 32 项时使用连接对端。始终忽略 `X-Real-IP`。
 - 应用层限流响应包含 `RateLimit-Limit`、`RateLimit-Remaining`、`RateLimit-Reset`；返回 `429` 时还包含 `Retry-After`。最多记录 8192 个 IP；容量已满时，只有最久未使用的桶空闲至少 `burst / requests_per_second` 秒才腾出位置，否则新 IP 收到 `429` 和 `Retry-After: 1`。`/livez`、`/readyz` 和 `/healthz` 不计入应用层限流。
@@ -330,6 +330,6 @@ API 的业务错误与网关的限流错误采用 [RFC 9457 Problem Details](htt
 | `404 Not Found` | `Word Not Found` | 词典未匹配到目标单词；未匹配 API 路由的 404 不使用此错误结构 | 检查单词拼写与请求路径 |
 | `405 Method Not Allowed` | `Method Not Allowed` | 使用了 `POST`、`PUT`、`DELETE`、`PATCH` 等非只读方法；响应头 `Allow` 列出可用方法 | 改用 `GET` 或 `HEAD` 请求 |
 | `406 Not Acceptable` | `Not Acceptable` | 未指定显式格式，且非空白的 `Accept` 中没有当前端点可接受的项（如只指定 `image/png`） | 改用受支持的 `Accept` 类型或移除该请求头 |
-| `429 Too Many Requests` | `Too Many Requests` | 触发 Nginx 网关限流或应用层单 IP 令牌桶限流 | 可读取 `Retry-After` 时，至少等待该值指定的秒数再重试；跨域脚本读不到网关的 `Retry-After`，应自行退避 |
+| `429 Too Many Requests` | `Too Many Requests` | 触发 Nginx 网关限流或应用层单 IP 令牌桶限流 | 至少等待 `Retry-After` 指定的秒数再重试 |
 | `500 Internal Server Error` | `Daily Resolution Error` / `Lookup Error` / `Response Encoding Error` 等 | 业务数据库查询或刊期生成失败，或缓冲编码失败；`no-store` 响应不会将编码失败转换为 `500` | 查看 API 日志，使用 `X-Request-ID` 定位请求 |
 | `503 Service Unavailable` | `Database Unavailable` / `Snapshot Not Ready` | 就绪探针的 MySQL 连通性检查失败，或需要词库快照的端点尚未加载快照 | 按错误检查数据库连通性或词库初始化状态 |

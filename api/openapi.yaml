@@ -555,11 +555,12 @@ components:
     RateLimitedResponse:
       description: >
         Request throttled by Nginx or, on non-exempt routes with application
-        limiting enabled, by Go. Nginx-generated 429s do not carry the API's
-        exposed response headers.
+        limiting enabled, by Go. Nginx-generated 429s carry Retry-After and
+        X-Request-ID, both exposed to cross-origin scripts, but not the other
+        API response headers.
       headers:
         Retry-After:
-          description: Seconds to wait. Nginx sets this to 1 and does not expose it to cross-origin scripts.
+          description: Seconds to wait. Nginx always sets this to 1.
           schema:
             type: integer
             minimum: 1
