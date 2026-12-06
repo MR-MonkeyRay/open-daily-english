@@ -361,8 +361,10 @@ components:
       properties:
         type:
           type: string
+          const: about:blank
         title:
           type: string
+          description: 简短、稳定的错误摘要。
         status:
           type: integer
         detail:

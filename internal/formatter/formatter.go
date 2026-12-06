@@ -165,7 +165,7 @@ func WriteProblem(w http.ResponseWriter, status int, title, detail string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	prob := lexicon.ProblemDetails{
-		Type:   fmt.Sprintf("https://httpstatuses.com/%d", status),
+		Type:   "about:blank",
 		Title:  title,
 		Status: status,
 		Detail: detail,

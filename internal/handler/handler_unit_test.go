@@ -597,7 +597,7 @@ func checkProblem(t *testing.T, rec *httptest.ResponseRecorder, status int, titl
 		t.Errorf("response = %d, %v, want status %d, problem+json and no-store", rec.Code, rec.Header(), status)
 	}
 	want := lexicon.ProblemDetails{
-		Type: fmt.Sprintf("https://httpstatuses.com/%d", status), Title: title, Status: status, Detail: detail,
+		Type: "about:blank", Title: title, Status: status, Detail: detail,
 	}
 	var got lexicon.ProblemDetails
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got != want {

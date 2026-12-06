@@ -211,7 +211,7 @@ func TestRenderSecurityEscapingAndProblemDetails(t *testing.T) {
 		t.Errorf("WriteProblem status = %d, want 400", probRec.Code)
 	}
 	var pd lexicon.ProblemDetails
-	if err := json.Unmarshal(probRec.Body.Bytes(), &pd); err != nil || pd.Status != 400 || pd.Title != "Invalid Input" {
+	if err := json.Unmarshal(probRec.Body.Bytes(), &pd); err != nil || pd.Type != "about:blank" || pd.Status != 400 || pd.Title != "Invalid Input" {
 		t.Errorf("WriteProblem body = %+v (err=%v)", pd, err)
 	}
 }

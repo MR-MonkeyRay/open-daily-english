@@ -356,11 +356,11 @@ curl -sS "http://localhost:10620/api/v1/words/resilience.svg?theme=light"
 
 ## 错误处理与状态码速查
 
-所有业务异常统一遵循 [RFC 9457 Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) 规范，响应 `Content-Type` 固定为 `application/problem+json; charset=utf-8` 且 `Cache-Control: no-store`：
+所有业务异常统一遵循 [RFC 9457 Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) 规范，响应 `Content-Type` 固定为 `application/problem+json; charset=utf-8` 且 `Cache-Control: no-store`。API 和网关的 `type` 始终为 `about:blank`；`title` 是简短、稳定的错误摘要：
 
 ```json
 {
-  "type": "https://httpstatuses.com/400",
+  "type": "about:blank",
   "title": "Future Date Forbidden",
   "status": 400,
   "detail": "requested date 2099-01-01 exceeds server local date 2026-11-29 (Asia/Shanghai)"
