@@ -134,12 +134,13 @@ func (m *memStore) FetchWordByHeadword(_ context.Context, hw string, includeExam
 	if m.lookupErr != nil {
 		return nil, m.lookupErr
 	}
-	if strings.EqualFold(hw, "serendipity") {
-		w := m.words[1]
-		if !includeExamples {
-			w.Examples = nil
+	for _, w := range m.words {
+		if strings.EqualFold(hw, w.Word) {
+			if !includeExamples {
+				w.Examples = nil
+			}
+			return &w, nil
 		}
-		return &w, nil
 	}
 	return nil, nil
 }
@@ -614,5 +615,32 @@ func checkHealthy(t *testing.T, rec *httptest.ResponseRecorder) {
 	want := fmt.Sprintf(`{"status":"ok","version":%q,"dataset_version":5,"server_timezone":"Asia/Shanghai"}`+"\n", version.Current().Version)
 	if rec.Body.String() != want {
 		t.Errorf("healthy JSON = %s, want %s", rec.Body, want)
+	}
+}
+
+func TestDictionaryAndLegacyRoutes(t *testing.T) {
+	st := newMemStore()
+	st.words[2] = lexicon.Word{ID: 2, Word: "random"}
+	mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
+	for _, tc := range []struct{ target, contentType, want string }{
+		{"/api/v1/dictionary/random", "application/json", `"word": "random"`},
+		{"/api/v1/dictionary/random.json", "application/json", `"word": "random"`},
+		{"/api/v1/dictionary/random.svg", "image/svg+xml", "random"},
+		{"/api/v1/dictionary/random.md", "text/markdown", "**random**"},
+		{"/api/v1/dictionary/random.txt", "text/plain", "random"},
+		{"/api/v1/dictionary/random.xml", "application/xml", "<word>random</word>"},
+		{"/api/v1/dictionary/random.yaml", "application/yaml", "word: random"},
+		{"/api/v1/words/random", "application/json", `"word": "serendipity"`},
+		{"/api/v1/words/random.json", "application/json", `"word": "serendipity"`},
+		{"/api/v1/words/serendipity", "application/json", `"word": "serendipity"`},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			rec := get(mux, tc.target)
+			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), tc.contentType) ||
+				!strings.Contains(rec.Body.String(), tc.want) {
+				t.Errorf("GET %s = (%d, %q, %s); want 200, %q and %q", tc.target, rec.Code,
+					rec.Header().Get("Content-Type"), rec.Body, tc.contentType, tc.want)
+			}
+		})
 	}
 }

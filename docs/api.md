@@ -14,7 +14,7 @@
   - [近期固化每日刊期列表：`GET /api/v1/daily/history`](#近期固化每日刊期列表get-apiv1dailyhistory)
   - [随机单词抽样：`GET /api/v1/words/random`](#随机单词抽样get-apiv1wordsrandom)
   - [随机双语名言抽样：`GET /api/v1/quotes/random`](#随机双语名言抽样get-apiv1quotesrandom)
-  - [精准单词词典查询：`GET /api/v1/words/{word}`](#精准单词词典查询get-apiv1wordsword)
+  - [精准单词词典查询：`GET /api/v1/dictionary/{word}`](#精准单词词典查询get-apiv1dictionaryword)
 - [错误处理与状态码速查](#错误处理与状态码速查)
 
 ## 服务概览与基础地址
@@ -36,7 +36,8 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 | `GET /api/v1/daily/history` | 获取截止指定日期的近期已固化每日刊期列表 | `json`, `csv`, `xml`, `yaml`, `markdown` | 是（如 `/api/v1/daily/history.csv`） |
 | `GET /api/v1/words/random` | 基于内存快照的多维过滤无放回随机抽词 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/words/random.md`） |
 | `GET /api/v1/quotes/random` | 基于内存快照的无放回随机双语名言与谚语抽样 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/quotes/random.txt`） |
-| `GET /api/v1/words/{word}` | 按词头或词干（stripword）精准查询双语词卡 | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` | 是（如 `/api/v1/words/resilience.svg`） |
+| `GET /api/v1/dictionary/{word}` | 按词头或词干（stripword）精准查询双语词卡 | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` | 是（如 `/api/v1/dictionary/resilience.svg`） |
+| `GET /api/v1/words/{word}` | 已弃用的词典查询别名，`random` 保留给随机抽样 | 同词典查询 | 是 |
 
 ## 双轨内容协商与输出格式
 
@@ -135,7 +136,7 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 | `GET /api/v1/daily/history` | `public, max-age=300` | 5 分钟公共缓存 |
 | `GET /api/v1/words/random` / `quotes/random`（未传 `seed`） | `no-store` | 真随机探索每次请求均需返回全新抽样结果 |
 | `GET /api/v1/words/random` / `quotes/random`（携带 `seed`） | `public, max-age=86400` | 相同种子抽样结果确定性可复现，允许缓存 24 小时 |
-| `GET /api/v1/words/{word}`（命中词条） | `public, max-age=3600` | 单条词典释义缓存 1 小时 |
+| `GET /api/v1/dictionary/{word}`（命中词条，含旧别名） | `public, max-age=86400` | 单条词典释义缓存 24 小时 |
 
 ### 限流策略说明
 
@@ -332,7 +333,9 @@ curl -sS "http://localhost:10620/api/v1/words/random?count=3&cefr=C1,C2&pos=n,ad
 curl -sS "http://localhost:10620/api/v1/quotes/random?count=2&category=wisdom&format=text"
 ```
 
-### 精准单词词典查询：`GET /api/v1/words/{word}`
+### 精准单词词典查询：`GET /api/v1/dictionary/{word}`
+
+旧路径 `/api/v1/words/{word}` 仍可用，但已弃用。旧路径的 `random`（包括带格式后缀的请求）保留给随机抽样；查询单词 random 请用 `/api/v1/dictionary/random`。
 
 优先按大小写精确匹配词头（如 `Polish` 和 `polish` 可分别命中不同词条）。若未命中，则只保留 ASCII 字母和数字并转为小写，以 `stripword` 回退检索；优先返回柯林斯星级较高的词条，星级相同时选择 ID 较小的词条。带重音和不带重音的拼写不一定匹配同一词条。
 
@@ -340,7 +343,7 @@ curl -sS "http://localhost:10620/api/v1/quotes/random?count=2&category=wisdom&fo
 
 | 参数名 | 位置 | 类型 | 必填 / 默认值 | 取值范围与行为说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `word` | Path | `string` | **是** | 待查询的英文单词词头（需进行 URL 编码，如 `/api/v1/words/resilience`） |
+| `word` | Path | `string` | **是** | 待查询的英文单词词头（需进行 URL 编码，如 `/api/v1/dictionary/resilience`） |
 | `include` | Query | `string` | 否（默认全部字段） | 逗号分隔的裁剪字段：`ipa`, `senses`, `zh`, `en`, `examples`, `exchange`, `tags` |
 | `examples` | Query | `boolean` | 否（默认 `true`） | 是否返回双语例句（`true`/`1` 或 `false`/`0`） |
 | `ipa_variant` | Query | `string` | 否（默认 `both`） | 音标偏好：`both`、`uk` 或 `us` |
@@ -351,7 +354,7 @@ curl -sS "http://localhost:10620/api/v1/quotes/random?count=2&category=wisdom&fo
 
 ```bash
 # 查询 resilience 并直接生成 SVG 词卡
-curl -sS "http://localhost:10620/api/v1/words/resilience.svg?theme=light"
+curl -sS "http://localhost:10620/api/v1/dictionary/resilience.svg?theme=light"
 ```
 
 ## 错误处理与状态码速查
@@ -370,7 +373,7 @@ curl -sS "http://localhost:10620/api/v1/words/resilience.svg?theme=light"
 | HTTP 状态码 | 典型 `title` | 触发条件 | 客户端处理建议 |
 | :--- | :--- | :--- | :--- |
 | `400 Bad Request` | `Invalid Query Parameter` / `Unsupported Format` / `Future Date Forbidden` / `Invalid Count Parameter` / `Invalid CEFR Parameter` / `Invalid POS Parameter` / `Invalid Projection Parameter` | 传入未知参数名、显式请求的 `?format=` 或 `.ext` 后缀不受支持、日期超前于服务端今日、数值越界或枚举非法 | 根据 `detail` 提示修正查询参数后重试 |
-| `404 Not Found` | `Word Not Found` | `/api/v1/words/{word}` 未在词库中匹配到目标单词，或访问了不存在的路由路径 | 检查单词拼写与请求路径 |
+| `404 Not Found` | `Word Not Found` | `/api/v1/dictionary/{word}` 未在词库中匹配到目标单词，或访问了不存在的路由路径 | 检查单词拼写与请求路径 |
 | `405 Method Not Allowed` | `Method Not Allowed` | 使用了 `POST`、`PUT`、`DELETE`、`PATCH` 等非只读方法（响应附带 `Allow: GET, HEAD, OPTIONS`） | 改用 `GET` 或 `HEAD` 请求 |
 | `406 Not Acceptable` | `Not Acceptable` | 客户端请求头 `Accept` 显式指定了当前端点不支持的媒体类型（如 `Accept: image/png`） | 改用受支持的 `Accept` 类型或移除该请求头 |
 | `429 Too Many Requests` | `Too Many Requests` | 触发前置 Nginx 网关限流或应用层单 IP 令牌桶限流 | 读取响应头 `Retry-After`（秒）等待后退避重试 |

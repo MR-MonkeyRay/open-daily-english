@@ -136,6 +136,7 @@ func (a *API) Routes() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/quotes/random", a.handleRandomQuotes)
 
+	mux.HandleFunc("GET /api/v1/dictionary/{word}", a.handleWordLookup)
 	mux.HandleFunc("GET /api/v1/words/{word}", a.handleWordLookup)
 
 	return a.withMiddlewares(mux)

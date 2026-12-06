@@ -120,7 +120,8 @@ docker compose up -d api-server web-gateway
 | `GET /api/v1/daily/history` | 获取近期已固化的每日刊期列表（`?days=7&before=...`） | `json`, `csv`, `xml`, `yaml`, `markdown` |
 | `GET /api/v1/words/random` | 多维过滤随机单词抽样（支持 `count`, `seed`, `cefr`, `pos`, `tag` 等） | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
 | `GET /api/v1/quotes/random` | 随机双语格言与名句抽样（支持 `count`, `seed`, `category` 等） | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` |
-| `GET /api/v1/words/{word}` | 精准词头或词干词卡查询（支持 `/api/v1/words/serendipity.svg`） | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` |
+| `GET /api/v1/dictionary/{word}` | 精准词头或词干词卡查询（如 `/api/v1/dictionary/serendipity.svg`） | `json`, `text`, `markdown`, `xml`, `yaml`, `svg` |
+| `GET /api/v1/words/{word}` | 已弃用的词典查询别名；`random` 保留给随机抽样 | 同词典查询 |
 
 ## 本地开发与测试
 
