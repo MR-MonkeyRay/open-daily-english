@@ -135,7 +135,7 @@ docker compose up -d api-server web-gateway
 | `make test` | 一键串联运行后端（`test-go`）、ETL（`test-etl`）与前端 Vitest + 类型检查（`test-web`）；设置 `TEST_MYSQL_PORT=3306` 时自动启用全部实库集成测试 |
 | `make build-api` / `make build-web` | 编译注入版本信息的 `bin/api-server` 二进制与 `web/dist` 前端生产静态包 |
 | `make package` | 在 `dist/` 生成跨架构发行归档包（`linux-amd64` / `linux-arm64` / `web`）及 `SHA256SUMS.txt` |
-| `make images` | 使用 `build/package/Dockerfile.{api,web,etl}` 本地构建三套容器镜像 |
+| `make images` | 使用 `build/package/Dockerfile.{api,web,etl}` 构建三套容器镜像：默认按本机架构构建并载入本地；`IMAGE_PLATFORMS=linux/arm64` 可指定目标架构；`PUSH_IMAGES=true` 时默认构建 `linux/amd64,linux/arm64` 多架构镜像并推送（跨架构构建需 QEMU 或原生构建节点；多架构推送可使用 `docker buildx create --use` 创建的构建器，加载到本地则需支持多架构的镜像存储） |
 
 GitHub Actions 会检查版本一致性，运行 Go 格式检查、`go vet`、golangci-lint、Python Ruff，以及前端 ESLint、Vitest、类型检查和生产构建。后端与 ETL 使用 [`scripts/grants.example.sql`](scripts/grants.example.sql) 中的最小权限账号，在 MySQL 8.0、8.4 和 MariaDB 10.6、12.3 上执行实库测试。CI 还会扫描 Go、Python 运行时依赖和 npm 全部依赖（含开发依赖）的已知漏洞，并通过 Docker Compose 验证网关健康、每日词条、数据集版本和内容安全策略（CSP）。这些检查通过后，`main` 分支才会发布。Dependabot 每周检查依赖更新，并按生态合并次版本和补丁更新。
 
