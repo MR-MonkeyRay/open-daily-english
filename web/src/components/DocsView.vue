@@ -638,6 +638,30 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
 }`,
   },
   {
+    id: 'ep-calendar',
+    path: '/api/v1/daily/calendar',
+    summaryKey: 'docs.ep.calendar',
+    params: [
+      {name: 'month', type: 'YYYY-MM', defaultVal: 'current', descKey: 'docs.p.month'},
+      {name: 'format', type: 'json|csv|yaml', defaultVal: 'json', descKey: 'docs.p.formatCalendar'},
+    ],
+    commonParams: [],
+    requestTemplate: (base) =>
+      `curl -sS "${base}/api/v1/daily/calendar?month=2026-12"\ncurl -sS "${base}/api/v1/daily/calendar.csv?month=2026-11"`,
+    responseJson: `{
+  "data": {
+    "month": "2026-12",
+    "first_date": "2026-11-20",
+    "last_date": "2026-12-06",
+    "days": [
+      { "date": "2026-12-05", "word": "ephemeral", "cefr": "C2", "zh": "短暂的；瞬息的" },
+      { "date": "2026-12-06", "word": "serendipity", "cefr": "C1", "zh": "机缘巧合" }
+    ]
+  },
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2 }
+}`,
+  },
+  {
     id: 'ep-words-random',
     path: '/api/v1/words/random',
     summaryKey: 'docs.ep.randomWords',

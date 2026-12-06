@@ -221,6 +221,51 @@ paths:
         '503':
           $ref: '#/components/responses/ProblemResponse'
 
+  /api/v1/daily/calendar:
+    get:
+      operationId: getDailyCalendar
+      summary: Persisted editions of one month, oldest first, for a calendar view
+      description: >-
+        Lists only dates that have a persisted edition; dates without one are
+        absent and never fall back or get synthesized. Fetch the full card with
+        /api/v1/daily?date=. Querying the current month first attempts to
+        ensure today’s edition exists.
+      parameters:
+        - name: month
+          in: query
+          description: Month as YYYY-MM (defaults to the server’s local month; later months are rejected)
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+        - name: format
+          in: query
+          description: Accepted formats are json, csv, and yaml (yml).
+          schema:
+            type: string
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Persisted editions of the month and the overall edition range
+          headers: *cacheableHeaders
+          content:
+            application/json: &calendarRepresentation
+              schema:
+                $ref: '#/components/schemas/DailyCalendarEnvelope'
+            text/csv: *encodedText
+            application/yaml: *calendarRepresentation
+        '304':
+          $ref: '#/components/responses/NotModifiedResponse'
+        '400':
+          $ref: '#/components/responses/ProblemResponse'
+        '406':
+          $ref: '#/components/responses/ProblemResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+        '500':
+          $ref: '#/components/responses/ProblemResponse'
+        '503':
+          $ref: '#/components/responses/ProblemResponse'
+
   /api/v1/words/random:
     get:
       operationId: getRandomWords
@@ -811,6 +856,50 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DailyEdition'
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    CalendarDay:
+      type: object
+      required: [date, word]
+      properties:
+        date:
+          type: string
+          format: date
+        word:
+          type: string
+        cefr:
+          type: string
+        zh:
+          type: string
+          description: First non-empty Chinese gloss of the word.
+
+    DailyCalendar:
+      type: object
+      required: [month, days]
+      properties:
+        month:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+        first_date:
+          type: string
+          format: date
+          description: Earliest persisted edition on or before the server’s local date; omitted when none exist.
+        last_date:
+          type: string
+          format: date
+          description: Latest persisted edition on or before the server’s local date; omitted when none exist.
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/CalendarDay'
+
+    DailyCalendarEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          $ref: '#/components/schemas/DailyCalendar'
         meta:
           $ref: '#/components/schemas/ResponseMeta'
 

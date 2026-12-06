@@ -62,6 +62,24 @@ export interface DailyEdition {
   quote: BilingualQuote;
 }
 
+/** One stored daily edition as listed by `/api/v1/daily/calendar`. */
+export interface CalendarDay {
+  date: string;
+  word: string;
+  cefr?: string;
+  /** First Chinese gloss of the word. */
+  zh?: string;
+}
+
+/** Stored editions of one month plus the first and last stored dates overall. */
+export interface DailyCalendar {
+  /** `YYYY-MM`. */
+  month: string;
+  first_date?: string;
+  last_date?: string;
+  days: CalendarDay[];
+}
+
 /** Server timezone, dataset version, and rollover metadata. */
 export interface ResponseMeta {
   dataset_version: number;

@@ -126,6 +126,24 @@ const MOCK_QUOTES = {
   },
 };
 
+const MOCK_CALENDAR_MONTHS: Record<string, unknown> = {
+  '2026-10': {
+    month: '2026-10',
+    first_date: '2026-10-20',
+    last_date: '2026-11-29',
+    days: [{date: '2026-10-20', word: 'nostalgia', cefr: 'B2', zh: '怀旧'}],
+  },
+  '2026-11': {
+    month: '2026-11',
+    first_date: '2026-10-20',
+    last_date: '2026-11-29',
+    days: [
+      {date: '2026-11-28', word: 'pragmatic', cefr: 'B1', zh: '务实的'},
+      {date: '2026-11-29', word: 'serendipity', cefr: 'C1', zh: '机缘巧合'},
+    ],
+  },
+};
+
 const DEFAULT_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
   vary: 'Accept',
@@ -238,6 +256,20 @@ describe('App.vue integration', () => {
         const url = String(input);
         if (url.startsWith('/api/v1/meta')) {
           return new Response(JSON.stringify(MOCK_META), {
+            status: 200,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        if (url.startsWith('/api/v1/daily/calendar')) {
+          const month = new URL(url, 'http://localhost').searchParams.get('month') ?? '2026-11';
+          if (month > '2026-11') {
+            return new Response(JSON.stringify({detail: 'month must be YYYY-MM not exceeding server local month'}), {
+              status: 400,
+              headers: DEFAULT_HEADERS,
+            });
+          }
+          const data = MOCK_CALENDAR_MONTHS[month] ?? {month, first_date: '2026-10-20', days: []};
+          return new Response(JSON.stringify({data, meta: MOCK_DAILY.meta}), {
             status: 200,
             headers: DEFAULT_HEADERS,
           });
@@ -430,7 +462,7 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
-  it('navigates dates via stepper, history popover with headwords, native picker, and back-to-today pill', async () => {
+  it('navigates dates via stepper, history popover with headwords, calendar link, and back-to-today pill', async () => {
     const wrapper = mount(App);
     await flushPromises();
 
@@ -454,14 +486,14 @@ describe('App.vue integration', () => {
     expect(wrapper.text()).toContain('pragmatic');
     expect(wrapper.find('.edition-today-pill').text()).toBe('回今日');
 
-    // Re-open popover and pick historical fallback date via native date input
+    // The popover offers the stored-edition calendar instead of an any-date picker.
     await wrapper.find('.edition-date-trigger').trigger('click');
     await flushPromises();
-    const dateInput = wrapper.find('#daily-date-input');
-    await dateInput.setValue('2026-10-01');
-    await dateInput.trigger('change');
+    expect(wrapper.find('input[type="date"]').exists()).toBe(false);
+    await wrapper.find('.edition-popover-action').trigger('click');
     await flushPromises();
-    expect(wrapper.text()).toContain('2026-10-01 暂无刊期，当前显示 2026-09-28');
+    expect(wrapper.find('.edition-popover').exists()).toBe(false);
+    expect(wrapper.text()).toContain('pragmatic');
 
     // Reset back to today
     await wrapper.find('.edition-today-pill').trigger('click');
@@ -848,12 +880,91 @@ describe('App.vue integration', () => {
     }
   });
 
+  describe('Edition calendar', () => {
+    it('lists the stored editions of the month and opens a picked day in the word card', async () => {
+      const wrapper = mount(App);
+      await flushPromises();
+
+      const calendar = wrapper.find('.edition-calendar');
+      expect(calendar.find('.cal-title').text()).toBe('2026年11月');
+      expect(calendar.findAll('.cal-cell.has-edition .cal-word').map((w) => w.text())).toEqual([
+        'pragmatic',
+        'serendipity',
+      ]);
+      const todayCell = calendar.find('.cal-cell.is-today');
+      expect(todayCell.classes()).toContain('is-selected');
+      expect(todayCell.find('.cal-word').text()).toBe('serendipity');
+
+      const pragmaticBtn = calendar
+        .findAll('.cal-cell.has-edition button')
+        .find((b) => b.text().includes('pragmatic'))!;
+      await pragmaticBtn.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('pragmatic');
+      expect(window.location.search).toBe('?date=2026-11-28');
+      expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('pragmatic');
+      expect(wrapper.find('.edition-today-pill').exists()).toBe(true);
+
+      // Picking the edition already shown does not reload it.
+      const dailyCalls = fetchedUrls().filter((u) => u.startsWith('/api/v1/daily?')).length;
+      await wrapper.find('.cal-cell.is-selected button').trigger('click');
+      await flushPromises();
+      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily?'))).toHaveLength(dailyCalls);
+
+      // Back to today follows the calendar selection too.
+      await wrapper.find('.edition-today-pill').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('serendipity');
+      wrapper.unmount();
+    });
+
+    it('moves to the month of a deep-linked date and walks back to the first stored month', async () => {
+      window.history.replaceState(null, '', '/?date=2026-10-20');
+      const wrapper = mount(App);
+      await flushPromises();
+
+      expect(fetchedUrls()).toContain('/api/v1/daily/calendar?month=2026-10');
+      expect(wrapper.find('.cal-title').text()).toBe('2026年10月');
+      expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('nostalgia');
+      const [prev, , next] = wrapper.findAll('.cal-nav button');
+      expect(prev!.attributes('disabled')).toBeDefined();
+      await next!.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
+      expect(next!.attributes('disabled')).toBeDefined();
+      wrapper.unmount();
+    });
+
+    it('opens the calendar from the date popover and focuses its heading', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      await flushPromises();
+      await wrapper.find('.edition-date-trigger').trigger('click');
+      await flushPromises();
+      await wrapper.find('.edition-popover-action').trigger('click');
+      await flushPromises();
+      expect(document.activeElement?.id).toBe('edition-calendar-heading');
+      wrapper.unmount();
+    });
+
+    it('keeps the word card usable when the calendar request fails', async () => {
+      overrideFetch((url) =>
+        url.startsWith('/api/v1/daily/calendar') ? jsonResponse({detail: 'calendar offline'}, 503) : undefined,
+      );
+      const wrapper = mount(App);
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('serendipity');
+      expect(wrapper.find('.edition-calendar [role="alert"]').text()).toContain('calendar offline');
+      expect(wrapper.find('.alert-banner').exists()).toBe(false);
+      wrapper.unmount();
+    });
+  });
+
   describe('Today edition navigation', () => {
     it('steps across a history gap instead of looping on the fallback edition', async () => {
       // Only these dates are persisted; any other date falls back to the nearest earlier one.
       const persisted = ['2026-11-20', '2026-11-28', '2026-11-29'];
       overrideFetch((url) => {
-        if (!url.startsWith('/api/v1/daily') || url.startsWith('/api/v1/daily/history')) {
+        if (!url.startsWith('/api/v1/daily') || url.startsWith('/api/v1/daily/')) {
           return undefined;
         }
         const want = new URL(url, 'http://localhost').searchParams.get('date') ?? '2026-11-29';

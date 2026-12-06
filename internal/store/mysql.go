@@ -627,6 +627,99 @@ func (s *MySQL) FetchDailyHistory(ctx context.Context, beforeDate string, days i
 	return out, nil
 }
 
+// FetchDailyCalendar returns the persisted editions dated fromDate through
+// toDate, oldest first, with each word's headword, CEFR level and first
+// Chinese gloss. FirstDate and LastDate bound all editions on or before
+// maxDate; both are empty when none exist.
+func (s *MySQL) FetchDailyCalendar(ctx context.Context, fromDate, toDate, maxDate string) (lexicon.DailyCalendar, error) {
+	cal := lexicon.DailyCalendar{Days: []lexicon.CalendarDay{}}
+	var first, last sql.NullTime
+	if err := s.db.QueryRowContext(
+		ctx,
+		"SELECT MIN(edition_date), MAX(edition_date) FROM daily_editions WHERE edition_date <= ?",
+		maxDate,
+	).Scan(&first, &last); err != nil {
+		return lexicon.DailyCalendar{}, fmt.Errorf("query daily_editions range: %w", err)
+	}
+	if !first.Valid || !last.Valid {
+		return cal, nil
+	}
+	cal.FirstDate, cal.LastDate = clock.FormatDate(first.Time), clock.FormatDate(last.Time)
+
+	// Editions whose word a full import pruned are skipped, as in FetchDailyHistory.
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT d.edition_date, w.id, w.word, COALESCE(w.cefr,'')
+		 FROM daily_editions d
+		 JOIN words w ON w.id = d.word_id
+		 WHERE d.edition_date BETWEEN ? AND ?
+		 ORDER BY d.edition_date ASC`,
+		fromDate, toDate,
+	)
+	if err != nil {
+		return lexicon.DailyCalendar{}, fmt.Errorf("query daily calendar: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // rows.Err() is checked after iteration.
+
+	var wordIDs []uint32
+	for rows.Next() {
+		var (
+			dt     time.Time
+			wordID uint32
+			day    lexicon.CalendarDay
+		)
+		if err := rows.Scan(&dt, &wordID, &day.Word, &day.CEFR); err != nil {
+			return lexicon.DailyCalendar{}, fmt.Errorf("scan daily calendar row: %w", err)
+		}
+		day.Date = clock.FormatDate(dt)
+		cal.Days = append(cal.Days, day)
+		wordIDs = append(wordIDs, wordID)
+	}
+	if err := rows.Err(); err != nil {
+		return lexicon.DailyCalendar{}, fmt.Errorf("iterate daily calendar: %w", err)
+	}
+	if len(wordIDs) == 0 {
+		return cal, nil
+	}
+
+	placeholders, args := buildUint32InClause(wordIDs)
+	sRows, err := s.db.QueryContext(
+		ctx,
+		fmt.Sprintf(
+			`SELECT word_id, zh_def FROM word_senses
+			 WHERE word_id IN (%s) AND zh_def <> ''
+			 ORDER BY sort_order ASC, id ASC`,
+			placeholders,
+		),
+		args...,
+	)
+	if err != nil {
+		return lexicon.DailyCalendar{}, fmt.Errorf("query daily calendar glosses: %w", err)
+	}
+	defer sRows.Close() //nolint:errcheck // sRows.Err() is checked after iteration.
+
+	glosses := make(map[uint32]string, len(wordIDs))
+	for sRows.Next() {
+		var (
+			wordID uint32
+			zh     string
+		)
+		if err := sRows.Scan(&wordID, &zh); err != nil {
+			return lexicon.DailyCalendar{}, fmt.Errorf("scan daily calendar gloss: %w", err)
+		}
+		if _, ok := glosses[wordID]; !ok {
+			glosses[wordID] = zh
+		}
+	}
+	if err := sRows.Err(); err != nil {
+		return lexicon.DailyCalendar{}, fmt.Errorf("iterate daily calendar glosses: %w", err)
+	}
+	for i, id := range wordIDs {
+		cal.Days[i].ZH = glosses[id]
+	}
+	return cal, nil
+}
+
 func (s *MySQL) fetchRecentDailyIDs(ctx context.Context, beforeDate string) (map[uint32]string, map[uint32]string, error) {
 	rows, err := s.db.QueryContext(
 		ctx,

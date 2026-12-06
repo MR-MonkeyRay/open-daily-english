@@ -30,18 +30,20 @@ const pathExtKey ctxKey = "ode_path_ext"
 const LicenseNotice = "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
 
 var (
-	allFormatsSet = stringSet(formatter.AllFormats)
-	historyFmtSet = stringSet([]string{"json", "csv", "xml", "yaml", "markdown"})
-	metaFmtSet    = stringSet([]string{"json", "yaml"})
-	wordFmtSet    = stringSet([]string{"json", "text", "markdown", "xml", "yaml", "svg"})
-	searchFmtSet  = stringSet([]string{formatter.FormatJSON})
-	validInclude  = stringSet([]string{"ipa", "senses", "zh", "en", "examples", "exchange", "tags"})
-	extEndpoints  = map[string]bool{
-		"/api/v1/daily":         true,
-		"/api/v1/daily/history": true,
-		"/api/v1/words/random":  true,
-		"/api/v1/quotes/random": true,
-		"/api/v1/meta":          true,
+	allFormatsSet  = stringSet(formatter.AllFormats)
+	historyFmtSet  = stringSet([]string{"json", "csv", "xml", "yaml", "markdown"})
+	calendarFmtSet = stringSet([]string{"json", "csv", "yaml"})
+	metaFmtSet     = stringSet([]string{"json", "yaml"})
+	wordFmtSet     = stringSet([]string{"json", "text", "markdown", "xml", "yaml", "svg"})
+	searchFmtSet   = stringSet([]string{formatter.FormatJSON})
+	validInclude   = stringSet([]string{"ipa", "senses", "zh", "en", "examples", "exchange", "tags"})
+	extEndpoints   = map[string]bool{
+		"/api/v1/daily":          true,
+		"/api/v1/daily/history":  true,
+		"/api/v1/daily/calendar": true,
+		"/api/v1/words/random":   true,
+		"/api/v1/quotes/random":  true,
+		"/api/v1/meta":           true,
 	}
 )
 
@@ -61,6 +63,7 @@ type dataStore interface {
 		includeExamples bool,
 	) (lexicon.DailyResolution, error)
 	FetchDailyHistory(ctx context.Context, beforeDate string, days int) ([]lexicon.DailyEdition, error)
+	FetchDailyCalendar(ctx context.Context, fromDate, toDate, maxDate string) (lexicon.DailyCalendar, error)
 	FetchWordsByIDs(ctx context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error)
 	FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error)
 	FetchWordByHeadword(ctx context.Context, headword string, includeExamples bool) (*lexicon.Word, error)
@@ -144,6 +147,7 @@ func (a *API) Routes() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/daily", a.handleDaily)
 	mux.HandleFunc("GET /api/v1/daily/history", a.handleDailyHistory)
+	mux.HandleFunc("GET /api/v1/daily/calendar", a.handleDailyCalendar)
 
 	mux.HandleFunc("GET /api/v1/words/random", a.handleRandomWords)
 
@@ -349,9 +353,7 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if before == today {
-		if _, err := a.db.ResolveDailyEdition(r.Context(), today, today, a.clk.TimezoneName(), a.salt, snap, false); err != nil {
-			slog.WarnContext(r.Context(), "Daily history warm-up failed", "request_id", requestID(r.Context()), "error", err)
-		}
+		a.warmUpToday(r, today, snap, "Daily history warm-up failed")
 	}
 
 	items, err := a.db.FetchDailyHistory(r.Context(), before, days)
@@ -363,6 +365,64 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	meta := a.buildMeta(now, snap.Version, len(items), "", "")
 	renderResponse(w, r, format, lexicon.Envelope{Data: items, Meta: meta}, formatter.Options{})
+}
+
+func (a *API) handleDailyCalendar(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	if err := validateAllowedParams(query, "month", "format"); err != nil {
+		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
+		return
+	}
+	format, err := formatter.Resolve(r, pathExtFromContext(r), calendarFmtSet)
+	if err != nil {
+		writeNegotiationProblem(w, err)
+		return
+	}
+
+	now := a.clk.Now()
+	today := clock.FormatDate(now)
+	currentMonth := today[:len("2006-01")]
+
+	month := strings.TrimSpace(query.Get("month"))
+	if month == "" {
+		month = currentMonth
+	}
+	monthStart, err := time.Parse("2006-01", month)
+	if err != nil || month > currentMonth {
+		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Month Parameter", "month must be YYYY-MM not exceeding server local month")
+		return
+	}
+	fromDate := month + "-01"
+	toDate := min(clock.FormatDate(monthStart.AddDate(0, 1, -1)), today)
+
+	snap := a.mgr.Snapshot()
+	if snap == nil {
+		formatter.WriteProblem(w, http.StatusServiceUnavailable, "Snapshot Not Ready", "dataset snapshot unavailable")
+		return
+	}
+
+	if month == currentMonth {
+		a.warmUpToday(r, today, snap, "Daily calendar warm-up failed")
+	}
+
+	cal, err := a.db.FetchDailyCalendar(r.Context(), fromDate, toDate, today)
+	if err != nil {
+		writeServerError(w, r, http.StatusInternalServerError, "Calendar Query Error", "daily calendar query", err)
+		return
+	}
+	cal.Month = month
+
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	meta := a.buildMeta(now, snap.Version, len(cal.Days), "", "")
+	renderResponse(w, r, format, lexicon.Envelope{Data: &cal, Meta: meta}, formatter.Options{})
+}
+
+// warmUpToday materializes today's edition so a listing that ends today
+// includes it. A failure is logged and the listing shows what is stored.
+func (a *API) warmUpToday(r *http.Request, today string, snap *sampler.Snapshot, msg string) {
+	if _, err := a.db.ResolveDailyEdition(r.Context(), today, today, a.clk.TimezoneName(), a.salt, snap, false); err != nil {
+		slog.WarnContext(r.Context(), msg, "request_id", requestID(r.Context()), "error", err)
+	}
 }
 
 func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
