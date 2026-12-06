@@ -24,14 +24,15 @@ import (
 )
 
 type memStore struct {
-	ping      func(context.Context) error
-	dailyErr  error
-	histErr   error
-	wordsErr  error
-	quotesErr error
-	lookupErr error
-	words     map[uint32]lexicon.Word
-	quotes    map[uint32]lexicon.Quote
+	ping       func(context.Context) error
+	dailyErr   error
+	dailyCalls atomic.Int32
+	histErr    error
+	wordsErr   error
+	quotesErr  error
+	lookupErr  error
+	words      map[uint32]lexicon.Word
+	quotes     map[uint32]lexicon.Quote
 }
 
 func newMemStore() *memStore {
@@ -69,6 +70,7 @@ func (m *memStore) ResolveDailyEdition(
 	_ *sampler.Snapshot,
 	includeExamples bool,
 ) (lexicon.DailyResolution, error) {
+	m.dailyCalls.Add(1)
 	if m.dailyErr != nil {
 		return lexicon.DailyResolution{}, m.dailyErr
 	}

@@ -89,6 +89,7 @@ type API struct {
 	trustedProxies []netip.Prefix
 	limiter        *ipLimiter
 	health         healthState
+	dailyCache     dailyCache
 }
 
 // New constructs an API handler wired to db, mgr, clk, and opts.
@@ -272,15 +273,7 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resolved, err := a.db.ResolveDailyEdition(
-		r.Context(),
-		targetDate,
-		today,
-		a.clk.TimezoneName(),
-		a.salt,
-		snap,
-		includeEx,
-	)
+	resolved, err := a.resolveDailyEdition(r.Context(), targetDate, today, snap, includeEx)
 	if err != nil {
 		writeServerError(w, http.StatusInternalServerError, "Daily Resolution Error", "daily resolve", err)
 		return
