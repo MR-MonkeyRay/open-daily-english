@@ -12,7 +12,7 @@
 ## 核心特性
 
 - **本地零点切换与防重抽样**：默认内置 `Asia/Shanghai` 时区，每日 `00:00:00` 自动切换「今日双语一词 + 每日名言」，基于 `HMAC-SHA256` 优先从近 365 天未展示的候选项中抽取，候选用尽后选最久未展示的项，再通过 `INSERT IGNORE` 幂等持久化，同时支持历史日期回溯。
-- **内存快照随机抽词与前端预取**：后端不使用 SQL `ORDER BY RAND()`，而是从加载到内存的不可变词库快照中均匀无放回抽样（支持 `CEFR`、词性、考试标签、词长与可复现 `seed` 交集过滤；无过滤时直接从 ID 列表抽取，带过滤时线性扫描快照）；前端用低水位异步预取队列提前缓存后续词卡，切换时通常无需等待网络请求，并支持英美音标朗读。
+- **内存快照随机抽词与前端预取**：后端不使用 SQL `ORDER BY RAND()`，而是从加载到内存的不可变词库快照中均匀无放回抽样（支持 `CEFR`、词性、考试标签、词长与可复现 `seed` 交集过滤；无过滤时直接从 ID 列表抽取，带过滤时线性扫描快照）；前端用低水位异步预取队列提前缓存后续词卡，切换时通常无需等待网络请求，并支持朗读；英式和美式音标按词条实际数据展示。
 - **双轨内容协商与 8 种输出格式**：原生支持路径后缀（`.svg`、`.md`、`.csv` 等）、`?format=` 查询参数与 [RFC 9110 `Accept` 权重协商](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Content_negotiation)，统一输出 `JSON`、`Text`、`CSV`、`XML`、`YAML`、`Markdown`、`SVG` 矢量卡片与 `JS` 网页挂件。
 - **动静物理拆分与零停机热更新**：按需运行的批处理容器 `etl-worker` 先在暂存表完成导入，再用一条 `RENAME TABLE` 同时切换五张语料表，补齐切换期间新增刊期所需的记录后递增数据版本，随后退出释放内存；常驻服务 `api-server` 仅持最小只读权限账号，通过 `sync/atomic.Pointer` 轮询版本号实现零停机快照热切换。
 - **根级非特权安全运行与纯 YAML 配置**：三套官方 GHCR 多架构镜像均默认强制 `USER 1000:1000`，采用 `deployments/` 相对目录挂载（零 Docker 命名数据卷），配置解析器严格校验未知字段并禁止显式 `null` 值。
@@ -151,7 +151,7 @@ Python 依赖的直接声明位于 `scripts/requirements.in`（运行时）和 `
 
 | 数据集名称（Title） | 作者 / 维护机构（Author） | 官方来源（Source） | 开源许可证（License） | 在本项目中的具体用途与接入方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **ECDICT (`ecdict.mini.csv` & `lemma.en.txt`)** | skywind3000（韦易笑） | [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT) | `MIT` | `incremental`/`full` 模式使用固定提交 `39cfb96` 的文件并校验 SHA-256，提供基础词头、英汉释义、柯林斯星级、牛津 3000 标记、考试标签、词形变化及词干还原表 |
+| **ECDICT (`ecdict.mini.csv` & `lemma.en.txt`)** | skywind3000（韦易笑） | [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT) | `MIT` | `incremental`/`full` 模式使用固定提交 `39cfb96` 的文件并校验 SHA-256，提供基础词头、英汉释义、以英式为主的音标（仅写入英式字段）、柯林斯星级、牛津 3000 标记、考试标签、词形变化及词干还原表 |
 | **Kaikki.org English Wiktionary Data** | Tatu Ylönen & Wiktionary Contributors（基于 [wiktextract](https://github.com/tatuylonen/wiktextract) 提取） | [Kaikki.org Raw Dictionary Data](https://kaikki.org/dictionary/rawdata.html) | 数据 `CC-BY-SA-4.0`（兼容 `GFDL`）<br>提取工具 `MIT` | 提取英式（RP）与美式（GA）双音标 IPA、结构化英文义项及中文译词（支持 `full` 模式离线 JSONL 流式导入与种子融合） |
 | **Open English WordNet (OEWN) 2025+** | Global WordNet Association | [en-word.net](https://en-word.net/downloads) · [globalwordnet/english-wordnet](https://github.com/globalwordnet/english-wordnet) | `CC-BY-4.0` | 内置种子词库英文释义的整理来源（种子词义 `source` 标注 `+oewn`）；当前没有自动导入流程，`synset_id` 列暂未填充 |
 | **CEFR-J Vocabulary Profile v1.5** | 东京外国语大学投野由纪夫研究室（Tono Lab, TUFS） | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | Tono Lab 免费学术与商用署名许可 | `incremental`/`full` 模式使用固定提交 `d4e45b7` 的文件并校验 SHA-256，提供核心词汇 `A1`–`B2` 难度等级映射 |

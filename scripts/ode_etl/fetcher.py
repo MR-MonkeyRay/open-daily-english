@@ -301,7 +301,7 @@ def iter_ecdict_csv(
                 'sw': sw,
                 'word_len': min(len(word), 255),
                 'ipa_uk': ipa,
-                'ipa_us': ipa,
+                'ipa_us': None,
                 'cefr': cefr,
                 'ngsl_tier': ngsl_tier,
                 'collins': collins,

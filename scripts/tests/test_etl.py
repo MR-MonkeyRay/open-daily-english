@@ -149,6 +149,7 @@ def test_fetcher_streaming_parsers_and_etag_cache(
     assert ec_items[0]['cefr'] == 'B2'
     assert ec_items[0]['oxford_3000'] == 1
     assert ec_items[0]['ipa_uk'] == '/rɪˈzɪljəns/'
+    assert ec_items[0]['ipa_us'] is None
 
     # 3. Kaikki Wiktionary .jsonl.gz parser
     kaikki_gz = tmp_path / 'kaikki.jsonl.gz'
@@ -654,6 +655,12 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
         'source_key': 'test:retired-example',
         'en': 'Please polish the clean silverware.',
     }
+    seed_ipa = seed_corpus.SEED_WORDS[0]
+    duplicate_without_us = {
+        'word': seed_ipa['word'],
+        'ipa_uk': '/test/',
+        'ipa_us': None,
+    }
     late_word = {
         'word': 'lateword',
         'senses': [('n', '临时词', 'word used by a late edition', 'curated')],
@@ -679,7 +686,9 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
 
         with mock.patch.multiple(
             seed_corpus,
-            SEED_WORDS=[*seed_corpus.SEED_WORDS, *_CASE_DISTINCT_WORDS, late_word],
+            SEED_WORDS=[
+                *seed_corpus.SEED_WORDS, *_CASE_DISTINCT_WORDS, late_word, duplicate_without_us,
+            ],
             SEED_EXAMPLES=[*seed_corpus.SEED_EXAMPLES, retired_example],
             SEED_QUOTES=[
                 *seed_corpus.SEED_QUOTES, legacy_quote, late_quote, retired_quote,
@@ -693,6 +702,11 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
                 ids = {row['word']: row['id'] for row in cur.fetchall()}
             ro_conn.commit()
             return ids
+
+        with ro_conn.cursor() as cur:
+            cur.execute('SELECT ipa_uk, ipa_us FROM words WHERE word = %s', (seed_ipa['word'],))
+            assert cur.fetchone() == {'ipa_uk': '/test/', 'ipa_us': seed_ipa['ipa_us']}
+        ro_conn.commit()
 
         original_ids = word_ids()
         assert original_ids['Polish'] != original_ids['polish']
