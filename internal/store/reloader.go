@@ -153,7 +153,7 @@ func (r *Reloader) midnightRolloverLoop(ctx context.Context) {
 }
 
 func (r *Reloader) ensureTodayMaterialized(ctx context.Context, snap *sampler.Snapshot) {
-	if snap == nil || len(snap.Words) == 0 || len(snap.Quotes) == 0 {
+	if snap == nil || !snap.HasWords() || len(snap.Quotes) == 0 {
 		return
 	}
 	now := r.clk.Now()

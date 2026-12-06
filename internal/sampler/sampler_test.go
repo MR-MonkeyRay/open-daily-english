@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 )
 
@@ -103,6 +104,40 @@ func TestSampleWordsCorePool(t *testing.T) {
 	f.CEFRs = map[string]bool{"B2": true}
 	if diff := cmp.Diff([]uint32{11}, noCore.SampleWords(f)); diff != "" {
 		t.Errorf("Filtered fallback mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestWordIndexPreservesFiltersAndStatistics(t *testing.T) {
+	snap := sampler.NewSnapshot(1, 4, 0, 0, "", []sampler.WordEntry{
+		{ID: 11, WordLen: 7, CEFR: "B2", POSMask: 1 | 2, Tags: []string{"ielts", "gre", "ielts"}, DailyEligible: true},
+		{ID: 42, WordLen: 7, CEFR: "B2", POSMask: 2, NGSLTier: "NAWL", DailyEligible: true},
+		{ID: 58, WordLen: 8, Collins: 4, POSMask: 4, Tags: []string{"ielts"}},
+		{ID: 90, WordLen: 3, CEFR: "a1", Collins: 3, DailyEligible: true},
+	}, nil)
+
+	for _, tc := range []struct {
+		got, want []lexicon.TagStat
+	}{
+		{snap.CEFRStats, []lexicon.TagStat{{Name: "B2", Count: 2}, {Name: "a1", Count: 1}}},
+		{snap.POSStats, []lexicon.TagStat{{Name: "v", Count: 2}, {Name: "adj", Count: 1}, {Name: "n", Count: 1}}},
+		{snap.TagStats, []lexicon.TagStat{{Name: "ielts", Count: 3}, {Name: "gre", Count: 1}}},
+	} {
+		if diff := cmp.Diff(tc.want, tc.got); diff != "" {
+			t.Errorf("Index statistics changed (-want +got):\n%s", diff)
+		}
+	}
+	for _, tc := range []struct {
+		filter sampler.WordFilter
+		want   uint32
+	}{
+		{sampler.WordFilter{CoreOnly: true, Tags: map[string]bool{"nawl": true}, POSMask: 2, CEFRs: map[string]bool{"B2": true}, Diff: 4, MinLen: 7, MaxLen: 7}, 42},
+		{sampler.WordFilter{Diff: 2, Tags: map[string]bool{"ielts": true}}, 58},
+		{sampler.WordFilter{CoreOnly: true, Diff: 3, CEFRs: map[string]bool{"A1": true}}, 90},
+	} {
+		tc.filter.Count = 5
+		if diff := cmp.Diff([]uint32{tc.want}, snap.SampleWords(tc.filter)); diff != "" {
+			t.Errorf("SampleWords(%+v) mismatch (-want +got):\n%s", tc.filter, diff)
+		}
 	}
 }
 

@@ -93,32 +93,31 @@ func (s *MySQL) LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error) {
 	}
 	defer rows.Close() //nolint:errcheck // rows.Err() is checked after iteration.
 
-	words := make([]sampler.WordEntry, 0, max(wordCnt, 64))
+	// Metadata counts are hints, not allocation limits. Rows beyond the
+	// initial capacity grow the index normally.
+	wordIndex := sampler.NewWordIndexBuilder(min(max(wordCnt, 64), 1_000_000))
+	var (
+		entry              sampler.WordEntry
+		cefr, ngsl, tagCSV sql.RawBytes
+		eligible           int
+	)
 	for rows.Next() {
-		var (
-			entry    sampler.WordEntry
-			tagCSV   string
-			eligible int
-		)
 		if err := rows.Scan(
-			&entry.ID, &entry.WordLen, &entry.Collins, &entry.CEFR, &entry.NGSLTier,
+			&entry.ID, &entry.WordLen, &entry.Collins, &cefr, &ngsl,
 			&entry.POSMask, &tagCSV, &eligible,
 		); err != nil {
 			return nil, fmt.Errorf("scan word index row: %w", err)
 		}
 		entry.DailyEligible = eligible == 1
-		if tagCSV != "" {
-			parts := strings.Split(tagCSV, ",")
-			tags := make([]string, 0, len(parts))
-			for _, p := range parts {
-				p = strings.TrimSpace(strings.ToLower(p))
-				if p != "" {
-					tags = append(tags, p)
-				}
+		entry.CEFR, entry.NGSLTier = string(cefr), string(ngsl)
+		entry.Tags = entry.Tags[:0]
+		for tag := range strings.SplitSeq(string(tagCSV), ",") {
+			tag = strings.TrimSpace(strings.ToLower(tag))
+			if tag != "" {
+				entry.Tags = append(entry.Tags, tag)
 			}
-			entry.Tags = tags
 		}
-		words = append(words, entry)
+		wordIndex.Add(entry)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate words index: %w", err)
@@ -130,7 +129,7 @@ func (s *MySQL) LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error) {
 	}
 	defer qRows.Close() //nolint:errcheck // qRows.Err() is checked after iteration.
 
-	quotes := make([]sampler.QuoteEntry, 0, max(quoteCnt, 16))
+	quotes := make([]sampler.QuoteEntry, 0, min(max(quoteCnt, 16), 16_384))
 	for qRows.Next() {
 		var entry sampler.QuoteEntry
 		if err := qRows.Scan(&entry.ID, &entry.Category, &entry.CharLen); err != nil {
@@ -143,7 +142,7 @@ func (s *MySQL) LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error) {
 	}
 
 	if wordCnt == 0 {
-		wordCnt = len(words)
+		wordCnt = wordIndex.WordCount()
 	}
 	if quoteCnt == 0 {
 		quoteCnt = len(quotes)
@@ -153,7 +152,7 @@ func (s *MySQL) LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error) {
 		tsStr = updatedAt.UTC().Format(time.RFC3339)
 	}
 
-	return sampler.NewSnapshot(ver, wordCnt, exCnt, quoteCnt, tsStr, words, quotes), nil
+	return wordIndex.Snapshot(ver, wordCnt, exCnt, quoteCnt, tsStr, quotes), nil
 }
 
 // FetchWordsByIDs loads hydrated Word records by primary key while preserving input order.
