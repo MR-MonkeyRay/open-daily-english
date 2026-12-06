@@ -82,6 +82,34 @@ def test_canonicalize_compound_pos_uses_first_label() -> None:
     assert normalizer.canonicalize_pos('adj. / adv.') == 'adj'
 
 
+@pytest.mark.parametrize(
+    ('label', 'pos'),
+    [
+        ('ad.', 'adv'),
+        ('aux.', 'v'),
+        ('vbl.', 'v'),
+        ('imp. & p. p.', 'v'),
+        ('exclam.', 'interj'),
+        ('intj', 'interj'),
+        ('st.', 'phrase'),
+        ('abbr.', 'n'),
+    ],
+)
+def test_canonicalize_pos_maps_dictionary_labels(label: str, pos: str) -> None:
+    assert normalizer.canonicalize_pos(label) == pos
+
+
+def test_split_bilingual_senses_keeps_unknown_leading_words() -> None:
+    """Verifies that only known POS labels are stripped from a gloss."""
+    assert normalizer.split_bilingual_senses(
+        'imp. & p. p. of Abase\nesp. one of certain birds',
+        'e.g. 例如',
+    ) == [
+        ('n', 'e.g. 例如', 'esp. one of certain birds', 'ecdict'),
+        ('v', None, 'p. of Abase', 'ecdict'),
+    ]
+
+
 def test_split_bilingual_senses_keeps_annotation_only_glosses() -> None:
     assert normalizer.split_bilingual_senses(None, '[网络] 旅途') == [
         ('n', '[网络] 旅途', None, 'ecdict'),

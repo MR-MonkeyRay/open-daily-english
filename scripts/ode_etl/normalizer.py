@@ -49,6 +49,31 @@ POS_ALIAS_MAP: dict[str, str] = {
     'phrase': 'phrase',
     'idiom': 'phrase',
     'proverb': 'phrase',
+    # Labels found in the pinned ECDICT release and Kaikki data.
+    'ad': 'adv',
+    'aux': 'v',
+    'vbl': 'v',
+    'pp': 'v',
+    'imp': 'v',
+    'p': 'v',
+    'pret': 'v',
+    'superl': 'adj',
+    'exclam': 'interj',
+    'intj': 'interj',
+    'phr': 'phrase',
+    'st': 'phrase',
+    'pr': 'phrase',
+    # ECDICT labels without a canonical tag keep the noun default.
+    'abbr': 'n',
+    'pl': 'n',
+    'num': 'n',
+    'art': 'n',
+    'pref': 'n',
+    'suf': 'n',
+    'suff': 'n',
+    'comb': 'n',
+    'un': 'n',
+    'na': 'n',
 }
 
 _HTML_TAG_RE = re.compile(r'<[^>]+>')
@@ -80,6 +105,11 @@ def normalize_text(text: str | None) -> str:
     return '\n'.join(line for line in lines if line)
 
 
+def _first_pos_label(raw_pos: str) -> str:
+    """Returns the first label of a compound POS such as 'vt. & vi.', without its dot."""
+    return re.split(r'[\s&/]+', raw_pos.strip().lower())[0].rstrip('.')
+
+
 def canonicalize_pos(raw_pos: str) -> str:
     """Maps heterogeneous dictionary POS labels to canonical short codes.
 
@@ -91,8 +121,7 @@ def canonicalize_pos(raw_pos: str) -> str:
     """
     token = raw_pos.strip().lower().rstrip('.')
     if '&' in token or '/' in token:
-        first = re.split(r'[\s&/]+', token)[0].rstrip('.')
-        return POS_ALIAS_MAP.get(first, 'n')
+        return POS_ALIAS_MAP.get(_first_pos_label(token), 'n')
     return POS_ALIAS_MAP.get(token, 'phrase' if ' ' in token else 'n')
 
 
@@ -154,9 +183,13 @@ def split_bilingual_senses(
             if line.startswith('[') and ']' in line:
                 continue
             match = _POS_LINE_RE.match(line)
-            if match:
+            if match and _first_pos_label(match.group(1)) in POS_ALIAS_MAP:
                 pos = canonicalize_pos(match.group(1))
                 gloss = match.group(2).strip()
+            elif match:
+                # An unknown leading word such as "etc." or "e.g." stays in the gloss.
+                pos = 'n'
+                gloss = line.strip()
             else:
                 pos = 'phrase' if ' ' in line and len(line) < 25 else 'n'
                 gloss = line.strip()
