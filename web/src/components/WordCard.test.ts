@@ -3,7 +3,8 @@
  */
 
 import {mount} from '@vue/test-utils';
-import {describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it} from 'vitest';
+import {initLocalePreference, LOCALE_STORAGE_KEY} from '../composables/i18n';
 import type {LexicalWord} from '../types';
 import WordCard from './WordCard.vue';
 
@@ -18,6 +19,13 @@ function makeWord(overrides: Partial<LexicalWord> = {}): LexicalWord {
 }
 
 describe('WordCard.vue', () => {
+  beforeEach(() => {
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    Object.defineProperty(navigator, 'languages', {configurable: true, value: ['zh-CN']});
+    Object.defineProperty(navigator, 'language', {configurable: true, value: 'zh-CN'});
+    initLocalePreference();
+  });
+
   it('marks inferred CEFR levels visibly with tooltip and screen-reader explanation', () => {
     const wrapper = mount(WordCard, {
       props: {

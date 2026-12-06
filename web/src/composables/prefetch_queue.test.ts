@@ -4,6 +4,7 @@
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {ApiEnvelope, LexicalWord, RandomFilterOptions} from '../types';
+import {initLocalePreference, LOCALE_STORAGE_KEY} from './i18n';
 import {useWordPrefetchQueue} from './prefetch_queue';
 
 function makeWord(id: number, word: string): LexicalWord {
@@ -35,6 +36,10 @@ const DEFAULT_FILTERS: RandomFilterOptions = {
 
 describe('useWordPrefetchQueue', () => {
   beforeEach(() => {
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    Object.defineProperty(navigator, 'languages', {configurable: true, value: ['zh-CN']});
+    Object.defineProperty(navigator, 'language', {configurable: true, value: 'zh-CN'});
+    initLocalePreference();
     vi.restoreAllMocks();
   });
 

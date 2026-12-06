@@ -149,6 +149,30 @@ func (m *memStore) FetchWordByHeadword(_ context.Context, hw string, includeExam
 	return nil, nil
 }
 
+func (m *memStore) SearchWords(_ context.Context, query string, limit int) ([]lexicon.Word, error) {
+	if m.lookupErr != nil {
+		return nil, m.lookupErr
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	if len(q) < 3 {
+		return []lexicon.Word{}, nil
+	}
+	var prefix, substr []lexicon.Word
+	for _, w := range m.words {
+		lw := strings.ToLower(w.Word)
+		if strings.HasPrefix(lw, q) {
+			prefix = append(prefix, w)
+		} else if strings.Contains(lw, q) {
+			substr = append(substr, w)
+		}
+	}
+	out := append(prefix, substr...)
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 type memSnapProvider struct {
 	snap           *sampler.Snapshot
 	reloadFailures uint64
@@ -742,5 +766,32 @@ func TestDailyCacheControl(t *testing.T) {
 		if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusOK || got != tc.cacheControl {
 			t.Errorf("date %s = status %d, Cache-Control %q; want 200, %q", tc.date, rec.Code, got, tc.cacheControl)
 		}
+	}
+}
+
+func TestWordSearchEndpoint(t *testing.T) {
+	st := newMemStore()
+	st.words[2] = lexicon.Word{ID: 2, Word: "serene", CEFR: "C1"}
+	st.words[3] = lexicon.Word{ID: 3, Word: "ephemeral", CEFR: "C2"}
+	api := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{})
+	h := api.Routes()
+
+	// Fewer than 3 letters must be rejected with 400
+	reqShort := httptest.NewRequest(http.MethodGet, "/api/v1/dictionary?q=se", nil)
+	recShort := httptest.NewRecorder()
+	h.ServeHTTP(recShort, reqShort)
+	if recShort.Code != http.StatusBadRequest {
+		t.Fatalf("short query status = %d, want 400", recShort.Code)
+	}
+
+	// 3+ letters returns matching words
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/dictionary?q=ser&limit=5", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"serendipity"`) || !strings.Contains(rec.Body.String(), `"serene"`) {
+		t.Fatalf("unexpected search body: %s", rec.Body.String())
 	}
 }

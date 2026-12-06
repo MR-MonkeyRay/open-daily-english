@@ -316,6 +316,88 @@ func (s *MySQL) FetchWordByHeadword(ctx context.Context, query string, includeEx
 	return &items[0], nil
 }
 
+// SearchWords performs case-insensitive prefix and substring matching against
+// the normalized stripword index, prioritizing exact and prefix hits followed
+// by Collins frequency and shorter headwords.
+func (s *MySQL) SearchWords(ctx context.Context, query string, limit int) ([]lexicon.Word, error) {
+	sw := strings.ToLower(nonAlphaNumRe.ReplaceAllString(query, ""))
+	if len(sw) < 3 {
+		return []lexicon.Word{}, nil
+	}
+	if limit <= 0 {
+		limit = 8
+	}
+	if limit > 20 {
+		limit = 20
+	}
+
+	prefixRows, err := s.db.QueryContext(
+		ctx,
+		`SELECT id FROM words
+		 WHERE sw LIKE ?
+		 ORDER BY (sw = ?) DESC, collins DESC, CHAR_LENGTH(word) ASC, id ASC
+		 LIMIT ?`,
+		sw+"%", sw, limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("search words prefix: %w", err)
+	}
+	ids := make([]uint32, 0, limit)
+	seen := make(map[uint32]struct{}, limit)
+	for prefixRows.Next() {
+		var id uint32
+		if err := prefixRows.Scan(&id); err != nil {
+			_ = prefixRows.Close()
+			return nil, fmt.Errorf("scan prefix word id: %w", err)
+		}
+		if _, dup := seen[id]; !dup {
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+	if err := prefixRows.Err(); err != nil {
+		_ = prefixRows.Close()
+		return nil, fmt.Errorf("iterate prefix word ids: %w", err)
+	}
+	_ = prefixRows.Close()
+
+	if len(ids) < limit {
+		remaining := limit - len(ids)
+		subRows, err := s.db.QueryContext(
+			ctx,
+			`SELECT id FROM words
+			 WHERE sw LIKE ? AND sw NOT LIKE ?
+			 ORDER BY collins DESC, CHAR_LENGTH(word) ASC, id ASC
+			 LIMIT ?`,
+			"%"+sw+"%", sw+"%", remaining,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("search words substring: %w", err)
+		}
+		for subRows.Next() {
+			var id uint32
+			if err := subRows.Scan(&id); err != nil {
+				_ = subRows.Close()
+				return nil, fmt.Errorf("scan substring word id: %w", err)
+			}
+			if _, dup := seen[id]; !dup {
+				seen[id] = struct{}{}
+				ids = append(ids, id)
+			}
+		}
+		if err := subRows.Err(); err != nil {
+			_ = subRows.Close()
+			return nil, fmt.Errorf("iterate substring word ids: %w", err)
+		}
+		_ = subRows.Close()
+	}
+
+	if len(ids) == 0 {
+		return []lexicon.Word{}, nil
+	}
+	return s.FetchWordsByIDs(ctx, ids, false)
+}
+
 // FetchQuotesByIDs loads Quote records by primary key while preserving input order.
 func (s *MySQL) FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error) {
 	if len(ids) == 0 {

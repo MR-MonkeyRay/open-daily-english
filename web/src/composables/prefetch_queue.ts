@@ -6,6 +6,7 @@
 
 import {computed, ref, type ComputedRef, type Ref} from 'vue';
 import type {ApiEnvelope, LexicalWord, RandomFilterOptions} from '../types';
+import {translate} from './i18n';
 
 const BUFFER_BATCH_SIZE = 6;
 const LOW_WATERMARK = 2;
@@ -103,7 +104,7 @@ export function useWordPrefetchQueue(
       } catch (err: unknown) {
         if (reqGen === generation) {
           const msg =
-            err instanceof Error ? err.message : 'Failed to load random words';
+            err instanceof Error ? err.message : translate('explore.loadRandomFailed');
           lastReplenishError = msg;
           if (currentWord.value === null) {
             errorMessage.value = msg;
@@ -167,8 +168,7 @@ export function useWordPrefetchQueue(
         void replenishIfNeeded();
       } else {
         errorMessage.value =
-          lastReplenishError ??
-          '当前筛选条件下暂无匹配词条，请放宽筛选条件重试。';
+          lastReplenishError ?? translate('explore.emptyNext');
       }
     } finally {
       if (reqGen === generation) {
@@ -203,7 +203,7 @@ export function useWordPrefetchQueue(
       }
       if (batch.length === 0) {
         currentWord.value = null;
-        errorMessage.value = '当前筛选条件下未找到匹配单词，请切换等级或词性。';
+        errorMessage.value = translate('explore.emptyFilter');
         return;
       }
       const [first, ...rest] = batch;
@@ -213,7 +213,7 @@ export function useWordPrefetchQueue(
     } catch (err: unknown) {
       if (reqGen === generation) {
         errorMessage.value =
-          err instanceof Error ? err.message : '加载随机词卡失败';
+          err instanceof Error ? err.message : translate('explore.loadRandomFailed');
       }
     } finally {
       if (reqGen === generation) {
