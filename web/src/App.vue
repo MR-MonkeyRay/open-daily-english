@@ -8,6 +8,9 @@
           :aria-label="t('brand.homeAria')"
           @click.prevent="setView('today')"
         >
+          <span class="brand-badge" aria-hidden="true">
+            <AppIcon name="book-open" :size="14" :stroke-width="2.1" />
+          </span>
           <span class="brand-wordmark">Open Daily English</span>
         </a>
 
@@ -18,11 +21,11 @@
             type="button"
             class="nav-link"
             :class="{'nav-link-active': activeView === tab.id}"
-            :data-label="t(tab.labelKey)"
             :aria-current="activeView === tab.id ? 'page' : undefined"
             @click="setView(tab.id)"
           >
-            {{ t(tab.labelKey) }}
+            <AppIcon :name="tab.icon" :size="15" class="nav-link-icon" />
+            <span>{{ t(tab.labelKey) }}</span>
           </button>
         </nav>
 
@@ -59,11 +62,8 @@
       </div>
     </header>
 
-    <main
-      class="page-container"
-      :class="{'page-container-wide': activeView === 'docs'}"
-    >
-      <Transition name="view-fade" mode="out-in">
+    <main class="page-container">
+      <Transition name="view-fade" mode="out-in" @after-leave="onViewAfterLeave">
         <!-- View 1: Today -->
         <section
           v-if="activeView === 'today'"
@@ -568,7 +568,8 @@
           rel="noopener noreferrer"
           :aria-label="t('footer.licenseAria')"
         >
-          GPL-3.0
+          <AppIcon name="scale" :size="13" />
+          <span>GPL-3.0</span>
         </a>
       </div>
     </footer>
@@ -608,10 +609,10 @@ interface HistoryEditionItem {
   word: string;
 }
 
-const NAV_TABS: readonly {id: ActiveView; labelKey: MessageKey}[] = [
-  {id: 'today', labelKey: 'nav.today'},
-  {id: 'explore', labelKey: 'nav.explore'},
-  {id: 'docs', labelKey: 'nav.docs'},
+const NAV_TABS: readonly {id: ActiveView; labelKey: MessageKey; icon: IconName}[] = [
+  {id: 'today', labelKey: 'nav.today', icon: 'book-open'},
+  {id: 'explore', labelKey: 'nav.explore', icon: 'compass'},
+  {id: 'docs', labelKey: 'nav.docs', icon: 'file-code'},
 ];
 
 const i18n = useI18n();
@@ -815,6 +816,12 @@ function syncViewQueryParam(view: ActiveView): void {
   const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (nextUrl !== currentUrl) {
     window.history.replaceState(window.history.state, '', nextUrl);
+  }
+}
+
+function onViewAfterLeave(): void {
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+    window.scrollTo({top: 0, behavior: 'auto'});
   }
 }
 

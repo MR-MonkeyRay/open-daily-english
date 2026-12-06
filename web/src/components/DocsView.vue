@@ -89,7 +89,7 @@
             </button>
           </div>
           <Transition name="code-swap" mode="out-in">
-            <pre :key="quickLang" class="code-viewer code-viewer-card"><code>{{ quickstartCode }}</code></pre>
+            <CodeBlock :key="quickLang" :code="quickstartCode" :language="quickHighlightLang" viewer-class="code-viewer-card" />
           </Transition>
         </div>
       </section>
@@ -343,7 +343,7 @@
                 <span>{{ copiedKey === '429' ? t('docs.copied') : t('docs.copy') }}</span>
               </button>
             </div>
-            <pre class="code-viewer code-viewer-card"><code>{{ RATE_LIMIT_429_SAMPLE }}</code></pre>
+            <CodeBlock :code="RATE_LIMIT_429_SAMPLE" language="http" viewer-class="code-viewer-card" />
           </div>
         </details>
       </section>
@@ -373,7 +373,7 @@
               <span>{{ copiedKey === 'err400' ? t('docs.copied') : t('docs.copy') }}</span>
             </button>
           </div>
-          <pre class="code-viewer code-viewer-card"><code>{{ PROBLEM_DETAILS_SAMPLE }}</code></pre>
+          <CodeBlock :code="PROBLEM_DETAILS_SAMPLE" language="json" viewer-class="code-viewer-card" />
         </div>
 
         <div class="table-wrap">
@@ -409,6 +409,7 @@
 import {computed, onMounted, onUnmounted, reactive, ref, type ComponentPublicInstance} from 'vue';
 import {useI18n, type MessageKey} from '../composables/i18n';
 import AppIcon from './AppIcon.vue';
+import CodeBlock, {type CodeLanguage} from './CodeBlock.vue';
 
 const {t} = useI18n();
 
@@ -737,6 +738,12 @@ let sectionObserver: IntersectionObserver | null = null;
 const allEndpointsOpen = computed<boolean>(() =>
   ENDPOINT_SPECS.every((ep) => Boolean(expandedEndpoints[ep.id])),
 );
+
+const quickHighlightLang = computed<CodeLanguage>(() => {
+  if (quickLang.value === 'fetch') return 'javascript';
+  if (quickLang.value === 'python') return 'python';
+  return 'bash';
+});
 
 const quickstartCode = computed<string>(() => {
   const base = apiOrigin.value;

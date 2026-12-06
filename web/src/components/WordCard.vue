@@ -7,6 +7,7 @@
           v-if="word.cefr"
           class="meta-badge"
           :class="isInferredCefr ? 'meta-badge-cefr-inferred' : 'meta-badge-cefr'"
+          :data-cefr="word.cefr"
           :title="cefrTitle"
         >
           CEFR {{ word.cefr }}<template v-if="isInferredCefr">{{ t('word.cefrInferredSuffix') }}</template>
