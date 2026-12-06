@@ -133,10 +133,10 @@ const MESSAGES = {
     // Docs View (Redesigned Static Reference)
     'docs.tocAria': '文档目录',
     'docs.toc.overview': '快速上手',
-    'docs.toc.endpoints': '端点速查',
+    'docs.toc.endpoints': '接口与参数样例',
     'docs.toc.reference': '端点参考',
     'docs.toc.negotiation': '输出格式',
-    'docs.toc.limits': '限速与缓存',
+    'docs.toc.limits': '速率限制',
     'docs.toc.errors': '错误状态码',
 
     'docs.overview.title': 'API 快速上手',
@@ -154,8 +154,8 @@ const MESSAGES = {
     'docs.copiedCodeAria': '已复制示例代码',
     'docs.openapiLink': '查看 OpenAPI 契约',
 
-    'docs.endpoints.title': '端点速查',
-    'docs.endpoints.lead': '所有接口均无需鉴权，默认返回 {data, meta} JSON 信封。',
+    'docs.endpoints.title': '接口与参数样例',
+    'docs.endpoints.lead': '共 6 个只读业务端点，均无需鉴权；点击任意接口展开查看参数与请求 / 响应样例。',
     'docs.table.endpoint': '端点',
     'docs.table.desc': '说明',
     'docs.table.formats': '格式',
@@ -183,6 +183,10 @@ const MESSAGES = {
     'docs.ref.commonParamsToggle': '公共格式、字段投影与条件请求参数（{n} 项）',
     'docs.ref.tabRequest': '请求样例',
     'docs.ref.tabResponse': '200 响应样例',
+    'docs.ref.showDetails': '参数与样例',
+    'docs.ref.hideDetails': '收起',
+    'docs.ref.expandAll': '全部展开',
+    'docs.ref.collapseAll': '全部收起',
     'docs.ref.showExamples': '展开样例',
     'docs.ref.hideExamples': '收起样例',
     'docs.ref.extSuffix': '支持 .ext 后缀',
@@ -236,8 +240,8 @@ const MESSAGES = {
     'docs.fmt.js': '零依赖脚本，通过 textContent 安全注入纯文本，不解析 HTML。',
 
     // Rate Limiting & Caching
-    'docs.limits.title': '限速与缓存策略',
-    'docs.limits.lead': '公共接口按单 IP 限速；建议配合 ETag 条件请求与本地缓存，触发 429 时请遵守 Retry-After。',
+    'docs.limits.title': '速率限制',
+    'docs.limits.lead': '公共接口按单 IP 限速，触发 429 时请遵守 Retry-After 响应头。',
     'docs.limits.rateLabel': '单 IP 平均速率',
     'docs.limits.burstLabel': '瞬时突发额度',
     'docs.limits.statusLabel': '超限状态码',
@@ -409,10 +413,10 @@ const MESSAGES = {
     // Docs View (Redesigned Static Reference)
     'docs.tocAria': 'Documentation navigation',
     'docs.toc.overview': 'Quickstart',
-    'docs.toc.endpoints': 'Overview',
+    'docs.toc.endpoints': 'Endpoints & Examples',
     'docs.toc.reference': 'Endpoints',
     'docs.toc.negotiation': 'Formats',
-    'docs.toc.limits': 'Rate Limits & Cache',
+    'docs.toc.limits': 'Rate Limiting',
     'docs.toc.errors': 'Errors',
 
     'docs.overview.title': 'API Quickstart',
@@ -430,8 +434,8 @@ const MESSAGES = {
     'docs.copiedCodeAria': 'Code example copied',
     'docs.openapiLink': 'OpenAPI Spec',
 
-    'docs.endpoints.title': 'Endpoint Overview',
-    'docs.endpoints.lead': 'All endpoints require no authentication and return a {data, meta} JSON envelope by default.',
+    'docs.endpoints.title': 'Endpoints & Examples',
+    'docs.endpoints.lead': 'All 6 read-only endpoints require no authentication. Click any API to expand its parameters and examples.',
     'docs.table.endpoint': 'Endpoint',
     'docs.table.desc': 'Description',
     'docs.table.formats': 'Formats',
@@ -459,6 +463,10 @@ const MESSAGES = {
     'docs.ref.commonParamsToggle': 'Common format, projection & conditional headers ({n})',
     'docs.ref.tabRequest': 'Request',
     'docs.ref.tabResponse': '200 Response',
+    'docs.ref.showDetails': 'Params & examples',
+    'docs.ref.hideDetails': 'Collapse',
+    'docs.ref.expandAll': 'Expand all',
+    'docs.ref.collapseAll': 'Collapse all',
     'docs.ref.showExamples': 'Show examples',
     'docs.ref.hideExamples': 'Hide examples',
     'docs.ref.extSuffix': '.ext suffix',
@@ -512,8 +520,8 @@ const MESSAGES = {
     'docs.fmt.js': 'Zero-dependency script injecting plain text via textContent (no HTML parsing).',
 
     // Rate Limiting & Caching
-    'docs.limits.title': 'Rate Limits & Caching',
-    'docs.limits.lead': 'Public endpoints are rate-limited per IP. Use ETag conditional requests and local caching, and respect Retry-After on 429 responses.',
+    'docs.limits.title': 'Rate Limiting',
+    'docs.limits.lead': 'Public endpoints are rate-limited per IP. Respect the Retry-After header when receiving HTTP 429.',
     'docs.limits.rateLabel': 'Sustained per IP',
     'docs.limits.burstLabel': 'Burst allowance',
     'docs.limits.statusLabel': 'Exceeded status',

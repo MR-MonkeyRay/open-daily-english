@@ -1925,11 +1925,11 @@ html[data-theme='dark'] .filter-count-dot {
   color: var(--ink-muted);
 }
 
-/* Detailed Endpoint Cards */
+/* Detailed Endpoint Accordion Cards */
 .endpoint-cards {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 10px;
 }
 
 .endpoint-card {
@@ -1939,17 +1939,63 @@ html[data-theme='dark'] .filter-count-dot {
   box-shadow: var(--shadow-card);
   overflow: hidden;
   scroll-margin-top: 76px;
+  transition: border-color 160ms var(--ease-out);
 }
 
-.endpoint-card-head {
-  align-items: flex-start;
-  background: var(--bg-canvas);
-  border-bottom: 1px solid var(--border-hairline);
+.endpoint-card:hover {
+  border-color: var(--border-strong);
+}
+
+.endpoint-card-trigger {
+  align-items: center;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
   display: flex;
   flex-wrap: wrap;
+  font: inherit;
   gap: 12px;
   justify-content: space-between;
-  padding: 16px 20px;
+  padding: 15px 20px;
+  text-align: left;
+  transition: background-color 160ms var(--ease-out);
+  width: 100%;
+}
+
+.endpoint-card-trigger:hover {
+  background: var(--bg-subtle);
+}
+
+.endpoint-card-trigger:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+
+.endpoint-card.is-open .endpoint-card-trigger {
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.endpoint-toggle-hint {
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.endpoint-card.is-open .endpoint-toggle-hint {
+  color: var(--accent-primary);
+}
+
+.endpoint-chevron {
+  color: var(--ink-muted);
+  transition: transform 180ms var(--ease-out), color 160ms var(--ease-out);
+}
+
+.endpoint-chevron.is-open {
+  color: var(--accent-primary);
+  transform: rotate(180deg);
 }
 
 .endpoint-head-main {
@@ -2517,7 +2563,7 @@ html[data-theme='dark'] .filter-count-dot {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .endpoint-card-head,
+  .endpoint-card-trigger,
   .endpoint-card-body {
     padding-left: 16px;
     padding-right: 16px;

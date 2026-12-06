@@ -351,13 +351,16 @@ describe('App.vue integration', () => {
     await switchView(wrapper, '文档');
     expect(window.location.search).toBe('?view=docs');
     expect(wrapper.text()).toContain('API 快速上手');
-    expect(wrapper.text()).toContain('端点详细参考');
-    expect(wrapper.text()).toContain('限速与缓存策略');
+    expect(wrapper.text()).toContain('接口与参数样例');
+    expect(wrapper.text()).toContain('速率限制');
     expect(wrapper.text()).toContain('25 req/s');
     expect(wrapper.text()).toContain('Retry-After');
     expect(wrapper.text()).not.toContain('/livez');
     expect(wrapper.text()).not.toContain('/readyz');
     expect(wrapper.text()).not.toContain('configs/api.yaml');
+    expect(wrapper.text()).not.toContain('内容协商与输出格式');
+    expect(wrapper.text()).not.toContain('If-None-Match');
+    expect(wrapper.text()).not.toContain('Cache-Control');
     expect(wrapper.text()).not.toContain('徽章与挂件');
     expect(wrapper.text()).not.toContain('实时调试');
     expect(wrapper.find('#playground').exists()).toBe(false);
@@ -442,14 +445,23 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
-  it('switches endpoint request/response example tabs and expands collapsed endpoint samples in DocsView', async () => {
+  it('collapses endpoint parameters and examples by default and expands them on click in DocsView', async () => {
     window.history.replaceState(null, '', '/?view=docs');
     const wrapper = mount(App);
     await flushPromises();
 
-    // First endpoint (/api/v1/daily) is expanded by default; switch to 200 Response tab
+    // All endpoints start collapsed by default
     const dailyCard = wrapper.find('#ep-daily');
+    const historyCard = wrapper.find('#ep-history');
+    expect(dailyCard.find('.endpoint-card-body').exists()).toBe(false);
+    expect(historyCard.find('.endpoint-card-body').exists()).toBe(false);
+
+    // Clicking /api/v1/daily expands its parameters and request/response examples
+    await dailyCard.find('.endpoint-card-trigger').trigger('click');
+    await flushPromises();
+    expect(dailyCard.find('.endpoint-card-body').exists()).toBe(true);
     expect(dailyCard.find('.code-viewer-sample').exists()).toBe(true);
+
     const respTab = dailyCard
       .findAll('.sample-tabs .code-tab')
       .find((b) => b.text().includes('200'))!;
@@ -457,12 +469,10 @@ describe('App.vue integration', () => {
     await flushPromises();
     expect(dailyCard.find('.code-viewer-sample').text()).toContain('"serendipity"');
 
-    // Second endpoint (/api/v1/daily/history) starts collapsed; clicking toggle expands it
-    const historyCard = wrapper.find('#ep-history');
-    expect(historyCard.find('.sample-collapsed-line').exists()).toBe(true);
-    await historyCard.find('.btn-code-toggle').trigger('click');
+    // Clicking again collapses it cleanly
+    await dailyCard.find('.endpoint-card-trigger').trigger('click');
     await flushPromises();
-    expect(historyCard.find('.code-viewer-sample').exists()).toBe(true);
+    expect(dailyCard.find('.endpoint-card-body').exists()).toBe(false);
 
     wrapper.unmount();
   });

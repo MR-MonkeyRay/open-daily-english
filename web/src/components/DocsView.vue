@@ -26,7 +26,6 @@
           <div class="doc-pills">
             <span class="doc-pill">{{ t('docs.pill.noAuth') }}</span>
             <span class="doc-pill">{{ t('docs.pill.cors') }}</span>
-            <span class="doc-pill">{{ t('docs.pill.formats') }}</span>
             <a
               class="doc-pill doc-pill-link"
               href="/openapi.yaml"
@@ -95,63 +94,20 @@
         </div>
       </section>
 
-      <!-- 2. Endpoint Summary -->
+      <!-- 2. Endpoints, Parameters & Examples (Collapsed by default under each API) -->
       <section id="endpoints" class="doc-section" aria-labelledby="doc-endpoints-title">
         <div class="doc-section-head">
           <div>
             <h2 id="doc-endpoints-title" class="doc-section-title">{{ t('docs.endpoints.title') }}</h2>
             <p class="doc-lead">{{ t('docs.endpoints.lead') }}</p>
           </div>
-        </div>
-
-        <div class="table-wrap">
-          <table class="doc-table">
-            <thead>
-              <tr>
-                <th>{{ t('docs.table.endpoint') }}</th>
-                <th>{{ t('docs.table.desc') }}</th>
-                <th>{{ t('docs.table.formats') }}</th>
-                <th>{{ t('docs.table.cache') }}</th>
-                <th class="col-action">{{ t('docs.table.action') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="ep in ENDPOINT_SPECS" :key="ep.id">
-                <td class="col-endpoint">
-                  <div class="endpoint-cell">
-                    <span class="method-badge">GET</span>
-                    <code class="mono-path">{{ ep.path }}</code>
-                  </div>
-                </td>
-                <td class="col-desc">{{ t(ep.summaryKey) }}</td>
-                <td class="col-formats tabular-nums">
-                  {{ t('docs.formatsCount', {n: ep.formatsCount}) }}
-                </td>
-                <td class="col-cache">
-                  <code class="cache-pill">{{ ep.cacheBadge }}</code>
-                </td>
-                <td class="col-action">
-                  <a
-                    :href="`#${ep.id}`"
-                    class="btn-link"
-                    @click.prevent="jumpToEndpoint(ep.id)"
-                  >
-                    {{ t('docs.table.jump') }}
-                  </a>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- 3. Detailed Endpoint Reference -->
-      <section id="reference" class="doc-section" aria-labelledby="doc-ref-title">
-        <div class="doc-section-head">
-          <div>
-            <h2 id="doc-ref-title" class="doc-section-title">{{ t('docs.ref.title') }}</h2>
-            <p class="doc-lead">{{ t('docs.ref.lead') }}</p>
-          </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            @click="toggleAllEndpoints"
+          >
+            {{ allEndpointsOpen ? t('docs.ref.collapseAll') : t('docs.ref.expandAll') }}
+          </button>
         </div>
 
         <div class="doc-callout doc-callout-neutral">
@@ -165,8 +121,15 @@
             :id="ep.id"
             :key="ep.id"
             class="endpoint-card"
+            :class="{'is-open': isEndpointOpen(ep.id)}"
           >
-            <header class="endpoint-card-head">
+            <button
+              type="button"
+              class="endpoint-card-trigger"
+              :aria-expanded="isEndpointOpen(ep.id)"
+              :aria-controls="`${ep.id}-panel`"
+              @click="toggleEndpoint(ep.id)"
+            >
               <div class="endpoint-head-main">
                 <div class="endpoint-route-line">
                   <span class="method-badge">GET</span>
@@ -175,56 +138,30 @@
                 <p class="endpoint-summary">{{ t(ep.summaryKey) }}</p>
               </div>
               <div class="endpoint-head-meta">
-                <span class="meta-pill">{{ t('docs.ref.extSuffix') }}</span>
-                <code class="cache-pill">{{ ep.cacheBadge }}</code>
+                <span class="endpoint-toggle-hint">
+                  {{ isEndpointOpen(ep.id) ? t('docs.ref.hideDetails') : t('docs.ref.showDetails') }}
+                </span>
+                <AppIcon
+                  name="chevron-down"
+                  :size="15"
+                  class="endpoint-chevron"
+                  :class="{'is-open': isEndpointOpen(ep.id)}"
+                />
               </div>
-            </header>
+            </button>
 
-            <div class="endpoint-card-body">
-              <p v-if="ep.noteKey" class="endpoint-note">
-                {{ t(ep.noteKey) }}
-              </p>
+            <Transition name="view-fade">
+              <div
+                v-if="isEndpointOpen(ep.id)"
+                :id="`${ep.id}-panel`"
+                class="endpoint-card-body"
+              >
+                <p v-if="ep.noteKey" class="endpoint-note">
+                  {{ t(ep.noteKey) }}
+                </p>
 
-              <!-- Primary parameters -->
-              <div v-if="ep.params.length > 0" class="table-wrap table-wrap-nested">
-                <table class="doc-table param-table">
-                  <thead>
-                    <tr>
-                      <th>{{ t('docs.ref.colParam') }}</th>
-                      <th>{{ t('docs.ref.colType') }}</th>
-                      <th>{{ t('docs.ref.colDefault') }}</th>
-                      <th>{{ t('docs.ref.colDesc') }}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="p in ep.params" :key="p.name">
-                      <td class="col-param-name">
-                        <div class="param-name-cell">
-                          <code class="param-code">{{ p.name }}</code>
-                          <span v-if="p.location" class="param-loc-tag">{{ p.location }}</span>
-                          <span v-if="p.required" class="param-req-tag">{{ t('docs.ref.required') }}</span>
-                        </div>
-                      </td>
-                      <td class="col-param-type">
-                        <code class="type-code">{{ p.type }}</code>
-                      </td>
-                      <td class="col-param-default">
-                        <code v-if="p.defaultVal !== '—'" class="default-code">{{ p.defaultVal }}</code>
-                        <span v-else class="muted-dash">—</span>
-                      </td>
-                      <td class="col-param-desc">{{ t(p.descKey) }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              <!-- Collapsible common parameters -->
-              <details v-if="ep.commonParams.length > 0" class="common-params-details">
-                <summary class="common-params-summary">
-                  <span>{{ t('docs.ref.commonParamsToggle', {n: ep.commonParams.length}) }}</span>
-                  <AppIcon name="chevron-down" :size="14" class="disclosure-chevron" />
-                </summary>
-                <div class="table-wrap table-wrap-nested">
+                <!-- Primary parameters -->
+                <div v-if="ep.params.length > 0" class="table-wrap table-wrap-nested">
                   <table class="doc-table param-table">
                     <thead>
                       <tr>
@@ -235,11 +172,12 @@
                       </tr>
                     </thead>
                     <tbody>
-                      <tr v-for="p in ep.commonParams" :key="p.name">
+                      <tr v-for="p in ep.params" :key="p.name">
                         <td class="col-param-name">
                           <div class="param-name-cell">
                             <code class="param-code">{{ p.name }}</code>
                             <span v-if="p.location" class="param-loc-tag">{{ p.location }}</span>
+                            <span v-if="p.required" class="param-req-tag">{{ t('docs.ref.required') }}</span>
                           </div>
                         </td>
                         <td class="col-param-type">
@@ -254,130 +192,101 @@
                     </tbody>
                   </table>
                 </div>
-              </details>
 
-              <!-- Request & Response Example Panel -->
-              <div class="sample-panel">
-                <div class="sample-panel-bar">
-                  <div class="sample-tabs" role="tablist">
-                    <button
-                      type="button"
-                      role="tab"
-                      class="code-tab"
-                      :class="{'code-tab-active': getSampleTab(ep.id) === 'request'}"
-                      :aria-selected="getSampleTab(ep.id) === 'request'"
-                      @click="selectSampleTab(ep.id, 'request')"
-                    >
-                      {{ t('docs.ref.tabRequest') }}
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      class="code-tab"
-                      :class="{'code-tab-active': getSampleTab(ep.id) === 'response'}"
-                      :aria-selected="getSampleTab(ep.id) === 'response'"
-                      @click="selectSampleTab(ep.id, 'response')"
-                    >
-                      {{ t('docs.ref.tabResponse') }}
-                    </button>
+                <!-- Collapsible common parameters -->
+                <details v-if="ep.commonParams.length > 0" class="common-params-details">
+                  <summary class="common-params-summary">
+                    <span>{{ t('docs.ref.commonParamsToggle', {n: ep.commonParams.length}) }}</span>
+                    <AppIcon name="chevron-down" :size="14" class="disclosure-chevron" />
+                  </summary>
+                  <div class="table-wrap table-wrap-nested">
+                    <table class="doc-table param-table">
+                      <thead>
+                        <tr>
+                          <th>{{ t('docs.ref.colParam') }}</th>
+                          <th>{{ t('docs.ref.colType') }}</th>
+                          <th>{{ t('docs.ref.colDefault') }}</th>
+                          <th>{{ t('docs.ref.colDesc') }}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="p in ep.commonParams" :key="p.name">
+                          <td class="col-param-name">
+                            <div class="param-name-cell">
+                              <code class="param-code">{{ p.name }}</code>
+                              <span v-if="p.location" class="param-loc-tag">{{ p.location }}</span>
+                            </div>
+                          </td>
+                          <td class="col-param-type">
+                            <code class="type-code">{{ p.type }}</code>
+                          </td>
+                          <td class="col-param-default">
+                            <code v-if="p.defaultVal !== '—'" class="default-code">{{ p.defaultVal }}</code>
+                            <span v-else class="muted-dash">—</span>
+                          </td>
+                          <td class="col-param-desc">{{ t(p.descKey) }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+
+                <!-- Request & Response Example Panel -->
+                <div class="sample-panel">
+                  <div class="sample-panel-bar">
+                    <div class="sample-tabs" role="tablist">
+                      <button
+                        type="button"
+                        role="tab"
+                        class="code-tab"
+                        :class="{'code-tab-active': getSampleTab(ep.id) === 'request'}"
+                        :aria-selected="getSampleTab(ep.id) === 'request'"
+                        @click="selectSampleTab(ep.id, 'request')"
+                      >
+                        {{ t('docs.ref.tabRequest') }}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        class="code-tab"
+                        :class="{'code-tab-active': getSampleTab(ep.id) === 'response'}"
+                        :aria-selected="getSampleTab(ep.id) === 'response'"
+                        @click="selectSampleTab(ep.id, 'response')"
+                      >
+                        {{ t('docs.ref.tabResponse') }}
+                      </button>
+                    </div>
+
+                    <div class="sample-actions">
+                      <button
+                        type="button"
+                        class="btn-code-copy"
+                        :aria-label="copiedKey === `ep-${ep.id}` ? t('docs.copiedCodeAria') : t('docs.copyCodeAria')"
+                        @click="copyText(`ep-${ep.id}`, getActiveSampleCode(ep))"
+                      >
+                        <Transition name="icon-swap" mode="out-in">
+                          <AppIcon v-if="copiedKey === `ep-${ep.id}`" key="ok" name="check" :size="13" class="icon-success" />
+                          <AppIcon v-else key="copy" name="copy" :size="13" />
+                        </Transition>
+                        <span>{{ copiedKey === `ep-${ep.id}` ? t('docs.copied') : t('docs.copy') }}</span>
+                      </button>
+                    </div>
                   </div>
 
-                  <div class="sample-actions">
-                    <button
-                      type="button"
-                      class="btn-code-copy"
-                      :aria-label="copiedKey === `ep-${ep.id}` ? t('docs.copiedCodeAria') : t('docs.copyCodeAria')"
-                      @click="copyText(`ep-${ep.id}`, getActiveSampleCode(ep))"
-                    >
-                      <Transition name="icon-swap" mode="out-in">
-                        <AppIcon v-if="copiedKey === `ep-${ep.id}`" key="ok" name="check" :size="13" class="icon-success" />
-                        <AppIcon v-else key="copy" name="copy" :size="13" />
-                      </Transition>
-                      <span>{{ copiedKey === `ep-${ep.id}` ? t('docs.copied') : t('docs.copy') }}</span>
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-code-toggle"
-                      :aria-expanded="isSampleOpen(ep.id)"
-                      @click="toggleSampleOpen(ep.id)"
-                    >
-                      <span>{{ isSampleOpen(ep.id) ? t('docs.ref.hideExamples') : t('docs.ref.showExamples') }}</span>
-                      <AppIcon
-                        name="chevron-down"
-                        :size="13"
-                        class="sample-chevron"
-                        :class="{'is-open': isSampleOpen(ep.id)}"
-                      />
-                    </button>
-                  </div>
+                  <Transition name="code-swap" mode="out-in">
+                    <pre
+                      :key="`${ep.id}-${getSampleTab(ep.id)}`"
+                      class="code-viewer code-viewer-sample"
+                    ><code>{{ getActiveSampleCode(ep) }}</code></pre>
+                  </Transition>
                 </div>
-
-                <Transition name="code-swap" mode="out-in">
-                  <pre
-                    v-if="isSampleOpen(ep.id)"
-                    :key="`${ep.id}-${getSampleTab(ep.id)}`"
-                    class="code-viewer code-viewer-sample"
-                  ><code>{{ getActiveSampleCode(ep) }}</code></pre>
-                  <div
-                    v-else
-                    :key="`${ep.id}-collapsed`"
-                    class="sample-collapsed-line"
-                    @click="toggleSampleOpen(ep.id)"
-                  >
-                    <code>{{ formatCompactRequest(ep) }}</code>
-                  </div>
-                </Transition>
               </div>
-            </div>
+            </Transition>
           </article>
         </div>
       </section>
 
-      <!-- 4. Content Negotiation & 8 Output Formats -->
-      <section id="negotiation" class="doc-section" aria-labelledby="doc-neg-title">
-        <div class="doc-section-head">
-          <div>
-            <h2 id="doc-neg-title" class="doc-section-title">{{ t('docs.negotiation.title') }}</h2>
-            <p class="doc-lead">{{ t('docs.negotiation.lead') }}</p>
-          </div>
-        </div>
-
-        <ol class="negotiation-chain" :aria-label="t('docs.negotiation.chainAria')">
-          <li><span class="step-idx">1</span><code>.ext</code> <span class="step-eg">/daily.svg</span></li>
-          <li class="chain-sep" aria-hidden="true">→</li>
-          <li><span class="step-idx">2</span><code>?format=</code> <span class="step-eg">md / yml / txt</span></li>
-          <li class="chain-sep" aria-hidden="true">→</li>
-          <li><span class="step-idx">3</span><code>Accept</code> <span class="step-eg">RFC 9110 q=</span></li>
-          <li class="chain-sep" aria-hidden="true">→</li>
-          <li><span class="step-idx">4</span><code>json</code> <span class="step-eg">{{ t('docs.negotiation.defaultEnvelope') }}</span></li>
-        </ol>
-
-        <div class="table-wrap">
-          <table class="doc-table">
-            <thead>
-              <tr>
-                <th>{{ t('docs.fmt.colName') }}</th>
-                <th>{{ t('docs.fmt.colAccept') }}</th>
-                <th>{{ t('docs.fmt.colContentType') }}</th>
-                <th>{{ t('docs.fmt.colNotes') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in FORMAT_SPECS" :key="item.name">
-                <td>
-                  <code class="format-name">{{ item.name }}</code>
-                  <span v-if="item.aliases" class="format-aliases">{{ item.aliases }}</span>
-                </td>
-                <td><code class="type-code">{{ item.accept }}</code></td>
-                <td><code class="type-code">{{ item.mime }}</code></td>
-                <td>{{ t(item.noteKey) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- 5. Rate Limiting & Caching (Consumer-focused) -->
+      <!-- 3. Rate Limiting (Consumer-focused) -->
       <section id="limits" class="doc-section" aria-labelledby="doc-limits-title">
         <div class="doc-section-head">
           <div>
@@ -432,30 +341,9 @@
             <pre class="code-viewer code-viewer-card"><code>{{ RATE_LIMIT_429_SAMPLE }}</code></pre>
           </div>
         </details>
-
-        <h3 class="doc-sub-heading">{{ t('docs.cache.heading') }}</h3>
-        <div class="table-wrap">
-          <table class="doc-table">
-            <thead>
-              <tr>
-                <th>{{ t('docs.cache.colScene') }}</th>
-                <th>{{ t('docs.cache.colPolicy') }}</th>
-                <th>{{ t('docs.cache.colNote') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in CACHE_ROWS" :key="row.sceneKey">
-                <td>{{ t(row.sceneKey) }}</td>
-                <td><code class="cache-pill">{{ row.policy }}</code></td>
-                <td>{{ t(row.noteKey) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="doc-footnote">{{ t('docs.cache.etagFoot') }}</p>
       </section>
 
-      <!-- 6. Errors & Status Codes -->
+      <!-- 4. Errors & Status Codes -->
       <section id="errors" class="doc-section" aria-labelledby="doc-errors-title">
         <div class="doc-section-head">
           <div>
@@ -532,21 +420,16 @@ interface EndpointSpec {
   id: string;
   path: string;
   summaryKey: MessageKey;
-  formatsCount: number;
-  cacheBadge: string;
   noteKey?: MessageKey;
   params: readonly ParamSpec[];
   commonParams: readonly ParamSpec[];
   requestTemplate: (base: string) => string;
-  compactPath: string;
   responseJson: string;
 }
 
 const TOC_ITEMS: ReadonlyArray<{id: string; labelKey: MessageKey}> = [
   {id: 'overview', labelKey: 'docs.toc.overview'},
   {id: 'endpoints', labelKey: 'docs.toc.endpoints'},
-  {id: 'reference', labelKey: 'docs.toc.reference'},
-  {id: 'negotiation', labelKey: 'docs.toc.negotiation'},
   {id: 'limits', labelKey: 'docs.toc.limits'},
   {id: 'errors', labelKey: 'docs.toc.errors'},
 ];
@@ -601,21 +484,11 @@ const SHARED_SELECT_PARAM: ParamSpec = {
   descKey: 'docs.p.select',
 };
 
-const SHARED_IF_NONE_MATCH: ParamSpec = {
-  name: 'If-None-Match',
-  type: 'ETag',
-  defaultVal: '—',
-  descKey: 'docs.p.ifNoneMatch',
-  location: 'header',
-};
-
 const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   {
     id: 'ep-daily',
     path: '/api/v1/daily',
     summaryKey: 'docs.ep.daily',
-    formatsCount: 8,
-    cacheBadge: 'midnight / 24h',
     params: [
       {name: 'date', type: 'YYYY-MM-DD', defaultVal: 'today', descKey: 'docs.p.date'},
       SHARED_FORMAT_PARAM,
@@ -626,9 +499,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       SHARED_INCLUDE_PARAM,
       SHARED_THEME_PARAM,
       SHARED_SELECT_PARAM,
-      SHARED_IF_NONE_MATCH,
     ],
-    compactPath: '/api/v1/daily',
     requestTemplate: (base) =>
       `# Today's edition (JSON)\ncurl -sS "${base}/api/v1/daily"\n\n# Historical date in Markdown\ncurl -sS "${base}/api/v1/daily.md?date=2026-12-01"`,
     responseJson: `{
@@ -665,16 +536,12 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     id: 'ep-history',
     path: '/api/v1/daily/history',
     summaryKey: 'docs.ep.history',
-    formatsCount: 5,
-    cacheBadge: 'max-age=300',
     params: [
       {name: 'days', type: 'int 1–30', defaultVal: '7', descKey: 'docs.p.days'},
       {name: 'before', type: 'YYYY-MM-DD', defaultVal: 'today', descKey: 'docs.p.before'},
       {name: 'format', type: 'json|csv|xml|yaml|md', defaultVal: 'json', descKey: 'docs.p.formatHistory'},
-      SHARED_IF_NONE_MATCH,
     ],
     commonParams: [],
-    compactPath: '/api/v1/daily/history?days=5',
     requestTemplate: (base) =>
       `curl -sS "${base}/api/v1/daily/history?days=5"\ncurl -sS "${base}/api/v1/daily/history.csv?days=7"`,
     responseJson: `{
@@ -689,8 +556,6 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     id: 'ep-words-random',
     path: '/api/v1/words/random',
     summaryKey: 'docs.ep.randomWords',
-    formatsCount: 8,
-    cacheBadge: 'no-store / 24h',
     params: [
       {name: 'pool', type: 'core | all', defaultVal: 'core', descKey: 'docs.p.pool'},
       {name: 'count', type: 'int 1–50', defaultVal: '1', descKey: 'docs.p.countWords'},
@@ -709,9 +574,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       SHARED_IPA_PARAM,
       SHARED_THEME_PARAM,
       SHARED_SELECT_PARAM,
-      SHARED_IF_NONE_MATCH,
     ],
-    compactPath: '/api/v1/words/random?count=3&cefr=C1,C2',
     requestTemplate: (base) =>
       `curl -sS "${base}/api/v1/words/random?count=3&cefr=C1,C2&pos=n,adj&tag=ielts&seed=study-01"`,
     responseJson: `{
@@ -731,8 +594,6 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     id: 'ep-quotes-random',
     path: '/api/v1/quotes/random',
     summaryKey: 'docs.ep.randomQuotes',
-    formatsCount: 8,
-    cacheBadge: 'no-store / 24h',
     params: [
       {name: 'count', type: 'int 1–20', defaultVal: '1', descKey: 'docs.p.countQuotes'},
       {name: 'seed', type: 'string', defaultVal: '—', descKey: 'docs.p.seed'},
@@ -744,9 +605,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       SHARED_FORMAT_PARAM,
       SHARED_THEME_PARAM,
       SHARED_SELECT_PARAM,
-      SHARED_IF_NONE_MATCH,
     ],
-    compactPath: '/api/v1/quotes/random?count=2&category=wisdom',
     requestTemplate: (base) =>
       `curl -sS "${base}/api/v1/quotes/random?count=2&category=wisdom&format=text"`,
     responseJson: `{
@@ -767,8 +626,6 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     id: 'ep-dictionary',
     path: '/api/v1/dictionary/{word}',
     summaryKey: 'docs.ep.dictionary',
-    formatsCount: 6,
-    cacheBadge: 'max-age=86400',
     noteKey: 'docs.ref.deprecatedAlias',
     params: [
       {name: 'word', type: 'string', defaultVal: '—', descKey: 'docs.p.wordPath', required: true, location: 'path'},
@@ -779,9 +636,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     commonParams: [
       SHARED_INCLUDE_PARAM,
       SHARED_THEME_PARAM,
-      SHARED_IF_NONE_MATCH,
     ],
-    compactPath: '/api/v1/dictionary/serendipity',
     requestTemplate: (base) =>
       `curl -sS "${base}/api/v1/dictionary/serendipity"\ncurl -sS "${base}/api/v1/dictionary/serendipity.yaml"`,
     responseJson: `{
@@ -800,14 +655,10 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     id: 'ep-meta',
     path: '/api/v1/meta',
     summaryKey: 'docs.ep.meta',
-    formatsCount: 2,
-    cacheBadge: 'max-age=60',
     params: [
       {name: 'format', type: 'json | yaml', defaultVal: 'json', descKey: 'docs.p.formatMeta'},
-      SHARED_IF_NONE_MATCH,
     ],
     commonParams: [],
-    compactPath: '/api/v1/meta',
     requestTemplate: (base) =>
       `curl -sS "${base}/api/v1/meta"\ncurl -sS "${base}/api/v1/meta.yaml"`,
     responseJson: `{
@@ -824,38 +675,6 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   "meta": { "dataset_version": 1, "server_date": "2026-12-06" }
 }`,
   },
-];
-
-const FORMAT_SPECS: ReadonlyArray<{
-  name: string;
-  aliases: string;
-  accept: string;
-  mime: string;
-  noteKey: MessageKey;
-}> = [
-  {name: 'json', aliases: '', accept: 'application/json, text/html, */*', mime: 'application/json', noteKey: 'docs.fmt.json'},
-  {name: 'text', aliases: 'txt, plain', accept: 'text/plain', mime: 'text/plain', noteKey: 'docs.fmt.text'},
-  {name: 'csv', aliases: '', accept: 'text/csv', mime: 'text/csv', noteKey: 'docs.fmt.csv'},
-  {name: 'xml', aliases: '', accept: 'application/xml, text/xml', mime: 'application/xml', noteKey: 'docs.fmt.xml'},
-  {name: 'yaml', aliases: 'yml', accept: 'application/yaml, text/yaml', mime: 'application/yaml', noteKey: 'docs.fmt.yaml'},
-  {name: 'markdown', aliases: 'md', accept: 'text/markdown', mime: 'text/markdown', noteKey: 'docs.fmt.markdown'},
-  {name: 'svg', aliases: '', accept: 'image/svg+xml', mime: 'image/svg+xml', noteKey: 'docs.fmt.svg'},
-  {name: 'js', aliases: 'javascript', accept: 'application/javascript', mime: 'application/javascript', noteKey: 'docs.fmt.js'},
-];
-
-const CACHE_ROWS: ReadonlyArray<{
-  sceneKey: MessageKey;
-  policy: string;
-  noteKey: MessageKey;
-}> = [
-  {sceneKey: 'docs.cache.s2', policy: 'public, max-age=60', noteKey: 'docs.cache.n2'},
-  {sceneKey: 'docs.cache.s3', policy: 'public, max-age=<rollover>', noteKey: 'docs.cache.n3'},
-  {sceneKey: 'docs.cache.s4', policy: 'public, max-age=86400, immutable', noteKey: 'docs.cache.n4'},
-  {sceneKey: 'docs.cache.s5', policy: 'public, max-age=60', noteKey: 'docs.cache.n5'},
-  {sceneKey: 'docs.cache.s6', policy: 'public, max-age=300', noteKey: 'docs.cache.n6'},
-  {sceneKey: 'docs.cache.s7', policy: 'no-store', noteKey: 'docs.cache.n7'},
-  {sceneKey: 'docs.cache.s8', policy: 'public, max-age=86400', noteKey: 'docs.cache.n8'},
-  {sceneKey: 'docs.cache.s9', policy: 'public, max-age=86400', noteKey: 'docs.cache.n9'},
 ];
 
 const ERROR_ROWS: ReadonlyArray<{
@@ -903,14 +722,16 @@ const activeSection = ref<string>('overview');
 const quickLang = ref<QuickLang>('curl');
 const copiedKey = ref<string>('');
 
+const expandedEndpoints = reactive<Record<string, boolean>>({});
 const sampleTabs = reactive<Record<string, 'request' | 'response'>>({});
-const sampleOpen = reactive<Record<string, boolean>>({
-  'ep-daily': true,
-});
 
 const quickTabButtons = new Map<QuickLang, HTMLButtonElement>();
 let copyTimer: number | null = null;
 let sectionObserver: IntersectionObserver | null = null;
+
+const allEndpointsOpen = computed<boolean>(() =>
+  ENDPOINT_SPECS.every((ep) => Boolean(expandedEndpoints[ep.id])),
+);
 
 const quickstartCode = computed<string>(() => {
   const base = apiOrigin.value;
@@ -923,31 +744,33 @@ const quickstartCode = computed<string>(() => {
   return `curl -sS "${base}/api/v1/daily"\ncurl -sS "${base}/api/v1/daily.md"`;
 });
 
+function isEndpointOpen(epId: string): boolean {
+  return Boolean(expandedEndpoints[epId]);
+}
+
+function toggleEndpoint(epId: string): void {
+  expandedEndpoints[epId] = !expandedEndpoints[epId];
+}
+
+function toggleAllEndpoints(): void {
+  const next = !allEndpointsOpen.value;
+  for (const ep of ENDPOINT_SPECS) {
+    expandedEndpoints[ep.id] = next;
+  }
+}
+
 function getSampleTab(epId: string): 'request' | 'response' {
   return sampleTabs[epId] ?? 'request';
 }
 
 function selectSampleTab(epId: string, tab: 'request' | 'response'): void {
   sampleTabs[epId] = tab;
-  sampleOpen[epId] = true;
-}
-
-function isSampleOpen(epId: string): boolean {
-  return Boolean(sampleOpen[epId]);
-}
-
-function toggleSampleOpen(epId: string): void {
-  sampleOpen[epId] = !sampleOpen[epId];
 }
 
 function getActiveSampleCode(ep: EndpointSpec): string {
   return getSampleTab(ep.id) === 'response'
     ? ep.responseJson
     : ep.requestTemplate(apiOrigin.value);
-}
-
-function formatCompactRequest(ep: EndpointSpec): string {
-  return `curl -sS "${apiOrigin.value}${ep.compactPath}"`;
 }
 
 function prefersReducedMotion(): boolean {
@@ -961,18 +784,6 @@ function prefersReducedMotion(): boolean {
 function scrollToSection(id: string): void {
   activeSection.value = id;
   const el = document.getElementById(id);
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      block: 'start',
-    });
-  }
-}
-
-function jumpToEndpoint(epId: string): void {
-  activeSection.value = 'reference';
-  sampleOpen[epId] = true;
-  const el = document.getElementById(epId);
   if (el && typeof el.scrollIntoView === 'function') {
     el.scrollIntoView({
       behavior: prefersReducedMotion() ? 'auto' : 'smooth',
