@@ -32,11 +32,15 @@ type memStore struct {
 	dailyErr   error
 	dailyCalls atomic.Int32
 	histErr    error
-	wordsErr   error
-	quotesErr  error
-	lookupErr  error
-	words      map[uint32]lexicon.Word
-	quotes     map[uint32]lexicon.Quote
+	// calendarDays holds the persisted editions, oldest first.
+	calendarDays []lexicon.CalendarDay
+	calendarErr  error
+	calendarArgs []string // fromDate, toDate, maxDate of the last call.
+	wordsErr     error
+	quotesErr    error
+	lookupErr    error
+	words        map[uint32]lexicon.Word
+	quotes       map[uint32]lexicon.Quote
 }
 
 func newMemStore() *memStore {
@@ -106,6 +110,27 @@ func (m *memStore) FetchDailyHistory(_ context.Context, beforeDate string, _ int
 		Word:     m.words[1],
 		Quote:    m.quotes[10],
 	}}, nil
+}
+
+func (m *memStore) FetchDailyCalendar(_ context.Context, fromDate, toDate, maxDate string) (lexicon.DailyCalendar, error) {
+	m.calendarArgs = []string{fromDate, toDate, maxDate}
+	if m.calendarErr != nil {
+		return lexicon.DailyCalendar{}, m.calendarErr
+	}
+	cal := lexicon.DailyCalendar{Days: []lexicon.CalendarDay{}}
+	for _, d := range m.calendarDays {
+		if d.Date > maxDate {
+			continue
+		}
+		if cal.FirstDate == "" {
+			cal.FirstDate = d.Date
+		}
+		cal.LastDate = d.Date
+		if d.Date >= fromDate && d.Date <= toDate {
+			cal.Days = append(cal.Days, d)
+		}
+	}
+	return cal, nil
 }
 
 func (m *memStore) FetchWordsByIDs(_ context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error) {

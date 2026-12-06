@@ -367,6 +367,18 @@ func renderCSV(w http.ResponseWriter, data any) (err error) {
 		}
 		return nil
 
+	case *lexicon.DailyCalendar:
+		if v == nil {
+			return nil
+		}
+		_ = writeRow("date", "word", "cefr", "zh_def")
+		for _, d := range v.Days {
+			if err := writeRow(d.Date, d.Word, d.CEFR, d.ZH); err != nil {
+				return err
+			}
+		}
+		return nil
+
 	case *lexicon.Word:
 		if v == nil {
 			return nil

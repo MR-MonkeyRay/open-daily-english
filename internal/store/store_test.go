@@ -248,4 +248,29 @@ func TestMySQLStoreLiveQueries(t *testing.T) {
 	if err != nil || len(history) == 0 {
 		t.Errorf("FetchDailyHistory() = (%d items, %v), want >= 1", len(history), err)
 	}
+
+	// The month calendar lists the anchor with its headword, level and first
+	// Chinese gloss, and bounds every edition up to the given date.
+	cal, err := db.FetchDailyCalendar(ctx, "2020-05-01", "2020-05-31", "2020-05-31")
+	if err != nil {
+		t.Fatalf("FetchDailyCalendar(2020-05) failed: %v", err)
+	}
+	wantZH := ""
+	for _, sense := range anchor.Edition.Word.Senses {
+		if sense.ZH != "" {
+			wantZH = sense.ZH
+			break
+		}
+	}
+	wantDay := lexicon.CalendarDay{
+		Date: "2020-05-10", Word: anchor.Edition.Word.Word, CEFR: anchor.Edition.Word.CEFR, ZH: wantZH,
+	}
+	if !slices.Contains(cal.Days, wantDay) || cal.FirstDate > "2020-05-10" ||
+		cal.LastDate < "2020-05-10" || cal.LastDate > "2020-05-31" {
+		t.Errorf("FetchDailyCalendar(2020-05) = %+v, want it to contain %+v within its bounds", cal, wantDay)
+	}
+	empty, err := db.FetchDailyCalendar(ctx, "1999-01-01", "1999-01-31", "1999-01-31")
+	if err != nil || empty.Days == nil || len(empty.Days) != 0 || empty.FirstDate != "" || empty.LastDate != "" {
+		t.Errorf("FetchDailyCalendar(before any edition) = (%+v, %v), want no days and no bounds", empty, err)
+	}
 }

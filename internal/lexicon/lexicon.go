@@ -61,6 +61,23 @@ type DailyEdition struct {
 	Quote    Quote  `json:"quote" yaml:"quote" xml:"quote"`
 }
 
+// CalendarDay summarizes one persisted daily edition for a month calendar.
+type CalendarDay struct {
+	Date string `json:"date" yaml:"date"`
+	Word string `json:"word" yaml:"word"`
+	CEFR string `json:"cefr,omitempty" yaml:"cefr,omitempty"`
+	ZH   string `json:"zh,omitempty" yaml:"zh,omitempty"` // First non-empty Chinese gloss.
+}
+
+// DailyCalendar lists the persisted editions of one month, oldest first, and
+// the first and last persisted edition dates overall.
+type DailyCalendar struct {
+	Month     string        `json:"month" yaml:"month"`
+	FirstDate string        `json:"first_date,omitempty" yaml:"first_date,omitempty"`
+	LastDate  string        `json:"last_date,omitempty" yaml:"last_date,omitempty"`
+	Days      []CalendarDay `json:"days" yaml:"days"`
+}
+
 // DailyResolution describes a resolved edition and its persistence status.
 type DailyResolution struct {
 	Edition      DailyEdition

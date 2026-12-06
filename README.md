@@ -12,6 +12,7 @@
 ## 核心特性
 
 - **本地零点切换与防重抽样**：默认内置 `Asia/Shanghai` 时区，每日 `00:00:00` 自动切换「今日双语一词 + 每日名言」，基于 `HMAC-SHA256` 优先从近 365 天未展示的候选项中抽取，候选用尽后选最久未展示的项，再通过 `INSERT IGNORE` 幂等持久化，同时支持历史日期回溯。
+- **每日词历日历**：每天抽中的单词固化在 `daily_editions` 中（近 365 天内不重复）；门户首页以月历形式展示所有已生成的日期及当天单词，点选即可查看当日词卡，接口 `/api/v1/daily/calendar` 按月提供同样的数据。
 - **内存快照随机抽词与前端预取**：后端不使用 SQL `ORDER BY RAND()`，而是从加载到内存的不可变词库快照中均匀无放回抽样（支持 `CEFR`、词性、考试标签、词长与可复现 `seed` 交集过滤；无过滤时直接从 ID 列表抽取，带过滤时仅线性扫描所选词池）；前端用低水位异步预取队列提前缓存后续词卡，切换时通常无需等待网络请求，并支持朗读；英式和美式音标按词条实际数据展示。
 - **双轨内容协商与 8 种输出格式**：原生支持路径后缀（`.svg`、`.md`、`.csv` 等）、`?format=` 查询参数与 [RFC 9110 `Accept` 权重协商](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Content_negotiation)，统一输出 `JSON`、`Text`、`CSV`、`XML`、`YAML`、`Markdown`、`SVG` 矢量卡片与 `JS` 网页挂件。
 - **动静物理拆分与零停机热更新**：按需运行的批处理容器 `etl-worker` 先在暂存表完成导入，再用一条 `RENAME TABLE` 同时切换五张语料表，补齐切换期间新增刊期所需的记录后递增数据版本，随后退出释放内存；常驻服务 `api-server` 仅持最小只读权限账号，通过 `sync/atomic.Pointer` 轮询版本号实现零停机快照热切换。
@@ -39,7 +40,7 @@ open-daily-english/
 │   └── version/               # 编译期 -ldflags 版本元数据注入与缓存
 ├── api/openapi.yaml           # OpenAPI 3.1 机器可读接口契约
 ├── docs/api.md                # 公共开放 API 详细参考手册
-├── web/                       # Vue 3 + TypeScript + Vite 双语门户（今日一词、词库探索与静态 API 文档）
+├── web/                       # Vue 3 + TypeScript + Vite 双语门户（今日一词与词历日历、词库探索、静态 API 文档）
 ├── scripts/                   # Python 3.15 ETL 模块（ode_etl/、run_etl.py、DDL 与授权脚本）
 ├── build/                     # 构建打包脚本（build.sh）与多架构 Dockerfile.{api,web,etl}
 ├── deployments/               # 自包含纯部署目录（docker-compose.yml、configs/、nginx/）
@@ -89,7 +90,7 @@ docker compose up -d api-server web-gateway
 
 服务就绪后可通过以下地址访问验证：
 
-- **双语门户（今日一词、词库探索与静态 API 文档）**：`http://localhost:10620/`
+- **双语门户（今日一词与词历日历、词库探索与静态 API 文档）**：`http://localhost:10620/`
 - **OpenAPI 3.1 接口规范文件**：`http://localhost:10620/openapi.yaml`
 - **健康检查探针**：网关 `http://localhost:10620/livez` 检查 API 进程存活，`http://localhost:10620/readyz` 检查数据库和快照就绪（兼容别名 `/healthz`）；也可从宿主机直连 API 的 `127.0.0.1:10621`。
 - **内部 Prometheus 指标**：见 [抓取地址与指标清单](docs/api.md#内部指标get-metrics)。

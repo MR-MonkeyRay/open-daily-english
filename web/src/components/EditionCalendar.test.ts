@@ -1,0 +1,285 @@
+/**
+ * @fileoverview Unit tests for `EditionCalendar.vue`: month grid layout, stored-edition
+ * cells, bounded month navigation, caching, rollover refresh, and failure handling.
+ */
+
+import {flushPromises, mount, type VueWrapper} from '@vue/test-utils';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composables/i18n';
+import type {DailyCalendar} from '../types';
+import EditionCalendar from './EditionCalendar.vue';
+
+const MONTHS: Record<string, DailyCalendar> = {
+  '2026-10': {
+    month: '2026-10',
+    first_date: '2026-10-20',
+    last_date: '2026-11-29',
+    days: [{date: '2026-10-20', word: 'nostalgia', cefr: 'B2', zh: '怀旧'}],
+  },
+  '2026-11': {
+    month: '2026-11',
+    first_date: '2026-10-20',
+    last_date: '2026-11-29',
+    days: [
+      {date: '2026-11-27', word: 'ephemeral', cefr: 'C2', zh: '短暂的'},
+      {date: '2026-11-28', word: 'pragmatic', cefr: 'B1'},
+      {date: '2026-11-29', word: 'serendipity', cefr: 'C1', zh: '机缘巧合'},
+    ],
+  },
+};
+
+function calendarResponse(month: string, serverDate = '2026-11-29'): Response {
+  const data = MONTHS[month] ?? {month, first_date: '2026-10-20', last_date: '2026-11-29', days: []};
+  return new Response(JSON.stringify({data, meta: {server_date: serverDate}}), {
+    status: 200,
+    headers: {'content-type': 'application/json'},
+  });
+}
+
+const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async (input) => {
+  const month = new URL(String(input), 'http://localhost').searchParams.get('month') ?? '2026-11';
+  if (month > '2026-11') {
+    return new Response(JSON.stringify({detail: 'month must be YYYY-MM not exceeding server local month'}), {
+      status: 400,
+    });
+  }
+  return calendarResponse(month);
+});
+
+function calendarUrls(): string[] {
+  return fetchMock.mock.calls.map(([u]) => String(u));
+}
+
+function mountCalendar(props: {serverDate?: string; selectedDate?: string} = {}): VueWrapper {
+  return mount(EditionCalendar, {
+    props: {serverDate: '2026-11-29', selectedDate: '2026-11-29', ...props},
+  });
+}
+
+describe('EditionCalendar.vue', () => {
+  beforeEach(() => {
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    Object.defineProperty(navigator, 'languages', {configurable: true, value: ['zh-CN']});
+    Object.defineProperty(navigator, 'language', {configurable: true, value: 'zh-CN'});
+    initLocalePreference();
+    fetchMock.mockClear();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    initLocalePreference();
+  });
+
+  it('lays out a Monday-first month with stored words, today, future days, and the viewed date', async () => {
+    const wrapper = mountCalendar({selectedDate: '2026-11-28'});
+    expect(wrapper.find('.cal-grid-skeleton').exists()).toBe(true);
+    await flushPromises();
+
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar?month=2026-11']);
+    expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
+    expect(wrapper.find('.cal-summary').text()).toContain('本月收录 3 个单词');
+    expect(wrapper.find('.cal-summary').text()).toContain('自 2026年10月20日 起每日一词');
+    expect(wrapper.findAll('.cal-weekday').map((w) => w.text())).toEqual(['一', '二', '三', '四', '五', '六', '日']);
+
+    // 2026-11-01 is a Sunday: six leading pads, then 30 days, padded to six weeks.
+    const cells = wrapper.findAll('.cal-cell');
+    expect(cells).toHaveLength(42);
+    expect(cells.slice(0, 6).every((c) => c.classes('is-padding'))).toBe(true);
+    expect(cells[6]!.text()).toBe('1');
+    expect(cells[6]!.classes()).toContain('is-weekend');
+    expect(cells[6]!.attributes('aria-hidden')).toBe('true');
+
+    const stored = wrapper.findAll('.cal-cell.has-edition');
+    expect(stored.map((c) => c.find('.cal-word').text())).toEqual(['ephemeral', 'pragmatic', 'serendipity']);
+    expect(stored[0]!.find('.cal-gloss').text()).toBe('短暂的');
+    expect(stored[0]!.find('.cal-day').attributes('data-cefr')).toBe('c');
+    expect(stored[1]!.find('.cal-day').attributes('data-cefr')).toBe('b');
+    expect(stored[1]!.find('.cal-gloss').exists()).toBe(false);
+
+    const todayCell = wrapper.find('.cal-cell.is-today');
+    expect(todayCell.find('.cal-word').text()).toBe('serendipity');
+    expect(todayCell.find('.cal-day').attributes('aria-current')).toBe('date');
+    expect(todayCell.find('.cal-day').attributes('aria-label')).toBe('2026年11月29日星期日：serendipity (C1)，今日');
+
+    const viewing = wrapper.find('.cal-cell.is-selected');
+    expect(viewing.find('.cal-word').text()).toBe('pragmatic');
+    expect(viewing.find('.cal-day').attributes('aria-label')).toContain('，正在查看');
+
+    const future = wrapper.findAll('.cal-cell.is-future');
+    expect(future.map((c) => c.text())).toEqual(['30']);
+    // Days without an edition are not buttons.
+    expect(wrapper.findAll('button.cal-day')).toHaveLength(3);
+
+    await stored[0]!.find('button').trigger('click');
+    expect(wrapper.emitted('select')).toEqual([['2026-11-27']]);
+  });
+
+  it('uses Sunday-first weeks and English labels in English', async () => {
+    setLocale('en');
+    const wrapper = mountCalendar();
+    await flushPromises();
+
+    expect(wrapper.find('.cal-title').text()).toBe('November 2026');
+    expect(wrapper.findAll('.cal-weekday').map((w) => w.text())).toEqual([
+      'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat',
+    ]);
+    expect(wrapper.findAll('.cal-cell')).toHaveLength(35);
+    expect(wrapper.findAll('.cal-cell')[0]!.text()).toBe('1');
+    expect(wrapper.find('.cal-summary').text()).toContain('3 words this month');
+    expect(wrapper.find('.cal-cell.is-today .cal-day').attributes('aria-label')).toBe(
+      'Sunday, November 29, 2026: serendipity (C1), today, now viewing',
+    );
+  });
+
+  it('navigates only between the first stored month and the server month, reusing fetched months', async () => {
+    const wrapper = mountCalendar();
+    await flushPromises();
+    const [prev, current, next] = wrapper.findAll('.cal-nav button');
+    expect(prev!.attributes('disabled')).toBeUndefined();
+    expect(current!.attributes('disabled')).toBeDefined();
+    expect(next!.attributes('disabled')).toBeDefined();
+
+    await prev!.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.cal-title').text()).toBe('2026年10月');
+    expect(wrapper.findAll('.cal-cell.has-edition').map((c) => c.find('.cal-word').text())).toEqual(['nostalgia']);
+    expect(prev!.attributes('disabled')).toBeDefined();
+    expect(next!.attributes('disabled')).toBeUndefined();
+    expect(wrapper.find('.cal-summary').text()).toContain('本月收录 1 个单词');
+
+    await current!.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
+    expect(calendarUrls()).toEqual([
+      '/api/v1/daily/calendar?month=2026-11',
+      '/api/v1/daily/calendar?month=2026-10',
+    ]);
+  });
+
+  it('follows the viewed date into another month', async () => {
+    const wrapper = mountCalendar();
+    await flushPromises();
+    await wrapper.setProps({selectedDate: '2026-10-20'});
+    await flushPromises();
+    expect(wrapper.find('.cal-title').text()).toBe('2026年10月');
+    expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('nostalgia');
+
+    // A requested date without an edition is still marked, on its blank cell.
+    await wrapper.setProps({selectedDate: '2026-10-05'});
+    expect(wrapper.find('.cal-cell.is-selected .cal-day-blank').text()).toBe('5');
+  });
+
+  it('starts from the server month when the date is unknown or the server rejects the month', async () => {
+    const unknown = mountCalendar({serverDate: '', selectedDate: ''});
+    await flushPromises();
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+    expect(unknown.find('.cal-title').text()).toBe('2026年11月');
+    // The response's server date bounds navigation until the prop arrives.
+    expect(unknown.findAll('.cal-nav button')[2]!.attributes('disabled')).toBeDefined();
+    expect(unknown.find('.cal-cell.is-today .cal-word').text()).toBe('serendipity');
+
+    fetchMock.mockClear();
+    const future = mountCalendar({serverDate: '', selectedDate: '2027-03-01'});
+    await flushPromises();
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar?month=2027-03', '/api/v1/daily/calendar']);
+    expect(future.find('.cal-title').text()).toBe('2026年11月');
+    expect(future.find('[role="alert"]').exists()).toBe(false);
+  });
+
+  it('revalidates the affected month when the server date rolls over', async () => {
+    const wrapper = mountCalendar();
+    await flushPromises();
+    await wrapper.setProps({serverDate: '2026-11-30'});
+    await flushPromises();
+    const lastCall = fetchMock.mock.calls.at(-1)!;
+    expect(String(lastCall[0])).toBe('/api/v1/daily/calendar?month=2026-11');
+    expect((lastCall[1] as RequestInit).cache).toBe('no-cache');
+    // The grid stays in place while the refresh runs.
+    expect(wrapper.find('.cal-grid-skeleton').exists()).toBe(false);
+  });
+
+  it('drops malformed days and shows a note for months without editions', async () => {
+    fetchMock.mockImplementationOnce(async () =>
+      new Response(
+        JSON.stringify({
+          data: {
+            month: '2026-11',
+            days: [
+              {date: '2026-11-03', word: 'valid'},
+              {date: '2026-12-01', word: 'other-month'},
+              {date: '2026-11-04', word: '  '},
+              {date: 'nope', word: 'bad-date'},
+              null,
+            ],
+          },
+          meta: {server_date: '2026-11-29'},
+        }),
+      ),
+    );
+    const wrapper = mountCalendar();
+    await flushPromises();
+    expect(wrapper.findAll('.cal-cell.has-edition').map((c) => c.find('.cal-word').text())).toEqual(['valid']);
+    // Without first_date there is nothing earlier to visit.
+    expect(wrapper.findAll('.cal-nav button')[0]!.attributes('disabled')).toBeDefined();
+
+    fetchMock.mockImplementationOnce(async () =>
+      new Response(JSON.stringify({data: {month: '2026-11', days: []}, meta: {}})),
+    );
+    const empty = mountCalendar();
+    await flushPromises();
+    expect(empty.find('.cal-empty-note').text()).toBe('还没有已生成的刊期');
+    expect(empty.find('.cal-summary').text()).toContain('本月暂无已生成的刊期');
+  });
+
+  it('shows a retryable error, keeping a loaded grid in place when a later month fails', async () => {
+    fetchMock.mockImplementationOnce(async () =>
+      new Response(JSON.stringify({detail: 'Calendar backend exploded'}), {status: 500}),
+    );
+    const wrapper = mountCalendar();
+    await flushPromises();
+    expect(wrapper.find('.cal-state[role="alert"]').text()).toContain('Calendar backend exploded');
+
+    await wrapper.find('.cal-state button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.cal-state').exists()).toBe(false);
+    expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
+
+    fetchMock.mockImplementationOnce(async () => {
+      throw new TypeError('network down');
+    });
+    await wrapper.findAll('.cal-nav button')[0]!.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.cal-inline-alert').text()).toContain('无法连接至后端 API 服务，日历暂不可用');
+    expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
+
+    await wrapper.find('.cal-inline-alert button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.cal-inline-alert').exists()).toBe(false);
+    expect(wrapper.find('.cal-title').text()).toBe('2026年10月');
+  });
+
+  it('ignores a slow month response after the reader moved on', async () => {
+    const pending: {releaseOctober?: () => void} = {};
+    const wrapper = mountCalendar();
+    await flushPromises();
+    fetchMock.mockImplementationOnce(
+      (input) =>
+        new Promise<Response>((resolve, reject) => {
+          const signal = (fetchMock.mock.calls.at(-1)![1] as RequestInit).signal!;
+          signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+          pending.releaseOctober = () => resolve(calendarResponse(new URL(String(input), 'http://x').searchParams.get('month')!));
+        }),
+    );
+    await wrapper.findAll('.cal-nav button')[0]!.trigger('click');
+    expect(wrapper.find('.cal-viewport').classes()).toContain('is-loading');
+    // "This month" is cached, so it cancels the October request.
+    await wrapper.findAll('.cal-nav button')[1]!.trigger('click');
+    pending.releaseOctober?.();
+    await flushPromises();
+    expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
+    expect(wrapper.find('.cal-viewport').classes()).not.toContain('is-loading');
+    expect(wrapper.findAll('.cal-cell.has-edition')).toHaveLength(3);
+  });
+});

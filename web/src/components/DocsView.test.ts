@@ -33,15 +33,16 @@ describe('DocsView.vue', () => {
     document.execCommand = originalExecCommand;
   });
 
-  it('lists all 7 endpoints including fuzzy search and matches backend /api/v1/meta JSON fields', async () => {
+  it('lists all 8 endpoints including fuzzy search and the calendar and matches backend /api/v1/meta JSON fields', async () => {
     const wrapper = mount(DocsView);
 
-    expect(wrapper.findAll('.endpoint-card')).toHaveLength(7);
-    expect(wrapper.text()).toContain('共 7 个只读业务端点');
+    expect(wrapper.findAll('.endpoint-card')).toHaveLength(8);
+    expect(wrapper.text()).toContain('共 8 个只读业务端点');
+    expect(wrapper.find('#ep-calendar').text()).toContain('/api/v1/daily/calendar');
 
     setLocale('en');
     await flushPromises();
-    expect(wrapper.text()).toContain('All 7 read-only endpoints');
+    expect(wrapper.text()).toContain('All 8 read-only endpoints');
 
     // Expand fuzzy search endpoint
     const searchCard = wrapper.find('#ep-dictionary-search');
