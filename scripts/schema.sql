@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS daily_quotes (
     KEY idx_category (category)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 6. Server-Local-Timezone Materialized Daily Editions (Immutable History)
+-- 6. Materialized Daily Editions (API Server Timezone, Immutable History)
 CREATE TABLE IF NOT EXISTS daily_editions (
     edition_date DATE NOT NULL PRIMARY KEY COMMENT 'Server host local date YYYY-MM-DD',
     word_id      INT UNSIGNED NOT NULL,

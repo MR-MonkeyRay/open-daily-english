@@ -27,8 +27,7 @@ CREATE USER IF NOT EXISTS 'ode_etl_rw'@'%' IDENTIFIED BY 'CHANGE_ME_STRONG_ETL_P
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER
   ON open_daily_english.* TO 'ode_etl_rw'@'%';
 
--- 2. 常驻公共 API 最小权限账号（仅供 7x24 运行的 api-server 使用，对应 configs/api.yaml）
--- 权限范围：全库词条/例句/名言表只读 SELECT + 仅允许向 daily_editions 表幂等写入当日刊期
+-- 2. 常驻公共 API 账号（对应 configs/api.yaml）：目标库只读，另授 daily_editions INSERT 权限。
 CREATE USER IF NOT EXISTS 'ode_api_ro'@'%' IDENTIFIED BY 'CHANGE_ME_STRONG_API_PASSWORD';
 GRANT SELECT ON open_daily_english.* TO 'ode_api_ro'@'%';
 GRANT INSERT ON open_daily_english.daily_editions TO 'ode_api_ro'@'%';
