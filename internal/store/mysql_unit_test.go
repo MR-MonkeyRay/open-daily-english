@@ -41,9 +41,9 @@ func TestResolveDailyEditionPropagatesDBErrors(t *testing.T) {
 			})
 			s := &MySQL{db: db}
 
-			ed, fallbackFrom, err := s.ResolveDailyEdition(t.Context(), tc.target, "2026-11-29", "UTC", "test-salt", snap, false)
-			if ed != nil || fallbackFrom != "" || !errors.Is(err, dbErr) || !strings.HasPrefix(err.Error(), tc.wantOperation+":") {
-				t.Errorf("ResolveDailyEdition = (%+v, %q, %v); want wrapped %s error", ed, fallbackFrom, err, tc.wantOperation)
+			resolved, err := s.ResolveDailyEdition(t.Context(), tc.target, "2026-11-29", "UTC", "test-salt", snap, false)
+			if resolved.Edition.Date != "" || resolved.Persisted || resolved.FallbackFrom != "" || !errors.Is(err, dbErr) || !strings.HasPrefix(err.Error(), tc.wantOperation+":") {
+				t.Errorf("ResolveDailyEdition = (%+v, %v); want wrapped %s error", resolved, err, tc.wantOperation)
 			}
 			if conn.queries != tc.wantQueries {
 				t.Errorf("queries = %d, want %d (stop on error without reading an edition)", conn.queries, tc.wantQueries)
@@ -146,17 +146,18 @@ func TestResolveDailyEditionWithPrunedSnapshot(t *testing.T) {
 				}
 			})
 
-			edition, fallback, err := (&MySQL{db: db}).ResolveDailyEdition(
+			resolved, err := (&MySQL{db: db}).ResolveDailyEdition(
 				t.Context(), today, today, "UTC", "test-salt", snap, false,
 			)
+			edition := resolved.Edition
 			if tc.liveWordID == 0 {
-				if edition != nil || !errors.Is(err, sql.ErrNoRows) {
+				if resolved.Persisted || edition.Date != "" || !errors.Is(err, sql.ErrNoRows) {
 					t.Fatalf("ResolveDailyEdition = (%+v, %v), want no edition and ErrNoRows", edition, err)
 				}
-			} else if err != nil || fallback != "" || edition == nil ||
+			} else if err != nil || resolved.FallbackFrom != "" || !resolved.Persisted ||
 				int64(edition.Word.ID) != tc.liveWordID || int64(edition.Quote.ID) != tc.liveWordID+10 ||
 				edition.Date != today || edition.ServerTZ != "UTC" {
-				t.Fatalf("ResolveDailyEdition = (%+v, %q, %v), want live pair for %s", edition, fallback, err, today)
+				t.Fatalf("ResolveDailyEdition = (%+v, %q, %v), want live pair for %s", edition, resolved.FallbackFrom, err, today)
 			}
 			if !slices.Equal(conn.picks, tc.wantPicks) || conn.reloads != len(tc.wantPicks)-1 || conn.recentReads != 1 {
 				t.Fatalf("picks = %v, snapshot loads = %d, recent reads = %d; want %v, %d, 1",

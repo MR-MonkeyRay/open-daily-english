@@ -60,6 +60,13 @@ type DailyEdition struct {
 	Quote    Quote  `json:"quote" yaml:"quote" xml:"quote"`
 }
 
+// DailyResolution describes a resolved edition and its persistence status.
+type DailyResolution struct {
+	Edition      DailyEdition
+	FallbackFrom string // Requested date if an earlier edition was returned.
+	Persisted    bool   // Whether the returned edition has a row in daily_editions.
+}
+
 // ResponseMeta carries server timezone, dataset version, seed, and attribution metadata.
 type ResponseMeta struct {
 	DatasetVersion    uint64 `json:"dataset_version" yaml:"dataset_version" xml:"dataset_version"`

@@ -365,7 +365,7 @@ func (s *MySQL) ResolveDailyEdition(
 	targetDate, serverToday, serverTZ, salt string,
 	snap *sampler.Snapshot,
 	includeExamples bool,
-) (*lexicon.DailyEdition, string, error) {
+) (lexicon.DailyResolution, error) {
 	var (
 		edDate  time.Time
 		wordID  uint32
@@ -379,11 +379,12 @@ func (s *MySQL) ResolveDailyEdition(
 	).Scan(&edDate, &wordID, &quoteID, &tzSaved)
 
 	fallbackFrom := ""
+	persisted := true
 	if errors.Is(err, sql.ErrNoRows) {
 		if targetDate == serverToday {
 			recentW, recentQ, rErr := s.fetchRecentDailyIDs(ctx, serverToday)
 			if rErr != nil {
-				return nil, "", rErr
+				return lexicon.DailyResolution{}, rErr
 			}
 			materialize := func(snapshot *sampler.Snapshot) error {
 				pickW, pickQ := snapshot.PickDaily(salt, serverToday, recentW, recentQ)
@@ -416,7 +417,7 @@ func (s *MySQL) ResolveDailyEdition(
 			if errors.Is(err, sql.ErrNoRows) {
 				fresh, loadErr := s.LoadSnapshot(ctx)
 				if loadErr != nil {
-					return nil, "", fmt.Errorf("reload snapshot for daily edition: %w", loadErr)
+					return lexicon.DailyResolution{}, fmt.Errorf("reload snapshot for daily edition: %w", loadErr)
 				}
 				err = materialize(fresh)
 				if errors.Is(err, sql.ErrNoRows) {
@@ -424,7 +425,7 @@ func (s *MySQL) ResolveDailyEdition(
 				}
 			}
 			if err != nil {
-				return nil, "", err
+				return lexicon.DailyResolution{}, err
 			}
 		} else {
 			fbErr := s.db.QueryRowContext(
@@ -441,37 +442,37 @@ func (s *MySQL) ResolveDailyEdition(
 			} else if errors.Is(fbErr, sql.ErrNoRows) {
 				pickW, pickQ := snap.PickDaily(salt, targetDate, nil, nil)
 				if pickW == 0 || pickQ == 0 {
-					return nil, "", errors.New("lexicon or quote pool is empty")
+					return lexicon.DailyResolution{}, errors.New("lexicon or quote pool is empty")
 				}
 				wordID, quoteID, tzSaved = pickW, pickQ, serverTZ
+				persisted = false
 			} else {
-				return nil, "", fmt.Errorf("query fallback daily edition: %w", fbErr)
+				return lexicon.DailyResolution{}, fmt.Errorf("query fallback daily edition: %w", fbErr)
 			}
 		}
 	} else if err != nil {
-		return nil, "", fmt.Errorf("query daily_editions: %w", err)
+		return lexicon.DailyResolution{}, fmt.Errorf("query daily_editions: %w", err)
 	} else {
 		targetDate = edDate.Format("2006-01-02")
 	}
 
 	words, err := s.FetchWordsByIDs(ctx, []uint32{wordID}, includeExamples)
 	if err != nil {
-		return nil, "", err
+		return lexicon.DailyResolution{}, err
 	}
 	quotes, err := s.FetchQuotesByIDs(ctx, []uint32{quoteID})
 	if err != nil {
-		return nil, "", err
+		return lexicon.DailyResolution{}, err
 	}
 	if len(words) == 0 || len(quotes) == 0 {
-		return nil, "", errors.New("daily word or quote record missing")
+		return lexicon.DailyResolution{}, errors.New("daily word or quote record missing")
 	}
 
-	return &lexicon.DailyEdition{
-		Date:     targetDate,
-		ServerTZ: tzSaved,
-		Word:     words[0],
-		Quote:    quotes[0],
-	}, fallbackFrom, nil
+	return lexicon.DailyResolution{
+		Edition:      lexicon.DailyEdition{Date: targetDate, ServerTZ: tzSaved, Word: words[0], Quote: quotes[0]},
+		FallbackFrom: fallbackFrom,
+		Persisted:    persisted,
+	}, nil
 }
 
 // FetchDailyHistory returns up to days materialized daily editions on or before beforeDate.

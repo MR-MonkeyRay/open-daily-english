@@ -133,10 +133,11 @@ Open Daily English 提供**完全免鉴权（Zero-Auth）、只读幂等**的 HT
 | 存活与就绪探针及所有 `4xx`/`5xx` 错误响应 | `no-store` | 健康状态与异常结果禁止任何中间层缓存 |
 | `GET /api/v1/meta` | `public, max-age=60` | 60 秒短缓存，兼顾高频访问性能与热更新感知 |
 | `GET /api/v1/daily`（当日刊期） | `public, max-age=<next_rollover_in_sec>` | 动态精确对齐至服务端本地午夜 `00:00:00` 准时失效 |
-| `GET /api/v1/daily?date=YYYY-MM-DD`（历史日期） | `public, max-age=86400, immutable` | 历史刊期恒定不变，启用 24 小时强缓存与 `immutable` |
+| `GET /api/v1/daily?date=YYYY-MM-DD`（返回请求日期自身的落库刊期） | `public, max-age=86400, immutable` | 已落库的历史刊期可缓存 24 小时
+| `GET /api/v1/daily?date=YYYY-MM-DD`（回退或即时合成） | `public, max-age=60` | 短缓存，便于重新检查历史缺口或数据集更新 |
 | `GET /api/v1/daily/history` | `public, max-age=300` | 5 分钟公共缓存 |
 | `GET /api/v1/words/random` / `quotes/random`（未传 `seed`） | `no-store` | 真随机探索每次请求均需返回全新抽样结果 |
-| `GET /api/v1/words/random` / `quotes/random`（携带 `seed`） | `public, max-age=86400` | 相同种子抽样结果确定性可复现，允许缓存 24 小时 |
+| `GET /api/v1/words/random` / `quotes/random`（携带 `seed`） | `public, max-age=86400` | 相同种子和筛选条件只在同一数据集版本（`meta.dataset_version`）内可复现，允许缓存 24 小时 |
 | `GET /api/v1/dictionary/{word}`（命中词条，含旧别名） | `public, max-age=86400` | 单条词典释义缓存 24 小时 |
 
 ### 限流策略说明
@@ -288,7 +289,7 @@ curl -sS "http://localhost:10620/api/v1/daily/history?days=5&format=csv"
 | 参数名 | 位置 | 类型 | 必填 / 默认值 | 取值范围与行为说明 |
 | :--- | :--- | :--- | :--- | :--- |
 | `count` | Query | `integer` | 否（默认 `1`） | 抽取词条数量，取值范围 `1`–`50`（候选池不足时返回全部匹配项） |
-| `seed` | Query | `string` | 否（默认真随机） | 任意非空字符串种子（基于 `ChaCha8` 流密码 PRNG 100% 复现抽样结果） |
+| `seed` | Query | `string` | 否（默认真随机） | 任意非空字符串种子（基于 `ChaCha8` 流密码 PRNG 在同一数据集版本内复现抽样结果） |
 | `cefr` | Query | `string` | 否（默认不限） | 逗号分隔的 CEFR 等级过滤：`A1`, `A2`, `B1`, `B2`, `C1`, `C2` |
 | `pos` | Query | `string` | 否（默认不限） | 逗号分隔的词性过滤：`n`, `v`, `adj`, `adv`, `prep`, `pron`, `conj`, `interj`, `phrase` |
 | `tag` | Query | `string` | 否（默认不限） | 逗号分隔的词书或核心词表标签（如 `cet4`, `cet6`, `ielts`, `toefl`, `gre`, `kaoyan`, `zk`, `gk`, `ngsl`, `nawl`, `bsl`；可通过 `/api/v1/meta` 查询实时列表） |

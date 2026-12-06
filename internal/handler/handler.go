@@ -57,7 +57,7 @@ type dataStore interface {
 		targetDate, todayDate, serverTZ, salt string,
 		snap *sampler.Snapshot,
 		includeExamples bool,
-	) (*lexicon.DailyEdition, string, error)
+	) (lexicon.DailyResolution, error)
 	FetchDailyHistory(ctx context.Context, beforeDate string, days int) ([]lexicon.DailyEdition, error)
 	FetchWordsByIDs(ctx context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error)
 	FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error)
@@ -272,7 +272,7 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ed, fallbackFrom, err := a.db.ResolveDailyEdition(
+	resolved, err := a.db.ResolveDailyEdition(
 		r.Context(),
 		targetDate,
 		today,
@@ -286,19 +286,22 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ed := resolved.Edition
 	ed.Word = lexicon.ProjectWord(ed.Word, includeSet, ipaVar)
 
 	if targetDate == today {
 		remSec := clock.SecondsUntilNextMidnight(now)
 		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", remSec))
-	} else {
+	} else if resolved.Persisted && resolved.FallbackFrom == "" && ed.Date == targetDate {
 		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=60")
 	}
 
-	meta := a.buildMeta(now, snap.Version, 1, "", fallbackFrom)
+	meta := a.buildMeta(now, snap.Version, 1, "", resolved.FallbackFrom)
 	meta.NextRolloverInSec = clock.SecondsUntilNextMidnight(now)
 
-	_ = formatter.Render(w, format, lexicon.Envelope{Data: ed, Meta: meta}, formatter.Options{
+	_ = formatter.Render(w, format, lexicon.Envelope{Data: &ed, Meta: meta}, formatter.Options{
 		Selector: r.URL.Query().Get("select"),
 		Theme:    r.URL.Query().Get("theme"),
 	})
@@ -341,7 +344,7 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if before == today {
-		if _, _, err := a.db.ResolveDailyEdition(r.Context(), today, today, a.clk.TimezoneName(), a.salt, snap, false); err != nil {
+		if _, err := a.db.ResolveDailyEdition(r.Context(), today, today, a.clk.TimezoneName(), a.salt, snap, false); err != nil {
 			log.Printf("[api] daily history warm-up failed: %v", err)
 		}
 	}

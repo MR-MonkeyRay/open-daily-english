@@ -26,7 +26,7 @@ type snapshotStore interface {
 		targetDate, todayDate, serverTZ, salt string,
 		snap *sampler.Snapshot,
 		includeExamples bool,
-	) (*lexicon.DailyEdition, string, error)
+	) (lexicon.DailyResolution, error)
 }
 
 // Reloader coordinates lock-free atomic.Pointer[sampler.Snapshot] swaps driven by dataset_meta.version.
@@ -156,7 +156,7 @@ func (r *Reloader) ensureTodayMaterialized(ctx context.Context, snap *sampler.Sn
 	today := clock.FormatDate(now)
 	mCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if _, _, err := r.db.ResolveDailyEdition(mCtx, today, today, r.clk.TimezoneName(), r.salt, snap, false); err != nil {
+	if _, err := r.db.ResolveDailyEdition(mCtx, today, today, r.clk.TimezoneName(), r.salt, snap, false); err != nil {
 		log.Printf("[reloader] pre-materialize warning for %s: %v", today, err)
 	}
 }

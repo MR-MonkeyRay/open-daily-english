@@ -65,28 +65,29 @@ func (m *memStore) Ping(ctx context.Context) error {
 
 func (m *memStore) ResolveDailyEdition(
 	_ context.Context,
-	targetDate, todayDate, serverTZ, _ string,
+	targetDate, _, serverTZ, _ string,
 	_ *sampler.Snapshot,
 	includeExamples bool,
-) (*lexicon.DailyEdition, string, error) {
+) (lexicon.DailyResolution, error) {
 	if m.dailyErr != nil {
-		return nil, "", m.dailyErr
+		return lexicon.DailyResolution{}, m.dailyErr
 	}
 	w := m.words[1]
 	if !includeExamples {
 		w.Examples = nil
 	}
-	fallback := ""
-	if targetDate < "2026-11-01" {
-		fallback = targetDate
+	result := lexicon.DailyResolution{
+		Edition:   lexicon.DailyEdition{Date: targetDate, ServerTZ: serverTZ, Word: w, Quote: m.quotes[10]},
+		Persisted: true,
 	}
-	_ = todayDate
-	return &lexicon.DailyEdition{
-		Date:     targetDate,
-		ServerTZ: serverTZ,
-		Word:     w,
-		Quote:    m.quotes[10],
-	}, fallback, nil
+	switch {
+	case targetDate < "2026-10-01":
+		result.Persisted = false
+	case targetDate < "2026-11-01":
+		result.FallbackFrom = targetDate
+		result.Edition.Date = "2026-10-01"
+	}
+	return result, nil
 }
 
 func (m *memStore) FetchDailyHistory(_ context.Context, beforeDate string, _ int) ([]lexicon.DailyEdition, error) {
@@ -270,9 +271,6 @@ func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
 		mux.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET historical daily status = %d, want 200", rec.Code)
-		}
-		if gotCC := rec.Header().Get("Cache-Control"); !strings.Contains(gotCC, "immutable") {
-			t.Errorf("historical Cache-Control = %q, want immutable", gotCC)
 		}
 		var env struct {
 			Data lexicon.DailyEdition `json:"data"`
@@ -667,5 +665,21 @@ func TestProbesWithNoSnapshot(t *testing.T) {
 	}
 	if got := pings.Load(); got != 1 {
 		t.Errorf("readiness probes made %d pings, want 1 shared ping", got)
+	}
+}
+
+func TestDailyCacheControl(t *testing.T) {
+	clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+	mux := handler.New(newMemStore(), memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{}).Routes()
+	for _, tc := range []struct{ date, cacheControl string }{
+		{"2026-11-29", "public, max-age=43200"},
+		{"2026-11-28", "public, max-age=86400, immutable"},
+		{"2026-10-15", "public, max-age=60"},
+		{"1999-01-01", "public, max-age=60"},
+	} {
+		rec := get(mux, "/api/v1/daily?date="+tc.date)
+		if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusOK || got != tc.cacheControl {
+			t.Errorf("date %s = status %d, Cache-Control %q; want 200, %q", tc.date, rec.Code, got, tc.cacheControl)
+		}
 	}
 }
