@@ -109,6 +109,16 @@ func TestProjectWord(t *testing.T) {
 			},
 		},
 		{
+			name:       "senses_keeps_both_languages_even_with_zh_selected",
+			include:    map[string]bool{"senses": true, "zh": true},
+			ipaVariant: "both",
+			wantCheck: func(t *testing.T, got lexicon.Word) {
+				if diff := cmp.Diff(sampleWord().Senses, got.Senses); diff != "" {
+					t.Errorf("projected senses mismatch (-want +got):\n%s", diff)
+				}
+			},
+		},
+		{
 			name:       "ipa_only_projection_strips_senses",
 			include:    map[string]bool{"ipa": true},
 			ipaVariant: "both",

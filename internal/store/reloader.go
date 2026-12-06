@@ -145,9 +145,7 @@ func (r *Reloader) midnightRolloverLoop(ctx context.Context) {
 			timer.Stop()
 			return
 		case <-timer.C:
-			if snap := r.snapPtr.Load(); snap != nil {
-				r.ensureTodayMaterialized(ctx, snap)
-			}
+			r.ensureTodayMaterialized(ctx, r.snapPtr.Load())
 		}
 	}
 }
