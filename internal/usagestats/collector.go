@@ -217,6 +217,8 @@ func filterMask(values, allowed []string) (mask uint32, dropped uint64) {
 }
 
 func addFilters(dest *map[string]uint64, names []string, mask uint32) {
+	// Filter values come from fixed whitelists and are only ranked, so they
+	// don't need a per-value hit cap.
 	if mask == 0 {
 		return
 	}

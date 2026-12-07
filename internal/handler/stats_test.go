@@ -129,6 +129,8 @@ func TestStatsRequestValidation(t *testing.T) {
 	}{
 		{"?range=2d", "", 400},
 		{"?range=", "", 400},
+		{"?range=7d&range=30d", "", 400},
+		{"?range=7d&range=7d", "", 400},
 		{"?unknown=1", "", 400},
 		{"?format=csv", "", 400},
 		{"", "text/plain", 406},
@@ -149,7 +151,11 @@ func TestStatsRequestValidation(t *testing.T) {
 				problem.Status != tc.status || rec.Header().Get("Cache-Control") != "no-store" {
 				t.Fatalf("status/headers/body = %d / %v / %s", rec.Code, rec.Header(), rec.Body)
 			}
-			if strings.HasPrefix(tc.path, "?range=") && !strings.Contains(problem.Detail, "24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y, year, today, week, month") {
+			if strings.Contains(tc.path, "&range=") {
+				if !strings.Contains(problem.Detail, "at most once") {
+					t.Errorf("problem detail does not explain repeated range: %s", problem.Detail)
+				}
+			} else if strings.HasPrefix(tc.path, "?range=") && !strings.Contains(problem.Detail, "24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y, year, today, week, month") {
 				t.Errorf("problem detail does not list allowed ranges: %s", problem.Detail)
 			}
 		})
@@ -163,6 +169,7 @@ func TestStatsRepresentations(t *testing.T) {
 		{"", "", "application/json"},
 		{"", "application/yaml", "application/yaml"},
 		{"?format=yaml", "application/json", "application/yaml"},
+		{"?format=yaml&format=json", "application/json", "application/yaml"},
 		{".yaml?format=json", "application/json", "application/yaml"},
 		{".json?format=yaml", "application/yaml", "application/json"},
 	} {

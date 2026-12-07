@@ -175,6 +175,9 @@ Go API 的三个探针均忽略查询参数并返回 `Cache-Control: no-store`�
 | `ode_snapshot_reload_failures_total` | 计数器；数据集版本检查或快照重载失败次数 |
 | `ode_readiness_probe_failures_total` | 计数器；`/readyz` 和 `/healthz` 返回 `503` 的次数 |
 | `ode_rate_limited_requests_total` | 计数器；应用层限流拒绝的请求数，不含 Nginx 拒绝的请求 |
+| `ode_usage_stats_save_failures_total` | 计数器；用量统计文件保存失败次数 |
+| `ode_usage_stats_load_failures_total` | 计数器；用量统计文件加载失败次数 |
+| `ode_usage_stats_dropped_total` | 计数器；因校验或桶上限被舍弃的统计增量数，不是请求数 |
 | `go_goroutines` | 量表；存活 goroutine 数 |
 | `go_memstats_heap_inuse_bytes` | 量表；活跃 Go 堆内存跨度占用的字节数 |
 
@@ -192,7 +195,7 @@ curl -sS "http://localhost:10620/api/v1/meta?format=yaml"
 
 ### 公开用量与语料统计：`GET /api/v1/stats`
 
-打开统计页或制作监控面板时，调用这个无需鉴权的接口即可取得调用趋势、热门筛选与词条、当前语料规模及最近刊期。`range` 只改变 `data.usage.summary`；省略时使用 `7d`。JSON 与 YAML 的响应均可使用强 `ETag` 重新验证。
+打开统计页或制作监控面板时，调用这个无需鉴权的接口即可取得调用趋势、热门筛选与词条、当前语料规模及最近刊期。`range` 只改变 `data.usage.summary`；省略时使用 `7d`，重复指定返回 `400`。JSON 与 YAML 的响应均可使用强 `ETag` 重新验证。
 
 ```bash
 curl -sS "http://localhost:10620/api/v1/stats?range=7d"
@@ -232,7 +235,7 @@ curl -sS "http://localhost:10620/api/v1/stats?range=7d"
 
 比较窗口只要有一部分早于首次采集、超出保留期，或早于小时粒度的覆盖下限，这三个字段就都为 `null`；此时不应显示变化幅度。
 
-热门筛选和热门词条每类最多返回 10 项，并要求至少跨两个聚合桶出现。小时粒度窗口还要求合计至少 3 次，日期粒度窗口要求合计至少 5 次，以降低单次查询对榜单的影响。热门词条仅统计核心每日词池中的词典查询，排名前按刷新时的词库快照剔除已移除或不再符合资格的词条；词库重载后，榜单最多滞后一个统计刷新周期。
+热门筛选和热门词条每类最多返回 10 项，并要求至少跨两个聚合桶出现。小时粒度窗口还要求合计至少 3 次，日期粒度窗口要求合计至少 5 次。随机词筛选值（CEFR、标签）来自固定白名单，只用于排行，不设每个值的命中次数上限。热门词条仅统计核心每日词池中的词典查询，排名前按刷新时的词库快照剔除已移除或不再符合资格的词条；词库重载后，榜单最多滞后一个统计刷新周期。
 
 没有符合每日抽样资格的词条时，每日抽样回退到全词库，`corpus.daily_pool_word_count` 等于 `corpus.word_count`，热门词条不采集且榜单为空。
 

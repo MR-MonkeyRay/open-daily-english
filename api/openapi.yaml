@@ -134,7 +134,7 @@ paths:
       parameters:
         - name: range
           in: query
-          description: Usage window; defaults to the last 7 local calendar days.
+          description: Usage window; defaults to the last 7 local calendar days. Repeating the parameter returns 400.
           schema:
             type: string
             enum: [24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y, today, week, month, year]

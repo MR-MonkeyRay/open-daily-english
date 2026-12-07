@@ -131,8 +131,12 @@ func (a *API) handleStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := defaultStatsRange
-	if query.Has("range") {
-		name = query.Get("range")
+	if values, specified := query["range"]; specified {
+		if len(values) != 1 {
+			formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Range Parameter", "range must be specified at most once")
+			return
+		}
+		name = values[0]
 	}
 	rangeIndex := slices.Index(statsRanges[:], name)
 	if rangeIndex < 0 {
