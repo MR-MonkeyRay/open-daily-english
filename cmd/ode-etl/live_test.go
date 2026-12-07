@@ -195,6 +195,36 @@ func TestLiveCancellationCleansStaging(t *testing.T) {
 	}
 }
 
+func TestLiveCancellationAfterCommitSucceeds(t *testing.T) {
+	cfg, observer := liveDatabase(t)
+	configPath := writeLiveConfig(t, cfg, map[string]any{"mode": "seed"})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var stdout bytes.Buffer
+	stderr := lineWriter(func(line string) {
+		if strings.Contains(line, "Cleaning up old corpus tables") {
+			meta, err := publish.DatasetMeta(t.Context(), observer)
+			if err != nil || meta.Version != 1 {
+				t.Errorf("cleanup started before commit: %+v, %v", meta, err)
+			}
+			cancel()
+		}
+	})
+	if code := run(ctx, []string{"--config", configPath}, &stdout, stderr); code != 0 || ctx.Err() == nil {
+		t.Fatalf("want successful publish despite cancellation at cleanup; exit=%d, stdout=%q", code, &stdout)
+	}
+	var got struct {
+		Version int64 `json:"version"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil || got.Version != 1 {
+		t.Fatalf("missing committed version: %q, %v", &stdout, err)
+	}
+	if _, err := publish.Verify(t.Context(), observer); err != nil {
+		t.Fatal(err)
+	}
+}
+
 type lineWriter func(string)
 
 func (write lineWriter) Write(p []byte) (int, error) {

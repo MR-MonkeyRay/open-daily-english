@@ -443,6 +443,35 @@ func TestLiveRecoverHalfFinishedSwap(t *testing.T) {
 	liveVerify(t, rw, got)
 }
 
+func TestLiveRecoverPartialOldTables(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		drop          string
+		words, quotes int64
+	}{
+		{"words without quotes", "daily_quotes_old", 1, 0},
+		{"quotes without senses", "word_senses_old", 0, 1},
+		{"quotes without words", "words_old", 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rw := liveWriter(t)
+			_, wordID, quoteID := livePrunedStaging(t, rw)
+			liveInsertEdition(t, liveConn(t, "RO", false), "2038-01-04", wordID, quoteID)
+			liveExec(t, rw, renameTables())
+			liveExec(t, rw, "DROP TABLE "+tc.drop)
+			if tc.words != 0 {
+				liveExec(t, rw, "ALTER TABLE words_old ADD COLUMN legacy_rank INT NOT NULL DEFAULT 0 AFTER word")
+			}
+			if err := recoverEditions(t.Context(), rw); err != nil {
+				t.Fatal(err)
+			}
+			liveWantInt(t, rw, tc.words, "SELECT COUNT(*) FROM words WHERE id=?", wordID)
+			liveWantInt(t, rw, tc.words, "SELECT COUNT(*) FROM word_senses WHERE word_id=?", wordID)
+			liveWantInt(t, rw, tc.quotes, "SELECT COUNT(*) FROM daily_quotes WHERE id=?", quoteID)
+		})
+	}
+}
+
 func TestLivePublishCancellationCleansStaging(t *testing.T) {
 	rw, unlock := liveLockedWriter(t)
 	input := liveInput("seed", []corpus.Word{liveWord("keep")}, nil, []corpus.Quote{liveQuote("Practice makes perfect.")})

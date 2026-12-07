@@ -47,9 +47,6 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, runne
 		})
 		err = runErr
 		if err == nil {
-			err = ctx.Err()
-		}
-		if err == nil {
 			encoder := json.NewEncoder(stdout)
 			encoder.SetEscapeHTML(false)
 			if opts.command == pipeline.Import || opts.command == pipeline.VerifyOnly {
@@ -63,7 +60,7 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, runne
 	if err == nil {
 		return 0
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		if !errors.Is(err, context.Canceled) || err.Error() != context.Canceled.Error() {
 			slog.Error(err.Error())
 		}

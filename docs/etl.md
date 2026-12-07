@@ -134,7 +134,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按来源顺序读取并归一化语料�
 | `1` | 配置、模式保护、下载、解析、数据库、校验等运行错误；发布后校验出错不会撤回已提交的版本。 |
 | `2` | 用法错误：未知/不完整参数、非法模式、非法或负数锁超时、互斥命令组合等。 |
 | `75` | `GET_LOCK` 返回 0；返回 `publish.ErrLocked`，stderr 记 `another ETL run holds the lock`，无结果 JSON。返回 NULL 等其他非 1 值是运行错误，不是 75。 |
-| `130` | SIGINT 或 SIGTERM 取消运行上下文后退出。第二个信号不会跳过清理；发布的清理边界见第 7.10 节。 |
+| `130` | SIGINT 或 SIGTERM 在提交前取消操作时退出；已提交的发布完成清理及配置的后置校验后正常返回。第二个信号不会跳过清理；发布的清理边界见第 7.10 节。 |
 
 退出依据：[`parseArgs`](../cmd/ode-etl/flags.go)、[`runWith`](../cmd/ode-etl/run.go)、[`main`](../cmd/ode-etl/main.go)、[`publish.Lock`](../internal/etl/publish/connection.go)、[`publish.Publish`](../internal/etl/publish/publish.go)。
 
@@ -549,7 +549,7 @@ license     = "CC-BY-2.0-FR"
 
 [`publish.Publish`](../internal/etl/publish/publish.go) 的顺序固定为：恢复可能中断的历史引用 → 建 staging → 写 words/senses → 写 examples/alignments → 写 quotes → `full` 模式裁剪 → 重算每日候选资格 → 原子换表、恢复历史引用、更新版本 → 删除 `_old`。
 
-进入发布时，[`publish.recoverEditions`](../internal/etl/publish/publish.go) 查询 `words_old`、`word_senses_old`、`daily_quotes_old` 是否三张都存在；只有计数恰好为 `3` 才执行历史引用恢复，然后提交。恢复逻辑见 7.9。
+进入发布时，[`publish.recoverEditions`](../internal/etl/publish/publish.go) 独立检测词条与名言的恢复条件：同时存在 `words_old` 和 `word_senses_old` 时恢复词条及释义，存在 `daily_quotes_old` 时恢复名言。恢复逻辑见 7.9。
 
 [`publish.createStaging`](../internal/etl/publish/publish.go) 首先执行一条 `DROP TABLE IF EXISTS`，删除五张 `_staging` 和五张 `_old`；随后按 `words`、`word_senses`、`examples`、`word_example_map`、`daily_quotes` 的顺序，对每张 live 表执行 `CREATE TABLE <staging> LIKE <live>` 和 `INSERT INTO <staging> SELECT * FROM <live>`。除没有自增列的 `word_example_map` 外，再读取 live 表的 `SHOW CREATE TABLE`，用正则 `\bAUTO_INCREMENT=(\d+)` 找到高水位，匹配到时执行 `ALTER TABLE <staging> AUTO_INCREMENT = <值>`（未匹配则不执行）。该步骤保留自增高水位，避免从 `MAX(id) + 1` 重新分配而复用此前已删除的 ID。整组操作结束后提交；DDL 本身在 MySQL/MariaDB 上也会隐式提交。
 
@@ -671,24 +671,22 @@ END
 
 改名后立即调用 [`publish.restoreEditions`](../internal/etl/publish/publish.go)，处理 staging 裁剪扫描结束后 API 可能新建的刊期，以及前一次中断后仍引用旧 ID 的刊期：
 
-1. 对 `daily_editions` 中所有 distinct `word_id`，若新 live `words` 缺该 ID，从 `word_senses_old` 把该 ID 的全部 senses `INSERT INTO word_senses SELECT s.*`。
-2. 对 words 和 quotes 分别处理：若新 live 缺 `daily_editions` 引用的 ID，则从对应 `_old` `INSERT ... SELECT prior.*` 恢复整行。
+1. 对 `daily_editions` 中所有 distinct `word_id`，若新 live `words` 缺该 ID，从 `word_senses_old` 插入该 ID 的全部释义。
+2. 对 words 和 quotes 分别处理：若新 live 缺 `daily_editions` 引用的 ID，则从对应 `_old` 恢复。插入和读取均显式列出新旧表的共有列（从 `information_schema.COLUMNS` 获取）：忽略旧表独有的列，新表独有的列使用默认值。
 
 恢复不复制例句关联、不重新计算已恢复词的候选资格；`daily_editions` 本身不写入。恢复完成后统计 live `words`、`examples`、`daily_quotes` 行数，分别成为 `word_count`、`example_count`、`quote_count`。然后 upsert `dataset_meta(id=1)`：首个版本写 `version=1`、三个计数、`source_tag` 到 `etl_source_ts`、fingerprint 到 `etl_fingerprint`；已有行则 `version = version + 1` 并覆盖上述五个值。刊期引用修复、计数、版本更新和读回 version 在同一事务内进行；换名成功后此事务不会被取消打断。依据：[`publish.atomicPublish`](../internal/etl/publish/publish.go)。
 
-最后用一条 `DROP TABLE words_old, word_senses_old, examples_old, word_example_map_old, daily_quotes_old` 删除旧快照，并返回版本及计数；删除前若已取消则保留 `_old`。删除没有额外的显式 `COMMIT`，但 `DROP TABLE` 是隐式提交的 DDL。
+最后用一条 `DROP TABLE words_old, word_senses_old, examples_old, word_example_map_old, daily_quotes_old` 删除旧快照，并返回版本及计数；版本已提交，删除使用独立的 30 秒超时，不受运行取消影响。删除失败会报出快照已发布但 `_old` 仍残留。删除没有额外的显式 `COMMIT`，但 `DROP TABLE` 是隐式提交的 DDL。
 
 ### 7.10 失败清理与崩溃恢复
 
 [`publish.Publish`](../internal/etl/publish/publish.go) 遇到错误（含中断）时，在仍持有锁的会话上使用独立的 30 秒上下文先 `ROLLBACK`，成功后用 `DROP TABLE IF EXISTS` 删除五张 `_staging`。不删除 `_old`：换名成功后，恢复或更新版本仍可能失败。若清理也失败，将 `could not clean up ETL staging tables` 及其原因与原错误一同报告。正在执行的 SQL 批次先完成或回滚，不因取消丢失连接及会话锁；解析、扫描和批次之间会观察取消。
 
 - **换表前崩溃**：live 快照未变；下次开始时清掉遗留 staging/old 后重建。下载缓存和数据库发布是两个独立原子边界。
-- **`RENAME` 后、恢复完成前崩溃**：新表已 live，`_old` 保留；下次 `publish.recoverEditions` 仅在 `words_old`、`word_senses_old`、`daily_quotes_old` 三者都存在时补回刊期引用并提交，然后 `publish.createStaging` 才删除全部 `_old` 并复制当前 live。
+- **`RENAME` 后、恢复完成前崩溃**：新表已 live，`_old` 保留；下次 `publish.recoverEditions` 按第 7.3 节的条件分别补回刊期引用并提交，然后 `publish.createStaging` 才删除全部 `_old` 并复制当前 live。
 - **`RENAME` 后、`dataset_meta` 提交前崩溃**：live 数据已经改变，但 dataset version/fingerprint 可能仍是旧值；下次恢复历史引用并重新发布，最终再递增版本。换表 DDL 与 `dataset_meta` 更新不是同一个可回滚事务。
 - **版本提交后、`_old` 删除前崩溃**：live 和元数据已经完成；下次会先恢复历史引用，再在创建 staging 时删除 `_old`。遗留 `_old` 禁止跳过，下次实际导入会重新发布并递增版本（第 8 节）。
 - **并发运行**：同一数据库的同名 advisory lock 串行化整个过程；锁随连接断开自动释放。不同数据库的锁名不同，互不阻塞。
-
-一个重要实现边界是：恢复函数要求三张关键 `_old` 同时存在；只剩其中一部分时不恢复，而 `publish.createStaging` 随后会把残留 `_old` 删除。测试恢复时分别构造三张关键旧表齐全、部分缺失两种状态。
 
 ### 7.11 发布后数据库校验
 
@@ -737,7 +735,7 @@ END
 ## 9. 与旧版 Python ETL 的差异
 
 - **运行与配置**：镜像和发行包使用 Go `ode-etl`，内嵌 SQL 与种子语料。容器外的默认配置从工作目录查找；调试上限和锁超时受 Go `int` 范围限制。`verify-full` 的 CA 文件不接受 OpenSSL 专用的 `TRUSTED CERTIFICATE` 块。
-- **CLI 和中断**：新增 `--version`；结果 JSON 的键和值类型不变，但键顺序和空白可能不同。SIGINT 和 SIGTERM 都走取消和清理路径，显式退出 `130`，不打印堆栈。
+- **CLI 和中断**：新增 `--version`；结果 JSON 的键和值类型不变，但键顺序和空白可能不同。SIGINT 和 SIGTERM 都走取消和清理路径，提交前因取消退出 `130`，不打印堆栈。
 - **下载与解析**：下载在改名前同步临时文件，使用第 4.4 节的分阶段超时和代理设置；ManyThings ZIP 不支持 lzma 等额外压缩方式。超出 Go `int` 的 Collins 值在解析阶段报错，不等到数据库写入；超出范围的频率排名只影响 CEFR 推断。
 - **发布**：在单一数据库会话中通过客户端参数插值分块执行批量 SQL；换名后刊期引用修复与版本更新在同一事务中完成，取消不会打断该事务。对齐遇到合法但非对象的 `exchange_json` 时返回解析错误，而非旧版的未捕获异常；格式错误的 JSON 仍忽略。
 - **升级**：管线版本的计算输入已改变，**升级后的首次 Go 导入会重新发布一次**，即使上游未变；后续仍按第 8.2 节的指纹规则跳过。对已有完整词库，启动引导只做所需迁移，不会因此自动重导。

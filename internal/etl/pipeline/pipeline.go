@@ -147,7 +147,11 @@ func (r Runner) Run(ctx context.Context, cfg config.Config, opts Options) (any, 
 			return nil, err
 		}
 		if cfg.ETL.VerifyAfterImport {
-			if err := verifyAfter(ctx, conn, "Post-import"); err != nil {
+			verifyCtx := ctx
+			if _, published := result.(importResult); published {
+				verifyCtx = context.WithoutCancel(ctx)
+			}
+			if err := verifyAfter(verifyCtx, conn, "Post-import"); err != nil {
 				return nil, err
 			}
 		}
@@ -169,6 +173,7 @@ func (r Runner) bootstrap(ctx context.Context, conn *sql.Conn, cfg config.JobSet
 		if _, err := r.importCorpus(ctx, conn, cfg, config.ModeSeed, bootstrapTag, true); err != nil {
 			return bootstrapResult{}, err
 		}
+		ctx = context.WithoutCancel(ctx) // The seed snapshot has committed.
 		meta, err = publish.DatasetMeta(ctx, conn)
 		if err != nil {
 			return bootstrapResult{}, err

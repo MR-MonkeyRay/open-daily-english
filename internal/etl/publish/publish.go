@@ -53,7 +53,7 @@ type writtenKeys struct {
 // migration, the fingerprint decision, and any post-publish verification.
 func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary, err error) {
 	defer func() {
-		if err == nil {
+		if err == nil || summary.Version != 0 {
 			return
 		}
 		cleanup, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
@@ -156,39 +156,76 @@ func createStaging(ctx context.Context, conn *sql.Conn) error {
 	return exec("COMMIT")
 }
 
-func restoreEditions(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO word_senses
-		SELECT s.* FROM (SELECT DISTINCT word_id FROM daily_editions) d
-		JOIN word_senses_old s ON s.word_id = d.word_id
-		LEFT JOIN words w ON w.id = d.word_id WHERE w.id IS NULL`); err != nil {
-		return err
+// editionColumns returns explicit target and source column lists. Columns
+// dropped from the live schema may still exist in a recovered _old table.
+func editionColumns(ctx context.Context, tx *sql.Tx, table string) (string, string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT live.COLUMN_NAME FROM information_schema.COLUMNS live
+		JOIN information_schema.COLUMNS old ON old.TABLE_SCHEMA = live.TABLE_SCHEMA
+			AND old.TABLE_NAME = ? AND old.COLUMN_NAME = live.COLUMN_NAME
+		WHERE live.TABLE_SCHEMA = DATABASE() AND live.TABLE_NAME = ?
+		ORDER BY live.ORDINAL_POSITION`, table+"_old", table)
+	if err != nil {
+		return "", "", err
 	}
-	for _, pair := range [][2]string{{"words", "word_id"}, {"daily_quotes", "quote_id"}} {
-		table, key := pair[0], pair[1]
-		query := fmt.Sprintf(`INSERT INTO %[1]s SELECT prior.*
-			FROM (SELECT DISTINCT %[2]s FROM daily_editions) d
-			JOIN %[1]s_old prior ON prior.id = d.%[2]s
-			LEFT JOIN %[1]s current_row ON current_row.id = d.%[2]s
-			WHERE current_row.id IS NULL`, table, key)
-		if _, err := tx.ExecContext(ctx, query); err != nil {
+	var target, source []string
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			break
+		}
+		name = "`" + strings.ReplaceAll(name, "`", "``") + "`"
+		target = append(target, name)
+		source = append(source, "prior."+name)
+	}
+	return strings.Join(target, ", "), strings.Join(source, ", "), errors.Join(err, rows.Close(), rows.Err())
+}
+
+func restoreEditions(ctx context.Context, tx *sql.Tx, words, quotes bool) error {
+	restore := func(table, join string) error {
+		target, source, err := editionColumns(ctx, tx, table)
+		if err != nil {
 			return err
 		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO "+table+" ("+target+") SELECT "+source+join)
+		return err
+	}
+	if words {
+		// Restore senses first, while the missing words can still be identified.
+		if err := restore("word_senses", `
+			FROM (SELECT DISTINCT word_id FROM daily_editions) d
+			JOIN word_senses_old prior ON prior.word_id = d.word_id
+			LEFT JOIN words w ON w.id = d.word_id WHERE w.id IS NULL`); err != nil {
+			return err
+		}
+		if err := restore("words", `
+			FROM (SELECT DISTINCT word_id FROM daily_editions) d
+			JOIN words_old prior ON prior.id = d.word_id
+			LEFT JOIN words w ON w.id = d.word_id WHERE w.id IS NULL`); err != nil {
+			return err
+		}
+	}
+	if quotes {
+		return restore("daily_quotes", `
+			FROM (SELECT DISTINCT quote_id FROM daily_editions) d
+			JOIN daily_quotes_old prior ON prior.id = d.quote_id
+			LEFT JOIN daily_quotes q ON q.id = d.quote_id WHERE q.id IS NULL`)
 	}
 	return nil
 }
 
 func recoverEditions(ctx context.Context, conn *sql.Conn) error {
 	return batch(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
-		var n int
-		err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
-			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('words_old', 'word_senses_old', 'daily_quotes_old')`).Scan(&n)
+		var words, quotes bool
+		err := tx.QueryRowContext(ctx, `SELECT
+			COUNT(CASE WHEN TABLE_NAME IN ('words_old', 'word_senses_old') THEN 1 END) = 2,
+			COUNT(CASE WHEN TABLE_NAME = 'daily_quotes_old' THEN 1 END) = 1
+			FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = DATABASE()
+				AND TABLE_NAME IN ('words_old', 'word_senses_old', 'daily_quotes_old')`).Scan(&words, &quotes)
 		if err != nil {
 			return err
 		}
-		if n == 3 {
-			return restoreEditions(ctx, tx)
-		}
-		return nil
+		return restoreEditions(ctx, tx, words, quotes)
 	})
 }
 
@@ -213,7 +250,7 @@ func atomicPublish(ctx context.Context, conn *sql.Conn, sourceTag string, finger
 	// only the repair and metadata update share a rollback boundary.
 	var summary Summary
 	err := batch(sqlCtx, conn, func(ctx context.Context, tx *sql.Tx) error {
-		if err := restoreEditions(ctx, tx); err != nil {
+		if err := restoreEditions(ctx, tx, true, true); err != nil {
 			return err
 		}
 		if err := readCounts(ctx, tx, &summary, false); err != nil {
@@ -238,11 +275,11 @@ func atomicPublish(ctx context.Context, conn *sql.Conn, sourceTag string, finger
 	if err != nil {
 		return Summary{}, fmt.Errorf("finish corpus swap: %w", err)
 	}
-	if err := ctx.Err(); err != nil {
-		return Summary{}, err
+	slog.Info("Cleaning up old corpus tables")
+	cleanup, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	defer cancel()
+	if _, err := conn.ExecContext(cleanup, "DROP TABLE "+strings.Join(swapNames("_old"), ", ")); err != nil {
+		return summary, fmt.Errorf("snapshot was published but old corpus tables (_old) remain: %w", err)
 	}
-	if _, err := conn.ExecContext(sqlCtx, "DROP TABLE "+strings.Join(swapNames("_old"), ", ")); err != nil {
-		return Summary{}, fmt.Errorf("drop old corpus tables: %w", err)
-	}
-	return summary, ctx.Err()
+	return summary, nil
 }
