@@ -87,6 +87,7 @@ func Migrate(ctx context.Context, conn *sql.Conn, initSchema bool) error {
 		}
 	}
 	if initSchema {
+		slog.InfoContext(ctx, "Applying idempotent schema from embedded sql/schema.sql")
 		return applySQLFile(ctx, conn, "schema.sql")
 	}
 	return ctx.Err()
