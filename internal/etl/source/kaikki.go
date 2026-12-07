@@ -22,6 +22,8 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/pystr"
 )
 
+var kaikkiLineLimit = 256 << 20
+
 // ParseKaikki streams English entries from JSONL or JSONL.GZ. maxRows limits
 // the number of words yielded after filtering; nil means unlimited.
 func ParseKaikki(path string, maxRows *int) corpus.Words {
@@ -56,11 +58,14 @@ func readKaikki(path string, maxRows *int, yield func(corpus.Word, error) bool) 
 	r := bufio.NewReader(input)
 	count := 0
 	for line := 1; ; line++ {
-		raw, err := r.ReadBytes('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
+		raw, err := readKaikkiLine(r, line)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-		if len(raw) == 0 || maxRows != nil && count >= *maxRows {
+		if maxRows != nil && count >= *maxRows {
 			return nil
 		}
 		// bytes.strip() is ASCII-only; pass nonblank lines to JSON verbatim.
@@ -76,6 +81,37 @@ func readKaikki(path string, maxRows *int, yield func(corpus.Word, error) bool) 
 			if !yield(word, nil) {
 				return nil
 			}
+		}
+	}
+}
+
+// ReadSlice exposes at most one buffered fragment at a time. Check the
+// limit before appending it to the line; do not retain the LF delimiter.
+func readKaikkiLine(r *bufio.Reader, lineNo int) ([]byte, error) {
+	var line []byte
+	for {
+		fragment, err := r.ReadSlice('\n')
+		if err == nil {
+			fragment = fragment[:len(fragment)-1]
+		}
+		if len(fragment) > kaikkiLineLimit-len(line) {
+			return nil, lineLimitError(lineNo, kaikkiLineLimit)
+		}
+		switch {
+		case err == nil:
+			if line == nil {
+				return fragment, nil
+			}
+			return appendLineBytes(line, fragment, kaikkiLineLimit), nil
+		case errors.Is(err, io.EOF):
+			if len(line) == 0 && len(fragment) == 0 {
+				return nil, io.EOF
+			}
+			return appendLineBytes(line, fragment, kaikkiLineLimit), nil
+		case errors.Is(err, bufio.ErrBufferFull):
+			line = appendLineBytes(line, fragment, kaikkiLineLimit)
+		default:
+			return nil, err
 		}
 	}
 }

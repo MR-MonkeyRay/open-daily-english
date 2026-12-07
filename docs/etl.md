@@ -275,7 +275,7 @@ User-Agent: OpenDailyEnglish-ETL (+https://github.com/MR-MonkeyRay/open-daily-en
 
 ## 5. 上游解析器
 
-ECDICT、lemma、两份 CEFR CSV 和 ManyThings 文本通过 [`source.textReader`](../internal/etl/source/text.go) 按 UTF-8 解码：非法字节序列以 U+FFFD 替换。[`source.dictReader`](../internal/etl/source/csv.go) 保留 Python `csv.DictReader` 的引号、双引号转义和引号内换行语义。文本规范化、POS 归一、释义拆分、标签、CEFR 推断、例句评分和 SHA-1 的精确定义见第 6 节。
+ECDICT、lemma、两份 CEFR CSV 和 ManyThings 文本通过 [`source.textReader`](../internal/etl/source/text.go) 按 UTF-8 解码：非法字节序列以 U+FFFD 替换。每个物理行最多读取 16 MiB（按解码前的字节计，不含 CR、LF 或 CRLF 行结束符）；超限报错并指出文件与从 1 开始的物理行号。CSV 引号内换行也计入物理行号，原有字段上限不变。[`source.dictReader`](../internal/etl/source/csv.go) 保留 Python `csv.DictReader` 的引号、双引号转义和引号内换行语义。文本规范化、POS 归一、释义拆分、标签、CEFR 推断、例句评分和 SHA-1 的精确定义见第 6 节。
 
 ### 5.1 `lemma.en.txt`：变体到词元
 
@@ -330,7 +330,7 @@ collins, oxford_3000, pos_mask, tag_csv, exchange, senses
 
 ### 5.4 Kaikki JSONL / JSONL.GZ
 
-`source.ParseKaikki` 仅当路径最终后缀**恰好**为 `.gz` 时用 gzip 解压，否则按未压缩二进制文件读取。空 gzip 文件视为空输入，允许 gzip 成员间有零字节填充。仅用 ASCII 空白判断物理行是否为空，非空行原样交给 JSON 解码器（无 UTF-8 替换）；坏 JSON、坏 gzip 或 I/O 错误均向上传播。`max_rows` 限制的是**已产出记录数**，每次取出一行后、解析前检查；空行和所有被过滤行不消耗额度。来源：[`source.ParseKaikki`](../internal/etl/source/kaikki.go)。
+`source.ParseKaikki` 仅当路径最终后缀**恰好**为 `.gz` 时用 gzip 解压，否则按未压缩二进制文件读取。空 gzip 文件视为空输入，允许 gzip 成员间有零字节填充。每个解压后的物理行最多读取 256 MiB（不含 LF）；超限报错并指出文件与从 1 开始的行号。仅用 ASCII 空白判断物理行是否为空，非空行原样交给 JSON 解码器（无 UTF-8 替换）；坏 JSON、坏 gzip 或 I/O 错误均向上传播。`max_rows` 限制的是**已产出记录数**，每次取出一行后、解析前检查；空行和所有被过滤行不消耗额度。来源：[`source.ParseKaikki`](../internal/etl/source/kaikki.go)。
 
 仅接受 `obj.get('lang_code') == 'en'`；缺失视为不匹配。顶层必须是 JSON 对象；重复键以后值为准。内部字段按需读取，实际访问的字段类型不符可报错。词头取 `(obj.get('word') or '').strip()`，随后计算 `sw`；`sw` 为空或 Unicode 码点数 `> 96` 跳过。POS 取 `normalize.CanonicalizePOS(obj.get('pos') or 'n')`。
 
@@ -357,7 +357,7 @@ collins, oxford_3000, pos_mask, tag_csv, exchange, senses
 
 ### 5.5 ManyThings ZIP / TSV
 
-`source.ParseManyThings` 在路径后缀**恰好**为 `.zip` 时按 ZIP 处理，否则按普通 UTF-8 TSV 文本处理；单独的前导点不算后缀。ZIP 按归档顺序选第一个以小写 `.txt` 结尾且转小写后不含 `about` 的成员名；同名成员重复时读最后一项。找不到则不产生记录，其余候选忽略。成员只读取、不解包到磁盘，不限制成员路径；压缩方式支持 stored、deflate 和 bzip2，其他格式（如 lzma）报错。ZIP、成员或文本读取错误向上传播。来源：[`source.ParseManyThings`](../internal/etl/source/manythings.go)。
+`source.ParseManyThings` 在路径后缀**恰好**为 `.zip` 时按 ZIP 处理，否则按普通 UTF-8 TSV 文本处理；单独的前导点不算后缀。ZIP 按归档顺序选第一个以小写 `.txt` 结尾且转小写后不含 `about` 的成员名；同名成员重复时读最后一项。找不到则报 `contains no corpus .txt member`，其余候选忽略。归档最多允许 10,000 项，读取所选成员时最多允许解压 1 GiB，超过即报错。成员只读取、不解包到磁盘，不限制成员路径；压缩方式支持 stored、deflate 和 bzip2，其他格式（如 lzma）报错。ZIP、成员或文本读取错误向上传播。来源：[`source.ParseManyThings`](../internal/etl/source/manythings.go)。
 
 逐物理行处理；`max_rows` 在所有解析和过滤前按从零开始的原始行号检查，所以空行、坏行、低分行和重复行均消耗额度。每行先 `rstrip('\r\n')`，再按所有 `\t` 分割；不足两列跳过，多余列除第三列外忽略。第一、二列分别经 `normalize.NormalizeText` 得到 `en_text`、`zh_text`；存在第三列时也规范化为 `raw_attr`，否则为空字符串。
 

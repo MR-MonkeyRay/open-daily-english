@@ -18,6 +18,11 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/pystr"
 )
 
+var (
+	manyThingsZIPEntries       = 10_000
+	manyThingsZIPBytes   int64 = 1 << 30
+)
+
 // ParseManyThings streams bilingual examples from a TSV file or the first
 // corpus member of a ZIP. maxRows limits raw lines; nil means unlimited.
 func ParseManyThings(path string, maxRows *int) corpus.Examples {
@@ -38,6 +43,9 @@ func readManyThings(path string, maxRows *int, yield func(corpus.Example, error)
 		}
 		// We stream the member without extracting it, so its path is immaterial.
 		defer func() { _ = z.Close() }()
+		if len(z.File) > manyThingsZIPEntries {
+			return fmt.Errorf("zip contains more than %d entries", manyThingsZIPEntries)
+		}
 		const zipBzip2 = 12
 		z.RegisterDecompressor(zipBzip2, func(r io.Reader) io.ReadCloser {
 			return io.NopCloser(bzip2.NewReader(r))
@@ -55,7 +63,7 @@ func readManyThings(path string, maxRows *int, yield func(corpus.Example, error)
 			}
 		}
 		if member == nil {
-			return nil
+			return errors.New("contains no corpus .txt member")
 		}
 		input, err = member.Open()
 		if err != nil {
@@ -68,7 +76,28 @@ func readManyThings(path string, maxRows *int, yield func(corpus.Example, error)
 		}
 	}
 	defer func() { _ = input.Close() }()
-	return streamManyThings(input, maxRows, yield)
+	var reader io.Reader = input
+	if corpusSuffix(path) == ".zip" {
+		reader = &zipMemberReader{limited: io.LimitedReader{R: input, N: manyThingsZIPBytes}}
+	}
+	return streamManyThings(reader, maxRows, yield)
+}
+
+type zipMemberReader struct {
+	limited io.LimitedReader
+}
+
+func (r *zipMemberReader) Read(p []byte) (int, error) {
+	if r.limited.N > 0 || len(p) == 0 {
+		return r.limited.Read(p)
+	}
+	// Do not accept a file as complete simply because it reached the limit.
+	var extra [1]byte
+	n, err := io.ReadFull(r.limited.R, extra[:])
+	if n != 0 {
+		return 0, fmt.Errorf("zip member exceeds %d decompressed bytes", manyThingsZIPBytes)
+	}
+	return 0, err
 }
 
 // A leading dot alone does not denote an extension in pathlib.Path.suffix.

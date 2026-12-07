@@ -1423,7 +1423,9 @@
       }
     ]
   },
-  "manythings_no_corpus": [],
+  "manythings_no_corpus": {
+    "error": "contains no corpus .txt member"
+  },
   "manythings_tsv": [
     {
       "attribution": "Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR",

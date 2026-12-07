@@ -45,6 +45,7 @@ func (r *csvReader) readRecord() ([]string, error) {
 		field = field[:0]
 	}
 
+	// Enforce the physical line limit before interpreting CSV quoting.
 	for {
 		line, err := r.text.readLine()
 		if err != nil {

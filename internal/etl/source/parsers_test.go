@@ -93,7 +93,12 @@ func TestParserGoldens(t *testing.T) {
 				}
 				compareGolden(t, expected, map[string]string{"error": "JSONDecodeError"})
 			case "manythings_no_corpus":
-				compareGolden(t, expected, exampleRows(t, ParseManyThings(fixture("cmn-eng-no-corpus.zip"), nil)))
+				_, err := firstResult(t, ParseManyThings(fixture("cmn-eng-no-corpus.zip"), nil))
+				if err == nil {
+					t.Fatal("archive without a corpus returned no error")
+				}
+				_, reason, _ := strings.Cut(err.Error(), ": ")
+				compareGolden(t, expected, map[string]string{"error": reason})
 			case "manythings_zip":
 				compareGolden(t, expected, exampleRows(t, ParseManyThings(fixture("cmn-eng.zip"), nil)))
 			case "manythings_tsv":
@@ -344,5 +349,122 @@ func BenchmarkParseECDICT50000(b *testing.B) {
 		if count != 50000 {
 			b.Fatalf("parsed %d words; want 50000", count)
 		}
+	}
+}
+
+func TestTextParsersRejectOversizedPhysicalLines(t *testing.T) {
+	t.Cleanup(func() { textLineLimit = 16 << 20 })
+	textLineLimit = 16
+	long := strings.Repeat("x", textLineLimit+1)
+	for _, tc := range []struct {
+		name, text string
+		line       int
+		parse      func(t *testing.T, path string) error
+	}{
+		{"ecdict.csv", "word,definition\r\nword,\"short\r\n" + long, 3, func(t *testing.T, path string) error {
+			_, err := firstResult(t, ParseECDICT(path, nil, nil, nil))
+			return err
+		}},
+		{"cefr.csv", "headword,CEFR\r" + long + "\r", 2, func(_ *testing.T, path string) error {
+			_, err := LoadCEFRMap(path, "")
+			return err
+		}},
+		{"lemma.txt", "example->sample\n" + long, 2, func(_ *testing.T, path string) error {
+			_, err := LoadLemmaLookup(path)
+			return err
+		}},
+		{"manythings.txt", "\n" + long, 2, func(t *testing.T, path string) error {
+			_, err := firstResult(t, ParseManyThings(path, nil))
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.parse(t, writeInput(t, tc.name, tc.text))
+			if err == nil || !strings.Contains(err.Error(), tc.name) ||
+				!strings.Contains(err.Error(), fmt.Sprintf("line %d exceeds 16 bytes", tc.line)) {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestKaikkiPhysicalLineLimit(t *testing.T) {
+	t.Cleanup(func() { kaikkiLineLimit = 256 << 20 })
+	kaikkiLineLimit = 8192
+	// A blank line at the limit must pass; a larger one must fail even
+	// though it would otherwise be skipped without attempting to decode it.
+	limit := strings.Repeat(" ", kaikkiLineLimit)
+	for _, suffix := range []string{".jsonl", ".jsonl.gz"} {
+		t.Run(suffix, func(t *testing.T) {
+			data := limit + "\n" + limit + " "
+			if strings.HasSuffix(suffix, ".gz") {
+				var compressed bytes.Buffer
+				w := gzip.NewWriter(&compressed)
+				if _, err := io.WriteString(w, data); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+				data = compressed.String()
+			}
+			name := "kaikki" + suffix
+			_, err := firstResult(t, ParseKaikki(writeInput(t, name, data), nil))
+			if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "line 2 exceeds 8192 bytes") {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestManyThingsZIPLimits(t *testing.T) {
+	t.Cleanup(func() {
+		manyThingsZIPEntries = 10_000
+		manyThingsZIPBytes = 1 << 30
+	})
+	const line = "This is a useful example.\t这是个有用的例子。\n"
+	manyThingsZIPEntries = 1
+	manyThingsZIPBytes = int64(len(line))
+	makeArchive := func(t *testing.T, count int, data string) string {
+		t.Helper()
+		var buf bytes.Buffer
+		z := zip.NewWriter(&buf)
+		for i := range count {
+			w, err := z.Create(fmt.Sprintf("corpus%d.txt", i))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(w, data); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return writeInput(t, "limited.zip", buf.String())
+	}
+
+	if rows := exampleRows(t, ParseManyThings(makeArchive(t, 1, line), nil)); len(rows) != 1 {
+		t.Fatalf("archive at both limits yielded %d rows, want 1", len(rows))
+	}
+	for _, tc := range []struct {
+		name, data, want string
+		entries          int
+	}{
+		{"entries", line, "zip contains more than 1 entries", 2},
+		{"decompressed bytes", line + "x", "decompressed bytes", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := makeArchive(t, tc.entries, tc.data)
+			for _, err := range ParseManyThings(path, nil) {
+				if err != nil {
+					if !strings.Contains(err.Error(), tc.want) {
+						t.Fatalf("error = %v, want %q", err, tc.want)
+					}
+					return
+				}
+			}
+			t.Fatal("oversized archive did not return an error")
+		})
 	}
 }
