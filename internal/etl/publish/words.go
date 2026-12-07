@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
@@ -43,7 +44,7 @@ func (ids *wordIDs) has(id int64) bool {
 	return bits != nil && bits[offset>>6]&(uint64(1)<<(offset&63)) != 0
 }
 
-func upsertWords(ctx context.Context, conn *sql.Conn, words corpus.Words, written *wordIDs, budget packetBudget) (int, error) {
+func upsertWords(ctx context.Context, conn *sql.Conn, words corpus.Words, written *wordIDs, budget packetBudget, start time.Time) (int, error) {
 	if words == nil {
 		return 0, nil
 	}
@@ -65,6 +66,9 @@ func upsertWords(ctx context.Context, conn *sql.Conn, words corpus.Words, writte
 		if len(buffer) == batchSize {
 			if err := flushWords(ctx, conn, buffer, written, budget); err != nil {
 				return count, err
+			}
+			if count%100_000 == 0 {
+				logStage(ctx, start, fmt.Sprintf("Staged %d word records", count))
 			}
 			buffer = buffer[:0]
 		}

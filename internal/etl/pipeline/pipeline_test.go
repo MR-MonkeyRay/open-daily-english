@@ -4,8 +4,10 @@
 package pipeline
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,6 +65,10 @@ func TestFullGuardsBeforeConnecting(t *testing.T) {
 }
 
 func TestCorpusStreams(t *testing.T) {
+	var logs bytes.Buffer
+	prior := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prior) })
 	paths := make(map[string]string, len(source.Manifest))
 	for _, upstream := range source.Manifest {
 		paths[upstream.Name] = filepath.Join(goldenFixtureDir, upstream.Filename)
@@ -80,6 +86,7 @@ func TestCorpusStreams(t *testing.T) {
 		{config.ModeFull, []string{"lanternfish", "Orbit", "tagged-ipa", "journey", "serendipity"}, 7},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
+			logs.Reset()
 			cfg := config.JobSettings{KaikkiJSONLPath: &path}
 			if tc.mode == config.ModeIncremental {
 				limit := 2
@@ -134,6 +141,17 @@ func TestCorpusStreams(t *testing.T) {
 			}
 			if quotes != 12 {
 				t.Errorf("got %d quotes, want 12 seed quotes", quotes)
+			}
+			counts := []string{"Seed: 36 words", "Seed: 23 examples", "Seed: 12 quotes"}
+			if tc.mode == config.ModeFull {
+				counts = append(counts, "ECDICT: 28 words", "Kaikki: 6 English words", "ManyThings: 7 examples")
+			} else {
+				counts = append(counts, "ECDICT: 1 words", "ManyThings: 1 examples")
+			}
+			for _, want := range counts {
+				if !strings.Contains(logs.String(), want) {
+					t.Errorf("source counts are missing %q: %s", want, &logs)
+				}
 			}
 		})
 	}

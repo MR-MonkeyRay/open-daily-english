@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
 )
@@ -49,10 +50,15 @@ type writtenKeys struct {
 	quotes   map[string]struct{}
 }
 
+func logStage(ctx context.Context, start time.Time, message string) {
+	slog.InfoContext(ctx, fmt.Sprintf("%s (elapsed %s)", message, time.Since(start).Round(time.Millisecond)))
+}
+
 // Publish copies the live corpus, stages input, and publishes the new snapshot.
 // The caller must hold Lock on conn for the surrounding run, including
 // migration, the fingerprint decision, and any post-publish verification.
 func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary, err error) {
+	start := time.Now()
 	defer func() {
 		if err == nil || summary.Version != 0 {
 			return
@@ -75,7 +81,7 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 		return Summary{}, fmt.Errorf("recover edition references: %w", err)
 	}
 	var copied copiedRows
-	if err := createStaging(ctx, conn, input.Mode == "full", &copied); err != nil {
+	if err := createStaging(ctx, conn, input.Mode == "full", &copied, start); err != nil {
 		return Summary{}, fmt.Errorf("create staging: %w", err)
 	}
 	budget, err := sessionBudget(context.WithoutCancel(ctx), conn)
@@ -86,20 +92,24 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 	if input.Mode == "full" {
 		written = writtenKeys{&wordIDs{pages: make(map[int64]*[1 << (wordIDPageShift - 6)]uint64)}, make(map[string]struct{}), make(map[string]struct{})}
 	}
-	words, err := upsertWords(ctx, conn, input.Words, written.words, budget)
+	logStage(ctx, start, "Staging words and senses")
+	words, err := upsertWords(ctx, conn, input.Words, written.words, budget, start)
 	if err != nil {
 		return Summary{}, fmt.Errorf("stage words and senses: %w", err)
 	}
+	logStage(ctx, start, "Staging examples and alignments")
 	examples, links, err := upsertExamples(ctx, conn, input.Examples, input.LemmaLookup, written.examples, budget)
 	if err != nil {
 		return Summary{}, fmt.Errorf("stage examples and alignments: %w", err)
 	}
+	logStage(ctx, start, "Staging quotes")
 	quotes, err := upsertQuotes(ctx, conn, input.Quotes, written.quotes, budget)
 	if err != nil {
 		return Summary{}, fmt.Errorf("stage quotes: %w", err)
 	}
 	slog.Info(fmt.Sprintf("Staged %d words, %d examples (%d alignments), and %d quotes", words, examples, links, quotes))
 	if input.Mode == "full" {
+		logStage(ctx, start, "Pruning staging tables")
 		if !input.AllowShrink {
 			if err := guardShrink(ctx, conn, written, copied); err != nil {
 				return Summary{}, err
@@ -109,20 +119,21 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 			return Summary{}, err
 		}
 	}
+	logStage(ctx, start, "Recomputing daily eligibility")
 	if err := recomputeEligibility(ctx, conn); err != nil {
 		return Summary{}, fmt.Errorf("recompute daily eligibility: %w", err)
 	}
 	if input.SourceTag == "" {
 		input.SourceTag = "mode:" + input.Mode
 	}
-	return atomicPublish(ctx, conn, input.SourceTag, input.Fingerprint)
+	return atomicPublish(ctx, conn, input.SourceTag, input.Fingerprint, start)
 }
 
 var autoIncrement = regexp.MustCompile(`\bAUTO_INCREMENT=([0-9]+)`)
 
 type copiedRows struct{ words, examples int64 }
 
-func createStaging(ctx context.Context, conn *sql.Conn, rebuildSenses bool, copied *copiedRows) error {
+func createStaging(ctx context.Context, conn *sql.Conn, rebuildSenses bool, copied *copiedRows, start time.Time) error {
 	sqlCtx := context.WithoutCancel(ctx)
 	exec := func(query string) error {
 		if err := ctx.Err(); err != nil {
@@ -136,6 +147,11 @@ func createStaging(ctx context.Context, conn *sql.Conn, rebuildSenses bool, copi
 	}
 	for _, live := range liveTables {
 		staging := live + "_staging"
+		if rebuildSenses && live == "word_senses" {
+			logStage(ctx, start, "Creating empty "+staging)
+		} else {
+			logStage(ctx, start, "Copying "+live+" into "+staging)
+		}
 		if err := exec("CREATE TABLE " + staging + " LIKE " + live); err != nil {
 			return err
 		}
@@ -261,7 +277,8 @@ func renameTables() string {
 	return "RENAME TABLE " + strings.Join(parts, ", ")
 }
 
-func atomicPublish(ctx context.Context, conn *sql.Conn, sourceTag string, fingerprint *string) (Summary, error) {
+func atomicPublish(ctx context.Context, conn *sql.Conn, sourceTag string, fingerprint *string, start time.Time) (Summary, error) {
+	logStage(ctx, start, "Swapping corpus tables")
 	if err := ctx.Err(); err != nil {
 		return Summary{}, err
 	}
@@ -299,7 +316,7 @@ func atomicPublish(ctx context.Context, conn *sql.Conn, sourceTag string, finger
 	if err != nil {
 		return Summary{}, fmt.Errorf("finish corpus swap: %w", err)
 	}
-	slog.Info("Cleaning up old corpus tables")
+	logStage(ctx, start, "Cleaning up old corpus tables")
 	cleanup, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 	defer cancel()
 	if _, err := conn.ExecContext(cleanup, "DROP TABLE "+strings.Join(swapNames("_old"), ", ")); err != nil {

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-sql-driver/mysql"
 
@@ -414,7 +415,7 @@ func TestLiveLateEditionRestoredAtSwap(t *testing.T) {
 	ro := liveConn(t, "RO", false)
 	liveInsertEdition(t, ro, "2038-01-03", wordID, quoteID)
 
-	got, err := atomicPublish(t.Context(), rw, "mode:full", nil)
+	got, err := atomicPublish(t.Context(), rw, "mode:full", nil, time.Now())
 	if want := (Summary{Version: 2, WordCount: 2, ExampleCount: 1, QuoteCount: 2}); err != nil || got != want {
 		t.Fatalf("atomicPublish = (%+v, %v), want (%+v, nil)", got, err, want)
 	}

@@ -79,6 +79,21 @@ func TestLiveCommandLifecycle(t *testing.T) {
 	if !strings.Contains(log, "Post-bootstrap verification passed:") || strings.Contains(log, "Fetching upstream") {
 		t.Fatalf("bootstrap log: %s", log)
 	}
+	for _, want := range []string{
+		"Copying words into words_staging (elapsed ",
+		"Copying word_senses into word_senses_staging (elapsed ",
+		"Copying examples into examples_staging (elapsed ",
+		"Copying word_example_map into word_example_map_staging (elapsed ",
+		"Copying daily_quotes into daily_quotes_staging (elapsed ",
+		"Staging words and senses (elapsed ", "Staging examples and alignments (elapsed ",
+		"Staging quotes (elapsed ", "Recomputing daily eligibility (elapsed ",
+		"Swapping corpus tables (elapsed ", "Cleaning up old corpus tables (elapsed ",
+		"Seed: 36 words", "Seed: 23 examples", "Seed: 12 quotes",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("bootstrap log missing %q: %s", want, log)
+		}
+	}
 	got, log = invoke(0, "--bootstrap", "--force")
 	wantDocument(got, `{"bootstrap":"initialized","dataset_version":1,"upstream_mode":"full","upstream_pending":true}`)
 	if strings.Contains(log, "Post-bootstrap verification passed:") {

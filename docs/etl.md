@@ -127,7 +127,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按来源顺序读取并归一化语料�
 | `--migrate-only` | `{"migrated": true}`（即使无需迁移仍为 true） |
 | `--bootstrap` | `{"bootstrap": "seeded", "dataset_version": 1, "upstream_pending": true, "upstream_mode": "full"}`（`bootstrap` 为 `seeded` 或 `initialized`，`upstream_pending` 为布尔，`upstream_mode` 为目标模式字符串） |
 
-日志走 stderr，级别 INFO 及以上，格式为 `<时间> <级别> [ode-etl] <消息>`，记录连接目标/用户/模式/配置路径（不打印密码）、迁移、抓取、暂存汇总、跳过或校验结果。普通导入和引导的附加校验只写日志。用法错误将 usage 和错误写到 stderr；运行错误也写到 stderr，不生成错误 JSON 或打印堆栈。依据：[`configureLogging`](../cmd/ode-etl/logging.go)、[`runWith`](../cmd/ode-etl/run.go)。
+日志走 stderr，级别 INFO 及以上，格式为 `<时间> <级别> [ode-etl] <消息>`，记录连接目标/用户/模式/配置路径（不打印密码）、迁移、抓取、各来源有效记录数、暂存汇总、跳过或校验结果。从开始发布计时，逐表记录暂存复制（或创建空释义表），再记录词条与释义、例句与对齐、名言、裁剪、资格重算、换表及清理阶段的起点；暂存词条每处理 100,000 条报告一次累计数。普通导入和引导的附加校验只写日志。用法错误将 usage 和错误写到 stderr；运行错误也写到 stderr，不生成错误 JSON 或打印堆栈。依据：[`configureLogging`](../cmd/ode-etl/logging.go)、[`runWith`](../cmd/ode-etl/run.go)。
 
 | 退出码 | 条件 |
 | :--- | :--- |
@@ -582,7 +582,7 @@ ON DUPLICATE KEY UPDATE
 
 写词后用本批所有 `word` 执行 `SELECT id, word ... WHERE word IN (...)`，构造从词头到 ID 的映射；任何词无法解析 ID 时报 `could not resolve headword ID for <word>`。`full` 模式把解析到的所有 ID 加入 `written_words`。
 
-每条输入 sense 是四元组 `(pos, zh_def, en_def, source)`，`sort_order` 是词义在该条记录内的零基下标。唯一键 `(word_id, pos, sort_order)` 冲突时，`zh_def`、`en_def` 仅以非 `NULL` 新值覆盖，`source` 总以新值覆盖；本轮没有对应新 sense 的旧 sense 不会因此删除。`full` 只在清理孤儿时删除没有对应词条的 sense。依据：[`publish.insertSenses`](../internal/etl/publish/upsert_sql.go)。
+每条输入 sense 是四元组 `(pos, zh_def, en_def, source)`，`sort_order` 是词义在该条记录内的零基下标。唯一键 `(word_id, pos, sort_order)` 冲突时，`zh_def`、`en_def` 仅以非 `NULL` 新值覆盖，`source` 总以新值覆盖；`seed` 和 `incremental` 保留本轮未触碰的旧释义；`full` 从空释义表重建，见第 7.7 节。依据：[`publish.insertSenses`](../internal/etl/publish/upsert_sql.go)。
 
 ```sql
 ON DUPLICATE KEY UPDATE
@@ -718,7 +718,7 @@ WHERE w.id BETWEEN ? AND ?
 依据：[`runWith`](../cmd/ode-etl/run.go)、[`publish.DatasetMeta`](../internal/etl/publish/meta.go)、[`pipeline.Runner.bootstrap`](../internal/etl/pipeline/pipeline.go)。
 
 1. `--bootstrap` 取同一个 ETL 锁，先探测迁移及按需建表。查询 `dataset_meta WHERE id = 1` 中的 `version, word_count, example_count, quote_count, etl_source_ts, etl_fingerprint`；无行时版本/计数视为 0，两项 `etl_*` 视为 NULL。
-2. **只用 `version == 0` 判断是否种子发布**，不检查语料表是否为空。版本为 0 时运行 `Runner.importCorpus`（强制 `seed` 发布，来源标记为 `bootstrap:seed`），重读元数据并返回 `bootstrap: "seeded"`；否则返回 `"initialized"`，不恢复残留换表。仅 `seeded` 且 `verify_after_import` 为 true 时执行后置校验。
+2. **只用 `version == 0` 判断是否种子发布**，不检查语料表是否为空。版本为 0 时调用 `importCorpus`（强制 `seed` 发布，来源标记为 `bootstrap:seed`），重读元数据并返回 `bootstrap: "seeded"`；否则返回 `"initialized"`，不恢复残留换表。仅 `seeded` 且 `verify_after_import` 为 true 时执行后置校验。
 3. `upstream_pending` 当且仅当目标模式不是 `seed` 且元数据标记仍为 `bootstrap:seed`；`upstream_mode` 始终回显目标模式。本命令不下载，也不启动后台导入，由调用方安排。普通 `--mode seed` 使用不同的 `mode:seed` 标记。
 
 启用 bootstrap 且写配置是普通文件、命令可执行时，[`internal/bootstrap`](../internal/bootstrap/bootstrap.go) 在 API 启动时监督 `ode-etl --bootstrap` 子进程；写凭据仅由 ETL 读取，不进入 HTTP 进程。若返回 `upstream_pending: true`，API 在后台启动目标模式，成功后立即触发词库重载。锁冲突或同步失败时记日志，可手动重试；没有定时同步。Alpine 镜像的 `/usr/local/bin/ode-etl` 以 `nice -n 10` 执行 `/usr/local/libexec/open-daily-english/ode-etl`。依据：[`Dockerfile.api`](../build/package/Dockerfile.api)。

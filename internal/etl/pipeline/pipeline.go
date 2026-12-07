@@ -290,7 +290,9 @@ func importCorpus(ctx context.Context, conn *sql.Conn, in publish.Input, force b
 func corpusInput(ctx context.Context, cfg config.JobSettings, mode, tag, fp string, paths map[string]string) (publish.Input, error) {
 	in := publish.Input{
 		Mode: mode, SourceTag: tag, Fingerprint: &fp,
-		Words: seed.Words(), Examples: seed.Examples(), Quotes: seed.Quotes(),
+		Words:    countRecords(ctx, "Seed", "words", seed.Words()),
+		Examples: countRecords(ctx, "Seed", "examples", seed.Examples()),
+		Quotes:   countRecords(ctx, "Seed", "quotes", seed.Quotes()),
 	}
 	if mode != config.ModeSeed {
 		cefr, err := source.LoadCEFRMap(paths["cefrj"], paths["octanove_c1c2"])
@@ -305,20 +307,20 @@ func corpusInput(ctx context.Context, cfg config.JobSettings, mode, tag, fp stri
 		if err := requireRecords(ctx, "ECDICT", "words", upstream); err != nil {
 			return publish.Input{}, err
 		}
-		words := []corpus.Words{upstream}
+		words := []corpus.Words{countRecords(ctx, "ECDICT", "words", upstream)}
 		if mode == config.ModeFull && cfg.KaikkiJSONLPath != nil {
 			kaikki := source.ParseKaikki(*cfg.KaikkiJSONLPath, nil)
 			if err := requireRecords(ctx, "Kaikki", "English words", kaikki); err != nil {
 				return publish.Input{}, err
 			}
-			words = append(words, kaikki)
+			words = append(words, countRecords(ctx, "Kaikki", "English words", kaikki))
 		}
 		examples := source.ParseManyThings(paths["manythings_cmn"], cfg.MaxUpstreamExamples)
 		if err := requireRecords(ctx, "ManyThings", "examples", examples); err != nil {
 			return publish.Input{}, err
 		}
 		in.Words = corpus.Concat(append(words, in.Words)...)
-		in.Examples = corpus.Concat(examples, in.Examples)
+		in.Examples = corpus.Concat(countRecords(ctx, "ManyThings", "examples", examples), in.Examples)
 	}
 
 	return in, nil
@@ -335,4 +337,17 @@ func requireRecords[T any](ctx context.Context, name, unit string, records iter.
 		return err
 	}
 	return fmt.Errorf("upstream %s yielded no usable %s", name, unit)
+}
+
+func countRecords[T any](ctx context.Context, source, unit string, stream iter.Seq2[T, error]) iter.Seq2[T, error] {
+	return func(yield func(T, error) bool) {
+		count := 0
+		for record, err := range stream {
+			if !yield(record, err) || err != nil {
+				return
+			}
+			count++
+		}
+		slog.InfoContext(ctx, fmt.Sprintf("%s: %d %s", source, count, unit))
+	}
 }
