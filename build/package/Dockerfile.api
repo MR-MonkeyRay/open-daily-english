@@ -34,33 +34,50 @@ RUN ver="${VERSION:-$(tr -d '[:space:]' < VERSION)}" \
     -o /out/api-server \
     ./cmd/api-server
 
-FROM alpine:3.24
+FROM python:3.15-slim
 
 ARG VERSION
 ARG GIT_COMMIT
 LABEL org.opencontainers.image.title="open-daily-english api-server" \
-      org.opencontainers.image.description="Open Daily English public read-only HTTP API" \
+      org.opencontainers.image.description="Open Daily English HTTP API with embedded corpus ETL" \
       org.opencontainers.image.source="https://github.com/MR-MonkeyRay/open-daily-english" \
       org.opencontainers.image.licenses="GPL-3.0-only" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${GIT_COMMIT}"
 
-ENV TZ=Asia/Shanghai
+ENV TZ=Asia/Shanghai \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
-RUN apk add --no-cache ca-certificates tzdata wget \
-    && (addgroup -g 1000 -S ode || true) \
-    && (adduser -u 1000 -S -G ode -H -s /sbin/nologin ode || true) \
-    && mkdir -p /etc/open-daily-english /var/lib/open-daily-english \
-    && chown -R 1000:1000 /etc/open-daily-english /var/lib/open-daily-english
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata \
+    && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder --chown=1000:1000 /out/api-server /usr/local/bin/api-server
+COPY scripts/requirements.txt /tmp/etl-requirements.txt
+RUN pip install --no-cache-dir --require-hashes -r /tmp/etl-requirements.txt \
+    && rm /tmp/etl-requirements.txt \
+    && (groupadd -g 1000 ode || true) \
+    && (useradd -u 1000 -g 1000 -M -s /usr/sbin/nologin ode || true) \
+    && mkdir -p /etc/open-daily-english /var/lib/open-daily-english /work/data \
+    && chown 1000:1000 /etc/open-daily-english /var/lib/open-daily-english /work/data
+
+# Keep executables and ETL source owned by root.
+COPY --from=builder /out/api-server /usr/local/bin/api-server
+COPY scripts/ode_etl /opt/open-daily-english/etl/ode_etl
+COPY scripts/run_etl.py scripts/schema.sql /opt/open-daily-english/etl/
+COPY scripts/migrations /opt/open-daily-english/etl/migrations
+COPY build/package/ode-etl /usr/local/bin/ode-etl
 COPY LICENSE /usr/share/licenses/open-daily-english/LICENSE
 COPY --chown=1000:1000 deployments/configs/api.example.yaml /etc/open-daily-english/api.yaml
+COPY --chown=1000:1000 deployments/configs/etl.example.yaml /etc/open-daily-english/etl.example.yaml
+RUN chmod 0755 /usr/local/bin/api-server /usr/local/bin/ode-etl \
+    && find /opt/open-daily-english -type d -exec chmod 0755 {} + \
+    && find /opt/open-daily-english -type f -exec chmod 0644 {} +
 
 USER 1000:1000
 EXPOSE 10621
 
-HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget -qO- http://127.0.0.1:10621/readyz >/dev/null || exit 1
+HEALTHCHECK --interval=15s --timeout=3s --start-period=60s --retries=3 \
+    CMD ["api-server", "-healthcheck", "-config", "/etc/open-daily-english/api.yaml"]
 
 ENTRYPOINT ["/usr/local/bin/api-server", "-config", "/etc/open-daily-english/api.yaml"]

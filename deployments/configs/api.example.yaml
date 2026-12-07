@@ -53,6 +53,18 @@ database:
   read_timeout: 5s
   write_timeout: 5s
 
+# 首次启动数据初始化（可选）。整段保持注释时使用下列内置默认值；未挂载 etl.yaml 时会自动跳过。
+# bootstrap:
+#   # 是否由 api-server 监督 ode-etl 完成迁移、快速种子导入与后台上游同步（默认 true）
+#   enabled: true
+#   # 种子导入后的上游同步模式（可选值：seed | incremental | full；默认 full）
+#   mode: "full"
+#   # ode-etl 可执行文件与独立写入配置路径
+#   etl_command: "/usr/local/bin/ode-etl"
+#   etl_config: "/etc/open-daily-english/etl.yaml"
+#   # 等待另一个 ETL 任务释放数据库锁的最长时间（必须 >= 0；传给 ETL 时按整秒向上取整；默认 10m）
+#   lock_timeout: 10m
+
 lexicon:
   # 每日词卡确定性抽样的哈希盐值（非空字符串；相同日期与盐值生成固定刊期，更换后不影响已落库的刊期，生产环境请替换为随机密钥）
   daily_secret_salt: "open-daily-english-v1"

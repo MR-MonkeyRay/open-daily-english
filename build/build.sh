@@ -178,7 +178,7 @@ build_container_images() {
     platform_args=(--platform "${platforms}")
   fi
 
-  local -a services=("api-server:Dockerfile.api" "web-gateway:Dockerfile.web" "etl-worker:Dockerfile.etl")
+  local -a services=("api-server:Dockerfile.api" "web-gateway:Dockerfile.web")
   local entry
   for entry in "${services[@]}"; do
     local svc="${entry%%:*}"

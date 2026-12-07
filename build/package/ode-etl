@@ -1,0 +1,3 @@
+#!/bin/sh
+
+PYTHONPATH=/opt/open-daily-english/etl exec nice -n 10 python3 /opt/open-daily-english/etl/run_etl.py "$@"

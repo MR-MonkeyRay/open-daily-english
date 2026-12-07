@@ -4,6 +4,7 @@ GO ?= go
 PYTHON ?= python3
 NPM ?= npm
 COMPOSE_FILE := deployments/docker-compose.yml
+ETL_MODE ?= incremental
 RACE_FLAG := $(shell [ "$$($(GO) env CGO_ENABLED)" = "1" ] && echo "-race")
 
 all: fmt vet test build-api build-web
@@ -49,7 +50,7 @@ compose-up: deploy-init
 	docker compose -f $(COMPOSE_FILE) up -d api-server web-gateway
 
 compose-etl: deploy-init
-	docker compose -f $(COMPOSE_FILE) --profile etl run --rm etl-worker
+	docker compose -f $(COMPOSE_FILE) exec api-server ode-etl --mode $(ETL_MODE)
 
 compose-down:
 	docker compose -f $(COMPOSE_FILE) down
