@@ -9,6 +9,7 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/google/renameio/v2 v2.0.2
 	go.yaml.in/yaml/v4 v4.0.0
+	golang.org/x/text v0.44.0
 )
 
 require filippo.io/edwards25519 v1.2.0 // indirect

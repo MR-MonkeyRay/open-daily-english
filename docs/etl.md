@@ -733,7 +733,8 @@ END
 - **默认配置路径**：若 `/etc/open-daily-english` 是目录，仍使用其下的 `etl.yaml`，即使文件不存在也不回退。否则从进程工作目录查找 `deployments/configs/etl.yaml`；若不存在，使用 `deployments/configs/etl.example.yaml`。Go 不再从 Python 模块位置推导仓库根目录。从其他目录启动时可用 `--config` 指定路径。
 - **配置值**：Go 保留黄金样例涉及的 PyYAML 标量语义（包括未加引号的 `on/off` 转布尔和重复键后值覆盖），并支持六十进制整数。`max_upstream_words` 和 `max_upstream_examples` 超出 Go 的 `int` 范围时报配置错误，而不是使用 Python 的任意精度整数。
 - **数据库 TLS**：`verify-full` 在省略 `ca_file` 时由 Go TLS 使用系统根证书。自定义 CA 文件应使用标准 PEM 证书块；Go 不接受 OpenSSL 专用的 `TRUSTED CERTIFICATE` 块。
-- **ECDICT 整数**：Go 保留 Unicode 十进制数字（`Nd`，如全角数字）的解析。Python 的 `.isdigit()` 也接受 `²` 等非十进制字符，但随后的 `int()` 会报错；Go 将无法解析的字段视为 `0`。
-- **管线版本**：改用嵌入 SQL、嵌入种子 JSON、手动递增的 `normalize.RulesRevision`、`version.Current()` 的 version + commit 做 SHA-256。外层指纹输入与跳过规则保留；切换 Go 后首次实际导入预期会重新发布。
+- **ECDICT 整数**：`pystr.ParseDigits` 按十进制解析 Unicode `Nd` 数字（包括混合字形）。空值、符号、空白、下划线，以及 `²` 等能通过 `.isdigit()` 却不能被 `int()` 解析的字符，都返回 `(0, false)`，供调用方按 `0` 处理。超过 Python 默认的 4,300 位限制或超出 Go `int` 范围也按 `0` 处理。
+- **Unicode 归一化**：当前 Go 与 `x/text` 使用 Unicode 17.0 数据，与生成黄金文件的 Python 3.15 基线一致。长组合序列保持 Python NFKC 的行为：不额外插入 U+034F，保留输入中已有的 U+034F。
+- **管线版本**：改用嵌入 SQL、嵌入种子 JSON、`normalize.RulesRevision`、`version.Current()` 的 version + commit 做 SHA-256。每次归一化规则变化（包括影响结果的 Unicode 数据更新）都须手动递增 `RulesRevision`。外层指纹输入与跳过规则保留；切换 Go 后首次实际导入预期会重新发布。
 - **信号**：SIGINT 和 SIGTERM 都取消 Go 运行上下文；发布器在批边界停止，用独立短时上下文清理 `_staging`，保留恢复所需的 `_old`，显式退出 `130`。
 - **打包**：用 `go:embed` 读取 `internal/etl/publish/sql/` 的 schema 和 001–006 迁移；并存期间测试 SQL 与 Python 目录逐字节相同。种子一次性导出至 `internal/etl/seed/seed_corpus.json` 并嵌入，保留所有字段和顺序；移除 Python 后该 JSON 成为权威来源。API 进程仍监督独立的 `ode-etl` 子进程，数据库写凭据不进入 HTTP 进程。
