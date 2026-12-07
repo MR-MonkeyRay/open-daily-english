@@ -106,6 +106,7 @@ build_release_packages() {
   local ver
   ver="$(resolve_version)"
   local dist_dir="${REPO_ROOT}/dist"
+  local sql_dir="${REPO_ROOT}/internal/etl/publish/sql"
 
   rm -rf "${dist_dir}"
   mkdir -p "${dist_dir}"
@@ -117,7 +118,7 @@ build_release_packages() {
     local stage_name="open-daily-english-${ver}-linux-${arch}"
     local stage_dir="${dist_dir}/${stage_name}"
     mkdir -p "${stage_dir}/bin" "${stage_dir}/deployments/configs" \
-      "${stage_dir}/deployments/nginx" "${stage_dir}/scripts"
+      "${stage_dir}/deployments/nginx" "${stage_dir}/scripts" "${stage_dir}/sql/migrations"
 
     build_go_binaries linux "${arch}" "${stage_dir}/bin" ./cmd/api-server ./cmd/ode-etl
 
@@ -126,6 +127,8 @@ build_release_packages() {
     cp -a "${REPO_ROOT}/deployments/configs/"*.example.yaml "${stage_dir}/deployments/configs/"
 
     cp -a "${REPO_ROOT}/scripts/grants.example.sql" "${stage_dir}/scripts/"
+    cp "${sql_dir}/schema.sql" "${stage_dir}/sql/"
+    cp "${sql_dir}/migrations/"*.sql "${stage_dir}/sql/migrations/"
 
     cp -a "${REPO_ROOT}/api" "${stage_dir}/api"
     cp -a "${REPO_ROOT}/docs" "${stage_dir}/docs"

@@ -289,6 +289,8 @@ make images
 
 `make package` 生成的 Linux `amd64` / `arm64` 发行归档均包含 `bin/api-server` 与 `bin/ode-etl`。Alpine 3.24 API 镜像内置两个静态 Go 二进制，由 `root:root` 持有：`/usr/local/bin/api-server` 和 `/usr/local/libexec/open-daily-english/ode-etl`。容器中的命令 `/usr/local/bin/ode-etl` 通过 `nice -n 10` 执行后者。
 
+若设置 `etl.init_schema: false`，请由数据库管理员在导入前应用所需的表结构和迁移。Linux 发行归档中的 SQL 位于 `sql/schema.sql` 和 `sql/migrations/*.sql`；API 镜像中的相同文件位于 `/usr/local/share/open-daily-english/sql/`，运行用户可读但不可写。
+
 ### 参与贡献
 
 提交 Pull Request 前，请确保本地通过以下全部校验：

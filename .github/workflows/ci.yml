@@ -234,8 +234,14 @@ jobs:
           docker build -f build/package/Dockerfile.api -t "$registry/api-server:$ODE_VERSION" .
           docker build -f build/package/Dockerfile.web -t "$registry/web-gateway:$ODE_VERSION" .
 
-      - name: Verify embedded ETL image ownership and permissions
+      - name: Verify ETL image files, ownership and permissions
+        working-directory: .
         run: |
+          sql_dir=internal/etl/publish/sql
+          sql_files=(schema.sql)
+          for migration in "$sql_dir"/migrations/*.sql; do
+            sql_files+=("${migration#"$sql_dir"/}")
+          done
           docker run --rm --entrypoint sh "ghcr.io/mr-monkeyray/open-daily-english/api-server:$ODE_VERSION" -eu -c '
             for executable in /usr/local/bin/api-server /usr/local/bin/ode-etl /usr/local/libexec/open-daily-english/ode-etl; do
               test "$(stat -c "%u:%g %a" "$executable")" = "0:0 755"
@@ -252,9 +258,21 @@ jobs:
               test "$(stat -c "%u:%g" "$dir")" = "1000:1000"
               test -w "$dir"
             done
+            sql_dir=/usr/local/share/open-daily-english/sql
+            for dir in "$sql_dir" "$sql_dir/migrations"; do
+              test "$(stat -c "%u:%g %a" "$dir")" = "0:0 755"
+              test ! -w "$dir"
+            done
+            for path in "$@"; do
+              sql_file="$sql_dir/$path"
+              test -f "$sql_file"
+              test "$(stat -c "%u:%g %a" "$sql_file")" = "0:0 644"
+              test -r "$sql_file"
+              test ! -w "$sql_file"
+            done
             test ! -e /opt/open-daily-english
             ! command -v python3
-          '
+          ' sh "${sql_files[@]}"
 
       - name: Verify both Go binary architectures for each image platform
         working-directory: .
@@ -491,6 +509,20 @@ jobs:
           VERSION: ${{ steps.check.outputs.version }}
           GIT_COMMIT: ${{ steps.check.outputs.commit_short }}
         run: ./build/build.sh package
+
+      - name: Verify the schema and migrations in both Linux release archives
+        if: steps.check.outputs.should_publish == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          sql_dir=internal/etl/publish/sql
+          for arch in amd64 arm64; do
+            name="open-daily-english-${VERSION}-linux-${arch}"
+            for file in "$sql_dir/schema.sql" "$sql_dir"/migrations/*.sql; do
+              tar -xOf "dist/$name.tar.gz" "$name/sql/${file#"$sql_dir"/}" | cmp "$file" -
+            done
+          done
 
       - name: Set up QEMU for multi-platform builds
         if: steps.check.outputs.should_publish == 'true'
