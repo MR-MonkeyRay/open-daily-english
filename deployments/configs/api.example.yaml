@@ -62,7 +62,8 @@ database:
 #   # 镜像中的 ode-etl 入口（以 nice -n 10 运行）与仅由 ETL 子进程读取的写入配置路径
 #   etl_command: "/usr/local/bin/ode-etl"
 #   etl_config: "/etc/open-daily-english/etl.yaml"
-#   # 等待另一个 ETL 任务释放数据库锁的最长时间（必须 >= 0；传给 ETL 时按整秒向上取整；默认 10m）
+#   # 等待 ETL 数据库锁的时长（必须 >= 0，按整秒向上取整；默认 10m）
+#   # 同步引导最多等待 30s；后台导入使用完整配置值。0s 表示不等待。
 #   lock_timeout: 10m
 
 lexicon:

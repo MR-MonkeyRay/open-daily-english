@@ -71,6 +71,52 @@ func TestRunSnapshotFailureWithLiveMySQL(t *testing.T) {
 	checkRunWorkersStopped(t)
 }
 
+func TestRunAfterBootstrapLockBusyWithLiveMySQL(t *testing.T) {
+	mysqlPort := liveMySQLPort(t)
+	for _, database := range []string{"open_daily_english", "information_schema"} {
+		t.Run(database, func(t *testing.T) {
+			dir := t.TempDir()
+			command := filepath.Join(dir, "ode-etl")
+			if err := os.WriteFile(command, []byte("#!/bin/sh\nexit 75\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			port := availableLoopbackPort(t)
+			path := withBootstrapConfig(t, liveConfig(t, port, mysqlPort, database, time.Second), command)
+			server, cancel := startTestRun(t, path, func() {})
+			addr := httpAddr(port)
+			if database == "open_daily_english" {
+				waitForReadiness(t, testHTTPClient(t), addr, server.done)
+				cancel()
+				awaitTestDone(t, server.done, "shutdown")
+				if server.err != nil {
+					t.Fatalf("run() = %v, want clean shutdown", server.err)
+				}
+			} else {
+				awaitTestDone(t, server.done, "startup failure")
+				var dbErr *mysql.MySQLError
+				if !errors.As(server.err, &dbErr) || string(dbErr.SQLState[:]) != "42S02" ||
+					!strings.Contains(server.err.Error(), "load initial snapshot (ETL lock busy;") {
+					t.Fatalf("run() = %v, want ETL lock busy and missing dataset error", server.err)
+				}
+				checkServerStopped(t, addr)
+			}
+		})
+	}
+}
+
+func withBootstrapConfig(t *testing.T, path, command string) string {
+	t.Helper()
+	yaml, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writerCfg := filepath.Join(t.TempDir(), "etl.yaml")
+	if err := os.WriteFile(writerCfg, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return writeTestConfig(t, string(yaml)+fmt.Sprintf("bootstrap: {enabled: true, etl_command: %q, etl_config: %q}\n", command, writerCfg))
+}
+
 func TestRunStopsWhenBootstrapIsCanceledWithLiveMySQL(t *testing.T) {
 	mysqlPort := liveMySQLPort(t)
 	dir := t.TempDir()
@@ -87,15 +133,7 @@ while :; do sleep 0.05; done
 	// information_schema has no snapshot to load. Reaching Init would
 	// therefore turn cancellation during bootstrap into a startup error.
 	port := availableLoopbackPort(t)
-	yaml, err := os.ReadFile(liveConfig(t, port, mysqlPort, "information_schema", time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
-	writerCfg := filepath.Join(dir, "etl.yaml")
-	if err := os.WriteFile(writerCfg, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	path := writeTestConfig(t, string(yaml)+fmt.Sprintf("bootstrap: {enabled: true, etl_command: %q, etl_config: %q}\n", command, writerCfg))
+	path := withBootstrapConfig(t, liveConfig(t, port, mysqlPort, "information_schema", time.Second), command)
 	server, cancel := startTestRun(t, path, func() {})
 	timeout := time.NewTimer(testWait)
 	defer timeout.Stop()

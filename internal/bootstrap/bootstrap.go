@@ -81,12 +81,14 @@ func (e CommandExecutor) Run(ctx context.Context, cfg config.BootstrapConfig, bo
 	return result, nil
 }
 
+// ErrLockBusy reports that the synchronous bootstrap could not acquire the ETL lock.
+var ErrLockBusy = errors.New("another ETL run holds the lock")
+
 // Prepare runs synchronous bootstrap when it is enabled and its files are available.
-// The bool reports whether the ETL command was run.
-func Prepare(ctx context.Context, cfg config.BootstrapConfig, executor Executor) (Result, bool) {
+func Prepare(ctx context.Context, cfg config.BootstrapConfig, executor Executor) (Result, error) {
 	if !cfg.Enabled {
 		slog.InfoContext(ctx, "Dataset bootstrap skipped", "reason", "disabled in configuration")
-		return Result{}, false
+		return Result{}, nil
 	}
 	if info, err := os.Stat(cfg.ETLConfig); err != nil || !info.Mode().IsRegular() {
 		reason := "writer config not mounted as a regular file"
@@ -94,12 +96,12 @@ func Prepare(ctx context.Context, cfg config.BootstrapConfig, executor Executor)
 			reason = err.Error()
 		}
 		slog.InfoContext(ctx, "Dataset bootstrap skipped", "reason", reason, "etl_config", cfg.ETLConfig)
-		return Result{}, false
+		return Result{}, nil
 	}
 	resolvedCommand, err := exec.LookPath(cfg.ETLCommand)
 	if err != nil {
 		slog.InfoContext(ctx, "Dataset bootstrap skipped", "reason", "ETL command not found or not executable", "etl_command", cfg.ETLCommand)
-		return Result{}, false
+		return Result{}, nil
 	}
 	info, err := os.Stat(resolvedCommand)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
@@ -108,29 +110,32 @@ func Prepare(ctx context.Context, cfg config.BootstrapConfig, executor Executor)
 			reason = err.Error()
 		}
 		slog.InfoContext(ctx, "Dataset bootstrap skipped", "reason", reason, "etl_command", cfg.ETLCommand)
-		return Result{}, false
+		return Result{}, nil
 	}
 	cfg.ETLCommand = resolvedCommand
+	// Keep lock contention from consuming the startup healthcheck window.
+	// Only this copy is capped; the background import gets the configured wait.
+	cfg.LockTimeout = min(cfg.LockTimeout, 30*time.Second)
 
 	result, err := executor.Run(ctx, cfg, true)
 	if ctx.Err() != nil {
 		slog.InfoContext(ctx, "Dataset bootstrap stopped", "error", ctx.Err())
-		return Result{}, true
+		return Result{}, ctx.Err()
 	}
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 75 {
 			slog.WarnContext(ctx, "Dataset bootstrap skipped because another ETL run holds the lock",
 				"command", manualCommand(cfg.Mode))
-			return Result{}, true
+			return Result{}, ErrLockBusy
 		}
 		slog.ErrorContext(ctx, "Dataset bootstrap failed; run the ETL manually",
 			"error", err, "command", manualCommand(cfg.Mode))
-		return Result{}, true
+		return Result{}, err
 	}
 	slog.InfoContext(ctx, "Dataset bootstrap completed", "status", result.Bootstrap,
 		"dataset_version", result.DatasetVersion, "upstream_pending", result.UpstreamPending)
-	return result, true
+	return result, nil
 }
 
 // StartUpstream starts the pending upstream import in the background.

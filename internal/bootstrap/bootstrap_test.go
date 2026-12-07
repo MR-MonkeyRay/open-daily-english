@@ -49,7 +49,6 @@ func TestPrepareSkipAndFailurePaths(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		cfg       config.BootstrapConfig
-		wantRun   bool
 		wantCalls int32
 	}{
 		{name: "disabled", cfg: config.BootstrapConfig{Enabled: false}},
@@ -58,13 +57,14 @@ func TestPrepareSkipAndFailurePaths(t *testing.T) {
 		{name: "command missing", cfg: config.BootstrapConfig{Enabled: true, ETLConfig: configFile, ETLCommand: command + ".missing"}},
 		{name: "command is not executable", cfg: config.BootstrapConfig{Enabled: true, ETLConfig: configFile, ETLCommand: nonExecutableCommand}},
 		{name: "command is directory", cfg: config.BootstrapConfig{Enabled: true, ETLConfig: configFile, ETLCommand: commandDir}},
-		{name: "sync failure is nonfatal", cfg: config.BootstrapConfig{Enabled: true, Mode: "full", ETLConfig: configFile, ETLCommand: command}, wantRun: true, wantCalls: 1},
+		{name: "sync failure is reported", cfg: config.BootstrapConfig{Enabled: true, Mode: "full", ETLConfig: configFile, ETLCommand: command}, wantCalls: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			executor := &fakeExecutor{err: errors.New("boom")}
-			_, ran := Prepare(t.Context(), tc.cfg, executor)
-			if ran != tc.wantRun || executor.calls.Load() != tc.wantCalls {
-				t.Errorf("Prepare() = ran %v, calls %d; want %v, %d", ran, executor.calls.Load(), tc.wantRun, tc.wantCalls)
+			_, err := Prepare(t.Context(), tc.cfg, executor)
+			wantFailure := tc.wantCalls > 0
+			if executor.calls.Load() != tc.wantCalls || (err != nil) != wantFailure {
+				t.Errorf("Prepare() = err %v, calls %d; want failure %v, calls %d", err, executor.calls.Load(), wantFailure, tc.wantCalls)
 			}
 		})
 	}
@@ -77,9 +77,11 @@ func TestCommandExecutorBootstrapAndArguments(t *testing.T) {
 	writeFile(t, command, fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %q\nprintf '%%s\\n' '{\"bootstrap\":\"seeded\",\"dataset_version\":1,\"upstream_pending\":true,\"upstream_mode\":\"full\"}'\n", argsFile), 0o700)
 	cfg := config.BootstrapConfig{Mode: "full", ETLCommand: command, ETLConfig: filepath.Join(dir, "etl.yaml"), LockTimeout: 10 * time.Minute}
 
-	result, err := (CommandExecutor{}).Run(t.Context(), cfg, true)
+	writeFile(t, cfg.ETLConfig, "database: {}\n", 0o600)
+	cfg.Enabled = true
+	result, err := Prepare(t.Context(), cfg, CommandExecutor{})
 	if err != nil {
-		t.Fatalf("CommandExecutor.Run() failed: %v", err)
+		t.Fatalf("Prepare() failed: %v", err)
 	}
 	if result.Bootstrap != "seeded" || result.DatasetVersion != 1 || !result.UpstreamPending || result.UpstreamMode != "full" {
 		t.Errorf("CommandExecutor.Run() = %+v", result)
@@ -88,7 +90,7 @@ func TestCommandExecutorBootstrapAndArguments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "--config\n" + cfg.ETLConfig + "\n--bootstrap\n--mode\nfull\n--lock-timeout\n600\n"
+	want := "--config\n" + cfg.ETLConfig + "\n--bootstrap\n--mode\nfull\n--lock-timeout\n30\n"
 	if string(args) != want {
 		t.Errorf("arguments = %q, want %q", args, want)
 	}
@@ -124,14 +126,17 @@ func TestPrepareResolvesCommandFromPath(t *testing.T) {
 	t.Setenv("PATH", dir)
 	executor := &fakeExecutor{result: Result{Bootstrap: "initialized"}}
 
-	_, ran := Prepare(t.Context(), config.BootstrapConfig{
-		Enabled: true, Mode: "full", ETLConfig: configFile, ETLCommand: "ode-etl",
+	_, err := Prepare(t.Context(), config.BootstrapConfig{
+		Enabled: true, Mode: "full", ETLConfig: configFile, ETLCommand: "ode-etl", LockTimeout: 2 * time.Second,
 	}, executor)
-	if !ran || executor.calls.Load() != 1 {
-		t.Fatalf("Prepare() = ran %v, calls %d; want true, 1", ran, executor.calls.Load())
+	if err != nil || executor.calls.Load() != 1 {
+		t.Fatalf("Prepare() = err %v, calls %d; want nil, 1", err, executor.calls.Load())
 	}
 	if executor.cfg.ETLCommand != command {
 		t.Errorf("resolved command = %q, want %q", executor.cfg.ETLCommand, command)
+	}
+	if executor.cfg.LockTimeout != 2*time.Second {
+		t.Errorf("bootstrap timeout = %s, want the shorter configured 2s", executor.cfg.LockTimeout)
 	}
 }
 
@@ -148,11 +153,11 @@ func TestPrepareCancellationLogsStopped(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	_, ran := Prepare(ctx, config.BootstrapConfig{
+	_, err := Prepare(ctx, config.BootstrapConfig{
 		Enabled: true, Mode: "full", ETLConfig: configFile, ETLCommand: command,
 	}, &fakeExecutor{err: context.Canceled})
-	if !ran {
-		t.Fatal("Prepare() did not run")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Prepare() = %v, want context.Canceled", err)
 	}
 	if got := logs.String(); !strings.Contains(got, "level=INFO") || !strings.Contains(got, "Dataset bootstrap stopped") {
 		t.Errorf("logs = %q, want INFO bootstrap stopped", got)
@@ -173,11 +178,11 @@ func TestPrepareExit75Warns(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	_, ran := Prepare(t.Context(), config.BootstrapConfig{
+	_, err := Prepare(t.Context(), config.BootstrapConfig{
 		Enabled: true, Mode: "full", ETLConfig: configFile, ETLCommand: command,
 	}, CommandExecutor{})
-	if !ran {
-		t.Fatal("Prepare() did not run")
+	if !errors.Is(err, ErrLockBusy) {
+		t.Fatalf("Prepare() = %v, want ErrLockBusy", err)
 	}
 	if got := logs.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "another ETL run holds the lock") {
 		t.Errorf("logs = %q, want lock warning", got)
@@ -202,13 +207,13 @@ case " $* " in
 esac
 `, pending, argsFile), 0o700)
 			cfg := config.BootstrapConfig{
-				Enabled: true, Mode: "full", ETLConfig: configFile, ETLCommand: command, LockTimeout: 2 * time.Second,
+				Enabled: true, Mode: "full", ETLConfig: configFile, ETLCommand: command, LockTimeout: 10 * time.Minute,
 			}
 			executor := CommandExecutor{}
 
-			result, ran := Prepare(t.Context(), cfg, executor)
-			if !ran || result.UpstreamPending != pending || result.DatasetVersion != 1 {
-				t.Fatalf("Prepare() = (%+v, %v), want upstream_pending=%t and version 1", result, ran, pending)
+			result, err := Prepare(t.Context(), cfg, executor)
+			if err != nil || result.UpstreamPending != pending || result.DatasetVersion != 1 {
+				t.Fatalf("Prepare() = (%+v, %v), want upstream_pending=%t and version 1", result, err, pending)
 			}
 			if _, err := os.Stat(argsFile); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("upstream ran during Prepare: %v", err)
@@ -232,7 +237,7 @@ esac
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := "--config\n" + configFile + "\n--mode\nfull\n--lock-timeout\n2\n"; string(args) != want {
+			if want := "--config\n" + configFile + "\n--mode\nfull\n--lock-timeout\n600\n"; string(args) != want {
 				t.Errorf("upstream arguments = %q, want %q", args, want)
 			}
 		})

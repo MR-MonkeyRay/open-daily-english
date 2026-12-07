@@ -226,7 +226,7 @@ Markdown / GitHub Pages 静态嵌入 SVG 词卡：
 | `bootstrap.enabled` | `true` | 启动时调用 `ode-etl` 建表、迁移，数据版本为 0 时导入种子词库；写配置缺失或不是普通文件时跳过。 |
 | `bootstrap.mode` | `"full"` | 首次启动种子就绪后执行的模式，取值 `seed`、`incremental` 或 `full`；`seed` 不启动后台导入。 |
 | `bootstrap.etl_command` / `bootstrap.etl_config` | `"/usr/local/bin/ode-etl"` / `"/etc/open-daily-english/etl.yaml"` | ETL 可执行文件与写账号配置文件路径。 |
-| `bootstrap.lock_timeout` | `10m` | 等待 ETL 锁的非负时长，按整秒传入 `ode-etl`；`0s` 表示不等待。 |
+| `bootstrap.lock_timeout` | `10m` | 等待 ETL 锁的非负时长，向上取整为秒；`0s` 表示不等待。同步引导最多等 `30s`，后台导入使用完整配置值。若引导因锁被占用而跳过，API 继续使用现有已发布词库；没有可用词库时启动失败，待导入结束后重启。 |
 | `lexicon.daily_secret_salt` | `"open-daily-english-v1"` | 非空字符串；使用公开默认值时启动会输出可预测性提示，生产环境建议改为高熵随机串（已落库刊期不受影响）。 |
 | `lexicon.reload_poll_interval` | `60s` | 后台轮询 `dataset_meta.version` 并在版本变更时无锁热切换内存词库快照的间隔（`>= 100ms`）。 |
 | `stats.enabled` | `true` | 是否采集公开业务调用统计；设为 `false` 时 `/api/v1/stats` 仍返回词库与刊期概览，`usage.summary` 为 `null`。 |

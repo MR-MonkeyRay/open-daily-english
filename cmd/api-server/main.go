@@ -110,14 +110,23 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 
 	etlExecutor := bootstrap.CommandExecutor{Stderr: os.Stderr}
-	bootstrapResult, _ := bootstrap.Prepare(ctx, cfg.Bootstrap, etlExecutor)
+	bootstrapResult, bootstrapErr := bootstrap.Prepare(ctx, cfg.Bootstrap, etlExecutor)
 	if ctx.Err() != nil {
 		return nil
 	}
 
 	mgr := store.NewReloader(db, clk, cfg.Lexicon.DailySecretSalt, cfg.Lexicon.ReloadPollInterval)
 	if err := mgr.Init(ctx); err != nil {
+		if errors.Is(bootstrapErr, bootstrap.ErrLockBusy) {
+			return fmt.Errorf("load initial snapshot (ETL lock busy; wait for the running import, then restart the API): %w", err)
+		}
 		return fmt.Errorf("load initial snapshot (mount etl.yaml for automatic bootstrap or run ode-etl manually): %w", err)
+	}
+	if errors.Is(bootstrapErr, bootstrap.ErrLockBusy) {
+		snap := mgr.Snapshot()
+		if snap.Version == 0 || !snap.HasWords() || len(snap.Quotes) == 0 {
+			return errors.New("no published dataset is ready and the ETL lock is busy; wait for the running import, then restart the API")
+		}
 	}
 	// Stop the reloader whenever run returns, not only when the caller cancels;
 	// this deferred cancel runs before the database is closed.
