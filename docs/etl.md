@@ -602,14 +602,18 @@ ON DUPLICATE KEY UPDATE
 
 输入例句先调用 `normalize.ScoreExampleSentence`；返回 `score == 0` 时完全跳过。其余保持输入顺序，每 `1000` 条一个事务批次；`ex_count` 是通过评分并尝试写入的数量。每批写入 `source_key`、`en` → `en_text`、`zh` → `zh_text`、评分函数返回的 `word_count`、`source`、`ref_id` → `source_ref_id`、`attribution`、`license`、`audio_url`。`ref_id`、`audio_url` 缺失时写 NULL。依据：[`publish.upsertExamples`](../internal/etl/publish/examples.go)。
 
-`source_key` 冲突时，[`publish.insertExamples`](../internal/etl/publish/upsert_sql.go) 只覆盖 `en_text`、`zh_text`、`attribution`、`license`；旧 `word_count`、`source`、`source_ref_id`、`audio_url` 保留，即便新文本、来源或音频不同。
+`source_key` 冲突时，[`publish.insertExamples`](../internal/etl/publish/upsert_sql.go) 保留 `id` 和 `source_key`，以本次输入刷新其余所有列；缺失的 `source_ref_id`、`audio_url` 清为 NULL。
 
 ```sql
 ON DUPLICATE KEY UPDATE
     en_text = VALUES(en_text),
     zh_text = VALUES(zh_text),
+    word_count = VALUES(word_count),
+    source = VALUES(source),
+    source_ref_id = VALUES(source_ref_id),
     attribution = VALUES(attribution),
-    license = VALUES(license)
+    license = VALUES(license),
+    audio_url = VALUES(audio_url)
 ```
 
 写入后按本批 keys 查询 `id, source_key`。找不到 ID 的 item 被静默跳过对齐。对每个已解析 item，调用 `normalize.TokenizeAndLemmatize`；对每个 token 按上述精确小写词优先规则解析，只在找到非零 ID 时生成 `(word_id, example_id, score)`。随后，无论是否生成新 links，都先删除本批所有已解析 example ID 的旧 `word_example_map`，从而移除在当前词库/lemma 下已失效的猜测，再批量插入新 links；主键冲突时执行 `ON DUPLICATE KEY UPDATE rank_score = VALUES(rank_score)`。批次成功后提交，并在 `full` 模式把已解析的 `source_key` 加入 `written_examples`。返回 `(ex_count, link_count)`；`link_count` 是尝试插入的 link 元组数，同批重复 `source_key` 对应的输入可能产生重复元组（单条输入的 token 已由集合去重），不等同于最终表行数。

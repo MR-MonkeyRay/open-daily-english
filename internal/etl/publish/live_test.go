@@ -678,3 +678,26 @@ func TestLiveFullRebuildsSenses(t *testing.T) {
 	liveWantInt(t, rw, senseID, "SELECT id FROM word_senses WHERE word_id=?", historyID)
 	liveVerify(t, rw, full)
 }
+
+func TestLiveExampleUpsertRefreshesAllColumns(t *testing.T) {
+	rw := liveWriter(t)
+	example := liveExample("test:keep", "Please keep the good examples.")
+	example.RefID, example.AudioURL = liveString("old-ref"), liveString("https://example.com/old")
+	livePublish(t, rw, liveInput("seed", []corpus.Word{liveWord("keep")}, []corpus.Example{example},
+		[]corpus.Quote{liveQuote("Practice makes perfect.")}))
+	id := liveInt(t, rw, "SELECT id FROM examples WHERE source_key=?", example.SourceKey)
+	example.EN, example.ZH = "Keep this much longer example for today.", "新译文"
+	example.Source, example.Attribution, example.License = "new-source", "New attribution", "New license"
+	example.RefID, example.AudioURL = liveString("new-ref"), liveString("https://example.com/new")
+	publishExample := func() {
+		t.Helper()
+		livePublish(t, rw, liveInput("incremental", nil, []corpus.Example{example}, nil))
+		liveWantInt(t, rw, 1, `SELECT COUNT(*) FROM examples WHERE id=? AND source_key=?
+			AND en_text=? AND zh_text=? AND word_count=7 AND source=? AND source_ref_id <=> ?
+			AND attribution=? AND license=? AND audio_url <=> ?`,
+			id, example.SourceKey, example.EN, example.ZH, example.Source, example.RefID, example.Attribution, example.License, example.AudioURL)
+	}
+	publishExample()
+	example.RefID, example.AudioURL = nil, nil
+	publishExample()
+}

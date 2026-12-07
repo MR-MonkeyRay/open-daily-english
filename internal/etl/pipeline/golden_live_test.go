@@ -27,13 +27,14 @@ import (
 )
 
 const (
-	goldenFixtureDir  = "../testdata/upstream"
-	goldenOutputDir   = "../testdata/golden"
-	goldenEditionDate = "2035-01-01"
-	goldenDropWord    = "lanternfish"
-	goldenDropExample = "The lanternfish glows quietly under dark ocean waves."
-	goldenS5English   = "the lanternfish glows quietly under dark ocean waves."
-	goldenS5Chinese   = "灯笼鱼在漆黑的海浪下安静地发光。"
+	goldenFixtureDir    = "../testdata/upstream"
+	goldenOutputDir     = "../testdata/golden"
+	goldenEditionDate   = "2035-01-01"
+	goldenDropWord      = "lanternfish"
+	goldenDropExample   = "The lanternfish glows quietly under dark ocean waves."
+	goldenS5English     = "the lanternfish glows quietly under dark ocean waves."
+	goldenS5Chinese     = "灯笼鱼在漆黑的海浪下安静地发光。"
+	goldenS5Attribution = "Updated ManyThings attribution"
 )
 
 // TestPipelineDatabaseGoldens exercises the complete fixture parser -> pipeline
@@ -60,6 +61,7 @@ func TestPipelineDatabaseGoldens(t *testing.T) {
 				goldenRun(t, goldenFixtureRunner(fixtures), goldenFullConfig(cfg, fixtures), config.ModeFull)
 			case "S5":
 				goldenRun(t, runner, cfg, config.ModeIncremental)
+				goldenStaleExampleMetadata(t, cfg)
 				fixtures := goldenVariantFixtures(t, false, true)
 				goldenRun(t, goldenFixtureRunner(fixtures), cfg, config.ModeIncremental)
 			}
@@ -203,6 +205,19 @@ func goldenInsertEdition(t *testing.T, cfg config.Config) {
 	goldenCommit(t, conn)
 }
 
+// Simulate stale metadata kept by an earlier importer, without changing the
+// upstream key. Re-importing the fixture must refresh all four columns.
+func goldenStaleExampleMetadata(t *testing.T, cfg config.Config) {
+	t.Helper()
+	_, conn := goldenDB(t, cfg)
+	if _, err := conn.ExecContext(t.Context(), `UPDATE examples SET word_count=4,
+		source='legacy', source_ref_id='legacy-ref', audio_url='https://example.com/legacy'
+		WHERE en_text=?`, goldenDropExample); err != nil {
+		t.Fatal(err)
+	}
+	goldenCommit(t, conn)
+}
+
 func goldenCommit(t *testing.T, conn *sql.Conn) {
 	t.Helper()
 	if _, err := conn.ExecContext(t.Context(), "COMMIT"); err != nil {
@@ -246,7 +261,7 @@ func goldenVariantFixtures(t *testing.T, prune, s5 bool) string {
 			}
 			columns := bytes.Split(line, []byte{'\t'})
 			columns[0], columns[1] = []byte(goldenS5English), []byte(goldenS5Chinese)
-			return bytes.Join(columns, []byte{'\t'}), true
+			return bytes.Join(append(columns[:2], []byte(goldenS5Attribution)), []byte{'\t'}), true
 		})
 	}
 	return destination

@@ -48,8 +48,12 @@ var insertExamples = batchSQL{
         ON DUPLICATE KEY UPDATE
             en_text = VALUES(en_text),
             zh_text = VALUES(zh_text),
+            word_count = VALUES(word_count),
+            source = VALUES(source),
+            source_ref_id = VALUES(source_ref_id),
             attribution = VALUES(attribution),
-            license = VALUES(license)` + "\n    ",
+            license = VALUES(license),
+            audio_url = VALUES(audio_url)` + "\n    ",
 }
 
 var insertLinks = batchSQL{
