@@ -627,6 +627,71 @@ func (s *MySQL) FetchDailyHistory(ctx context.Context, beforeDate string, days i
 	return out, nil
 }
 
+// FetchEditionsSummary returns edition coverage and the seven newest editions
+// on or before today. Empty CEFR values are represented as null in the API.
+func (s *MySQL) FetchEditionsSummary(ctx context.Context, today string) (*lexicon.EditionsSummary, error) {
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT summary.total, summary.first_date, summary.latest_date,
+		        recent.edition_date, recent.word, recent.cefr
+		 FROM (
+		     SELECT COUNT(*) AS total, MIN(edition_date) AS first_date,
+		            MAX(edition_date) AS latest_date
+		     FROM daily_editions
+		     WHERE edition_date <= ?
+		 ) AS summary
+		 LEFT JOIN (
+		     SELECT d.edition_date, w.word, NULLIF(w.cefr, '') AS cefr
+		     FROM daily_editions d
+		     JOIN words w ON w.id = d.word_id
+		     WHERE d.edition_date <= ?
+		     ORDER BY d.edition_date DESC
+		     LIMIT 7
+		 ) AS recent ON TRUE
+		 ORDER BY recent.edition_date DESC`,
+		today, today,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("query daily_editions summary: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // rows.Err() is checked after iteration.
+
+	out := lexicon.EditionsSummary{Recent: []lexicon.RecentEdition{}}
+	firstRow := true
+	for rows.Next() {
+		var (
+			first, last, date sql.NullTime
+			word, cefr        sql.NullString
+		)
+		if err := rows.Scan(&out.Total, &first, &last, &date, &word, &cefr); err != nil {
+			return nil, fmt.Errorf("scan daily_editions summary: %w", err)
+		}
+		if firstRow {
+			if first.Valid {
+				formatted := clock.FormatDate(first.Time)
+				out.FirstDate = &formatted
+			}
+			if last.Valid {
+				formatted := clock.FormatDate(last.Time)
+				out.LatestDate = &formatted
+			}
+			firstRow = false
+		}
+		if !date.Valid {
+			continue
+		}
+		item := lexicon.RecentEdition{Date: clock.FormatDate(date.Time), Word: word.String}
+		if cefr.Valid {
+			item.CEFR = &cefr.String
+		}
+		out.Recent = append(out.Recent, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate daily_editions summary: %w", err)
+	}
+	return &out, nil
+}
+
 // FetchDailyCalendar returns the persisted editions dated fromDate through
 // toDate, oldest first, with each word's headword, CEFR level and first
 // Chinese gloss. FirstDate and LastDate bound all editions on or before

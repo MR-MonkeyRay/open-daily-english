@@ -92,6 +92,7 @@ docker compose up -d api-server web-gateway
 
 - **双语门户（今日一词与词历日历、词库探索与静态 API 文档）**：`http://localhost:10620/`
 - **OpenAPI 3.1 接口规范文件**：`http://localhost:10620/openapi.yaml`
+- **公开统计 API**：`http://localhost:10620/api/v1/stats`
 - **健康检查探针**：网关 `http://localhost:10620/livez` 检查 API 进程存活，`http://localhost:10620/readyz` 检查数据库和快照就绪（兼容别名 `/healthz`）；也可从宿主机直连 API 的 `127.0.0.1:10621`。
 - **内部 Prometheus 指标**：见 [抓取地址与指标清单](docs/api.md#内部指标get-metrics)。
 
@@ -104,6 +105,14 @@ docker compose up -d api-server web-gateway
 > 连接远程数据库时，推荐设置 `tls.mode: verify-full`，同时校验证书链和主机名（最低 TLS 1.2）。使用私有 CA 时，将 PEM 格式的 CA 证书挂载到容器内，并通过 `tls.ca_file` 指定路径；省略时使用系统根证书。如果连接地址与证书中的名称不同，请用 `tls.server_name` 指定证书名称；省略时使用 `database.host`。这两个选项仅在 `verify-full` 下可用。API 使用 Go 的证书校验，证书须在 SAN 中包含该名称（只写在 CN 中的名称不被接受，MySQL 自动生成的自签名证书即属此类）。`skip-verify` 会加密连接，但不验证服务器身份，无法防御中间人攻击；`disabled` 为默认值，不启用 TLS。请求 TLS 而服务器未启用 TLS 时，两个服务都会拒绝连接，不会退回明文。
 
 > **配置校验规则**：Go 与 Python 配置加载器均拒绝未知字段、无效字段类型和显式 `null` 值；不需要自定义的可选配置项请保持 `#` 注释状态，切勿填写 `: null`。
+
+### 公开统计
+
+公开统计只汇总成功的 `GET` 业务请求，包括端点、响应格式、随机词筛选条件，以及核心每日词池内的词条查询热度。统计数据不保存 IP、User-Agent、请求 ID、原始路径或查询文本；健康探针、内部指标、元信息和统计接口本身也不计数。
+
+无需鉴权的 `GET /api/v1/stats` 提供调用趋势、热门项、语料规模与近期刊期，默认展示 `7d`，也可选择从 `24h` 到 `1y` 的滚动窗口或今天、本周、本月、本年；支持 JSON、YAML、路径后缀和强 `ETag` 缓存验证。完整范围与字段见 [API 指南](docs/api.md#公开用量与语料统计get-apiv1stats)。
+
+API 在内存中维护小时与日期聚合桶，并按 `stats.flush_interval` 将变更原子写入 `stats.data_file` 指定的本地 JSON 文件。每个 API 实例必须配置独立文件，不能共享同一路径；不需要落盘时可将 `data_file` 设为空字符串。过期桶会在保存时自动裁剪，但运维人员仍需按需清理重置后遗留的旧文件和自动隔离的 `.corrupt-*` 损坏文件；如需重置统计，请先停止该实例，再移走当前 JSON 文件并重启。首次采集后的停机时段按零请求显示；超过保留期限的时段显示为无数据。
 
 ## API 概览与接口文档
 

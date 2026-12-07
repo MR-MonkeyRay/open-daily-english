@@ -45,6 +45,7 @@ var (
 		"/api/v1/words/random":   true,
 		"/api/v1/quotes/random":  true,
 		"/api/v1/meta":           true,
+		"/api/v1/stats":          true,
 	}
 )
 
@@ -64,6 +65,7 @@ type dataStore interface {
 		includeExamples bool,
 	) (lexicon.DailyResolution, error)
 	FetchDailyHistory(ctx context.Context, beforeDate string, days int) ([]lexicon.DailyEdition, error)
+	FetchEditionsSummary(ctx context.Context, today string) (*lexicon.EditionsSummary, error)
 	FetchDailyCalendar(ctx context.Context, fromDate, toDate, maxDate string) (lexicon.DailyCalendar, error)
 	FetchWordsByIDs(ctx context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error)
 	FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error)
@@ -86,6 +88,7 @@ type Options struct {
 	RateLimitRPS         float64
 	RateLimitBurst       int
 	UsageStats           *usagestats.Collector
+	StatsRefreshInterval time.Duration
 }
 
 // API serves the auth-free public REST endpoints for Open Daily English.
@@ -101,6 +104,7 @@ type API struct {
 	dailyCache     dailyCache
 	metrics        apiMetrics
 	usageStats     *usagestats.Collector
+	stats          statsState
 }
 
 // New constructs an API handler wired to db, mgr, clk, and opts.
@@ -123,6 +127,9 @@ func New(
 	if opts.RateLimitEnabled {
 		lim = newIPLimiter(opts.RateLimitRPS, opts.RateLimitBurst)
 	}
+	if opts.StatsRefreshInterval <= 0 {
+		opts.StatsRefreshInterval = config.Default().Stats.RefreshInterval
+	}
 	return &API{
 		db:             db,
 		mgr:            mgr,
@@ -132,6 +139,7 @@ func New(
 		trustedProxies: opts.TrustedProxyPrefixes,
 		limiter:        lim,
 		usageStats:     opts.UsageStats,
+		stats:          statsState{interval: opts.StatsRefreshInterval},
 		metrics: apiMetrics{
 			requests:  make(map[requestSeries]uint64),
 			durations: make(map[string]*durationHistogram),
@@ -148,6 +156,7 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /readyz", a.handleReadyz)
 	mux.HandleFunc("GET /healthz", a.handleReadyz)
 	mux.HandleFunc("GET /api/v1/meta", a.handleMeta)
+	mux.HandleFunc("GET /api/v1/stats", a.handleStats)
 
 	mux.HandleFunc("GET /api/v1/daily", a.handleDaily)
 	mux.HandleFunc("GET /api/v1/daily/history", a.handleDailyHistory)

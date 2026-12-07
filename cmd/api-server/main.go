@@ -127,12 +127,14 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	api := handler.New(db, mgr, clk, handler.Options{
 		Salt:                 cfg.Lexicon.DailySecretSalt,
 		UsageStats:           stats,
+		StatsRefreshInterval: cfg.Stats.RefreshInterval,
 		CORSAllowOrigin:      cfg.Security.CORSAllowOrigin,
 		TrustedProxyPrefixes: cfg.Security.TrustedProxyPrefixes,
 		RateLimitEnabled:     cfg.Security.RateLimit.Enabled,
 		RateLimitRPS:         cfg.Security.RateLimit.RequestsPerSecond,
 		RateLimitBurst:       cfg.Security.RateLimit.Burst,
 	})
+	go api.RunStatsRefresher(workerCtx)
 
 	srv := &http.Server{
 		Addr:              cfg.Server.ListenAddr(),

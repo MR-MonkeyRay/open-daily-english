@@ -11,6 +11,7 @@
   - [存活与就绪探针](#存活与就绪探针)
   - [内部指标：`GET /metrics`](#内部指标get-metrics)
   - [服务能力与词库全局统计：`GET /api/v1/meta`](#服务能力与词库全局统计get-apiv1meta)
+  - [公开用量与语料统计：`GET /api/v1/stats`](#公开用量与语料统计get-apiv1stats)
   - [每日双语一词与名言：`GET /api/v1/daily`](#每日双语一词与名言get-apiv1daily)
   - [近期固化每日刊期列表：`GET /api/v1/daily/history`](#近期固化每日刊期列表get-apiv1dailyhistory)
   - [按月刊期日历：`GET /api/v1/daily/calendar`](#按月刊期日历get-apiv1dailycalendar)
@@ -36,6 +37,7 @@
 | `GET /livez` | 进程存活探针，不访问数据库 | 成功时固定 `json`（不包裹信封） | 否 |
 | `GET /readyz`（别名 `/healthz`） | 检查 MySQL 连通性和词库快照是否已加载 | 成功时固定 `json`（不包裹信封） | 否 |
 | `GET /api/v1/meta` | 服务版本、词库规模、服务端时区与筛选项统计 | `json`, `yaml` | 是（如 `/api/v1/meta.yaml`） |
+| `GET /api/v1/stats` | 查看调用趋势、热门筛选与词条、语料规模和近期刊期 | `json`, `yaml` | 是（如 `/api/v1/stats.yaml`） |
 | `GET /api/v1/daily` | 获取当日（或指定历史日期）的双语一词与名言 | `json`, `text`, `csv`, `xml`, `yaml`, `markdown`, `svg`, `js` | 是（如 `/api/v1/daily.svg`） |
 | `GET /api/v1/daily/history` | 获取截止指定日期的近期已固化每日刊期列表 | `json`, `csv`, `xml`, `yaml`, `markdown` | 是（如 `/api/v1/daily/history.csv`） |
 | `GET /api/v1/daily/calendar` | 按月列出已固化刊期的日期、单词与首条中文释义，供日历视图使用 | `json`, `csv`, `yaml` | 是（如 `/api/v1/daily/calendar.csv`） |
@@ -121,6 +123,7 @@
 | :--- | :--- | :--- |
 | 存活与就绪探针、API 的 Problem Details 错误 | `no-store` | 健康状态与异常结果禁止任何中间层缓存 |
 | `GET /api/v1/meta` | `public, max-age=60` | 60 秒短缓存，兼顾高频访问性能与热更新感知 |
+| `GET /api/v1/stats` | `public, max-age=300` | 后台周期刷新并缓存编码结果；请求不查询数据库 |
 | `GET /api/v1/daily`（当日刊期） | `public, max-age=<next_rollover_in_sec>` | 动态精确对齐至服务端本地午夜 `00:00:00` 准时失效 |
 | `GET /api/v1/daily?date=YYYY-MM-DD`（返回请求日期自身的落库刊期） | `public, max-age=86400, immutable` | 已落库的历史刊期可缓存 24 小时 |
 | `GET /api/v1/daily?date=YYYY-MM-DD`（回退或即时合成） | `public, max-age=60` | 短缓存，便于重新检查历史缺口或数据集更新 |
@@ -131,7 +134,7 @@
 | `GET /api/v1/dictionary`（模糊搜索） | `public, max-age=300` | 5 分钟公共缓存，兼顾输入联想响应速度与数据更新感知 |
 | `GET /api/v1/dictionary/{word}`（命中词条，含旧别名） | `public, max-age=86400` | 单条词典释义缓存 24 小时 |
 
-每日刊期、历史列表、元数据、词典查询（含模糊搜索与旧别名）以及传入去除首尾空白后非空的 `seed` 的随机抽样，成功时会附带 `ETag`。API 根据协商后的媒体类型和实际响应内容生成强校验标签；网关使用 Gzip 压缩时可能将其转换为弱标签。把收到的标签原样传给 `If-None-Match`；匹配时返回无响应体的 `304 Not Modified`，仍带有 `ETag`、`Cache-Control` 和 `Vary`。带倒计时的表示会随时间变化，因此标签也可能变化。错误和 `no-store` 响应不提供标签，也不返回 `304`。
+每日刊期、历史列表、元数据、公开统计、词典查询（含模糊搜索与旧别名）以及传入去除首尾空白后非空的 `seed` 的随机抽样，成功时会附带 `ETag`。API 根据协商后的媒体类型和实际响应内容生成强校验标签；网关使用 Gzip 压缩时可能将其转换为弱标签。把收到的标签原样传给 `If-None-Match`；匹配时返回无响应体的 `304 Not Modified`，仍带有 `ETag`、`Cache-Control` 和 `Vary`。带倒计时的表示会随时间变化，因此标签也可能变化。错误和 `no-store` 响应不提供标签，也不返回 `304`。
 
 ### 限流策略说明
 
@@ -186,6 +189,35 @@ Go API 的三个探针均忽略查询参数并返回 `Cache-Control: no-store`�
 ```bash
 curl -sS "http://localhost:10620/api/v1/meta?format=yaml"
 ```
+
+### 公开用量与语料统计：`GET /api/v1/stats`
+
+打开统计页或制作监控面板时，调用这个无需鉴权的接口即可取得调用趋势、热门筛选与词条、当前语料规模及最近刊期。`range` 只改变 `data.usage.summary`；省略时使用 `7d`。JSON 与 YAML 的响应均可使用强 `ETag` 重新验证。
+
+```bash
+curl -sS "http://localhost:10620/api/v1/stats?range=7d"
+```
+
+统计只计入到达 Go 服务、返回 `2xx` 的 `GET` 业务请求：每日刊期、历史与日历、随机单词与名言、词典搜索和词典查询（旧别名计入词典查询）。`HEAD`、`304`、错误响应、探针、`/metrics`、`/api/v1/meta` 和统计接口自身均不计数。统计数据只保存聚合桶，不保存 IP、User-Agent、请求 ID、原始路径或搜索文本。
+
+计数是趋势估计：缓存命中可能绕过 Go 服务，后台刷新有延迟，意外停机可能丢失尚未落盘的增量。已覆盖的停机时段显示为 `0`。小时桶默认保留 168 小时，日期桶默认保留 400 天；完全早于采集覆盖范围的桶显示为 `null`。上一周期起点早于覆盖范围时，`previous_total_requests` 为 `null`，应隐藏同期对比。
+
+服务端时区变更后，已有日期桶按原时区归档，不会重新划分，因此跨时区变更的日期级统计为近似值。
+
+| `range` | 窗口（服务端本地时区） | 粒度与点数 |
+| :--- | :--- | :--- |
+| `24h` | 截至当前小时的滚动 24 小时 | 小时，24 点 |
+| `3d` | 截至当前小时的滚动 72 小时 | 小时，72 点 |
+| `today` | 今日 `00:00` 至生成时刻 | 小时，含当前小时；夏令时日可能为 23 或 25 点 |
+| `7d`, `14d`, `30d`, `90d`, `180d` | 含今天在内的最近 N 个本地日历日 | 日期，N 点 |
+| `1y` | 含今天在内的最近 365 个本地日历日 | 日期，365 点 |
+| `week` | 本周一 `00:00` 至生成时刻 | 日期，1–7 点 |
+| `month` | 本月 1 日 `00:00` 至生成时刻 | 日期，1–31 点 |
+| `year` | 本年 1 月 1 日 `00:00` 至生成时刻 | 日期，1–366 点 |
+
+热门筛选和热门词条每类最多返回 10 项，并要求至少跨两个聚合桶出现。小时粒度窗口还要求合计至少 3 次，日期粒度窗口要求合计至少 5 次，以降低单次查询对榜单的影响。热门词条仅统计核心每日词池中的词典查询。
+
+每个 API 实例在内存中维护统计，并按 `stats.flush_interval` 原子更新自己的 `stats.data_file` JSON 文件；实例之间不能共享文件。后台按 `stats.refresh_interval`（默认 10 分钟）生成用量视图并刷新刊期摘要，请求路径不访问数据库。刊期摘要在首次成功读取前为 `null`，之后刷新失败时保留上一份结果。`persistence` 为 `file`、未配置文件时的 `memory`，或文件读写失败后继续使用内存统计的 `degraded`。
 
 ### 每日双语一词与名言：`GET /api/v1/daily`
 

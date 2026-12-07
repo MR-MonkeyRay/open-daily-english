@@ -29,10 +29,13 @@ import (
 )
 
 type memStore struct {
-	ping       func(context.Context) error
-	dailyErr   error
-	dailyCalls atomic.Int32
-	histErr    error
+	storeCalls      atomic.Int32
+	editionsCalls   atomic.Int32
+	editionsSummary func(context.Context, string) (*lexicon.EditionsSummary, error)
+	ping            func(context.Context) error
+	dailyErr        error
+	dailyCalls      atomic.Int32
+	histErr         error
 	// calendarDays holds the persisted editions, oldest first.
 	calendarDays []lexicon.CalendarDay
 	calendarErr  error
@@ -67,6 +70,7 @@ func newMemStore() *memStore {
 }
 
 func (m *memStore) Ping(ctx context.Context) error {
+	m.storeCalls.Add(1)
 	if m.ping != nil {
 		return m.ping(ctx)
 	}
@@ -79,6 +83,7 @@ func (m *memStore) ResolveDailyEdition(
 	_ *sampler.Snapshot,
 	includeExamples bool,
 ) (lexicon.DailyResolution, error) {
+	m.storeCalls.Add(1)
 	m.dailyCalls.Add(1)
 	if m.dailyErr != nil {
 		return lexicon.DailyResolution{}, m.dailyErr
@@ -102,6 +107,7 @@ func (m *memStore) ResolveDailyEdition(
 }
 
 func (m *memStore) FetchDailyHistory(_ context.Context, beforeDate string, _ int) ([]lexicon.DailyEdition, error) {
+	m.storeCalls.Add(1)
 	if m.histErr != nil {
 		return nil, m.histErr
 	}
@@ -113,7 +119,17 @@ func (m *memStore) FetchDailyHistory(_ context.Context, beforeDate string, _ int
 	}}, nil
 }
 
+func (m *memStore) FetchEditionsSummary(ctx context.Context, today string) (*lexicon.EditionsSummary, error) {
+	m.storeCalls.Add(1)
+	m.editionsCalls.Add(1)
+	if m.editionsSummary != nil {
+		return m.editionsSummary(ctx, today)
+	}
+	return &lexicon.EditionsSummary{Recent: []lexicon.RecentEdition{}}, nil
+}
+
 func (m *memStore) FetchDailyCalendar(_ context.Context, fromDate, toDate, maxDate string) (lexicon.DailyCalendar, error) {
+	m.storeCalls.Add(1)
 	m.calendarArgs = []string{fromDate, toDate, maxDate}
 	if m.calendarErr != nil {
 		return lexicon.DailyCalendar{}, m.calendarErr
@@ -135,6 +151,7 @@ func (m *memStore) FetchDailyCalendar(_ context.Context, fromDate, toDate, maxDa
 }
 
 func (m *memStore) FetchWordsByIDs(_ context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error) {
+	m.storeCalls.Add(1)
 	if m.wordsErr != nil {
 		return nil, m.wordsErr
 	}
@@ -151,6 +168,7 @@ func (m *memStore) FetchWordsByIDs(_ context.Context, ids []uint32, includeExamp
 }
 
 func (m *memStore) FetchQuotesByIDs(_ context.Context, ids []uint32) ([]lexicon.Quote, error) {
+	m.storeCalls.Add(1)
 	if m.quotesErr != nil {
 		return nil, m.quotesErr
 	}
@@ -164,6 +182,7 @@ func (m *memStore) FetchQuotesByIDs(_ context.Context, ids []uint32) ([]lexicon.
 }
 
 func (m *memStore) FetchWordByHeadword(_ context.Context, hw string, includeExamples bool) (*lexicon.Word, error) {
+	m.storeCalls.Add(1)
 	if m.lookupErr != nil {
 		return nil, m.lookupErr
 	}
@@ -179,6 +198,7 @@ func (m *memStore) FetchWordByHeadword(_ context.Context, hw string, includeExam
 }
 
 func (m *memStore) SearchWords(_ context.Context, query string, limit int) ([]lexicon.Word, error) {
+	m.storeCalls.Add(1)
 	if m.lookupErr != nil {
 		return nil, m.lookupErr
 	}

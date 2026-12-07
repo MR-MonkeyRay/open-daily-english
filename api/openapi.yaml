@@ -100,11 +100,11 @@ paths:
         '200':
           description: Service capability metadata
           headers: &cacheableHeaders
-            Vary:
+            Vary: &cacheableVaryHeader
               schema:
                 type: string
                 example: Accept, Accept-Encoding
-            ETag:
+            ETag: &strongETagHeader
               schema:
                 type: string
           content:
@@ -112,6 +112,54 @@ paths:
               schema:
                 $ref: '#/components/schemas/MetaEnvelope'
             application/yaml: *metaRepresentation
+        '304':
+          $ref: '#/components/responses/NotModifiedResponse'
+        '400':
+          $ref: '#/components/responses/ProblemResponse'
+        '406':
+          $ref: '#/components/responses/ProblemResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+        '503':
+          $ref: '#/components/responses/ProblemResponse'
+
+  /api/v1/stats:
+    get:
+      operationId: getPublicStats
+      summary: Cached public usage, corpus, and daily-edition statistics
+      description: >-
+        Returns a precomputed usage window together with corpus aggregates from
+        the current in-memory dataset snapshot and a periodically refreshed
+        daily-edition summary. The range affects only data.usage.summary.
+      parameters:
+        - name: range
+          in: query
+          description: Usage window; defaults to the last 7 local calendar days.
+          schema:
+            type: string
+            enum: [24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y, today, week, month, year]
+            default: 7d
+        - name: format
+          in: query
+          description: Accepted formats are json and yaml (alias yml).
+          schema:
+            type: string
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Public statistics (Cache-Control is public, max-age=300)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: public, max-age=300
+            Vary: *cacheableVaryHeader
+            ETag: *strongETagHeader
+          content:
+            application/json: &statsRepresentation
+              schema:
+                $ref: '#/components/schemas/StatsEnvelope'
+            application/yaml: *statsRepresentation
         '304':
           $ref: '#/components/responses/NotModifiedResponse'
         '400':
@@ -997,3 +1045,198 @@ components:
           type: string
         count:
           type: integer
+
+    StatsEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          $ref: '#/components/schemas/StatsData'
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    StatsData:
+      type: object
+      required: [corpus, editions, usage]
+      properties:
+        corpus:
+          $ref: '#/components/schemas/StatsCorpus'
+        editions:
+          description: Null until the first successful background database refresh.
+          oneOf:
+            - $ref: '#/components/schemas/StatsEditions'
+            - type: 'null'
+        usage:
+          $ref: '#/components/schemas/StatsUsage'
+
+    StatsCorpus:
+      type: object
+      required: [dataset_version, updated_at, word_count, example_count, quote_count, daily_pool_word_count, cefr_levels, pos_list, tags, quote_categories, ngsl_tiers, collins_stars, word_length_buckets]
+      properties:
+        dataset_version:
+          type: integer
+        updated_at:
+          type: string
+          description: Dataset update timestamp in RFC 3339, or an empty string if unavailable.
+        word_count:
+          type: integer
+        example_count:
+          type: integer
+        quote_count:
+          type: integer
+        daily_pool_word_count:
+          type: integer
+          description: Number of words in the core daily sampling pool.
+        cefr_levels: &statsFilterStats
+          type: array
+          description: Sorted by count descending, then name ascending; zero-count items are omitted.
+          items:
+            $ref: '#/components/schemas/FilterStat'
+        pos_list: *statsFilterStats
+        tags: *statsFilterStats
+        quote_categories: *statsFilterStats
+        ngsl_tiers:
+          description: NGSL tiers, with missing tiers counted as unlisted.
+          allOf: [*statsFilterStats]
+        collins_stars:
+          description: Collins star ratings with names "0" through "5".
+          allOf: [*statsFilterStats]
+        word_length_buckets:
+          description: Headword length buckets named "1-4", "5-8", "9-12", and "13+".
+          allOf: [*statsFilterStats]
+
+    StatsEditions:
+      type: object
+      required: [total, first_date, latest_date, recent]
+      properties:
+        total:
+          type: integer
+        first_date:
+          type: [string, 'null']
+          format: date
+          description: Earliest edition on or before today; null when total is zero.
+        latest_date:
+          type: [string, 'null']
+          format: date
+          description: Latest edition on or before today; null when total is zero.
+        recent:
+          type: array
+          maxItems: 7
+          description: Editions on or before today, newest first.
+          items:
+            $ref: '#/components/schemas/StatsRecentEdition'
+
+    StatsRecentEdition:
+      type: object
+      required: [date, word, cefr]
+      properties:
+        date:
+          type: string
+          format: date
+        word:
+          type: string
+        cefr:
+          type: [string, 'null']
+
+    StatsUsage:
+      type: object
+      required: [enabled, generated_at, refresh_interval_seconds, persistence, since, today_requests, summary]
+      properties:
+        enabled:
+          type: boolean
+        generated_at:
+          type: string
+          format: date-time
+          description: Time at which this usage view was precomputed, using the server timezone offset.
+        refresh_interval_seconds:
+          type: integer
+          minimum: 1
+        persistence:
+          type: string
+          enum: [file, memory, degraded]
+        since:
+          type: [string, 'null']
+          format: date-time
+          description: Day-level coverage start, or null before any request has been collected.
+        today_requests:
+          type: integer
+        summary:
+          description: Null when usage collection is disabled.
+          oneOf:
+            - $ref: '#/components/schemas/StatsUsageSummary'
+            - type: 'null'
+
+    StatsUsageSummary:
+      type: object
+      required: [range, timezone, granularity, start, end, total_requests, previous_total_requests, series, hour_of_day, by_endpoint, by_format, hot_filters, hot_words]
+      properties:
+        range:
+          type: string
+          enum: [24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y, today, week, month, year]
+        timezone:
+          type: string
+        granularity:
+          type: string
+          enum: [hour, day]
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+          description: Equal to usage.generated_at.
+        total_requests:
+          type: integer
+        previous_total_requests:
+          type: [integer, 'null']
+          description: Null when the previous window begins before coverage at this granularity.
+        series:
+          type: array
+          description: Oldest to newest; date labels for days and RFC 3339 local-hour starts for hours.
+          items:
+            $ref: '#/components/schemas/StatsSeriesPoint'
+        hour_of_day:
+          type: array
+          minItems: 24
+          maxItems: 24
+          items:
+            type: integer
+        by_endpoint: *statsFilterStats
+        by_format: *statsFilterStats
+        hot_filters:
+          $ref: '#/components/schemas/StatsHotFilters'
+        hot_words:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/StatsHotWord'
+
+    StatsSeriesPoint:
+      type: object
+      required: [t, count]
+      properties:
+        t:
+          type: string
+        count:
+          type: [integer, 'null']
+          description: Null only when the entire bucket is before coverage; zero means covered with no calls.
+
+    StatsHotFilters:
+      type: object
+      required: [cefr, tags]
+      properties:
+        cefr: &statsHotFilterStats
+          allOf: [*statsFilterStats]
+          maxItems: 10
+        tags: *statsHotFilterStats
+
+    StatsHotWord:
+      type: object
+      required: [name, count, cefr]
+      properties:
+        name:
+          type: string
+        count:
+          type: integer
+        cefr:
+          type: [string, 'null']
