@@ -96,6 +96,8 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按来源顺序读取并归一化语料�
 - 省略 `ca_file` 或设为空字符串时，Go TLS 使用系统根证书；非空时仅加载指定 PEM 文件。自定义 CA 使用标准 `CERTIFICATE` 块，不接受 OpenSSL 专用的 `TRUSTED CERTIFICATE` 块。读取或解析失败时报 `Cannot load PEM certificates from database.tls.ca_file {ca_file!r}`；解析成功但没有证书 时报告 `database.tls.ca_file {ca_file!r} contains no PEM certificates`。
 - `server_name` 省略或为空时用连接的 `database.host`；非空时覆盖 TLS 的 `ServerName`（证书名/SNI），不改变 TCP 目标。
 
+数据库密码和运行时 TLS 配置只用于建连，不进入配置的 JSON 表示；YAML 读取和校验规则不变。
+
 ### 2.4 `etl` 字段
 
 依据：[`config.JobSettings`](../internal/etl/config/config.go)、[`config.Load`](../internal/etl/config/config.go)、[`pipeline.validateModeInputs`](../internal/etl/pipeline/pipeline.go)。

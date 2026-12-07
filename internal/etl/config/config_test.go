@@ -25,9 +25,19 @@ import (
 )
 
 func TestGoldenConfig(t *testing.T) {
+	// The frozen fixture can still describe runtime-only fields.
+	type goldenDatabase struct {
+		DatabaseSettings
+		Password string      `json:"password"`
+		TLS      *tls.Config `json:"tls"`
+	}
+	type goldenConfig struct {
+		Database goldenDatabase `json:"database"`
+		ETL      JobSettings    `json:"etl"`
+	}
 	var cases []struct {
 		Input  string
-		Output *Config
+		Output *goldenConfig
 		Error  string
 	}
 	data, err := os.ReadFile("../testdata/golden/config.json")
@@ -59,10 +69,43 @@ func TestGoldenConfig(t *testing.T) {
 			if tc.Output == nil {
 				t.Fatal("golden case has neither output nor error")
 			}
-			if diff := cmp.Diff(*tc.Output, got); diff != "" {
+			db := tc.Output.Database
+			want := Config{Database: db.DatabaseSettings, ETL: tc.Output.ETL}
+			want.Database.Password, want.Database.TLS = db.Password, db.TLS
+			if diff := cmp.Diff(want, got); diff != "" {
 				t.Errorf("Load(%q) mismatch (-want +got):\n%s", tc.Input, diff)
 			}
 		})
+	}
+}
+
+func TestConfigJSONOmitsPasswordAndTLS(t *testing.T) {
+	const secret = "test-password-only"
+	cfg, err := Load(writeConfig(t, "database: {password: "+secret+", tls: {mode: verify-full}}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Database.Password != secret || cfg.Database.TLS == nil {
+		t.Fatal("expected both password and TLS in the runtime config")
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Database map[string]json.RawMessage `json:"database"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := decoded.Database["password"]; ok || strings.Contains(string(data), secret) {
+		t.Fatal("JSON contains the database password")
+	}
+	if _, ok := decoded.Database["tls"]; ok {
+		t.Fatal("JSON contains the runtime TLS configuration")
+	}
+	if _, ok := decoded.Database["host"]; !ok {
+		t.Fatal("JSON lost the other database fields")
 	}
 }
 

@@ -38,14 +38,15 @@ type Config struct {
 
 // DatabaseSettings holds the writer credentials and TLS configuration.
 // TLS can be assigned directly to mysql.Config.TLS; nil disables TLS.
+// The password and runtime TLS configuration are not serialized to JSON.
 type DatabaseSettings struct {
 	Host         string      `json:"host"`
 	Port         int         `json:"port"`
 	Name         string      `json:"name"`
 	User         string      `json:"user"`
-	Password     string      `json:"password"`
+	Password     string      `json:"-"`
 	PasswordFile string      `json:"password_file"`
-	TLS          *tls.Config `json:"tls"`
+	TLS          *tls.Config `json:"-"`
 }
 
 // JobSettings holds the batch execution parameters. Nil pointers mean unset.
