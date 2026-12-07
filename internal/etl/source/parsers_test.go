@@ -1,0 +1,348 @@
+// Copyright 2026 Open Daily English Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+package source
+
+import (
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"iter"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/pystr"
+)
+
+func TestParserGoldens(t *testing.T) {
+	fixture := func(name string) string { return filepath.Join("..", "testdata", "upstream", name) }
+	golden, err := os.ReadFile("../testdata/golden/parsers.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := unmarshalGolden[map[string]json.RawMessage](t, golden)
+	cefr, err := LoadCEFRMap(fixture("cefrj.csv"), fixture("octanove_c1c2.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type limited struct {
+		MaxRows int               `json:"max_rows"`
+		NGSL    map[string]string `json:"ngsl_map"`
+		Records json.RawMessage   `json:"records"`
+	}
+	for key, expected := range cases {
+		t.Run(key, func(t *testing.T) {
+			switch key {
+			case "cefr_map", "cefrj_only", "octanove_only":
+				cefrj, octanove := fixture("cefrj.csv"), fixture("octanove_c1c2.csv")
+				switch key {
+				case "cefrj_only":
+					octanove = ""
+				case "octanove_only":
+					cefrj = fixture("missing.csv")
+				}
+				levels, err := LoadCEFRMap(cefrj, octanove)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := make(map[string][2]string, len(levels))
+				for word, level := range levels {
+					got[word] = [2]string{level.Level, level.Source}
+				}
+				compareGolden(t, expected, got)
+			case "lemma_lookup", "missing_lemma":
+				path := fixture("lemma.en.txt")
+				if key == "missing_lemma" {
+					path = fixture("missing.txt")
+				}
+				got, err := LoadLemmaLookup(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				compareGolden(t, expected, got)
+			case "ecdict":
+				compareGolden(t, expected, wordRows(t, ParseECDICT(fixture("ecdict.csv"), cefr, nil, nil)))
+			case "ecdict_bom":
+				compareGolden(t, expected, wordRows(t, ParseECDICT(fixture("ecdict-bom.csv"), nil, nil, nil)))
+			case "ecdict_header_edges":
+				compareGolden(t, expected, wordRows(t, ParseECDICT(fixture("ecdict-header-edges.csv"), nil, nil, nil)))
+			case "ecdict_limited":
+				params := unmarshalGolden[limited](t, expected)
+				compareGolden(t, params.Records, wordRows(t, ParseECDICT(fixture("ecdict.csv"), cefr, params.NGSL, &params.MaxRows)))
+			case "kaikki_jsonl":
+				compareGolden(t, expected, wordRows(t, ParseKaikki(fixture("kaikki.jsonl"), nil)))
+			case "kaikki_jsonl_gz":
+				compareGolden(t, expected, wordRows(t, ParseKaikki(fixture("kaikki.jsonl.gz"), nil)))
+			case "kaikki_limited":
+				params := unmarshalGolden[limited](t, expected)
+				compareGolden(t, params.Records, wordRows(t, ParseKaikki(fixture("kaikki.jsonl.gz"), &params.MaxRows)))
+			case "kaikki_invalid":
+				word, err := firstResult(t, ParseKaikki(fixture("kaikki-invalid.jsonl"), nil))
+				if err == nil || !strings.Contains(err.Error(), "UTF-8") || !reflect.DeepEqual(word, corpus.Word{}) {
+					t.Fatalf("got %+v, %v; want a fatal UTF-8 JSON decoding error", word, err)
+				}
+				compareGolden(t, expected, map[string]string{"error": "JSONDecodeError"})
+			case "manythings_no_corpus":
+				compareGolden(t, expected, exampleRows(t, ParseManyThings(fixture("cmn-eng-no-corpus.zip"), nil)))
+			case "manythings_zip":
+				compareGolden(t, expected, exampleRows(t, ParseManyThings(fixture("cmn-eng.zip"), nil)))
+			case "manythings_tsv":
+				compareGolden(t, expected, exampleRows(t, ParseManyThings(fixture("cmn-eng.txt"), nil)))
+			case "manythings_limited":
+				params := unmarshalGolden[limited](t, expected)
+				compareGolden(t, params.Records, exampleRows(t, ParseManyThings(fixture("cmn-eng.zip"), &params.MaxRows)))
+			default:
+				t.Fatalf("unhandled parser golden key %q", key)
+			}
+		})
+	}
+}
+
+func unmarshalGolden[T any](t *testing.T, data []byte) T {
+	t.Helper()
+	var value T
+	if err := json.Unmarshal(data, &value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func compareGolden(t *testing.T, expected json.RawMessage, actual any) {
+	t.Helper()
+	data, err := json.Marshal(actual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(unmarshalGolden[any](t, data), unmarshalGolden[any](t, expected)) {
+		t.Fatalf("got %s\nwant %s", data, expected)
+	}
+}
+
+func firstResult[T any](t *testing.T, stream iter.Seq2[T, error]) (T, error) {
+	t.Helper()
+	for record, err := range stream {
+		return record, err
+	}
+	t.Fatal("stream produced no result")
+	panic("unreachable")
+}
+
+func wordRows(t *testing.T, stream corpus.Words) []map[string]any {
+	t.Helper()
+	rows := make([]map[string]any, 0)
+	for w, err := range stream {
+		if err != nil {
+			t.Fatal(err)
+		}
+		exchange := make(map[string]string, len(w.Exchange))
+		for _, pair := range w.Exchange {
+			exchange[pair.Key] = pair.Value
+		}
+		senses := make([][4]any, 0, len(w.Senses))
+		for _, s := range w.Senses {
+			senses = append(senses, [4]any{s.POS, s.ZH, s.EN, s.Source})
+		}
+		rows = append(rows, map[string]any{
+			"word": w.Word, "sw": w.SW, "word_len": pystr.Len(w.Word), "ipa_uk": w.IPAUK, "ipa_us": w.IPAUS,
+			"cefr": w.CEFR, "cefr_source": w.CEFRSource, "ngsl_tier": w.NGSLTier, "collins": w.Collins,
+			"oxford_3000": w.Oxford3000, "pos_mask": w.POSMask, "tag_csv": w.Tags, "exchange": exchange, "senses": senses,
+		})
+	}
+	return rows
+}
+
+func exampleRows(t *testing.T, stream corpus.Examples) []map[string]any {
+	t.Helper()
+	rows := make([]map[string]any, 0)
+	for e, err := range stream {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.AudioURL != nil {
+			t.Fatalf("unexpected ManyThings audio URL %q", *e.AudioURL)
+		}
+		rows = append(rows, map[string]any{
+			"source_key": e.SourceKey, "en": e.EN, "zh": e.ZH, "source": e.Source,
+			"ref_id": e.RefID, "attribution": e.Attribution, "license": e.License,
+		})
+	}
+	return rows
+}
+
+func writeInput(t testing.TB, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestECDICTDigits(t *testing.T) {
+	for _, field := range []string{"collins", "bnc", "frq"} {
+		t.Run(field, func(t *testing.T) {
+			path := writeInput(t, "digits.csv", "word,definition,"+field+"\nterm,meaning,²\n")
+			w, err := firstResult(t, ParseECDICT(path, nil, nil, nil))
+			if err == nil || !strings.Contains(err.Error(), field) || w.Word != "" {
+				t.Fatalf("got %+v, %v; superscript digit should fail int conversion", w, err)
+			}
+		})
+	}
+	path := writeInput(t, "ranks.csv", "word,definition,bnc,frq,collins\nterm,meaning,999999999999999999999,４００, 5 \n")
+	w, err := firstResult(t, ParseECDICT(path, nil, nil, nil))
+	if err != nil || w.CEFR == nil || *w.CEFR != "A1" || w.Collins != 0 {
+		t.Fatalf("unexpected ranks: %+v, %v", w, err)
+	}
+}
+
+func TestKaikkiErrorsAndLimits(t *testing.T) {
+	const good = `{"lang_code":"en","word":"valid","senses":[{"glosses":["first"]}]}`
+	for _, bad := range []string{`{"lang_code":"en",`, `{"lang_code":"en","word":"\uD800"}`, `null`, `{"lang_code":"en","word":true}`} {
+		path := writeInput(t, "kaikki.jsonl", "\v\f\n"+good+"\n"+bad)
+		count := 0
+		for w, err := range ParseKaikki(path, nil) {
+			count++
+			if count == 1 && (err != nil || w.Word != "valid") || count == 2 && (err == nil || w.Word != "") || count > 2 {
+				t.Fatalf("result %d: %+v, %v", count, w, err)
+			}
+		}
+		if count != 2 {
+			t.Fatalf("want one record then fatal error, got %d results", count)
+		}
+		if got := wordRows(t, ParseKaikki(path, new(1))); len(got) != 1 {
+			t.Fatalf("limit 1 returned %d records", len(got))
+		}
+		if got := wordRows(t, ParseKaikki(path, new(0))); len(got) != 0 {
+			t.Fatalf("limit 0 returned %d records", len(got))
+		}
+	}
+	badGzip := writeInput(t, "bad.gz", "\x1f\x8b")
+	if _, err := firstResult(t, ParseKaikki(badGzip, nil)); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("truncated gzip: %v", err)
+	}
+	emptyGzip := writeInput(t, "empty.gz", "")
+	if got := wordRows(t, ParseKaikki(emptyGzip, nil)); len(got) != 0 {
+		t.Fatalf("empty gzip: %v", got)
+	}
+}
+
+func TestKaikkiFalsyGlosses(t *testing.T) {
+	path := writeInput(t, "kaikki.jsonl", `{"lang_code":"fr","word":true}
+{"lang_code":"en","word":"term","senses":[{"glosses":[null,false,0,[],{},"a definition"]}]}`)
+	w, err := firstResult(t, ParseKaikki(path, nil))
+	if err != nil || len(w.Senses) != 1 || w.Senses[0].EN == nil || *w.Senses[0].EN != "a definition" {
+		t.Fatalf("got %+v, %v", w, err)
+	}
+}
+
+func TestKaikkiGzipPaddingBetweenMembers(t *testing.T) {
+	var gzipData bytes.Buffer
+	for _, word := range []string{"first", "second"} {
+		gz := gzip.NewWriter(&gzipData)
+		if _, err := fmt.Fprintf(gz, "{\"word\":%q,\"lang_code\":\"en\",\"senses\":[{\"glosses\":[\"meaning\"]}]}\n", word); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		gzipData.Write(make([]byte, 12))
+	}
+	path := writeInput(t, "padded.gz", gzipData.String())
+	got := wordRows(t, ParseKaikki(path, nil))
+	if len(got) != 2 || got[0]["word"] != "first" || got[1]["word"] != "second" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestManyThingsBzip2Member(t *testing.T) {
+	const content = "This sentence came from a bzip2 member.\t这句话来自一个压缩文件。\n"
+	compressed, err := base64.StdEncoding.DecodeString("QlpoOTFBWSZTWbFtlx8AAAVb+QAwQAEQAAQAO2PcEFCJgSICMIFMj8AgAFRgA0NNDQAGjQHp6oRR6Rpo0Yj1NAAAAGoUhIIIiiSqEQmMYJ0MOxpNWw4gtotF5aedqvsL/A9JzzlZLmlJjYeApjdIHYGh+LuSKcKEhYtsuPg=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data bytes.Buffer
+	z := zip.NewWriter(&data)
+	w, err := z.CreateRaw(&zip.FileHeader{
+		Name: "corpus.txt", Method: 12, CRC32: crc32.ChecksumIEEE([]byte(content)),
+		CompressedSize64: uint64(len(compressed)), UncompressedSize64: uint64(len(content)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(compressed); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got := exampleRows(t, ParseManyThings(writeInput(t, "bzip2.zip", data.String()), nil))
+	if len(got) != 1 || got[0]["en"] != "This sentence came from a bzip2 member." {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestManyThingsDotfileIsTSV(t *testing.T) {
+	path := writeInput(t, ".zip", "This sentence has a valid translation.\t这句话有一个有效的译文。")
+	if got := exampleRows(t, ParseManyThings(path, nil)); len(got) != 1 {
+		t.Fatalf("dotfile returned %d examples", len(got))
+	}
+}
+
+func TestManyThingsZipDuplicateName(t *testing.T) {
+	var data strings.Builder
+	archive := zip.NewWriter(&data)
+	for _, member := range [][2]string{
+		{"../corpus.txt", "This sentence should not be used.\t这句不应该使用。"},
+		{"other.txt", "A different corpus follows this one.\t这是另一个语料库。"},
+		{"../corpus.txt", "The later file has the same name.\t后面的文件有相同的名字。"},
+	} {
+		f, err := archive.Create(member[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(f, member[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GODEBUG", "zipinsecurepath=0")
+	got := exampleRows(t, ParseManyThings(writeInput(t, "duplicate.zip", data.String()), nil))
+	if len(got) != 1 || got[0]["en"] != "The later file has the same name." {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func BenchmarkParseECDICT50000(b *testing.B) {
+	var data strings.Builder
+	data.WriteString("word,phonetic,definition,translation,pos,collins,oxford,tag,bnc,frq,exchange\r\n")
+	for i := range 50000 {
+		fmt.Fprintf(&data, "sample%d,sæmpəl,\"n. An example, instance\nv. To try a sample\",\"n. 示例\nv. 采样\",,3,1,cet6 ielts,4200,3800,s:samples/p:sampled\r\n", i)
+	}
+	path := writeInput(b, "ecdict.csv", data.String())
+	b.SetBytes(int64(data.Len()))
+	b.ReportAllocs()
+	for b.Loop() {
+		count := 0
+		for _, err := range ParseECDICT(path, nil, nil, nil) {
+			if err != nil {
+				b.Fatal(err)
+			}
+			count++
+		}
+		if count != 50000 {
+			b.Fatalf("parsed %d words; want 50000", count)
+		}
+	}
+}

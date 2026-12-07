@@ -734,6 +734,9 @@ END
 - **配置值**：Go 保留黄金样例涉及的 PyYAML 标量语义（包括未加引号的 `on/off` 转布尔和重复键后值覆盖），并支持六十进制整数。`max_upstream_words` 和 `max_upstream_examples` 超出 Go 的 `int` 范围时报配置错误，而不是使用 Python 的任意精度整数。
 - **数据库 TLS**：`verify-full` 在省略 `ca_file` 时由 Go TLS 使用系统根证书。自定义 CA 文件应使用标准 PEM 证书块；Go 不接受 OpenSSL 专用的 `TRUSTED CERTIFICATE` 块。
 - **ECDICT 整数**：`pystr.ParseDigits` 按十进制解析 Unicode `Nd` 数字（包括混合字形）。空值、符号、空白、下划线，以及 `²` 等能通过 `.isdigit()` 却不能被 `int()` 解析的字符，都返回 `(0, false)`，供调用方按 `0` 处理。超过 Python 默认的 4,300 位限制或超出 Go `int` 范围也按 `0` 处理。
+- **ECDICT 字段范围**：`collins` 超出 Go `int` 范围时报解析错误（Python 会把任意大的整数交给数据库再失败）；超大的 `bnc`/`frq` 与 Python 一样只影响 CEFR 推断。
+- **下载**：临时文件使用同目录随机后缀的 `*.part`，写完先 `fsync` 再原子改名。默认 120 秒超时分别作用于建连、TLS 握手、等待响应头和正文读取的无数据间隔，不限制整次下载的总时长。代理取自 `HTTP(S)_PROXY`/`NO_PROXY`，并补充 `ALL_PROXY`；`net/http` 自行协商 gzip 传输压缩并在计算摘要前解压，与 httpx 读取解码后正文的结果相同。最多跟随 20 次重定向。
+- **ManyThings ZIP**：成员只支持 stored、deflate 和 bzip2 压缩；Python `zipfile` 另外支持的 lzma 等格式会报错。
 - **Unicode 归一化**：当前 Go 与 `x/text` 使用 Unicode 17.0 数据，与生成黄金文件的 Python 3.15 基线一致。长组合序列保持 Python NFKC 的行为：不额外插入 U+034F，保留输入中已有的 U+034F。
 - **管线版本**：改用嵌入 SQL、嵌入种子 JSON、`normalize.RulesRevision`、`version.Current()` 的 version + commit 做 SHA-256。每次归一化规则变化（包括影响结果的 Unicode 数据更新）都须手动递增 `RulesRevision`。外层指纹输入与跳过规则保留；切换 Go 后首次实际导入预期会重新发布。
 - **信号**：SIGINT 和 SIGTERM 都取消 Go 运行上下文；发布器在批边界停止，用独立短时上下文清理 `_staging`，保留恢复所需的 `_old`，显式退出 `130`。

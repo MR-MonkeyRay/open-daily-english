@@ -4,10 +4,54 @@
 package pystr
 
 import (
+	"bytes"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestDecodeUTF8ReplaceMatchesPythonMaximalSubparts(t *testing.T) {
+	tests := []struct {
+		hex  []byte
+		want string
+	}{
+		{[]byte("valid \xe2\x82\xac"), "valid €"},
+		{[]byte{0x80, 0x80}, "��"},
+		{[]byte{0xc0, 0x80}, "��"},
+		{[]byte{0xe0, 0x80, 0x80}, "���"},
+		{[]byte{0xe0, 0x9f}, "��"},
+		{[]byte{0xe0, 0xa0}, "�"},
+		{[]byte{0xe1, 0x80}, "�"},
+		{[]byte{0xe1, 0x80, 'A'}, "�A"},
+		{[]byte{0xe1, 'A', 0x80}, "�A�"},
+		{[]byte{0xed, 0xa0, 0x80}, "���"},
+		{[]byte{0xed, 0x9f}, "�"},
+		{[]byte{0xf0, 0x80, 0x80, 0x80}, "����"},
+		{[]byte{0xf0, 0x8f, 0x80}, "���"},
+		{[]byte{0xf0, 0x90, 0x80}, "�"},
+		{[]byte{0xf1, 0x80}, "�"},
+		{[]byte{0xf1, 0x80, 0x80}, "�"},
+		{[]byte{0xf1, 0x80, 0x80, 'A'}, "�A"},
+		{[]byte{0xf4, 0x90, 0x80, 0x80}, "����"},
+		{[]byte{0xf4, 0x8f, 0x80}, "�"},
+		{[]byte{0xf5, 0x80, 0x80, 0x80}, "����"},
+	}
+	for _, tt := range tests {
+		if got := DecodeUTF8Replace(tt.hex); got != tt.want {
+			t.Errorf("DecodeUTF8Replace(%x) = %q, want %q", tt.hex, got, tt.want)
+		}
+	}
+
+	// Exercise every split point so callers can stream bytes without changing
+	// replacement boundaries.
+	input := []byte("a\xe1\x80b\xf1\x80\x80c")
+	for split := range len(input) + 1 {
+		joined := bytes.Join([][]byte{input[:split], input[split:]}, nil)
+		if got, want := DecodeUTF8Replace(joined), "a�b�c"; got != want {
+			t.Fatalf("split %d: got %q, want %q", split, got, want)
+		}
+	}
+}
 
 func TestWhitespaceHelpers(t *testing.T) {
 	const spaces = "\t\n\v\f\r\x1c\x1d\x1e\x1f \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
