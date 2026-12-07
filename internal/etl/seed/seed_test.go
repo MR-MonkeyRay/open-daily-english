@@ -42,6 +42,15 @@ func TestEmbeddedCorpusCountsAndOrder(t *testing.T) {
 	if quotes[0].Author != "Louis Pasteur" || quotes[len(quotes)-1].Author != "Will Durant" {
 		t.Fatalf("quote order starts/ends %q/%q", quotes[0].Author, quotes[len(quotes)-1].Author)
 	}
+	// exchange_json is stored in insertion order, so the seed keeps the
+	// Python dict order rather than sorted keys.
+	var keys []string
+	for _, pair := range words[len(words)-1].Exchange {
+		keys = append(keys, pair.Key)
+	}
+	if want := []string{"p", "d", "i", "3"}; !slices.Equal(keys, want) {
+		t.Fatalf("collaborate exchange keys = %q; want %q", keys, want)
+	}
 }
 
 func TestEmbeddedCorpusMapsPublisherFieldsAndRoundTrips(t *testing.T) {

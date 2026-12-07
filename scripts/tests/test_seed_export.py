@@ -16,3 +16,10 @@ def test_seed_export_matches_python_lists() -> None:
     for word in exported['words']:
         word['senses'] = [tuple(sense) for sense in word['senses']]
     assert exported == {'words': SEED_WORDS, 'examples': SEED_EXAMPLES, 'quotes': SEED_QUOTES}
+
+
+def test_seed_export_preserves_exchange_order() -> None:
+    exported = json.loads(SEED_PATH.read_text(encoding='utf-8'))
+    exported_orders = [list(word.get('exchange') or {}) for word in exported['words']]
+    python_orders = [list(word.get('exchange') or {}) for word in SEED_WORDS]
+    assert exported_orders == python_orders
