@@ -4,7 +4,15 @@
  */
 
 import {mount} from '@vue/test-utils';
-import type {ChartData, ChartOptions, ScriptableContext} from 'chart.js';
+import type {
+  Chart,
+  ChartData,
+  ChartOptions,
+  Plugin,
+  ScriptableContext,
+  ScriptableLineSegmentContext,
+  TooltipItem,
+} from 'chart.js';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../../composables/i18n';
 import type {StatsSeriesPoint} from '../../types';
@@ -18,6 +26,7 @@ vi.mock('vue-chartjs', async () => {
       props: {
         data: {type: Object, required: true},
         options: {type: Object, required: true},
+        plugins: {type: Array, default: () => []},
       },
       setup() {
         return () => h('canvas', {class: 'stub-line-chart'});
@@ -83,10 +92,30 @@ describe('TrendChart.vue', () => {
     expect(createLinearGradient).toHaveBeenCalledWith(0, 10, 0, 200);
     expect(addColorStop).toHaveBeenCalledTimes(2);
 
-    // Dataset 1 draws a dashed average over the 3 non-null points: (0 + 120 + 240) / 3 = 120.
+    // Dataset 1 draws a dashed average ONLY from first to last non-null point: (0 + 120 + 240) / 3 = 120.
     const avgDataset = data.datasets[1]!;
     expect(avgDataset.borderDash).toEqual([5, 4]);
-    expect(avgDataset.data).toEqual([120, 120, 120, 120]);
+    expect(avgDataset.data).toEqual([null, 120, 120, 120]);
+
+    // Final segment uses dashed stroke to mark the still-running current bucket.
+    const segmentOpts = primary.segment as {
+      borderDash?: (ctx: ScriptableLineSegmentContext) => number[] | undefined;
+    };
+    const segmentDash = segmentOpts.borderDash!;
+    expect(segmentDash({p1DataIndex: 2} as ScriptableLineSegmentContext)).toBeUndefined();
+    expect(segmentDash({p1DataIndex: 3} as ScriptableLineSegmentContext)).toEqual([4, 4]);
+
+    // Tooltip marks the last point as in progress and filters null average entries.
+    const tooltipTitle = options.plugins?.tooltip?.callbacks?.title as (
+      items: Array<TooltipItem<'line'>>,
+    ) => string;
+    expect(tooltipTitle([{dataIndex: 2} as TooltipItem<'line'>])).toBe('2026-12-02');
+    expect(tooltipTitle([{dataIndex: 3} as TooltipItem<'line'>])).toBe('2026-12-03（进行中）');
+    const tooltipFilter = options.plugins?.tooltip?.filter as (
+      item: TooltipItem<'line'>,
+    ) => boolean;
+    expect(tooltipFilter({datasetIndex: 1, parsed: {y: null}} as unknown as TooltipItem<'line'>)).toBe(false);
+    expect(tooltipFilter({datasetIndex: 0, parsed: {y: null}} as unknown as TooltipItem<'line'>)).toBe(true);
 
     // Accessible img wrapper summarizes total (360), average (120), peak (240 on 2026-12-03).
     const imgWrap = wrapper.find('[role="img"]');
@@ -95,7 +124,7 @@ describe('TrendChart.vue', () => {
     expect(imgWrap.attributes('aria-label')).toContain('240');
     expect(imgWrap.attributes('aria-label')).toContain('2026-12-03');
 
-    // <details> fallback table reuses .doc-table and labels null points as 未采集.
+    // <details> fallback table reuses .doc-table, labels null points as 未采集, and tags the last point as 进行中.
     const table = wrapper.find('details table.doc-table');
     expect(table.exists()).toBe(true);
     const rows = table.findAll('tbody tr');
@@ -103,6 +132,7 @@ describe('TrendChart.vue', () => {
     expect(rows[0]!.text()).toContain('2026-11-30');
     expect(rows[0]!.text()).toContain('未采集');
     expect(rows[3]!.text()).toContain('2026-12-03');
+    expect(rows[3]!.text()).toContain('进行中');
     expect(rows[3]!.text()).toContain('240');
 
     // Options x ticks callback returns all 4 labels for short series.
@@ -148,7 +178,9 @@ describe('TrendChart.vue', () => {
     const options = stub.props('options') as ChartOptions<'line'>;
 
     expect(data.labels).toHaveLength(365);
-    expect(data.datasets[0]!.pointRadius).toBe(0);
+    const radii = data.datasets[0]!.pointRadius as number[];
+    expect(radii).toHaveLength(365);
+    expect(radii.every((r) => r === 0)).toBe(true);
 
     const tickCb = options.scales?.x?.ticks?.callback as (v: number) => string | null;
     const shownTicks = Array.from({length: 365}, (_, i) => tickCb(i)).filter(
@@ -176,5 +208,107 @@ describe('TrendChart.vue', () => {
     expect(data.datasets).toHaveLength(1);
     expect(wrapper.find('[role="img"]').attributes('aria-label')).toContain('暂无已采集数据');
     wrapper.unmount();
+  });
+
+  it('draws visible markers for isolated non-null points on dense ranges and shades leading not-collected band', () => {
+    setLocale('en');
+    const start = Date.UTC(2026, 8, 8);
+    // 90d range on a fresh deployment: 89 leading nulls + 1 isolated value.
+    const series: StatsSeriesPoint[] = Array.from({length: 90}, (_, idx) => {
+      const iso = new Date(start + idx * 86_400_000).toISOString().slice(0, 10);
+      return {t: iso, count: idx === 89 ? 42 : null};
+    });
+
+    const wrapper = mountTrend({series, granularity: 'day', timezone: 'Asia/Shanghai'});
+    const stub = wrapper.findComponent({name: 'LineChartStub'});
+    const data = stub.props('data') as ChartData<'line', Array<number | null>, string>;
+    const plugins = stub.props('plugins') as Array<Plugin<'line'>>;
+
+    const radii = data.datasets[0]!.pointRadius as number[];
+    expect(radii[89]).toBeGreaterThan(0);
+    expect(radii.slice(0, 89).every((r) => r === 0)).toBe(true);
+
+    // Average line only populates the non-null span (index 89), leaving 0..88 null.
+    const avgData = data.datasets[1]!.data;
+    expect(avgData.slice(0, 89).every((v) => v === null)).toBe(true);
+    expect(avgData[89]).toBe(42);
+
+    // English table labels leading nulls consistently as "Not collected" and last point as "in progress".
+    const rows = wrapper.findAll('details tbody tr');
+    expect(rows[0]!.text()).toContain('Not collected');
+    expect(rows[89]!.text()).toContain('in progress');
+
+    // Canvas plugin draws shaded band and "Not collected" label for the leading nulls.
+    const bandPlugin = plugins.find((p) => p.id === 'notCollectedBand');
+    expect(bandPlugin).toBeDefined();
+    const fillRect = vi.fn();
+    const fillText = vi.fn();
+    const mockCtx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      fillRect,
+      fillText,
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      setLineDash: vi.fn(),
+      measureText: vi.fn(() => ({width: 72})),
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 0,
+      font: '',
+      textAlign: '',
+      textBaseline: '',
+    };
+    bandPlugin!.beforeDatasetsDraw!(
+      {
+        ctx: mockCtx,
+        chartArea: {left: 40, right: 400, top: 10, bottom: 200},
+        scales: {
+          x: {getPixelForValue: (idx: number) => 40 + (idx / 89) * 360},
+        },
+      } as unknown as Chart<'line'>,
+      {cancelable: true},
+      {},
+    );
+    expect(fillRect).toHaveBeenCalledTimes(1);
+    expect(fillText).toHaveBeenCalledWith('Not collected', expect.any(Number), 18);
+
+    wrapper.unmount();
+  });
+
+  it('uses secondary ink for axis ticks in dark mode and disambiguates DST fall-back hour labels', () => {
+    document.documentElement.setAttribute('data-theme', 'dark');
+    try {
+      const series: StatsSeriesPoint[] = [
+        {t: '2026-11-01T00:00:00-07:00', count: 10},
+        {t: '2026-11-01T01:00:00-07:00', count: 20},
+        {t: '2026-11-01T01:00:00-08:00', count: 30},
+        {t: '2026-11-01T02:00:00-08:00', count: 40},
+      ];
+      const wrapper = mountTrend({
+        series,
+        granularity: 'hour',
+        timezone: 'America/Los_Angeles',
+      });
+      const stub = wrapper.findComponent({name: 'LineChartStub'});
+      const data = stub.props('data') as ChartData<'line', Array<number | null>, string>;
+      const options = stub.props('options') as ChartOptions<'line'>;
+
+      expect(data.labels).toEqual([
+        '00:00',
+        '01:00 (UTC\u22127)',
+        '01:00 (UTC\u22128)',
+        '02:00',
+      ]);
+      // Dark fallback inkSecondary (#adb8b3), not muted (#8e9c96).
+      expect(options.scales?.x?.ticks?.color).toBe('#adb8b3');
+      expect(options.scales?.y?.ticks?.color).toBe('#adb8b3');
+
+      wrapper.unmount();
+    } finally {
+      document.documentElement.removeAttribute('data-theme');
+    }
   });
 });

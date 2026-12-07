@@ -8,7 +8,8 @@ import type {StatsGranularity} from '../types';
 import type {Locale} from './i18n';
 
 const ISO_DATE_PREFIX_RE = /^(\d{4})-(\d{2})-(\d{2})/;
-const ISO_HOUR_PREFIX_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):\d{2}/;
+const ISO_HOUR_PREFIX_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?/;
+const UTC_OFFSET_RE = /^(?:GMT|UTC)?([+-])(\d{1,2})(?::?(\d{2}))?$/;
 
 const compactCache = new Map<Locale, Intl.NumberFormat>();
 const integerCache = new Map<Locale, Intl.NumberFormat>();
@@ -167,16 +168,54 @@ export function formatTimestamp(
   }
 }
 
+interface ResolvedDateParts {
+  year: string;
+  month: string;
+  day: string;
+  hour: string;
+  minute: string;
+  utcOffset: string;
+}
+
+function normalizeUtcOffset(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === 'Z' || trimmed === 'GMT' || trimmed === 'UTC') {
+    return trimmed ? 'UTC' : '';
+  }
+  const match = UTC_OFFSET_RE.exec(trimmed);
+  if (!match) {
+    return '';
+  }
+  const sign = match[1] === '-' ? '\u2212' : '+';
+  const hours = Number.parseInt(match[2]!, 10);
+  const minutes = match[3] ? Number.parseInt(match[3], 10) : 0;
+  if (hours === 0 && minutes === 0) {
+    return 'UTC';
+  }
+  if (minutes === 0) {
+    return `UTC${sign}${hours}`;
+  }
+  return `UTC${sign}${hours}:${String(minutes).padStart(2, '0')}`;
+}
+
+function normalizeHour24(hour: string): string {
+  const padded = hour.padStart(2, '0');
+  return padded === '24' ? '00' : padded;
+}
+
 function extractDateParts(
   dt: Date,
   timeZone?: string,
-): {year: string; month: string; day: string; hour: string} | null {
+  includeOffset = false,
+): ResolvedDateParts | null {
   const baseOptions: Intl.DateTimeFormatOptions = {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
+    minute: '2-digit',
     hourCycle: 'h23',
+    ...(includeOffset ? {timeZoneName: 'shortOffset' as const} : {}),
   };
   const attempt = (tz?: string): Intl.DateTimeFormatPart[] =>
     new Intl.DateTimeFormat('en-GB', tz ? {...baseOptions, timeZone: tz} : baseOptions).formatToParts(dt);
@@ -196,16 +235,73 @@ function extractDateParts(
   const year = lookup('year');
   const month = lookup('month').padStart(2, '0');
   const day = lookup('day').padStart(2, '0');
-  const hour = lookup('hour').padStart(2, '0');
-  if (!month || !day || !hour) {
+  const hour = normalizeHour24(lookup('hour'));
+  const minute = lookup('minute').padStart(2, '0');
+  const utcOffset = includeOffset ? normalizeUtcOffset(lookup('timeZoneName')) : '';
+  if (!month || !day || !hour || !minute) {
     return null;
   }
-  return {year, month, day, hour};
+  return {year, month, day, hour, minute, utcOffset};
+}
+
+function extractHourPointParts(
+  t: string,
+  timeZone?: string,
+): ResolvedDateParts | null {
+  if (timeZone) {
+    const dt = new Date(t);
+    if (!Number.isNaN(dt.getTime())) {
+      try {
+        const parts = new Intl.DateTimeFormat('en-GB', {
+          timeZone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+          timeZoneName: 'shortOffset',
+        }).formatToParts(dt);
+        const lookup = (type: Intl.DateTimeFormatPartTypes): string =>
+          parts.find((p) => p.type === type)?.value ?? '';
+        const year = lookup('year');
+        const month = lookup('month').padStart(2, '0');
+        const day = lookup('day').padStart(2, '0');
+        const hour = normalizeHour24(lookup('hour'));
+        const minute = lookup('minute').padStart(2, '0');
+        const utcOffset = normalizeUtcOffset(lookup('timeZoneName'));
+        if (year && month && day && hour && minute) {
+          return {year, month, day, hour, minute, utcOffset};
+        }
+      } catch {
+        // Invalid timeZone: fall through to RFC 3339 local extraction.
+      }
+    }
+  }
+
+  const match = ISO_HOUR_PREFIX_RE.exec(t);
+  if (match) {
+    return {
+      year: match[1]!,
+      month: match[2]!,
+      day: match[3]!,
+      hour: normalizeHour24(match[4]!),
+      minute: match[5]!,
+      utcOffset: match[6] ? normalizeUtcOffset(match[6]) : '',
+    };
+  }
+
+  const dt = new Date(t);
+  if (!Number.isNaN(dt.getTime())) {
+    return extractDateParts(dt, undefined, true);
+  }
+  return null;
 }
 
 /**
  * Formats a `StatsSeriesPoint.t` string into a concise chart x-axis label:
- * `HH:00` for `'hour'` granularity, `MM-DD` for `'day'` granularity.
+ * `HH:MM` (e.g. `09:00` or `02:30` for 30-minute offsets) for `'hour'`
+ * granularity, `MM-DD` for `'day'` granularity.
  */
 export function formatSeriesAxisLabel(
   t: string,
@@ -227,45 +323,16 @@ export function formatSeriesAxisLabel(
     return t;
   }
 
-  // Hour granularity: prefer explicit timeZone when supplied, else preserve the
-  // server-local offset already encoded in the RFC 3339 string.
-  if (timeZone) {
-    const dt = new Date(t);
-    if (!Number.isNaN(dt.getTime())) {
-      try {
-        const parts = new Intl.DateTimeFormat('en-GB', {
-          timeZone,
-          hour: '2-digit',
-          hourCycle: 'h23',
-        }).formatToParts(dt);
-        const hour = parts.find((p) => p.type === 'hour')?.value;
-        if (hour) {
-          return `${hour.padStart(2, '0')}:00`;
-        }
-      } catch {
-        // Invalid timeZone: fall through to RFC 3339 local hour extraction.
-      }
-    }
-  }
-
-  const hourMatch = ISO_HOUR_PREFIX_RE.exec(t);
-  if (hourMatch) {
-    return `${hourMatch[4]}:00`;
-  }
-
-  const dt = new Date(t);
-  if (!Number.isNaN(dt.getTime())) {
-    const parts = extractDateParts(dt);
-    if (parts) {
-      return `${parts.hour}:00`;
-    }
+  const parts = extractHourPointParts(t, timeZone);
+  if (parts) {
+    return `${parts.hour}:${parts.minute}`;
   }
   return t;
 }
 
 /**
  * Formats a `StatsSeriesPoint.t` string for tooltips and data tables:
- * `YYYY-MM-DD` for `'day'` granularity, `MM-DD HH:00` for `'hour'` granularity.
+ * `YYYY-MM-DD` for `'day'` granularity, `MM-DD HH:MM` for `'hour'` granularity.
  */
 export function formatSeriesTableLabel(
   t: string,
@@ -287,42 +354,59 @@ export function formatSeriesTableLabel(
     return t;
   }
 
-  if (timeZone) {
-    const dt = new Date(t);
-    if (!Number.isNaN(dt.getTime())) {
-      try {
-        const parts = new Intl.DateTimeFormat('en-GB', {
-          timeZone,
-          month: '2-digit',
-          day: '2-digit',
-          hour: '2-digit',
-          hourCycle: 'h23',
-        }).formatToParts(dt);
-        const month = parts.find((p) => p.type === 'month')?.value;
-        const day = parts.find((p) => p.type === 'day')?.value;
-        const hour = parts.find((p) => p.type === 'hour')?.value;
-        if (month && day && hour) {
-          return `${month.padStart(2, '0')}-${day.padStart(2, '0')} ${hour.padStart(2, '0')}:00`;
-        }
-      } catch {
-        // Fall through to RFC 3339 local extraction.
-      }
-    }
-  }
-
-  const match = ISO_HOUR_PREFIX_RE.exec(t);
-  if (match) {
-    return `${match[2]}-${match[3]} ${match[4]}:00`;
-  }
-
-  const dt = new Date(t);
-  if (!Number.isNaN(dt.getTime())) {
-    const parts = extractDateParts(dt);
-    if (parts) {
-      return `${parts.month}-${parts.day} ${parts.hour}:00`;
-    }
+  const parts = extractHourPointParts(t, timeZone);
+  if (parts) {
+    return `${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
   }
   return t;
+}
+
+/**
+ * Formats an entire series' axis and table/tooltip labels together so that
+ * DST fall-back hours sharing the same local wall-clock timestamp are
+ * disambiguated with their UTC offset (e.g. `01:00 (UTC−7)` vs `01:00 (UTC−8)`).
+ */
+export function formatSeriesLabels(
+  timestamps: readonly string[],
+  granularity: StatsGranularity,
+  timeZone?: string,
+): {axis: string[]; table: string[]} {
+  if (granularity === 'day') {
+    return {
+      axis: timestamps.map((t) => formatSeriesAxisLabel(t, 'day', timeZone)),
+      table: timestamps.map((t) => formatSeriesTableLabel(t, 'day', timeZone)),
+    };
+  }
+
+  const resolved = timestamps.map((t) => ({
+    raw: t,
+    parts: extractHourPointParts(t, timeZone),
+  }));
+
+  const slotCounts = new Map<string, number>();
+  for (const item of resolved) {
+    if (!item.parts) {
+      continue;
+    }
+    const key = `${item.parts.year}-${item.parts.month}-${item.parts.day} ${item.parts.hour}:${item.parts.minute}`;
+    slotCounts.set(key, (slotCounts.get(key) ?? 0) + 1);
+  }
+
+  const axis: string[] = [];
+  const table: string[] = [];
+  for (const item of resolved) {
+    const p = item.parts;
+    if (!p) {
+      axis.push(item.raw);
+      table.push(item.raw);
+      continue;
+    }
+    const key = `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+    const suffix = (slotCounts.get(key) ?? 0) > 1 && p.utcOffset ? ` (${p.utcOffset})` : '';
+    axis.push(`${p.hour}:${p.minute}${suffix}`);
+    table.push(`${p.month}-${p.day} ${p.hour}:${p.minute}${suffix}`);
+  }
+  return {axis, table};
 }
 
 /** Formats a local hour index `0..23` as `HH:00`. */

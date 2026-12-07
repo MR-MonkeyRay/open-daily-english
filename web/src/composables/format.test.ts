@@ -11,6 +11,7 @@ import {
   formatPercent,
   formatPercentChange,
   formatSeriesAxisLabel,
+  formatSeriesLabels,
   formatSeriesTableLabel,
   formatTimestamp,
 } from './format';
@@ -103,5 +104,79 @@ describe('format composable', () => {
     expect(formatHourLabel(9)).toBe('09:00');
     expect(formatHourLabel(23)).toBe('23:00');
     expect(formatHourLabel(Number.NaN)).toBe('00:00');
+  });
+
+  it('disambiguates DST fall-back hours in America/Los_Angeles and preserves 30-min offsets in Australia/Lord_Howe without changing Asia/Shanghai', () => {
+    // America/Los_Angeles fall-back on 2026-11-01: 01:00 occurs twice (UTC−7 then UTC−8).
+    const laSeries = [
+      '2026-11-01T00:00:00-07:00',
+      '2026-11-01T01:00:00-07:00',
+      '2026-11-01T01:00:00-08:00',
+      '2026-11-01T02:00:00-08:00',
+    ];
+    const laLabels = formatSeriesLabels(laSeries, 'hour', 'America/Los_Angeles');
+    expect(laLabels.axis).toEqual([
+      '00:00',
+      '01:00 (UTC\u22127)',
+      '01:00 (UTC\u22128)',
+      '02:00',
+    ]);
+    expect(laLabels.table).toEqual([
+      '11-01 00:00',
+      '11-01 01:00 (UTC\u22127)',
+      '11-01 01:00 (UTC\u22128)',
+      '11-01 02:00',
+    ]);
+
+    // UTC Z instants formatted in America/Los_Angeles produce the same disambiguation.
+    const laUtcLabels = formatSeriesLabels(
+      ['2026-11-01T08:00:00Z', '2026-11-01T09:00:00Z'],
+      'hour',
+      'America/Los_Angeles',
+    );
+    expect(laUtcLabels.axis).toEqual(['01:00 (UTC\u22127)', '01:00 (UTC\u22128)']);
+
+    // Australia/Lord_Howe 30-minute DST transition preserves :30 minutes and disambiguates duplicates.
+    expect(
+      formatSeriesAxisLabel('2026-04-04T16:00:00Z', 'hour', 'Australia/Lord_Howe'),
+    ).toBe('02:30');
+    expect(
+      formatSeriesTableLabel('2026-04-04T16:00:00Z', 'hour', 'Australia/Lord_Howe'),
+    ).toBe('04-05 02:30');
+    const lhLabels = formatSeriesLabels(
+      [
+        '2026-04-04T14:30:00Z', // 01:30 UTC+11
+        '2026-04-04T15:00:00Z', // 01:30 UTC+10:30
+        '2026-04-04T15:30:00Z', // 02:00 UTC+10:30
+        '2026-04-04T16:00:00Z', // 02:30 UTC+10:30
+      ],
+      'hour',
+      'Australia/Lord_Howe',
+    );
+    expect(lhLabels.axis).toEqual([
+      '01:30 (UTC+11)',
+      '01:30 (UTC+10:30)',
+      '02:00',
+      '02:30',
+    ]);
+    expect(lhLabels.table).toEqual([
+      '04-05 01:30 (UTC+11)',
+      '04-05 01:30 (UTC+10:30)',
+      '04-05 02:00',
+      '04-05 02:30',
+    ]);
+
+    // Asia/Shanghai across multiple days (e.g. 3d) repeats HH:00 on different dates: unchanged!
+    const shanghaiLabels = formatSeriesLabels(
+      [
+        '2026-12-05T09:00:00+08:00',
+        '2026-12-05T10:00:00+08:00',
+        '2026-12-06T09:00:00+08:00',
+      ],
+      'hour',
+      'Asia/Shanghai',
+    );
+    expect(shanghaiLabels.axis).toEqual(['09:00', '10:00', '09:00']);
+    expect(shanghaiLabels.table).toEqual(['12-05 09:00', '12-05 10:00', '12-06 09:00']);
   });
 });

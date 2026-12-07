@@ -4,7 +4,11 @@
  * Loaded lazily only by Stats chart modules.
  */
 
-import {useMutationObserver, usePreferredReducedMotion} from '@vueuse/core';
+import {
+  useMutationObserver,
+  usePreferredDark,
+  usePreferredReducedMotion,
+} from '@vueuse/core';
 import {
   computed,
   nextTick,
@@ -13,7 +17,7 @@ import {
   type ComputedRef,
   type Ref,
 } from 'vue';
-import {useTheme, type EffectiveTheme} from './theme';
+import type {EffectiveTheme} from './theme';
 
 /** Resolved Lexicon Press colors and typography for Chart.js canvases. */
 export interface ChartThemeTokens {
@@ -178,11 +182,15 @@ export function useChartTheme(
   externalTheme?: Readonly<Ref<EffectiveTheme>>,
 ): ChartThemeState {
   const preferDomAttr = externalTheme === undefined;
-  const effectiveTheme = externalTheme ?? useTheme().effectiveTheme;
+  const preferredDark = usePreferredDark();
   const preferredMotion = usePreferredReducedMotion();
 
+  const fallbackDark = computed<boolean>(() =>
+    externalTheme !== undefined ? externalTheme.value === 'dark' : preferredDark.value,
+  );
+
   const tokens = ref<ChartThemeTokens>(
-    readTokensFromRoot(effectiveTheme.value === 'dark', preferDomAttr),
+    readTokensFromRoot(fallbackDark.value, preferDomAttr),
   );
 
   const reducedMotion = computed<boolean>(
@@ -194,10 +202,10 @@ export function useChartTheme(
 
   async function refresh(): Promise<void> {
     await nextTick();
-    tokens.value = readTokensFromRoot(effectiveTheme.value === 'dark', preferDomAttr);
+    tokens.value = readTokensFromRoot(fallbackDark.value, preferDomAttr);
   }
 
-  watch(effectiveTheme, () => {
+  watch(fallbackDark, () => {
     void refresh();
   });
 

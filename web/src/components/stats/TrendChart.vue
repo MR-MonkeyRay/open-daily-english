@@ -23,6 +23,7 @@
         v-if="series.length > 0"
         :data="chartData"
         :options="chartOptions"
+        :plugins="chartPlugins"
       />
       <p v-else class="stats-empty-note stats-chart-empty" role="status">
         {{ t('stats.emptyUsage') }}
@@ -45,7 +46,12 @@
           </thead>
           <tbody>
             <tr v-for="row in tableRows" :key="row.key">
-              <td class="tabular-nums">{{ row.label }}</td>
+              <td class="tabular-nums">
+                <span>{{ row.label }}</span>
+                <span v-if="row.isInProgress" class="stats-progress-tag">
+                  {{ t('stats.chart.inProgressBadge') }}
+                </span>
+              </td>
               <td
                 class="stats-data-num tabular-nums"
                 :class="{'stats-data-null': row.count === null}"
@@ -72,7 +78,9 @@ import {
   Tooltip,
   type ChartData,
   type ChartOptions,
+  type Plugin,
   type ScriptableContext,
+  type ScriptableLineSegmentContext,
 } from 'chart.js';
 import {computed} from 'vue';
 import {Line} from 'vue-chartjs';
@@ -80,8 +88,7 @@ import {colorWithAlpha, useChartTheme} from '../../composables/chart_theme';
 import {
   formatCompact,
   formatInteger,
-  formatSeriesAxisLabel,
-  formatSeriesTableLabel,
+  formatSeriesLabels,
 } from '../../composables/format';
 import {useI18n} from '../../composables/i18n';
 import type {StatsGranularity, StatsSeriesPoint} from '../../types';
@@ -112,17 +119,17 @@ const props = defineProps<{
 const {locale, t} = useI18n();
 const {tokens, animation} = useChartTheme();
 
-const axisLabels = computed<string[]>(() =>
-  props.series.map((pt) =>
-    formatSeriesAxisLabel(pt.t, props.granularity, props.timezone),
+const formattedSeriesLabels = computed(() =>
+  formatSeriesLabels(
+    props.series.map((pt) => pt.t),
+    props.granularity,
+    props.timezone,
   ),
 );
 
-const tableLabels = computed<string[]>(() =>
-  props.series.map((pt) =>
-    formatSeriesTableLabel(pt.t, props.granularity, props.timezone),
-  ),
-);
+const axisLabels = computed<string[]>(() => formattedSeriesLabels.value.axis);
+
+const tableLabels = computed<string[]>(() => formattedSeriesLabels.value.table);
 
 interface TrendStatsSummary {
   hasData: boolean;
@@ -130,6 +137,9 @@ interface TrendStatsSummary {
   average: number;
   peakCount: number;
   peakLabel: string;
+  firstNonNullIndex: number;
+  lastNonNullIndex: number;
+  leadingNullCount: number;
 }
 
 const statsSummary = computed<TrendStatsSummary>(() => {
@@ -137,12 +147,18 @@ const statsSummary = computed<TrendStatsSummary>(() => {
   let total = 0;
   let peakCount = -1;
   let peakLabel = '';
+  let firstNonNullIndex = -1;
+  let lastNonNullIndex = -1;
 
   for (let i = 0; i < props.series.length; i += 1) {
     const count = props.series[i]!.count;
     if (count === null) {
       continue;
     }
+    if (firstNonNullIndex === -1) {
+      firstNonNullIndex = i;
+    }
+    lastNonNullIndex = i;
     nonNullCount += 1;
     total += count;
     if (count > peakCount) {
@@ -158,6 +174,9 @@ const statsSummary = computed<TrendStatsSummary>(() => {
       average: 0,
       peakCount: 0,
       peakLabel: '',
+      firstNonNullIndex: -1,
+      lastNonNullIndex: -1,
+      leadingNullCount: props.series.length,
     };
   }
 
@@ -167,6 +186,9 @@ const statsSummary = computed<TrendStatsSummary>(() => {
     average: total / nonNullCount,
     peakCount,
     peakLabel,
+    firstNonNullIndex,
+    lastNonNullIndex,
+    leadingNullCount: firstNonNullIndex,
   };
 });
 
@@ -189,23 +211,107 @@ const ariaSummary = computed<string>(() => {
   });
 });
 
-const tableRows = computed(() =>
-  props.series.map((pt, idx) => ({
+const tableRows = computed(() => {
+  const lastIdx = props.series.length - 1;
+  return props.series.map((pt, idx) => ({
     key: `${idx}-${pt.t}`,
     label: tableLabels.value[idx] ?? pt.t,
     count: pt.count,
+    isInProgress: idx === lastIdx && pt.count !== null,
     formattedCount:
       pt.count === null
         ? t('stats.chart.noDataCell')
         : formatInteger(pt.count, locale.value),
-  })),
-);
+  }));
+});
+
+const notCollectedBandState = computed(() => {
+  const theme = tokens.value;
+  return {
+    leadingNullCount: statsSummary.value.leadingNullCount,
+    totalCount: props.series.length,
+    label: t('stats.chart.noDataCell'),
+    fillColor: colorWithAlpha(theme.inkSecondary, theme.isDark ? 0.11 : 0.08),
+    borderColor: colorWithAlpha(theme.borderStrong, theme.isDark ? 0.75 : 0.65),
+    textColor: theme.inkSecondary,
+    fontFamily: theme.fontSans,
+  };
+});
+
+const notCollectedBandPlugin: Plugin<'line'> = {
+  id: 'notCollectedBand',
+  beforeDatasetsDraw(chart) {
+    const {ctx, chartArea, scales} = chart;
+    const xScale = scales.x;
+    if (!chartArea || !xScale) {
+      return;
+    }
+    const band = notCollectedBandState.value;
+    if (band.leadingNullCount <= 0 || band.totalCount <= 0) {
+      return;
+    }
+    const left = chartArea.left;
+    const right =
+      band.leadingNullCount >= band.totalCount
+        ? chartArea.right
+        : Math.min(
+            chartArea.right,
+            (xScale.getPixelForValue(band.leadingNullCount - 1) +
+              xScale.getPixelForValue(band.leadingNullCount)) /
+              2,
+          );
+    const width = right - left;
+    if (width <= 0) {
+      return;
+    }
+
+    ctx.save();
+    ctx.fillStyle = band.fillColor;
+    ctx.fillRect(left, chartArea.top, width, chartArea.bottom - chartArea.top);
+
+    if (band.leadingNullCount < band.totalCount) {
+      ctx.strokeStyle = band.borderColor;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(right, chartArea.top);
+      ctx.lineTo(right, chartArea.bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.font = `500 11px ${band.fontFamily}`;
+    const textWidth = ctx.measureText(band.label).width;
+    if (width >= textWidth + 12) {
+      ctx.fillStyle = band.textColor;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(band.label, left + width / 2, chartArea.top + 8);
+    }
+    ctx.restore();
+  },
+};
+
+const chartPlugins: Plugin<'line'>[] = [notCollectedBandPlugin];
 
 const chartData = computed<ChartData<'line', Array<number | null>, string>>(() => {
   const theme = tokens.value;
   const dense = props.series.length > TICK_THIN_THRESHOLD;
   const accent = theme.accentPrimary;
   const fillTopAlpha = theme.isDark ? 0.28 : 0.22;
+  const lastIndex = props.series.length - 1;
+
+  const pointRadii = props.series.map((pt, idx) => {
+    if (pt.count === null) {
+      return 0;
+    }
+    const prev = idx > 0 ? props.series[idx - 1]!.count : null;
+    const next = idx < lastIndex ? props.series[idx + 1]!.count : null;
+    if (prev === null && next === null) {
+      return 4;
+    }
+    return dense ? 0 : 2.5;
+  });
 
   const datasets: ChartData<'line', Array<number | null>, string>['datasets'] = [
     {
@@ -218,6 +324,10 @@ const chartData = computed<ChartData<'line', Array<number | null>, string>>(() =
       // Monotone keeps the curve from overshooting real counts (or dipping below 0).
       cubicInterpolationMode: 'monotone',
       fill: 'origin',
+      segment: {
+        borderDash: (ctx: ScriptableLineSegmentContext) =>
+          ctx.p1DataIndex === lastIndex ? [4, 4] : undefined,
+      },
       backgroundColor: (ctx: ScriptableContext<'line'>) => {
         const {chartArea, ctx: canvasCtx} = ctx.chart;
         if (
@@ -237,7 +347,7 @@ const chartData = computed<ChartData<'line', Array<number | null>, string>>(() =
         gradient.addColorStop(1, colorWithAlpha(accent, 0));
         return gradient;
       },
-      pointRadius: dense ? 0 : 2.5,
+      pointRadius: pointRadii,
       pointHoverRadius: 4.5,
       pointHitRadius: 10,
       pointBackgroundColor: theme.bgSurface,
@@ -247,11 +357,13 @@ const chartData = computed<ChartData<'line', Array<number | null>, string>>(() =
   ];
 
   if (statsSummary.value.hasData) {
-    const avg = statsSummary.value.average;
+    const {average: avg, firstNonNullIndex, lastNonNullIndex} = statsSummary.value;
     datasets.push({
       label: t('stats.chart.averageLabel'),
-      data: props.series.map(() => avg),
-      borderColor: colorWithAlpha(theme.inkMuted, theme.isDark ? 0.7 : 0.65),
+      data: props.series.map((_, idx) =>
+        idx >= firstNonNullIndex && idx <= lastNonNullIndex ? avg : null,
+      ),
+      borderColor: colorWithAlpha(theme.inkSecondary, theme.isDark ? 0.85 : 0.72),
       borderWidth: 1.25,
       borderDash: [5, 4],
       fill: false,
@@ -279,6 +391,8 @@ const chartOptions = computed<ChartOptions<'line'>>(() => {
     : 1;
   const lastIndex = labels.length - 1;
   const lastStepped = shouldThin ? Math.floor(lastIndex / step) * step : lastIndex;
+  const lastPointInProgress =
+    lastIndex >= 0 && props.series[lastIndex]?.count !== null;
 
   return {
     responsive: true,
@@ -309,13 +423,19 @@ const chartOptions = computed<ChartOptions<'line'>>(() => {
           family: theme.fontSans,
           size: 12,
         },
+        filter: (item) =>
+          !(item.datasetIndex === 1 && (item.parsed.y === null || item.parsed.y === undefined)),
         callbacks: {
           title: (items) => {
             const idx = items[0]?.dataIndex;
             if (idx === undefined) {
               return '';
             }
-            return fullLabels[idx] ?? labels[idx] ?? '';
+            const base = fullLabels[idx] ?? labels[idx] ?? '';
+            if (idx === lastIndex && lastPointInProgress) {
+              return t('stats.chart.inProgressLabel', {label: base});
+            }
+            return base;
           },
           label: (item) => {
             const labelPrefix = item.dataset.label ?? '';
@@ -337,7 +457,7 @@ const chartOptions = computed<ChartOptions<'line'>>(() => {
           color: theme.borderHairline,
         },
         ticks: {
-          color: theme.inkMuted,
+          color: theme.inkSecondary,
           font: {
             family: theme.fontMono,
             size: 11,
@@ -369,13 +489,15 @@ const chartOptions = computed<ChartOptions<'line'>>(() => {
       y: {
         beginAtZero: true,
         grid: {
-          color: theme.borderSubtle,
+          color: theme.isDark
+            ? colorWithAlpha(theme.borderHairline, 0.8)
+            : theme.borderSubtle,
         },
         border: {
           display: false,
         },
         ticks: {
-          color: theme.inkMuted,
+          color: theme.inkSecondary,
           precision: 0,
           maxTicksLimit: 5,
           font: {

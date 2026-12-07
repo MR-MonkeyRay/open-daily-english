@@ -169,6 +169,20 @@
   vertical-align: middle;
 }
 
+.stats-progress-tag {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-pill);
+  color: var(--ink-secondary);
+  display: inline-block;
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  font-weight: 500;
+  margin-left: 8px;
+  padding: 1px 7px;
+  vertical-align: middle;
+}
+
 /* --- Ranked Bar List --- */
 .ranked-list {
   display: flex;

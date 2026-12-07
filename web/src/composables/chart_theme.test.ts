@@ -75,4 +75,17 @@ describe('chart_theme composable', () => {
 
     scope.stop();
   });
+
+  it('preserves existing html[data-theme="dark"] without clobbering it when localStorage is empty', () => {
+    document.documentElement.setAttribute('data-theme', 'dark');
+
+    const scope = effectScope();
+    const state = scope.run(() => useChartTheme())!;
+
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(state.tokens.value.isDark).toBe(true);
+    expect(state.tokens.value.inkSecondary).toBe('#adb8b3');
+
+    scope.stop();
+  });
 });

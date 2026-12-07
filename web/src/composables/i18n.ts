@@ -352,6 +352,8 @@ const MESSAGES = {
     'stats.chart.colRequests': '请求数',
     'stats.chart.noDataCell': '未采集',
     'stats.chart.peakBadge': '峰值',
+    'stats.chart.inProgressBadge': '进行中',
+    'stats.chart.inProgressLabel': '{label}（进行中）',
 
     'stats.panel.byEndpoint': '端点分布',
     'stats.panel.byFormat': '输出格式',
@@ -758,8 +760,10 @@ const MESSAGES = {
     'stats.chart.colTime': 'Time',
     'stats.chart.colHour': 'Hour',
     'stats.chart.colRequests': 'Requests',
-    'stats.chart.noDataCell': 'No data',
+    'stats.chart.noDataCell': 'Not collected',
     'stats.chart.peakBadge': 'Peak',
+    'stats.chart.inProgressBadge': 'in progress',
+    'stats.chart.inProgressLabel': '{label} (in progress)',
 
     'stats.panel.byEndpoint': 'By Endpoint',
     'stats.panel.byFormat': 'By Format',

@@ -5,7 +5,7 @@
       role="img"
       :aria-label="ariaSummary"
     >
-      <Bar :data="chartData" :options="chartOptions" />
+      <Bar :data="chartData" :options="chartOptions" :plugins="chartPlugins" />
     </div>
 
     <details class="stats-chart-details">
@@ -29,6 +29,9 @@
                 <span v-if="row.isPeak" class="stats-peak-tag">
                   {{ t('stats.chart.peakBadge') }}
                 </span>
+                <span v-if="row.isInProgress" class="stats-progress-tag">
+                  {{ t('stats.chart.inProgressBadge') }}
+                </span>
               </td>
               <td class="stats-data-num tabular-nums">{{ row.formattedCount }}</td>
             </tr>
@@ -49,6 +52,7 @@ import {
   Tooltip,
   type ChartData,
   type ChartOptions,
+  type Plugin,
 } from 'chart.js';
 import {computed} from 'vue';
 import {Bar} from 'vue-chartjs';
@@ -71,13 +75,27 @@ const HOUR_LABELS: readonly string[] = Array.from(
   (_, h) => formatHourLabel(h),
 );
 
-const props = defineProps<{
-  /** 24 integer request counts indexed by local hour `0..23`. */
-  hours: readonly number[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    /** 24 integer request counts indexed by local hour `0..23`. */
+    hours: readonly number[];
+    /** Optional local hour index `0..23` currently in progress (for `today` / `24h`). */
+    inProgressHour?: number | null;
+  }>(),
+  {
+    inProgressHour: null,
+  },
+);
 
 const {locale, t} = useI18n();
 const {tokens, animation} = useChartTheme();
+
+const activeInProgressHour = computed<number | null>(() => {
+  const h = props.inProgressHour;
+  return typeof h === 'number' && Number.isInteger(h) && h >= 0 && h < HOURS_PER_DAY
+    ? h
+    : null;
+});
 
 const normalizedHours = computed<number[]>(() =>
   Array.from({length: HOURS_PER_DAY}, (_, h) => {
@@ -124,22 +142,67 @@ const ariaSummary = computed<string>(() => {
 
 const tableRows = computed(() => {
   const peakValue = hourSummary.value.peakValue;
+  const inProg = activeInProgressHour.value;
   return normalizedHours.value.map((count, hour) => ({
     hour,
     label: HOUR_LABELS[hour]!,
     count,
     isPeak: peakValue > 0 && count === peakValue,
+    isInProgress: inProg !== null && hour === inProg,
     formattedCount: formatInteger(count, locale.value),
   }));
 });
+
+const inProgressBarPlugin: Plugin<'bar'> = {
+  id: 'inProgressHourBar',
+  afterDatasetsDraw(chart) {
+    const idx = activeInProgressHour.value;
+    if (idx === null) {
+      return;
+    }
+    const meta = chart.getDatasetMeta(0);
+    const bar = meta?.data?.[idx] as unknown as
+      | Partial<{x: number; y: number; base: number; width: number}>
+      | undefined;
+    if (
+      !bar ||
+      typeof bar.x !== 'number' ||
+      typeof bar.y !== 'number' ||
+      typeof bar.base !== 'number' ||
+      typeof bar.width !== 'number'
+    ) {
+      return;
+    }
+    const height = Math.abs(bar.base - bar.y);
+    if (height < 1 || bar.width <= 0) {
+      return;
+    }
+    const {ctx} = chart;
+    const x = bar.x - bar.width / 2;
+    const top = Math.min(bar.y, bar.base);
+    ctx.save();
+    ctx.strokeStyle = tokens.value.accentPrimary;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([3, 3]);
+    ctx.strokeRect(x + 0.75, top + 0.75, Math.max(0, bar.width - 1.5), Math.max(0, height - 1.5));
+    ctx.restore();
+  },
+};
+
+const chartPlugins: Plugin<'bar'>[] = [inProgressBarPlugin];
 
 const chartData = computed<ChartData<'bar', number[], string>>(() => {
   const theme = tokens.value;
   const counts = normalizedHours.value;
   const peakValue = hourSummary.value.peakValue;
+  const inProg = activeInProgressHour.value;
   const baseColor = colorWithAlpha(
     theme.accentPrimary,
-    theme.isDark ? 0.36 : 0.28,
+    theme.isDark ? 0.44 : 0.3,
+  );
+  const inProgressColor = colorWithAlpha(
+    theme.accentPrimary,
+    theme.isDark ? 0.24 : 0.16,
   );
   const peakColor = theme.accentPrimary;
 
@@ -149,9 +212,12 @@ const chartData = computed<ChartData<'bar', number[], string>>(() => {
       {
         label: t('stats.chart.requestsLabel'),
         data: counts,
-        backgroundColor: counts.map((count) =>
-          peakValue > 0 && count === peakValue ? peakColor : baseColor,
-        ),
+        backgroundColor: counts.map((count, h) => {
+          if (h === inProg) {
+            return inProgressColor;
+          }
+          return peakValue > 0 && count === peakValue ? peakColor : baseColor;
+        }),
         hoverBackgroundColor: peakColor,
         borderRadius: 4,
         borderSkipped: 'bottom',
@@ -164,6 +230,7 @@ const chartData = computed<ChartData<'bar', number[], string>>(() => {
 const chartOptions = computed<ChartOptions<'bar'>>(() => {
   const theme = tokens.value;
   const loc = locale.value;
+  const inProg = activeInProgressHour.value;
 
   return {
     responsive: true,
@@ -191,6 +258,17 @@ const chartOptions = computed<ChartOptions<'bar'>>(() => {
           size: 12,
         },
         callbacks: {
+          title: (items) => {
+            const idx = items[0]?.dataIndex;
+            if (idx === undefined) {
+              return '';
+            }
+            const base = HOUR_LABELS[idx] ?? '';
+            if (inProg !== null && idx === inProg) {
+              return t('stats.chart.inProgressLabel', {label: base});
+            }
+            return base;
+          },
           label: (item) => {
             const raw = item.parsed.y ?? 0;
             return `${t('stats.chart.requestsLabel')}: ${formatInteger(raw, loc)}`;
@@ -207,7 +285,7 @@ const chartOptions = computed<ChartOptions<'bar'>>(() => {
           color: theme.borderHairline,
         },
         ticks: {
-          color: theme.inkMuted,
+          color: theme.inkSecondary,
           font: {
             family: theme.fontMono,
             size: 11,
@@ -226,13 +304,15 @@ const chartOptions = computed<ChartOptions<'bar'>>(() => {
       y: {
         beginAtZero: true,
         grid: {
-          color: theme.borderSubtle,
+          color: theme.isDark
+            ? colorWithAlpha(theme.borderHairline, 0.8)
+            : theme.borderSubtle,
         },
         border: {
           display: false,
         },
         ticks: {
-          color: theme.inkMuted,
+          color: theme.inkSecondary,
           precision: 0,
           maxTicksLimit: 5,
           font: {
