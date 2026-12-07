@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS dataset_meta (
     example_count INT UNSIGNED NOT NULL DEFAULT 0,
     quote_count   INT UNSIGNED NOT NULL DEFAULT 0,
     etl_source_ts VARCHAR(64) DEFAULT NULL,
+    etl_fingerprint CHAR(64) DEFAULT NULL,
     updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CONSTRAINT chk_single_meta_row CHECK (id = 1)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -34,6 +34,14 @@ class UpstreamSource:
     sha256: str | None = None
 
 
+@dataclasses.dataclass(frozen=True)
+class FetchResult:
+    """Local upstream file together with its verified content digest."""
+
+    path: pathlib.Path
+    sha256: str
+
+
 _ECDICT_BASE = (
     'https://raw.githubusercontent.com/skywind3000/ECDICT/39cfb9672c0906b63569e0453c2e6abfb9ab182a'
 )
@@ -102,13 +110,31 @@ def fetch_upstream(
         ValueError: The observed SHA-256 does not match the expected digest.
         httpx.HTTPError: The upstream HTTP request fails.
     """
+    return fetch_upstream_result(
+        source,
+        data_dir,
+        timeout=timeout,
+        user_agent=user_agent,
+        rolling_sha256=rolling_sha256,
+    ).path
+
+
+def fetch_upstream_result(
+    source: UpstreamSource,
+    data_dir: pathlib.Path,
+    *,
+    timeout: float = 120.0,
+    user_agent: str = DEFAULT_USER_AGENT,
+    rolling_sha256: str | None = None,
+) -> FetchResult:
+    """Fetches an upstream file and returns its path and SHA-256 digest."""
     dest = data_dir / source.filename
     expected = source.sha256 or rolling_sha256
     rolling = source.sha256 is None
     cached = _fingerprint(dest) if expected and dest.exists() else None
     if not rolling and cached is not None and cached[0] == expected:
         _log_source(source, *cached, 'Cached')
-        return dest
+        return FetchResult(dest, cached[0])
 
     import httpx
 
@@ -142,8 +168,9 @@ def fetch_upstream(
         if resp.status_code == 304 and (
             'If-None-Match' in headers or 'If-Modified-Since' in headers
         ):
-            _log_source(source, *(cached or _fingerprint(dest)), 'Cached')
-            return dest
+            observed, size = cached or _fingerprint(dest)
+            _log_source(source, observed, size, 'Cached')
+            return FetchResult(dest, observed)
         resp.raise_for_status()
         tmp_path = None
         digest = hashlib.sha256()
@@ -179,7 +206,7 @@ def fetch_upstream(
                 'last_modified': resp.headers.get('Last-Modified'),
             }
             meta_path.write_text(json.dumps(meta_info, indent=2), encoding='utf-8')
-    return dest
+    return FetchResult(dest, observed)
 
 
 def load_lemma_lookup(lemma_file: pathlib.Path | None) -> dict[str, str]:

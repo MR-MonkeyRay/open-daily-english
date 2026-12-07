@@ -24,6 +24,28 @@ from ode_etl import publisher
 import run_etl
 
 
+def test_default_config_path_uses_image_config_directory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_is_dir = pathlib.Path.is_dir
+    original_exists = pathlib.Path.exists
+    expected = pathlib.Path('/etc/open-daily-english/etl.yaml')
+
+    def image_config_dir_exists(path: pathlib.Path) -> bool:
+        return path == expected.parent or original_is_dir(path)
+
+    def config_file_exists(path: pathlib.Path) -> bool:
+        return path != expected and original_exists(path)
+
+    monkeypatch.setattr(pathlib.Path, 'is_dir', image_config_dir_exists)
+    monkeypatch.setattr(pathlib.Path, 'exists', config_file_exists)
+
+    path = config.default_config_path()
+    assert path == expected
+    with pytest.raises(config.ConfigError, match=f'ETL configuration file not found: {expected}'):
+        config.load_config(path)
+
+
 @pytest.mark.parametrize(
     ('section', 'key', 'literal', 'error'),
     [
@@ -81,7 +103,7 @@ def test_config_preserves_valid_values(tmp_path: pathlib.Path) -> None:
         '  port: 65535\n'
         '  password: "  123  "\n'
         'etl:\n'
-        '  mode: full\n'
+        '  mode: incremental\n'
         '  init_schema: false\n'
         '  verify_after_import: true\n'
         '  max_upstream_words: 1\n'
@@ -95,7 +117,7 @@ def test_config_preserves_valid_values(tmp_path: pathlib.Path) -> None:
 
     assert cfg.database.port == 65535
     assert cfg.database.password == '  123  '
-    assert cfg.etl.mode == 'full'
+    assert cfg.etl.mode == 'incremental'
     assert cfg.etl.init_schema is False
     assert cfg.etl.verify_after_import is True
     assert cfg.etl.max_upstream_words == 1

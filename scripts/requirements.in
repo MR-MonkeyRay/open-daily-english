@@ -1,4 +1,4 @@
-# Runtime dependencies of the etl-worker (source for scripts/requirements.txt).
+# Runtime dependencies of ode-etl (source for scripts/requirements.txt).
 # Regenerate the hashed lock after editing:
 #   uv pip compile --universal --python-version 3.15 --generate-hashes \
 #     scripts/requirements.in -o scripts/requirements.txt

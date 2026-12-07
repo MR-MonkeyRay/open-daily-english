@@ -1,6 +1,6 @@
 # Copyright 2026 Open Daily English Authors
 # SPDX-License-Identifier: GPL-3.0-only
-"""YAML configuration loader and validator for the `etl-worker` batch job."""
+"""YAML configuration loader and validator for the `ode-etl` command."""
 
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ class JobSettings:
 
 @dataclasses.dataclass(frozen=True)
 class EtlConfig:
-    """Top-level validated YAML configuration for `etl-worker`."""
+    """Top-level validated YAML configuration for `ode-etl`."""
 
     database: DatabaseSettings = dataclasses.field(default_factory=DatabaseSettings)
     etl: JobSettings = dataclasses.field(default_factory=JobSettings)
@@ -81,9 +81,9 @@ class EtlConfig:
 
 def default_config_path() -> pathlib.Path:
     """Resolves the default YAML configuration file path."""
-    container_path = pathlib.Path('/etc/open-daily-english/etl.yaml')
-    if container_path.exists():
-        return container_path
+    container_dir = pathlib.Path('/etc/open-daily-english')
+    if container_dir.is_dir():
+        return container_dir / 'etl.yaml'
     config_dir = pathlib.Path(__file__).resolve().parents[2] / 'deployments' / 'configs'
     active_deploy = config_dir / 'etl.yaml'
     if active_deploy.exists():

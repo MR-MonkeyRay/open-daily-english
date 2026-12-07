@@ -55,14 +55,18 @@ _COUNTED_TABLES = (
 )
 
 
+class EtlLockHeldError(RuntimeError):
+    """Raised when another ETL process owns the database advisory lock."""
+
+
 @contextlib.contextmanager
-def etl_lock(conn: connections.Connection) -> Iterator[None]:
+def etl_lock(conn: connections.Connection, timeout: int = 0) -> Iterator[None]:
     """Excludes other ETL runs in the selected database on this connection."""
     with conn.cursor() as cur:
-        cur.execute("SELECT GET_LOCK(CONCAT('ode_etl:', DATABASE()), 0) AS acquired")
+        cur.execute("SELECT GET_LOCK(CONCAT('ode_etl:', DATABASE()), %s) AS acquired", (timeout,))
         acquired = cur.fetchone()['acquired']
     if acquired == 0:
-        raise RuntimeError('another ETL run holds the lock')
+        raise EtlLockHeldError('another ETL run holds the lock')
     if acquired != 1:
         raise RuntimeError('could not acquire the ETL database lock')
     try:
@@ -203,6 +207,19 @@ def apply_pending_migrations(
             FROM information_schema.COLUMNS
             WHERE TABLE_SCHEMA = DATABASE()
               AND TABLE_NAME = 'word_senses' AND COLUMN_NAME = 'synset_id'
+            """,
+        ),
+        (
+            '006_add_etl_fingerprint.sql',
+            """
+            SELECT TABLE_NAME
+            FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'dataset_meta'
+              AND NOT EXISTS (
+                  SELECT 1 FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA = DATABASE()
+                    AND TABLE_NAME = 'dataset_meta' AND COLUMN_NAME = 'etl_fingerprint'
+              )
             """,
         ),
     )
@@ -728,7 +745,9 @@ def _recover_edition_references(conn: connections.Connection) -> None:
     conn.commit()
 
 
-def _atomic_publish(conn: connections.Connection, source_tag: str) -> dict[str, int]:
+def _atomic_publish(
+    conn: connections.Connection, source_tag: str, fingerprint: str | None = None
+) -> dict[str, int]:
     """Swaps all five tables, restores late edition references, then versions."""
     rename = ', '.join(f'{live} TO {old}, {staging} TO {live}' for live, staging, old in _TABLES)
     with conn.cursor() as cur:
@@ -743,20 +762,23 @@ def _atomic_publish(conn: connections.Connection, source_tag: str) -> dict[str, 
         cur.execute(
             """
             INSERT INTO dataset_meta (
-                id, version, word_count, example_count, quote_count, etl_source_ts
-            ) VALUES (1, 1, %s, %s, %s, %s)
+                id, version, word_count, example_count, quote_count,
+                etl_source_ts, etl_fingerprint
+            ) VALUES (1, 1, %s, %s, %s, %s, %s)
             ON DUPLICATE KEY UPDATE
                 version = version + 1,
                 word_count = VALUES(word_count),
                 example_count = VALUES(example_count),
                 quote_count = VALUES(quote_count),
-                etl_source_ts = VALUES(etl_source_ts)
+                etl_source_ts = VALUES(etl_source_ts),
+                etl_fingerprint = VALUES(etl_fingerprint)
             """,
             (
                 counts['word_count'],
                 counts['example_count'],
                 counts['quote_count'],
                 source_tag,
+                fingerprint,
             ),
         )
         cur.execute('SELECT version FROM dataset_meta WHERE id = 1')
@@ -776,6 +798,8 @@ def publish_corpus(
     examples: Iterable[Mapping[str, str]],
     quotes: Iterable[Mapping[str, str]],
     lemma_lookup: Mapping[str, str],
+    source_tag: str | None = None,
+    fingerprint: str | None = None,
 ) -> dict[str, int]:
     """Publishes normalized input records while the caller holds the ETL lock."""
     _recover_edition_references(conn)
@@ -799,7 +823,7 @@ def publish_corpus(
         if word_ids is not None and example_keys is not None and quote_keys is not None:
             prune_full_corpus(conn, _STAGING, word_ids, example_keys, quote_keys)
         recompute_daily_eligibility(conn, _STAGING)
-        return _atomic_publish(conn, source_tag=f'mode:{mode}')
+        return _atomic_publish(conn, source_tag or f'mode:{mode}', fingerprint)
     except BaseException:
         # RENAME implicitly commits. Roll back incomplete DML, and never
         # drop _old here: it may be needed to finish a completed swap.

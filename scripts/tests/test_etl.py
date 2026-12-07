@@ -392,10 +392,11 @@ def test_etl_headword_collation_preflight(
     conn = mock.MagicMock()
     cursor = conn.cursor.return_value.__enter__.return_value
     pending = {'collation_name': collation} if collation and collation != 'utf8mb4_bin' else None
-    cursor.fetchone.side_effect = [{'acquired': 1}, pending, None, None, None, None]
+    cursor.fetchone.side_effect = [{'acquired': 1}, pending, None, None, None, None, None]
     monkeypatch.setattr(publisher, 'connect_mysql', lambda **_: conn)
-    publish = mock.Mock(return_value={})
+    publish = mock.Mock(return_value={'version': 1})
     monkeypatch.setattr(publisher, 'publish_corpus', publish)
+    monkeypatch.setattr(run_etl, '_unchanged_dataset', lambda *_: None)
     verify_database = mock.Mock(return_value={})
     monkeypatch.setattr(publisher, 'verify_database', verify_database)
     args = ['--config', str(cfg_path)]
@@ -460,6 +461,7 @@ def test_legacy_sampling_migrations(
         {'COLUMN_NAME': 'rand_key'} if columns else None,
         None,
         None,
+        None,
     ]
     apply = mock.Mock()
     monkeypatch.setattr(publisher, 'apply_schema', apply)
@@ -490,6 +492,7 @@ def test_cefr_source_and_synset_migration_preflight(
         None,
         {'TABLE_NAME': 'words'} if cefr_pending else None,
         {'COLUMN_NAME': 'synset_id'} if synset_pending else None,
+        None,
     ]
     expected = []
     if cefr_pending:
@@ -514,6 +517,8 @@ def test_cefr_source_and_synset_migration_preflight(
         assert 'FROM information_schema.COLUMNS' in probes[4]
         assert 'TABLE_SCHEMA = DATABASE()' in probes[4]
         assert "TABLE_NAME = 'word_senses' AND COLUMN_NAME = 'synset_id'" in probes[4]
+    if init_schema or (not cefr_pending and not synset_pending):
+        assert "TABLE_NAME = 'dataset_meta' AND COLUMN_NAME = 'etl_fingerprint'" in probes[5]
 
 
 def test_etl_lock_held_fails_before_any_write(
@@ -527,11 +532,10 @@ def test_etl_lock_held_fails_before_any_write(
     cur.fetchone.return_value = {'acquired': 0}
     monkeypatch.setattr(publisher, 'connect_mysql', lambda **_: conn)
 
-    with pytest.raises(RuntimeError, match='another ETL run holds the lock'):
-        run_etl.main(['--config', str(cfg_path)])
+    assert run_etl.main(['--config', str(cfg_path), '--lock-timeout', '7']) == 75
 
     cur.execute.assert_called_once_with(
-        "SELECT GET_LOCK(CONCAT('ode_etl:', DATABASE()), 0) AS acquired"
+        "SELECT GET_LOCK(CONCAT('ode_etl:', DATABASE()), %s) AS acquired", (7,)
     )
     cur.executemany.assert_not_called()
     conn.commit.assert_not_called()
@@ -932,6 +936,7 @@ def test_verify_database_rejects_broken_invariants(
 )
 def test_idempotent_mysql_publish_cli_and_least_privilege(
     tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Verifies run_etl.py CLI (--mode seed & --verify-only) and DB grants."""
     port = int(os.environ['TEST_MYSQL_PORT'])
@@ -989,6 +994,7 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
                 'DELETE FROM daily_editions WHERE edition_date IN (%s, %s)',
                 _LIVE_TEST_EDITION_DATES,
             )
+            cur.execute('ALTER TABLE dataset_meta DROP COLUMN etl_fingerprint')
             cur.execute('ALTER TABLE words DROP COLUMN cefr_source')
             cur.execute('ALTER TABLE word_senses ADD COLUMN synset_id VARCHAR(32) AFTER en_def')
             for table in ('words', 'word_senses', 'daily_quotes'):
@@ -1003,6 +1009,23 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
                 'ADD INDEX idx_cefr_rand (cefr, rand_key)'
             )
         rw_conn.commit()
+
+        def dataset_meta() -> dict[str, object]:
+            with rw_conn.cursor() as cur:
+                cur.execute('SELECT * FROM dataset_meta WHERE id = 1')
+                meta = cur.fetchone()
+            rw_conn.commit()
+            assert meta is not None
+            return meta
+
+        before_migrate = dataset_meta()
+        assert run_etl.main([*args, '--migrate-only']) == 0
+        assert json.loads(capsys.readouterr().out) == {'migrated': True}
+        after_migrate = dataset_meta()
+        assert after_migrate == {**before_migrate, 'etl_fingerprint': None}
+        columns = list(before_migrate)
+        columns.insert(columns.index('etl_source_ts') + 1, 'etl_fingerprint')
+        assert list(after_migrate) == columns
 
         publish_corpus = publisher.publish_corpus
 
@@ -1080,6 +1103,25 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
         publisher.apply_schema(rw_conn, _SYNSET_MIGRATION_PATH)
         assert run_etl.main(args) == 0
         assert word_ids() == original_ids
+        capsys.readouterr()
+        # Backdate the marker so an unintended rewrite is visible even on a
+        # server with second-precision timestamps.
+        with rw_conn.cursor() as cur:
+            cur.execute("UPDATE dataset_meta SET updated_at = '2026-01-01 00:00:00' WHERE id = 1")
+        rw_conn.commit()
+        unchanged = dataset_meta()
+        assert run_etl.main(args) == 0
+        skipped = json.loads(capsys.readouterr().out)
+        assert skipped['skipped'] is True
+        assert skipped['dataset_version'] == unchanged['version']
+        assert dataset_meta() == unchanged
+
+        assert run_etl.main([*args, '--force']) == 0
+        forced = json.loads(capsys.readouterr().out)
+        assert not forced.get('skipped', False)
+        assert forced['dataset_version'] == skipped['dataset_version'] + 1
+        assert dataset_meta()['updated_at'] != unchanged['updated_at']
+        assert word_ids() == original_ids
         assert run_etl.main([*args, '--verify-only']) == 0
 
         with rw_conn.cursor() as cur:
@@ -1115,17 +1157,15 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
             cur.execute('DELETE FROM words WHERE id = %s', (original_ids['Polish'],))
         ro_conn.rollback()
 
-        with (
-            publisher.etl_lock(rw_conn),
-            pytest.raises(RuntimeError, match='another ETL run holds the lock'),
-        ):
-            run_etl.main(args)
+        with publisher.etl_lock(rw_conn):
+            assert run_etl.main(args) == 75
 
         atomic_publish = publisher._atomic_publish
 
         def insert_late_edition(
             conn: connections.Connection,
             source_tag: str,
+            fingerprint: str | None,
         ) -> dict[str, int]:
             # Still visible to the API after staging pruning and before RENAME.
             with conn.cursor() as cur:
@@ -1135,7 +1175,7 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
                 )
                 assert cur.fetchone()['n'] == 0
             insert_edition(_LIVE_TEST_EDITION_DATES[1], original_ids['lateword'], late_quote_id)
-            return atomic_publish(conn, source_tag)
+            return atomic_publish(conn, source_tag, fingerprint)
 
         before_full = publisher.verify_database(rw_conn)
         rw_conn.commit()
@@ -1153,6 +1193,19 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
             )
 
         assert summary['version'] == before_full['dataset_version'] + 1
+
+        # A completed import must never queue the upstream bootstrap again.
+        capsys.readouterr()
+        initialized = dataset_meta()
+        assert initialized['etl_source_ts'] == 'mode:full'
+        assert run_etl.main([*args, '--bootstrap', '--mode', 'full']) == 0
+        assert json.loads(capsys.readouterr().out) == {
+            'bootstrap': 'initialized',
+            'dataset_version': initialized['version'],
+            'upstream_pending': False,
+            'upstream_mode': 'full',
+        }
+        assert dataset_meta() == initialized
         assert word_ids() == {
             word: ident for word, ident in original_ids.items() if word != 'polish'
         }

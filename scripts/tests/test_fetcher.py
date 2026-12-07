@@ -47,6 +47,14 @@ def test_valid_immutable_cache_skips_http(
     assert f'sha256={_SHA256} size={len(_CONTENT)} bytes' in caplog.text
 
 
+def test_fetch_result_exposes_cached_digest(tmp_path: pathlib.Path) -> None:
+    source = fetcher.UpstreamSource('corpus.csv', _URL, _SHA256)
+    dest = tmp_path / source.filename
+    dest.write_bytes(_CONTENT)
+
+    assert fetcher.fetch_upstream_result(source, tmp_path) == fetcher.FetchResult(dest, _SHA256)
+
+
 @pytest.mark.parametrize('rolling', [False, True])
 def test_digest_mismatch_keeps_prior_cache_and_removes_partial(
     tmp_path: pathlib.Path,
