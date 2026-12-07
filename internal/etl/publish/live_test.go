@@ -657,3 +657,24 @@ func TestLiveFullShrinkGuard(t *testing.T) {
 		t.Fatalf("Publish with AllowShrink = %+v; want %+v", got, want)
 	}
 }
+
+func TestLiveFullRebuildsSenses(t *testing.T) {
+	rw := liveWriter(t)
+	keep, history := liveWord("keep"), liveWord("history")
+	keep.Senses = append(keep.Senses, normalize.Sense{POS: "v", EN: liveString("stale gloss"), Source: "kaikki"})
+	quotes := []corpus.Quote{liveQuote("Practice makes perfect.")}
+	livePublish(t, rw, liveInput("seed", []corpus.Word{keep, history}, nil, quotes))
+	historyID := liveInt(t, rw, "SELECT id FROM words WHERE word='history'")
+	senseID := liveInt(t, rw, "SELECT id FROM word_senses WHERE word_id=?", historyID)
+	quoteID := liveInt(t, rw, "SELECT id FROM daily_quotes")
+	liveInsertEdition(t, liveConn(t, "RO", false), "2038-01-02", historyID, quoteID)
+	keep.Senses = keep.Senses[:1]
+	livePublish(t, rw, liveInput("incremental", []corpus.Word{keep}, nil, quotes))
+	liveWantInt(t, rw, 1, "SELECT COUNT(*) FROM word_senses WHERE source='kaikki'")
+	liveExec(t, rw, "ALTER TABLE word_senses AUTO_INCREMENT=250")
+	full := livePublish(t, rw, liveInput("full", []corpus.Word{keep}, nil, quotes))
+	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM word_senses WHERE source='kaikki'")
+	liveWantInt(t, rw, 250, "SELECT s.id FROM word_senses s JOIN words w ON w.id=s.word_id WHERE w.word='keep'")
+	liveWantInt(t, rw, senseID, "SELECT id FROM word_senses WHERE word_id=?", historyID)
+	liveVerify(t, rw, full)
+}

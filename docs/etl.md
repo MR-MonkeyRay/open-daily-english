@@ -22,13 +22,13 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按来源顺序读取并归一化语料�
 | :--- | :--- | :--- | :--- |
 | `seed` | `words`；外部 lemma 映射为空 | `examples` | 不按本次输入裁剪语料；照常替换本次刷新例句的关联。 |
 | `incremental` | ECDICT → `words` | ManyThings → `examples` | 同 `seed`；仍复制并替换整套语料表，不是只写差量。 |
-| `full` | ECDICT → Kaikki（配置路径时） → `words` | ManyThings → `examples` | 裁剪未写入的词条、例句、名言及孤立关联、释义，保护刊期引用；见第 7 节。 |
+| `full` | ECDICT → Kaikki（配置路径时） → `words` | ManyThings → `examples` | 裁剪未写入的词条、例句、名言及孤立关联，重建释义并保护刊期引用；见第 7 节。 |
 
 三种模式的名言均只取 `quotes`，在词条和例句之后写入。非 `seed` 模式按清单顺序取完全部五个远端文件；连库前构造 CEFR-J + Octanove 和 lemma 映射，并逐个探读 ECDICT、ManyThings 及配置的 Kaikki，确认每个来源至少产出一条有效记录。种子不参与此检查。实际发布时重新打开各来源，以惰性迭代器按顺序消费。词条、释义等不按来源整体去重：实际优先级由逐列 SQL 决定，例如后写的非 NULL IPA 优先，星级取最大值、词性位掩码取并集。所有真正发布都会重新计算整个暂存词表的每日候选资格。依据：[`pipeline.importCorpus`](../internal/etl/pipeline/pipeline.go)、[`publish.Publish`](../internal/etl/publish/publish.go)。
 
 ### 1.2 数据表与列
 
-以下是当前 [`schema.sql`](../internal/etl/publish/sql/schema.sql#L8-L110) 的完整列清单。前五张表按表列出的顺序复制整行并参与换表。表使用 InnoDB、`utf8mb4_unicode_ci`，只有 `words.word` 显式采用 `utf8mb4_bin`。表间关联使用数值 ID，DDL 不声明外键。业务键决定 upsert；已存在的行保留其 ID，各列取值及合并规则见第 5–7 节。
+以下是当前 [`schema.sql`](../internal/etl/publish/sql/schema.sql#L8-L110) 的完整列清单。前五张表按表列出的顺序构建暂存表并参与换表。表使用 InnoDB、`utf8mb4_unicode_ci`，只有 `words.word` 显式采用 `utf8mb4_bin`。表间关联使用数值 ID，DDL 不声明外键。业务键决定 upsert；已存在的行保留其 ID（`full` 重建的释义除外），各列取值及合并规则见第 5–7 节。
 
 | 表 | 键 | 列与写入方 |
 | :--- | :--- | :--- |
@@ -552,9 +552,9 @@ license     = "CC-BY-2.0-FR"
 
 进入发布时，[`publish.recoverEditions`](../internal/etl/publish/publish.go) 独立检测词条与名言的恢复条件：同时存在 `words_old` 和 `word_senses_old` 时恢复词条及释义，存在 `daily_quotes_old` 时恢复名言。恢复逻辑见 7.9。
 
-[`publish.createStaging`](../internal/etl/publish/publish.go) 首先执行一条 `DROP TABLE IF EXISTS`，删除五张 `_staging` 和五张 `_old`；随后按 `words`、`word_senses`、`examples`、`word_example_map`、`daily_quotes` 的顺序，对每张 live 表执行 `CREATE TABLE <staging> LIKE <live>` 和 `INSERT INTO <staging> SELECT * FROM <live>`。除没有自增列的 `word_example_map` 外，再读取 live 表的 `SHOW CREATE TABLE`，用正则 `\bAUTO_INCREMENT=(\d+)` 找到高水位，匹配到时执行 `ALTER TABLE <staging> AUTO_INCREMENT = <值>`（未匹配则不执行）。该步骤保留自增高水位，避免从 `MAX(id) + 1` 重新分配而复用此前已删除的 ID。整组操作结束后提交；DDL 本身在 MySQL/MariaDB 上也会隐式提交。
+[`publish.createStaging`](../internal/etl/publish/publish.go) 首先执行一条 `DROP TABLE IF EXISTS`，删除五张 `_staging` 和五张 `_old`；随后按 `words`、`word_senses`、`examples`、`word_example_map`、`daily_quotes` 的顺序，对每张 live 表执行 `CREATE TABLE <staging> LIKE <live>` 和 `INSERT INTO <staging> SELECT * FROM <live>`，但 `full` 只建空的 `word_senses_staging`，不复制其旧行。除没有自增列的 `word_example_map` 外，再读取 live 表的 `SHOW CREATE TABLE`，用正则 `\bAUTO_INCREMENT=(\d+)` 找到高水位，匹配到时执行 `ALTER TABLE <staging> AUTO_INCREMENT = <值>`（未匹配则不执行）。该步骤保留自增高水位，避免从 `MAX(id) + 1` 重新分配而复用此前已删除的 ID。整组操作结束后提交；DDL 本身在 MySQL/MariaDB 上也会隐式提交。
 
-因此 `seed` 和 `incremental` 都从完整 live 快照开始并保留未触碰记录；`full` 也先复制 live 快照，等所有新输入写完后再按“本轮写入集合”裁剪。
+因此 `seed` 和 `incremental` 都从完整 live 快照开始并保留未触碰记录；`incremental` 从不删除旧释义；清理停用来源（如 Kaikki）的释义须运行 `full`。
 
 ### 7.4 单词和释义 upsert
 
@@ -637,7 +637,9 @@ ON DUPLICATE KEY UPDATE
 
 裁剪前分别比较词条和例句预定删除数与从 live 复制的行数。已有行且删除数超过一半时，拒绝发布并提示 `--allow-shrink`；恰好一半允许。受刊期保护的词条不计入预定删除数，新增行也不会抵消删除数。
 
-随后删除两类孤儿：没有对应 word 的 `word_senses`；以及没有对应 word 或 example 的 `word_example_map`。若某条孤儿清理语句确实删除了行，且清理后对应表为空，则报 `a full import cannot empty <table>`。如果删除数为 `0`，代码不会检查该表原本是否已空。全部裁剪成功后一次提交。
+裁剪后，从 live 复制留在暂存词表中、但本轮未写入的刊期保护词的释义，保留这些释义的 ID；本轮写入词的释义使用新 ID。若 live 有释义而重建后无释义，则拒绝发布。API 按 `sort_order`、再按 ID 排序，不暴露释义 ID。
+
+随后删除没有对应 word 或 example 的 `word_example_map` 孤儿。若删除了行且清理后关联表为空，则报 `a full import cannot empty word_example_map_staging`；未删除行时不检查原本是否已空。全部裁剪成功后一次提交。
 
 ### 7.8 每日候选资格重算
 
@@ -731,7 +733,7 @@ END
 - **并发**：同一数据库中遵守协议的写入命令由连接级 `GET_LOCK` 串行化（含跳过判定和后置校验；上游下载和非空探读在取锁前）；它不锁 API 的刊期写入或无锁的 `--verify-only`，也不协调不同数据库共享的缓存目录。参见 [`publish.Lock`](../internal/etl/publish/connection.go)、[`runWith`](../cmd/ode-etl/run.go)。
 - **数据库发布中断**：第 7.10 节区分换名前、换名后未提交版本、版本已提交但旧表尚存三种状态。恢复只发生在下一次实际发布；迁移、下载缓存与数据库换表并不是一个事务。
 - **下载中断**：同目录 `.part` 只在下载完整且通过适用校验后才替换正式文件；正常异常退出清理临时文件，硬杀可遗留 `.part`，后续不续传；超过 24 小时后在下一次抓取该源时清理。旁车在文件替换后单独原子写入；若中断导致旧旁车仍在，下次抓取会校验摘要，不会复用不匹配的条件头。见 [`source.Fetch`](../internal/etl/source/fetch.go)。
-- **本地实测**：MariaDB 12.3 上用真实语料运行，Go `full` 约 **1 分 40 秒至 2 分 15 秒**（同等负载下旧版 Python 用时 **4–7 分钟**），Go `incremental` 约 **1 分 30 秒**，ETL 进程峰值 RSS 约 **250 MB**。旧版移除前已对真实语料验证两版发布结果一致，包括数据库 ID：**770,609 个词条、846,446 条释义、27,616 条例句、195,620 条关联**。`Staged …` 统计处理量（曾记录 **770,644 条词记录**），可含重复 upsert，不等于 live 去重后的行数。
+- **本地实测**：MariaDB 12.3 上用真实语料运行，Go `full` 约 **1 分 40 秒至 2 分 15 秒**（同等负载下旧版 Python 用时 **4–7 分钟**），Go `incremental` 约 **1 分 30 秒**，ETL 进程峰值 RSS 约 **250 MB**。旧版移除前曾验证两版真实语料结果一致；以下为当时的计数，当前 `full` 会重建释义和释义 ID：**770,609 个词条、846,446 条释义、27,616 条例句、195,620 条关联**。`Staged …` 统计处理量（曾记录 **770,644 条词记录**），可含重复 upsert，不等于 live 去重后的行数。
 
 源解析按行进行，词条和例句每批 1,000 条；例句关联流式扫描词表，但在内存中保留词头和词形索引，`full` 还保留本次写入键集合。部署时须为完整暂存表、索引和写入日志预留磁盘空间。依据：[`publish.Publish`](../internal/etl/publish/publish.go)、[`publish.loadAlignment`](../internal/etl/publish/examples.go)。
 

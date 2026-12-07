@@ -75,7 +75,7 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 		return Summary{}, fmt.Errorf("recover edition references: %w", err)
 	}
 	var copied copiedRows
-	if err := createStaging(ctx, conn, &copied); err != nil {
+	if err := createStaging(ctx, conn, input.Mode == "full", &copied); err != nil {
 		return Summary{}, fmt.Errorf("create staging: %w", err)
 	}
 	budget, err := sessionBudget(context.WithoutCancel(ctx), conn)
@@ -122,7 +122,7 @@ var autoIncrement = regexp.MustCompile(`\bAUTO_INCREMENT=([0-9]+)`)
 
 type copiedRows struct{ words, examples int64 }
 
-func createStaging(ctx context.Context, conn *sql.Conn, copied *copiedRows) error {
+func createStaging(ctx context.Context, conn *sql.Conn, rebuildSenses bool, copied *copiedRows) error {
 	sqlCtx := context.WithoutCancel(ctx)
 	exec := func(query string) error {
 		if err := ctx.Err(); err != nil {
@@ -139,28 +139,30 @@ func createStaging(ctx context.Context, conn *sql.Conn, copied *copiedRows) erro
 		if err := exec("CREATE TABLE " + staging + " LIKE " + live); err != nil {
 			return err
 		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		result, err := conn.ExecContext(sqlCtx, "INSERT INTO "+staging+" SELECT * FROM "+live)
-		if err != nil {
-			return err
-		}
-		// Commit each copy at once, without a cancellation check in between:
-		// with autocommit off, a cancellation here would otherwise leave the
-		// whole copy (770k rows for words) for cleanup to ROLLBACK, which can
-		// outlast the cleanup timeout and leave the lock-holding session busy.
-		if _, err := conn.ExecContext(sqlCtx, "COMMIT"); err != nil {
-			return err
-		}
-		switch live {
-		case "words":
-			copied.words, err = result.RowsAffected()
-		case "examples":
-			copied.examples, err = result.RowsAffected()
-		}
-		if err != nil {
-			return err
+		if !rebuildSenses || live != "word_senses" {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			result, err := conn.ExecContext(sqlCtx, "INSERT INTO "+staging+" SELECT * FROM "+live)
+			if err != nil {
+				return err
+			}
+			// Commit each copy at once, without a cancellation check in between:
+			// with autocommit off, a cancellation here would otherwise leave the
+			// whole copy (770k rows for words) for cleanup to ROLLBACK, which can
+			// outlast the cleanup timeout and leave the lock-holding session busy.
+			if _, err := conn.ExecContext(sqlCtx, "COMMIT"); err != nil {
+				return err
+			}
+			switch live {
+			case "words":
+				copied.words, err = result.RowsAffected()
+			case "examples":
+				copied.examples, err = result.RowsAffected()
+			}
+			if err != nil {
+				return err
+			}
 		}
 		if live == "word_example_map" {
 			continue

@@ -77,9 +77,10 @@ func pruneFull(ctx context.Context, conn *sql.Conn, written writtenKeys, budget 
 				return err
 			}
 		}
+		if err := preserveEditionSenses(ctx, sqlCtx, tx, written, budget); err != nil {
+			return err
+		}
 		for _, entry := range [][2]string{
-			{"word_senses_staging", `DELETE s FROM word_senses_staging s
-				LEFT JOIN words_staging w ON w.id = s.word_id WHERE w.id IS NULL`},
 			{"word_example_map_staging", `DELETE m FROM word_example_map_staging m
 				LEFT JOIN words_staging w ON w.id = m.word_id
 				LEFT JOIN examples_staging e ON e.id = m.example_id
@@ -108,6 +109,48 @@ func pruneFull(ctx context.Context, conn *sql.Conn, written writtenKeys, budget 
 		}
 		return nil
 	})
+}
+
+// The only unwritten words left after pruning are those protected by editions.
+func preserveEditionSenses(ctx, sqlCtx context.Context, tx *sql.Tx, written writtenKeys, budget packetBudget) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(sqlCtx, `SELECT DISTINCT d.word_id FROM daily_editions d
+		JOIN words_staging w ON w.id = d.word_id`)
+	if err != nil {
+		return err
+	}
+	var retained [][]any
+	for rows.Next() {
+		var id int64
+		if err = rows.Scan(&id); err != nil {
+			break
+		}
+		if !contains(written.words, id) {
+			retained = append(retained, []any{id})
+		}
+	}
+	if err := errors.Join(err, rows.Close(), rows.Err()); err != nil {
+		return err
+	}
+	copySenses := batchSQL{`INSERT INTO word_senses_staging (id, word_id, pos, zh_def, en_def, source, sort_order)
+		SELECT id, word_id, pos, zh_def, en_def, source, sort_order FROM word_senses WHERE word_id IN (`, "?", ")"}
+	if err := copySenses.exec(sqlCtx, tx, retained, budget); err != nil {
+		return err
+	}
+	nonempty, err := exists(sqlCtx, tx, "SELECT 1 FROM word_senses_staging LIMIT 1")
+	if err != nil || nonempty {
+		return err
+	}
+	hadSenses, err := exists(sqlCtx, tx, "SELECT 1 FROM word_senses LIMIT 1")
+	if err != nil {
+		return err
+	}
+	if hadSenses {
+		return errors.New("a full import cannot empty word_senses_staging")
+	}
+	return nil
 }
 
 func contains[K comparable](set map[K]struct{}, key K) bool {
