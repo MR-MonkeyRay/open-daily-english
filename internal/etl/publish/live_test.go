@@ -1,0 +1,597 @@
+// Copyright 2026 Open Daily English Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+package publish
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/go-sql-driver/mysql"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/config"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
+)
+
+// The Python golden generator likewise requires an explicit disposable schema.
+// The repo-wide live suite already uses the implicit database, concurrently,
+// for API tests against the Python seed. Do not reset it implicitly.
+func liveConn(t *testing.T, role string, mutate bool) *sql.Conn {
+	t.Helper()
+	rawPort := os.Getenv("TEST_MYSQL_PORT")
+	if rawPort == "" {
+		t.Skip("TEST_MYSQL_PORT not set")
+	}
+	database := os.Getenv("TEST_MYSQL_DB")
+	if database == "" {
+		t.Skip("TEST_MYSQL_DB not set; publisher tests require a disposable database")
+	}
+	port, err := strconv.Atoi(rawPort)
+	if err != nil || port < 1 || port > 65535 {
+		t.Fatalf("TEST_MYSQL_PORT = %q, want a TCP port", rawPort)
+	}
+	settings := config.DatabaseSettings{
+		Host: liveEnv("TEST_MYSQL_HOST", "127.0.0.1"),
+		Port: port,
+		Name: database,
+	}
+	switch role {
+	case "RW":
+		settings.User = liveEnv("TEST_MYSQL_RW_USER", "ode_etl_rw")
+		settings.Password = liveEnv("TEST_MYSQL_RW_PASS", "etl_pass_test")
+	case "RO":
+		settings.User = liveEnv("TEST_MYSQL_RO_USER", "ode_api_ro")
+		settings.Password = liveEnv("TEST_MYSQL_RO_PASS", "api_pass_test")
+	default:
+		t.Fatalf("unknown live database role %q", role)
+	}
+	db, err := Open(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil && !errors.Is(err, sql.ErrConnDone) {
+			t.Error(err)
+		}
+	})
+	if mutate {
+		liveExec(t, conn, `DROP TABLE IF EXISTS
+			words, word_senses, examples, word_example_map, daily_quotes, dataset_meta,
+			words_staging, word_senses_staging, examples_staging, word_example_map_staging, daily_quotes_staging,
+			words_old, word_senses_old, examples_old, word_example_map_old, daily_quotes_old,
+			word_random_buckets, word_random_buckets_staging, word_random_buckets_old`)
+		// Keep the daily_editions table used by the writer/reader grants.
+		if liveInt(t, conn, `SELECT COUNT(*) FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='daily_editions'`) == 1 {
+			liveExec(t, conn, "DELETE FROM daily_editions")
+		}
+	}
+	return conn
+}
+
+func liveEnv(key, fallback string) string {
+	if v, ok := os.LookupEnv(key); ok {
+		return v
+	}
+	return fallback
+}
+
+func liveExec(t *testing.T, conn *sql.Conn, stmt string, args ...any) {
+	t.Helper()
+	if _, err := conn.ExecContext(t.Context(), stmt, args...); err != nil {
+		t.Fatalf("%s: %v", stmt, err)
+	}
+	liveCommit(t, conn)
+}
+
+func liveCommit(t *testing.T, conn *sql.Conn) {
+	t.Helper()
+	if _, err := conn.ExecContext(t.Context(), "COMMIT"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func liveInt(t *testing.T, conn *sql.Conn, stmt string, args ...any) int64 {
+	t.Helper()
+	var result int64
+	if err := conn.QueryRowContext(t.Context(), stmt, args...).Scan(&result); err != nil {
+		t.Fatalf("%s: %v", stmt, err)
+	}
+	liveCommit(t, conn)
+	return result
+}
+
+func liveWantInt(t *testing.T, conn *sql.Conn, want int64, stmt string, args ...any) {
+	t.Helper()
+	if got := liveInt(t, conn, stmt, args...); got != want {
+		t.Errorf("%s (%v) = %d, want %d", stmt, args, got, want)
+	}
+}
+
+func liveWriter(t *testing.T) *sql.Conn {
+	t.Helper()
+	conn, _ := liveLockedWriter(t)
+	return conn
+}
+
+func liveLockedWriter(t *testing.T) (*sql.Conn, func()) {
+	t.Helper()
+	conn := liveConn(t, "RW", true)
+	release, err := Lock(t.Context(), conn, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock := func() {
+		t.Helper()
+		if release == nil {
+			return
+		}
+		if err := release(); err != nil {
+			t.Errorf("release ETL lock: %v", err)
+		}
+		release = nil
+	}
+	t.Cleanup(unlock)
+	if err := Migrate(t.Context(), conn, true); err != nil {
+		t.Fatal(err)
+	}
+	return conn, unlock
+}
+
+func liveString(value string) *string { return &value }
+
+func liveWord(word string) corpus.Word {
+	return corpus.Word{
+		Word: word, Collins: 3,
+		Senses: []normalize.Sense{{
+			POS: "n", EN: liveString("test sense for " + word), ZH: liveString("释义"), Source: "curated",
+		}},
+	}
+}
+
+func liveQuote(en string) corpus.Quote {
+	return corpus.Quote{
+		EN: en, ZH: "谚语", Source: "curated", Attribution: "Test fixture", License: "CC0-1.0",
+	}
+}
+
+func liveExample(key, en string) corpus.Example {
+	return corpus.Example{
+		SourceKey: key, EN: en, ZH: "双语例句。", Source: "curated_cc0", Attribution: "Test fixture", License: "CC0-1.0",
+	}
+}
+
+func liveInput(mode string, words []corpus.Word, examples []corpus.Example, quotes []corpus.Quote) Input {
+	return Input{Mode: mode, Words: corpus.Slice(words), Examples: corpus.Slice(examples), Quotes: corpus.Slice(quotes)}
+}
+
+func livePublish(t *testing.T, w *sql.Conn, input Input) Summary {
+	t.Helper()
+	got, err := Publish(t.Context(), w, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func liveVerify(t *testing.T, conn *sql.Conn, summary Summary) {
+	t.Helper()
+	v, err := Verify(t.Context(), conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Status != "OK" || v.DatasetVersion != summary.Version ||
+		v.WordCount != summary.WordCount || v.ExampleCount != summary.ExampleCount || v.QuoteCount != summary.QuoteCount {
+		t.Errorf("Verify = %+v, want OK and published counts/version %+v", v, summary)
+	}
+}
+
+func TestLiveIdempotentPublishAndLeastPrivilege(t *testing.T) {
+	rw := liveWriter(t)
+	lower := liveWord("polish")
+	lower.CEFR, lower.CEFRSource = liveString("B1"), liveString("curated")
+	lower.IPAUK, lower.IPAUS = liveString("/UK/"), liveString("/US/")
+	update := corpus.Word{Word: "  polish  ", IPAUK: liveString("/test/"), CEFRSource: liveString("inferred")}
+	example := liveExample("test:polish", "Please polish the clean silverware.")
+	quote := liveQuote("Practice makes perfect.")
+	input := liveInput("seed", []corpus.Word{liveWord("Polish"), lower, update}, []corpus.Example{example}, []corpus.Quote{quote})
+	input.Fingerprint = liveString(strings.Repeat("a", 64))
+
+	first := livePublish(t, rw, input)
+	if want := (Summary{Version: 1, WordCount: 2, ExampleCount: 1, QuoteCount: 1}); first != want {
+		t.Fatalf("first Publish = %+v, want %+v", first, want)
+	}
+	polishID := liveInt(t, rw, "SELECT id FROM words WHERE word = 'polish'")
+	upperID := liveInt(t, rw, "SELECT id FROM words WHERE word = 'Polish'")
+	if polishID == upperID {
+		t.Fatal("case-distinct headwords share an ID")
+	}
+	exampleID := liveInt(t, rw, "SELECT id FROM examples WHERE source_key = ?", example.SourceKey)
+	quoteID := liveInt(t, rw, "SELECT id FROM daily_quotes WHERE quote_hash = ?", normalize.SHA1Hex(quote.EN))
+	liveWantInt(t, rw, 1, `SELECT COUNT(*) FROM words
+		WHERE id=? AND ipa_uk='/test/' AND ipa_us='/US/' AND cefr='B1' AND cefr_source='curated'`, polishID)
+	liveWantInt(t, rw, 1, "SELECT COUNT(*) FROM word_example_map WHERE word_id=? AND example_id=?", polishID, exampleID)
+	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM word_example_map WHERE word_id=?", upperID)
+
+	liveExec(t, rw, "UPDATE dataset_meta SET updated_at='2026-01-01 00:00:00' WHERE id=1")
+	skipped, unchanged, err := UnchangedDataset(t.Context(), rw, *input.Fingerprint)
+	if err != nil || !unchanged || skipped != first {
+		t.Fatalf("UnchangedDataset = (%+v, %v, %v), want (%+v, true, nil)", skipped, unchanged, err, first)
+	}
+	liveWantInt(t, rw, 1, "SELECT COUNT(*) FROM dataset_meta WHERE id=1 AND updated_at='2026-01-01 00:00:00'")
+	for _, leftover := range []string{"words_staging", "daily_quotes_old"} {
+		liveExec(t, rw, "CREATE TABLE "+leftover+" (id INT)")
+		if _, unchanged, err := UnchangedDataset(t.Context(), rw, *input.Fingerprint); err != nil || unchanged {
+			t.Errorf("UnchangedDataset with %s = (%v, %v), want (false, nil)", leftover, unchanged, err)
+		}
+		liveExec(t, rw, "DROP TABLE "+leftover)
+	}
+	second := livePublish(t, rw, input)
+	first.Version++
+	if second != first {
+		t.Fatalf("second Publish = %+v, want %+v", second, first)
+	}
+	liveWantInt(t, rw, polishID, "SELECT id FROM words WHERE word = 'polish'")
+	liveWantInt(t, rw, upperID, "SELECT id FROM words WHERE word = 'Polish'")
+	liveWantInt(t, rw, exampleID, "SELECT id FROM examples WHERE source_key = ?", example.SourceKey)
+	liveWantInt(t, rw, quoteID, "SELECT id FROM daily_quotes WHERE quote_hash = ?", normalize.SHA1Hex(quote.EN))
+
+	ro := liveConn(t, "RO", false)
+	liveVerify(t, ro, second)
+	liveInsertEdition(t, ro, "2038-01-01", upperID, quoteID)
+	_, err = ro.ExecContext(t.Context(), "DELETE FROM words WHERE id=?", upperID)
+	var privilegeErr *mysql.MySQLError
+	if !errors.As(err, &privilegeErr) || privilegeErr.Number != 1142 {
+		t.Fatalf("DELETE FROM words as the reader = %v, want command denied", err)
+	}
+	liveWantInt(t, rw, 1, "SELECT COUNT(*) FROM daily_editions WHERE edition_date='2038-01-01'")
+}
+
+func TestLiveStagingPreservesAutoIncrement(t *testing.T) {
+	rw := liveWriter(t)
+	keep := liveWord("keep")
+	quote := liveQuote("Practice makes perfect.")
+	first := livePublish(t, rw, liveInput("seed", []corpus.Word{keep}, nil, []corpus.Quote{quote}))
+	keepID := liveInt(t, rw, "SELECT id FROM words WHERE word='keep'")
+	liveExec(t, rw, "ALTER TABLE words AUTO_INCREMENT=150")
+	liveExec(t, rw, "ALTER TABLE word_senses AUTO_INCREMENT=250")
+	second := livePublish(t, rw, liveInput("incremental", []corpus.Word{liveWord("continue")}, nil, nil))
+	if second.WordCount != first.WordCount+1 || second.Version != first.Version+1 {
+		t.Fatalf("first and second snapshots = %+v, %+v; want one added word and a version bump", first, second)
+	}
+	liveWantInt(t, rw, keepID, "SELECT id FROM words WHERE word='keep'")
+	liveWantInt(t, rw, 150, "SELECT id FROM words WHERE word='continue'")
+	liveWantInt(t, rw, 250, "SELECT id FROM word_senses WHERE word_id=150")
+}
+
+func TestLiveAlignmentBatchExceedsPreparedPlaceholderLimit(t *testing.T) {
+	rw := liveWriter(t)
+	var words []corpus.Word
+	var tokens []string
+	for c := 'a'; c <= 'x'; c++ {
+		word := "test" + string(c)
+		tokens = append(tokens, word)
+		words = append(words, liveWord(word))
+	}
+	sentence := strings.Join(tokens, " ") + "."
+	examples := make([]corpus.Example, 1000)
+	for i := range examples {
+		examples[i] = liveExample("test:batch:"+strconv.Itoa(i), sentence)
+	}
+	// 24,000 links at three placeholders per link exceed 65,535.
+	summary := livePublish(t, rw, liveInput("seed", words, examples, []corpus.Quote{liveQuote("Practice makes perfect.")}))
+	liveWantInt(t, rw, 24_000, "SELECT COUNT(*) FROM word_example_map")
+	liveVerify(t, rw, summary)
+}
+
+func TestLiveLockHeld(t *testing.T) {
+	rw := liveWriter(t)
+	other := liveConn(t, "RW", false)
+	release, err := Lock(t.Context(), other, 0)
+	if release != nil {
+		t.Cleanup(func() {
+			if err := release(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if !errors.Is(err, ErrLocked) {
+		t.Fatalf("second connection Lock = %v, want ErrLocked", err)
+	}
+	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM dataset_meta")
+}
+
+func liveInsertEdition(t *testing.T, conn *sql.Conn, day string, wordID, quoteID int64) {
+	t.Helper()
+	liveExec(t, conn, `INSERT INTO daily_editions (edition_date, word_id, quote_id, server_tz)
+		VALUES (?, ?, ?, 'UTC')`, day, wordID, quoteID)
+}
+
+func TestLiveFullPrunePreservesEditionReferences(t *testing.T) {
+	rw := liveWriter(t)
+	history := liveQuote("History remembers.")
+	keep := liveQuote("Practice makes perfect.")
+	retired := liveQuote("An obsolete quote.")
+	examples := []corpus.Example{
+		liveExample("test:keep", "Please keep the good examples."),
+		liveExample("test:retired", "Please retire the old examples."),
+	}
+	livePublish(t, rw, liveInput("seed", []corpus.Word{liveWord("history"), liveWord("keep"), liveWord("retire")}, examples,
+		[]corpus.Quote{history, keep, retired}))
+	historyID := liveInt(t, rw, "SELECT id FROM words WHERE word='history'")
+	retireID := liveInt(t, rw, "SELECT id FROM words WHERE word='retire'")
+	retiredExample := liveInt(t, rw, "SELECT id FROM examples WHERE source_key='test:retired'")
+	historyQuote := liveInt(t, rw, "SELECT id FROM daily_quotes WHERE quote_hash=?", normalize.SHA1Hex(history.EN))
+	ro := liveConn(t, "RO", false)
+	liveInsertEdition(t, ro, "2038-01-02", historyID, historyQuote)
+
+	full := livePublish(t, rw, liveInput("full", []corpus.Word{liveWord("keep")}, examples[:1], []corpus.Quote{keep}))
+	if want := (Summary{Version: 2, WordCount: 2, ExampleCount: 1, QuoteCount: 2}); full != want {
+		t.Fatalf("full Publish = %+v, want %+v", full, want)
+	}
+	liveWantInt(t, rw, historyID, "SELECT id FROM words WHERE word='history'")
+	liveWantInt(t, rw, historyQuote, "SELECT id FROM daily_quotes WHERE quote_hash=?", normalize.SHA1Hex(history.EN))
+	liveWantInt(t, rw, 1, "SELECT COUNT(*) FROM word_senses WHERE word_id=?", historyID)
+	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM words WHERE id=?", retireID)
+	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM word_senses WHERE word_id=?", retireID)
+	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM examples WHERE id=?", retiredExample)
+	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM word_example_map WHERE word_id=? OR example_id=?", retireID, retiredExample)
+	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM daily_quotes WHERE quote_hash=?", normalize.SHA1Hex(retired.EN))
+	liveVerify(t, rw, full)
+}
+
+func TestLiveFullPruneGuards(t *testing.T) {
+	rw := liveWriter(t)
+	keep, retire := liveWord("keep"), liveWord("retire")
+	example := liveExample("test:keep", "Please keep the good examples.")
+	other := liveExample("test:retired", "Please retire the old examples.")
+	quote := liveQuote("Practice makes perfect.")
+	prior := livePublish(t, rw, liveInput("seed", []corpus.Word{keep, retire}, []corpus.Example{example, other}, []corpus.Quote{quote}))
+	unlinked := example
+	unlinked.EN = "An unrelated sentence with enough words."
+	for _, tc := range []struct {
+		name     string
+		words    []corpus.Word
+		examples []corpus.Example
+		want     string
+	}{
+		{"words", nil, []corpus.Example{example}, "a full import must write at least one word and one quote"},
+		{"examples", []corpus.Word{keep}, nil, "a full import cannot remove every example"},
+		{"senses", []corpus.Word{{Word: "newword"}}, []corpus.Example{example}, "a full import cannot empty word_senses_staging"},
+		{"alignments", []corpus.Word{keep}, []corpus.Example{unlinked}, "a full import cannot empty word_example_map_staging"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Publish(t.Context(), rw, liveInput("full", tc.words, tc.examples, []corpus.Quote{quote}))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Publish = %v, want %q", err, tc.want)
+			}
+			liveVerify(t, rw, prior)
+		})
+	}
+}
+
+// Prepare the exact state at the end of a full prune. The late word and quote
+// still exist in the live snapshot, but their IDs (and senses) are absent
+// from staging. This isolates the race window without timing or server hooks.
+func livePrunedStaging(t *testing.T, rw *sql.Conn) (Input, int64, int64) {
+	t.Helper()
+	keep, late := liveQuote("Practice makes perfect."), liveQuote("The last-minute quote.")
+	example := liveExample("test:keep", "Please keep the good examples.")
+	input := liveInput("seed", []corpus.Word{liveWord("keep")}, []corpus.Example{example}, []corpus.Quote{keep})
+	livePublish(t, rw, liveInput("seed", []corpus.Word{liveWord("keep"), liveWord("lateword")},
+		[]corpus.Example{example}, []corpus.Quote{keep, late}))
+	lateWord := liveInt(t, rw, "SELECT id FROM words WHERE word='lateword'")
+	lateQuote := liveInt(t, rw, "SELECT id FROM daily_quotes WHERE quote_hash=?", normalize.SHA1Hex(late.EN))
+	for _, table := range []string{"words", "word_senses", "examples", "word_example_map", "daily_quotes"} {
+		liveExec(t, rw, "CREATE TABLE "+table+"_staging LIKE "+table)
+		liveExec(t, rw, "INSERT INTO "+table+"_staging SELECT * FROM "+table)
+	}
+	liveExec(t, rw, "DELETE FROM words_staging WHERE id=?", lateWord)
+	liveExec(t, rw, "DELETE FROM word_senses_staging WHERE word_id=?", lateWord)
+	liveExec(t, rw, "DELETE FROM daily_quotes_staging WHERE id=?", lateQuote)
+	return input, lateWord, lateQuote
+}
+
+func TestLiveLateEditionRestoredAtSwap(t *testing.T) {
+	rw := liveWriter(t)
+	_, wordID, quoteID := livePrunedStaging(t, rw)
+	ro := liveConn(t, "RO", false)
+	liveInsertEdition(t, ro, "2038-01-03", wordID, quoteID)
+
+	got, err := atomicPublish(t.Context(), rw, "mode:full", nil)
+	if want := (Summary{Version: 2, WordCount: 2, ExampleCount: 1, QuoteCount: 2}); err != nil || got != want {
+		t.Fatalf("atomicPublish = (%+v, %v), want (%+v, nil)", got, err, want)
+	}
+	liveWantInt(t, rw, 1, "SELECT COUNT(*) FROM word_senses WHERE word_id=?", wordID)
+	liveVerify(t, rw, got)
+}
+
+func TestLiveRecoverHalfFinishedSwap(t *testing.T) {
+	rw := liveWriter(t)
+	input, wordID, quoteID := livePrunedStaging(t, rw)
+	ro := liveConn(t, "RO", false)
+	liveInsertEdition(t, ro, "2038-01-04", wordID, quoteID)
+
+	// Deliberately stop at the DDL boundary before the repair or version write.
+	liveExec(t, rw, `RENAME TABLE words TO words_old, words_staging TO words,
+		word_senses TO word_senses_old, word_senses_staging TO word_senses,
+		examples TO examples_old, examples_staging TO examples,
+		word_example_map TO word_example_map_old, word_example_map_staging TO word_example_map,
+		daily_quotes TO daily_quotes_old, daily_quotes_staging TO daily_quotes`)
+	liveWantInt(t, rw, 1, "SELECT version FROM dataset_meta WHERE id=1")
+	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM words WHERE id=?", wordID)
+
+	got := livePublish(t, rw, input)
+	if want := (Summary{Version: 2, WordCount: 2, ExampleCount: 1, QuoteCount: 2}); got != want {
+		t.Fatalf("recovery Publish = %+v, want %+v", got, want)
+	}
+	liveWantInt(t, rw, 1, "SELECT COUNT(*) FROM word_senses WHERE word_id=?", wordID)
+	liveVerify(t, rw, got)
+}
+
+func TestLivePublishCancellationCleansStaging(t *testing.T) {
+	rw, unlock := liveLockedWriter(t)
+	input := liveInput("seed", []corpus.Word{liveWord("keep")}, nil, []corpus.Quote{liveQuote("Practice makes perfect.")})
+	prior := livePublish(t, rw, input)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	nextBatch := false
+	input.Words = func(yield func(corpus.Word, error) bool) {
+		word := liveWord("canceledword")
+		for range 1000 {
+			if !yield(word, nil) {
+				return
+			}
+		}
+		cancel()
+		nextBatch = yield(word, nil)
+	}
+	if _, err := Publish(ctx, rw, input); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Publish with canceled context = %v, want context.Canceled", err)
+	}
+	if nextBatch {
+		t.Error("Publish accepted a new word after cancellation")
+	}
+	unlock()
+	other := liveConn(t, "RW", false)
+	release, err := Lock(t.Context(), other, 0)
+	if err != nil {
+		t.Fatalf("Lock after canceled run = %v, want lock released", err)
+	}
+	t.Cleanup(func() {
+		if err := release(); err != nil {
+			t.Error(err)
+		}
+	})
+	liveWantInt(t, other, 0, "SELECT COUNT(*) FROM words WHERE word='canceledword'")
+	liveVerify(t, other, prior) // Includes leftover staging and old table checks.
+}
+
+func TestLivePostRenameFailureRetainsRecoveryTables(t *testing.T) {
+	rw := liveWriter(t)
+	input := liveInput("seed", []corpus.Word{liveWord("keep")}, nil, []corpus.Quote{liveQuote("Practice makes perfect.")})
+	livePublish(t, rw, input)
+	liveExec(t, rw, "DROP TABLE dataset_meta")
+
+	_, err := Publish(t.Context(), rw, input)
+	var mysqlErr *mysql.MySQLError
+	if !errors.As(err, &mysqlErr) || mysqlErr.Number != 1146 {
+		t.Fatalf("publish with missing dataset_meta = %v; want table-not-found after RENAME", err)
+	}
+	liveWantInt(t, rw, 5, `SELECT COUNT(*) FROM information_schema.TABLES
+		WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN
+		('words_old','word_senses_old','examples_old','word_example_map_old','daily_quotes_old')`)
+	liveWantInt(t, rw, 0, `SELECT COUNT(*) FROM information_schema.TABLES
+		WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN
+		('words_staging','word_senses_staging','examples_staging','word_example_map_staging','daily_quotes_staging')`)
+
+	if err := Migrate(t.Context(), rw, true); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := DatasetMeta(t.Context(), rw)
+	if err != nil || meta != (Meta{}) {
+		t.Fatalf("DatasetMeta after recreating empty table = (%+v, %v); want zero values", meta, err)
+	}
+	input.SourceTag, input.Fingerprint = "test:recovered", liveString(strings.Repeat("b", 64))
+	summary := livePublish(t, rw, input)
+	meta, err = DatasetMeta(t.Context(), rw)
+	if err != nil || meta.Summary != summary || meta.SourceTag == nil || *meta.SourceTag != input.SourceTag ||
+		meta.Fingerprint == nil || *meta.Fingerprint != *input.Fingerprint {
+		t.Fatalf("DatasetMeta after recovery = (%+v, %v); want published version, counts, source and fingerprint", meta, err)
+	}
+	liveVerify(t, rw, summary)
+}
+
+func TestLiveMigrationPreflightAndUpgrades(t *testing.T) {
+	rw := liveWriter(t)
+	input := liveInput("seed", []corpus.Word{liveWord("keep")}, nil, []corpus.Quote{liveQuote("Practice makes perfect.")})
+	prior := livePublish(t, rw, input)
+	for _, ddl := range []string{
+		"ALTER TABLE words MODIFY COLUMN word VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL",
+		"ALTER TABLE words DROP COLUMN cefr_source, ADD COLUMN rand_key DOUBLE NOT NULL DEFAULT 0, ADD COLUMN bnc_rank INT UNSIGNED NOT NULL DEFAULT 0, ADD COLUMN frq_rank INT UNSIGNED NOT NULL DEFAULT 0, ADD INDEX idx_cefr_rand (cefr, rand_key)",
+		"ALTER TABLE word_senses ADD COLUMN synset_id VARCHAR(32) AFTER en_def",
+		"ALTER TABLE dataset_meta DROP COLUMN etl_fingerprint",
+		"CREATE TABLE words_old LIKE words",
+		"CREATE TABLE word_senses_old LIKE word_senses",
+		"CREATE TABLE word_random_buckets_old (id INT)",
+	} {
+		liveExec(t, rw, ddl)
+	}
+	if err := Migrate(t.Context(), rw, false); err == nil ||
+		!strings.Contains(err.Error(), "words.word uses collation 'utf8mb4_unicode_ci'; apply scripts/migrations/001_case_sensitive_headwords.sql") {
+		t.Fatalf("Migrate with initSchema=false = %v, want first pending migration and collation", err)
+	}
+	if err := Migrate(t.Context(), rw, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(t.Context(), rw, false); err != nil {
+		t.Fatalf("fully migrated database still reports pending migrations: %v", err)
+	}
+	liveWantInt(t, rw, 2, `SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+		AND TABLE_NAME IN ('words', 'words_old') AND COLUMN_NAME='cefr_source'`)
+	liveWantInt(t, rw, 0, `SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+		AND TABLE_NAME IN ('word_senses', 'word_senses_old') AND COLUMN_NAME='synset_id'`)
+	liveWantInt(t, rw, prior.Version, "SELECT version FROM dataset_meta WHERE id=1 AND etl_fingerprint IS NULL")
+}
+
+func TestLiveVerifyRejectsBrokenInvariants(t *testing.T) {
+	rw := liveWriter(t)
+	check := func(want string) {
+		t.Helper()
+		if _, err := Verify(t.Context(), rw); err == nil || err.Error() != want {
+			t.Errorf("Verify error = %v, want %q", err, want)
+		}
+	}
+	check("dataset_meta row missing or version < 1")
+	input := liveInput("seed", []corpus.Word{liveWord("keep")}, []corpus.Example{liveExample("test:keep", "Please keep the good examples.")},
+		[]corpus.Quote{liveQuote("Practice makes perfect.")})
+	livePublish(t, rw, input)
+	for _, tc := range []struct {
+		breakSQL, repairSQL, want string
+	}{
+		{
+			"UPDATE examples SET attribution=''", "UPDATE examples SET attribution='Test fixture'",
+			"examples contains rows missing attribution/license",
+		},
+		{
+			"UPDATE daily_quotes SET license=''", "UPDATE daily_quotes SET license='CC0-1.0'",
+			"daily_quotes contains rows missing attribution/license",
+		},
+		{
+			"UPDATE words SET is_daily_eligible=0", "UPDATE words SET is_daily_eligible=1",
+			"no daily-eligible word",
+		},
+		{
+			"INSERT INTO daily_editions (edition_date, word_id, quote_id, server_tz) VALUES ('2038-01-05', 99999, 99999, 'UTC')",
+			"DELETE FROM daily_editions WHERE edition_date='2038-01-05'",
+			"daily_editions has a missing word or quote on 2038-01-05",
+		},
+		{
+			"CREATE TABLE word_random_buckets_staging (id INT)", "DROP TABLE word_random_buckets_staging",
+			"leftover corpus swap table: word_random_buckets_staging",
+		},
+	} {
+		liveExec(t, rw, tc.breakSQL)
+		check(tc.want)
+		liveExec(t, rw, tc.repairSQL)
+	}
+	liveExec(t, rw, "DELETE FROM daily_quotes")
+	check("daily_quotes is empty")
+	liveExec(t, rw, "DELETE FROM words")
+	check("words is empty")
+}

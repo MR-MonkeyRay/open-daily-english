@@ -740,4 +740,6 @@ END
 - **Unicode 归一化**：当前 Go 与 `x/text` 使用 Unicode 17.0 数据，与生成黄金文件的 Python 3.15 基线一致。长组合序列保持 Python NFKC 的行为：不额外插入 U+034F，保留输入中已有的 U+034F。
 - **管线版本**：改用嵌入 SQL、嵌入种子 JSON、`normalize.RulesRevision`、`version.Current()` 的 version + commit 做 SHA-256。每次归一化规则变化（包括影响结果的 Unicode 数据更新）都须手动递增 `RulesRevision`。外层指纹输入与跳过规则保留；切换 Go 后首次实际导入预期会重新发布。
 - **信号**：SIGINT 和 SIGTERM 都取消 Go 运行上下文；发布器在批边界停止，用独立短时上下文清理 `_staging`，保留恢复所需的 `_old`，显式退出 `130`。
+- **发布事务**：Go 用一个专用 `*sql.Conn` 持有锁并执行全部语句，开启 `InterpolateParams` 在客户端拼接多行 `INSERT`，按服务器 `max_allowed_packet` 和 1,024,000 字节上限分块，不受预处理语句 65,535 个占位符的限制。取消只在批与批之间检查，清理 `_staging` 时会话仍持锁。换名成功后，刊期引用修复与版本递增在同一事务内完成，不再被取消打断；删除 `_old` 前被取消则保留 `_old` 供下次恢复。
+- **`exchange_json` 校验**：对齐扫描遇到合法 JSON 却不是对象（如数组或 `null`）时报错并中止；Python 在此处会抛出未捕获的 `AttributeError`。格式错误的 JSON 与 Python 一样忽略。
 - **打包**：用 `go:embed` 读取 `internal/etl/publish/sql/` 的 schema 和 001–006 迁移；并存期间测试 SQL 与 Python 目录逐字节相同。种子一次性导出至 `internal/etl/seed/seed_corpus.json` 并嵌入，保留所有字段和顺序；移除 Python 后该 JSON 成为权威来源。API 进程仍监督独立的 `ode-etl` 子进程，数据库写凭据不进入 HTTP 进程。
