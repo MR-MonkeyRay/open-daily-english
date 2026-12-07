@@ -323,6 +323,8 @@
 
 仅接受可选参数 `format`（`json` \| `yaml`）。直接从内存快照读取服务版本（`version`）、词库版本（`dataset_version`）、词条/例句/名言总量、最近更新时间（`updated_at`）、服务端日期与时区偏移、支持的 8 种格式列表，以及 `cefr_levels`、`pos_list`、`tags`、`quote_categories` 各维度词条/名言分布计数和 9 项上游开源语料署名列表 `attributions`。空词库已加载时仍可查询；若快照尚未初始化，返回 `503 Snapshot Not Ready`。
 
+词库由独立的 Go `ode-etl` 命令发布。手动同步后，API 在下一次轮询发现新版本时重载内存快照，`dataset_version` 随之更新。启动引导、导入与跳过规则见 [ETL 行为参考](etl.md#8-启动引导指纹与恢复)。
+
 ### 4.9 公开统计与词库年鉴
 
 `GET /api/v1/stats`（支持 `.json` / `.yaml` 后缀；支持格式：`json`, `yaml`）

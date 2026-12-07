@@ -1,7 +1,8 @@
 # Open Daily English — api-server 内置 ode-etl 数据同步配置样例
 # 使用方式：启动 api-server 前复制为正式配置文件并按实际环境修改：
 #   cp configs/etl.example.yaml configs/etl.yaml
-# api-server 启动时调用 Go 版 ode-etl 建表与迁移；后续可用 `docker compose exec api-server ode-etl ...` 手动同步。
+# 启用 bootstrap 时，api-server 启动独立的 Go ode-etl 子进程建表、迁移并按需导入种子；
+# 后续可用 `docker compose exec api-server ode-etl ...` 手动同步。
 # 注意：请勿将配置值填写为 null；不需要启用的可选配置项请保持注释状态。
 
 database:
@@ -55,8 +56,9 @@ etl:
 # ode-etl 常用命令行选项（不写入 YAML）：
 #   --config PATH               指定配置文件；容器内默认使用挂载的 /etc/open-daily-english/etl.yaml
 #   --mode seed|incremental|full  覆盖 etl.mode
-#   --bootstrap                  首次启动用：空库先导入种子，并返回是否待同步上游
+#   --bootstrap                  启动引导：仅在数据版本为 0 时导入种子，并返回是否待同步上游
 #   --verify-only                仅校验已发布数据
 #   --migrate-only               仅应用建表与迁移
 #   --force                      即使输入指纹未变也重新发布
 #   --lock-timeout SECONDS       等待 ETL 数据库锁；默认 0 表示立即失败
+#   --version                    显示构建版本并退出，不读配置

@@ -53,13 +53,13 @@ database:
   read_timeout: 5s
   write_timeout: 5s
 
-# 首次启动数据初始化（可选）。整段保持注释时使用下列内置默认值；未挂载 etl.yaml 时会自动跳过。
+# 启动时的数据引导（可选）。整段保持注释时使用下列内置默认值；未挂载 etl.yaml 时会自动跳过。
 # bootstrap:
-#   # 是否由 api-server 监督 ode-etl 完成迁移、快速种子导入与后台上游同步（默认 true）
+#   # 是否由 api-server 启动独立的 Go ode-etl 子进程完成迁移、快速种子导入与待执行的后台上游同步（默认 true）
 #   enabled: true
 #   # 种子导入后的上游同步模式（可选值：seed | incremental | full；默认 full）
 #   mode: "full"
-#   # ode-etl 可执行文件与独立写入配置路径
+#   # 镜像中的 ode-etl 入口（以 nice -n 10 运行）与仅由 ETL 子进程读取的写入配置路径
 #   etl_command: "/usr/local/bin/ode-etl"
 #   etl_config: "/etc/open-daily-english/etl.yaml"
 #   # 等待另一个 ETL 任务释放数据库锁的最长时间（必须 >= 0；传给 ETL 时按整秒向上取整；默认 10m）
