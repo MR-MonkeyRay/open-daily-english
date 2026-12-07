@@ -637,17 +637,17 @@ ON DUPLICATE KEY UPDATE
 
 只有 `mode == 'full'` 时，发布器分别收集本轮写到的 word ID、example `source_key`、quote hash 并调用 [`publish.pruneFull`](../internal/etl/publish/prune.go)。进入时 `written_words` 或 `written_quotes` 为空，立即报 `a full import must write at least one word and one quote`。
 
-[`publish.pruneRows`](../internal/etl/publish/prune.go) 以 `id > after_id ORDER BY id LIMIT 1000` 分页扫描并在关闭查询 cursor 后删除；word 以 `id` 是否在 `written_words` 判断，example 以 `source_key`，quote 以 `quote_hash`。未写的 words/quotes 只有在没有任何 `daily_editions.word_id/quote_id` 引用时才删除；examples 没有刊期保护。若发现有待删除的 example 且 `written_examples` 为空（原表已经为空则不触发），报 `a full import cannot remove every example`。
+[`publish.pruneRows`](../internal/etl/publish/prune.go) 以 `id > after_id ORDER BY id LIMIT 10000` 分页扫描并在关闭查询 cursor 后删除；word 以 `id` 是否在 `written_words` 判断，example 以 `source_key`，quote 以 `quote_hash`。未写的 words/quotes 只有在没有任何 `daily_editions.word_id/quote_id` 引用时才删除；examples 没有刊期保护。若发现有待删除的 example 且 `written_examples` 为空（原表已经为空则不触发），报 `a full import cannot remove every example`。
 
 裁剪前分别比较词条和例句预定删除数与从 live 复制的行数。已有行且删除数超过一半时，拒绝发布并提示 `--allow-shrink`；恰好一半允许。受刊期保护的词条不计入预定删除数，新增行也不会抵消删除数。
 
 裁剪后，从 live 复制留在暂存词表中、但本轮未写入的刊期保护词的释义，保留这些释义的 ID；本轮写入词的释义使用新 ID。若 live 有释义而重建后无释义，则拒绝发布。API 按 `sort_order`、再按 ID 排序，不暴露释义 ID。
 
-随后删除没有对应 word 或 example 的 `word_example_map` 孤儿。若删除了行且清理后关联表为空，则报 `a full import cannot empty word_example_map_staging`；未删除行时不检查原本是否已空。全部裁剪成功后一次提交。
+随后删除没有对应 word 或 example 的 `word_example_map` 孤儿。若删除了行且清理后关联表为空，则报 `a full import cannot empty word_example_map_staging`；未删除行时不检查原本是否已空。按复合主键分页清理关联；其余裁剪按包大小拆分删除。每个删除分块单独提交，分块之间检查取消；取消时丢弃暂存表。
 
 ### 7.8 每日候选资格重算
 
-裁剪后、换表前，[`publish.recomputeEligibility`](../internal/etl/publish/prune.go) 用下列 SQL 重算整个 staging 词表的 `is_daily_eligible`，完成后提交。`?` 参数为 `(^|,)(zk|gk|cet4|cet6|ky|kaoyan|ielts|toefl|gre)(,|$)`。双语释义要求同一条 sense 中两列均非 NULL（空串仍是非 NULL）；`cefr_source` 为 NULL 时不能满足 `<> 'inferred'` 这一支。
+裁剪后、换表前，[`publish.recomputeEligibility`](../internal/etl/publish/prune.go) 用下列 SQL 按每段最多 20,000 个 ID 重算 staging 词表的 `is_daily_eligible`，每段单独提交并在段间检查取消。`?` 参数为 `(^|,)(zk|gk|cet4|cet6|ky|kaoyan|ielts|toefl|gre)(,|$)`。双语释义要求同一条 sense 中两列均非 NULL（空串仍是非 NULL）；`cefr_source` 为 NULL 时不能满足 `<> 'inferred'` 这一支。
 
 ```sql
 UPDATE words_staging w
@@ -672,6 +672,7 @@ SET w.is_daily_eligible = CASE
     )
     THEN 1 ELSE 0
 END
+WHERE w.id BETWEEN ? AND ?
 ```
 
 ### 7.9 历史刊期恢复、原子换表和版本更新

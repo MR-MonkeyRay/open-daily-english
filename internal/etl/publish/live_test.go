@@ -725,3 +725,43 @@ func BenchmarkLoadAlignment200K(b *testing.B) {
 		}
 	}
 }
+
+func TestLivePruneObservesCancellationBeforeDelete(t *testing.T) {
+	rw := liveWriter(t)
+	liveExec(t, rw, "CREATE TABLE words_staging LIKE words")
+	liveExec(t, rw, `INSERT INTO words_staging (id, word, sw, word_len) VALUES
+		(1, 'one', 'one', 3), (2, 'two', 'two', 3), (3, 'three', 'three', 5)`)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	budget, err := sessionBudget(t.Context(), rw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = pruneRows(ctx, rw, "words_staging", "", "", func(int64, string) bool {
+		cancel()
+		return false
+	}, true, budget)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("pruneRows = %v; want context canceled", err)
+	}
+	liveWantInt(t, rw, 3, "SELECT COUNT(*) FROM words_staging")
+}
+
+func TestLiveEligibilityHandlesSparseIDs(t *testing.T) {
+	rw := liveWriter(t)
+	liveExec(t, rw, "CREATE TABLE words_staging LIKE words")
+	liveExec(t, rw, "CREATE TABLE word_senses_staging LIKE word_senses")
+	liveExec(t, rw, "CREATE TABLE word_example_map_staging LIKE word_example_map")
+	liveExec(t, rw, `INSERT INTO words_staging (id, word, sw, word_len, collins, is_daily_eligible) VALUES
+		(1, 'first', 'first', 5, 3, 0),
+		(20000, 'boundary', 'boundary', 8, 3, 0),
+		(20001, 'next', 'next', 4, 3, 0),
+		(4294967295, 'sparse', 'sparse', 6, 0, 1)`)
+	liveExec(t, rw, `INSERT INTO word_senses_staging (word_id, pos, zh_def, en_def, source, sort_order)
+		SELECT id, 'n', '译文', 'definition', 'curated', 0 FROM words_staging`)
+	if err := recomputeEligibility(t.Context(), rw); err != nil {
+		t.Fatal(err)
+	}
+	liveWantInt(t, rw, 3, "SELECT COUNT(*) FROM words_staging WHERE is_daily_eligible = 1 AND id IN (1, 20000, 20001)")
+	liveWantInt(t, rw, 0, "SELECT is_daily_eligible FROM words_staging WHERE id = 4294967295")
+}
