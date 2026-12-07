@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Multi-stage Dockerfile for the stateless Go api-server (root build context).
+# Multi-stage Dockerfile for the Go api-server (root build context; persists usage stats under /var/lib/open-daily-english).
 
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 

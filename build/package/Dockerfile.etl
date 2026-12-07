@@ -23,7 +23,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY scripts/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt \
+RUN pip install --no-cache-dir --require-hashes -r /app/requirements.txt \
     && (groupadd -g 1000 etl || true) \
     && (useradd -m -u 1000 -g 1000 -s /usr/sbin/nologin etl || true) \
     && mkdir -p /work/data /etc/open-daily-english \
