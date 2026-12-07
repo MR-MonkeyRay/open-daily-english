@@ -1196,3 +1196,33 @@ def test_idempotent_mysql_publish_cli_and_least_privilege(
             )
             assert cur.fetchone() is None
         rw_conn.commit()
+
+
+def test_infer_cefr_level_maps_ecdict_ky_tag_to_b2() -> None:
+    assert normalizer.infer_cefr_level(None, 0, 0, 0, 'ky') == 'B2'
+    assert normalizer.infer_cefr_level(None, 0, 0, 0, 'kaoyan') == 'B2'
+
+
+def test_run_etl_encodes_inline_utf8_password_bytes(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg_file = tmp_path / 'etl.yaml'
+    cfg_file.write_text(
+        'database:\n'
+        '  host: "127.0.0.1"\n'
+        '  port: 3306\n'
+        '  name: "open_daily_english"\n'
+        '  user: "ode_etl_rw"\n'
+        '  password: "密码-utf8"\n'
+        'etl:\n'
+        '  mode: "seed"\n',
+        encoding='utf-8',
+    )
+    conn = mock.MagicMock()
+    connect_mock = mock.MagicMock(return_value=conn)
+    monkeypatch.setattr(publisher, 'connect_mysql', connect_mock)
+    monkeypatch.setattr(publisher, 'verify_database', mock.MagicMock(return_value={'status': 'OK'}))
+
+    assert run_etl.main(['--config', str(cfg_file), '--verify-only']) == 0
+    assert connect_mock.call_args.kwargs['password'] == '密码-utf8'.encode()
