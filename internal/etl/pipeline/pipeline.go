@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"os"
 
@@ -34,6 +35,7 @@ type Options struct {
 	Mode        string
 	Command     Command
 	Force       bool
+	AllowShrink bool
 	LockTimeout int
 	ConfigPath  string
 }
@@ -88,8 +90,11 @@ func (r Runner) Run(ctx context.Context, cfg config.Config, opts Options) (any, 
 	if mode == "" {
 		mode = cfg.ETL.Mode
 	}
+	var input publish.Input
 	if opts.Command == Import {
-		if err := validateModeInputs(cfg.ETL, mode); err != nil {
+		var err error
+		input, err = r.prepareImport(ctx, cfg.ETL, mode, "mode:"+mode)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -142,7 +147,8 @@ func (r Runner) Run(ctx context.Context, cfg config.Config, opts Options) (any, 
 	case Bootstrap:
 		return r.bootstrap(ctx, conn, cfg.ETL, mode)
 	case Import:
-		result, err := r.importCorpus(ctx, conn, cfg.ETL, mode, "mode:"+mode, opts.Force)
+		input.AllowShrink = opts.AllowShrink
+		result, err := importCorpus(ctx, conn, input, opts.Force)
 		if err != nil {
 			return nil, err
 		}
@@ -170,7 +176,11 @@ func (r Runner) bootstrap(ctx context.Context, conn *sql.Conn, cfg config.JobSet
 	}
 	status := "initialized"
 	if meta.Version == 0 {
-		if _, err := r.importCorpus(ctx, conn, cfg, config.ModeSeed, bootstrapTag, true); err != nil {
+		input, err := r.prepareImport(ctx, cfg, config.ModeSeed, bootstrapTag)
+		if err != nil {
+			return bootstrapResult{}, err
+		}
+		if _, err := importCorpus(ctx, conn, input, true); err != nil {
 			return bootstrapResult{}, err
 		}
 		ctx = context.WithoutCancel(ctx) // The seed snapshot has committed.
@@ -213,9 +223,9 @@ func validateModeInputs(cfg config.JobSettings, mode string) error {
 	return nil
 }
 
-func (r Runner) importCorpus(ctx context.Context, conn *sql.Conn, cfg config.JobSettings, mode, tag string, force bool) (any, error) {
+func (r Runner) prepareImport(ctx context.Context, cfg config.JobSettings, mode, tag string) (publish.Input, error) {
 	if err := validateModeInputs(cfg, mode); err != nil {
-		return nil, err
+		return publish.Input{}, err
 	}
 	var fetched []source.FetchResult
 	if mode == config.ModeIncremental || mode == config.ModeFull {
@@ -234,7 +244,7 @@ func (r Runner) importCorpus(ctx context.Context, conn *sql.Conn, cfg config.Job
 		var err error
 		fetched, err = fetch(ctx, cfg.DataDir, opts)
 		if err != nil {
-			return nil, err
+			return publish.Input{}, err
 		}
 	}
 
@@ -245,18 +255,22 @@ func (r Runner) importCorpus(ctx context.Context, conn *sql.Conn, cfg config.Job
 	}
 	rev, err := pipelineRevision()
 	if err != nil {
-		return nil, err
+		return publish.Input{}, err
 	}
 	doc, err := newFingerprintDocument(cfg, mode, tag, rev, digests)
 	if err != nil {
-		return nil, err
+		return publish.Input{}, err
 	}
 	fp, err := fingerprint(doc)
 	if err != nil {
-		return nil, err
+		return publish.Input{}, err
 	}
+	return corpusInput(ctx, cfg, mode, tag, fp, paths)
+}
+
+func importCorpus(ctx context.Context, conn *sql.Conn, in publish.Input, force bool) (any, error) {
 	if !force {
-		prior, unchanged, err := publish.UnchangedDataset(ctx, conn, fp)
+		prior, unchanged, err := publish.UnchangedDataset(ctx, conn, *in.Fingerprint)
 		if err != nil {
 			return nil, err
 		}
@@ -266,11 +280,6 @@ func (r Runner) importCorpus(ctx context.Context, conn *sql.Conn, cfg config.Job
 		}
 	}
 
-	in, err := corpusInput(cfg, mode, tag, fp, paths)
-	if err != nil {
-		return nil, err
-	}
-
 	summary, err := publish.Publish(ctx, conn, in)
 	if err != nil {
 		return nil, err
@@ -278,7 +287,7 @@ func (r Runner) importCorpus(ctx context.Context, conn *sql.Conn, cfg config.Job
 	return imported(summary), nil
 }
 
-func corpusInput(cfg config.JobSettings, mode, tag, fp string, paths map[string]string) (publish.Input, error) {
+func corpusInput(ctx context.Context, cfg config.JobSettings, mode, tag, fp string, paths map[string]string) (publish.Input, error) {
 	in := publish.Input{
 		Mode: mode, SourceTag: tag, Fingerprint: &fp,
 		Words: seed.Words(), Examples: seed.Examples(), Quotes: seed.Quotes(),
@@ -293,13 +302,37 @@ func corpusInput(cfg config.JobSettings, mode, tag, fp string, paths map[string]
 			return publish.Input{}, err
 		}
 		upstream := source.ParseECDICT(paths["ecdict"], cefr, nil, cfg.MaxUpstreamWords)
-		if mode == config.ModeFull && cfg.KaikkiJSONLPath != nil {
-			in.Words = corpus.Concat(upstream, source.ParseKaikki(*cfg.KaikkiJSONLPath, nil), in.Words)
-		} else {
-			in.Words = corpus.Concat(upstream, in.Words)
+		if err := requireRecords(ctx, "ECDICT", "words", upstream); err != nil {
+			return publish.Input{}, err
 		}
-		in.Examples = corpus.Concat(source.ParseManyThings(paths["manythings_cmn"], cfg.MaxUpstreamExamples), in.Examples)
+		words := []corpus.Words{upstream}
+		if mode == config.ModeFull && cfg.KaikkiJSONLPath != nil {
+			kaikki := source.ParseKaikki(*cfg.KaikkiJSONLPath, nil)
+			if err := requireRecords(ctx, "Kaikki", "English words", kaikki); err != nil {
+				return publish.Input{}, err
+			}
+			words = append(words, kaikki)
+		}
+		examples := source.ParseManyThings(paths["manythings_cmn"], cfg.MaxUpstreamExamples)
+		if err := requireRecords(ctx, "ManyThings", "examples", examples); err != nil {
+			return publish.Input{}, err
+		}
+		in.Words = corpus.Concat(append(words, in.Words)...)
+		in.Examples = corpus.Concat(examples, in.Examples)
 	}
 
 	return in, nil
+}
+
+// The parsers only yield accepted records. Probe each upstream in isolation
+// before opening the database; stop at the first accepted record so even a
+// full import can still stream its inputs with bounded memory.
+func requireRecords[T any](ctx context.Context, name, unit string, records iter.Seq2[T, error]) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, err := range records {
+		return err
+	}
+	return fmt.Errorf("upstream %s yielded no usable %s", name, unit)
 }

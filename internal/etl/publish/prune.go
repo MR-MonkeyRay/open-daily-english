@@ -10,6 +10,55 @@ import (
 	"fmt"
 )
 
+func guardShrink(ctx context.Context, conn *sql.Conn, written writtenKeys, copied copiedRows) error {
+	// Leave the existing empty-input errors to pruneFull.
+	if len(written.words) == 0 || len(written.quotes) == 0 || len(written.examples) == 0 {
+		return nil
+	}
+	return batch(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
+		for _, entry := range []struct {
+			name    string
+			copied  int64
+			written int
+		}{
+			{"words", copied.words, len(written.words)},
+			{"examples", copied.examples, len(written.examples)},
+		} {
+			if entry.copied == 0 {
+				continue
+			}
+			var total int64
+			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+entry.name+"_staging").Scan(&total); err != nil {
+				return err
+			}
+			deleted := total - int64(entry.written)
+			if entry.name == "words" && deleted > entry.copied/2 {
+				rows, err := tx.QueryContext(ctx, `SELECT DISTINCT d.word_id FROM daily_editions d
+					JOIN words_staging w ON w.id = d.word_id`)
+				if err != nil {
+					return err
+				}
+				for rows.Next() {
+					var id int64
+					if err = rows.Scan(&id); err != nil {
+						break
+					}
+					if !contains(written.words, id) {
+						deleted--
+					}
+				}
+				if err := errors.Join(err, rows.Close(), rows.Err()); err != nil {
+					return err
+				}
+			}
+			if deleted > entry.copied/2 {
+				return fmt.Errorf("full import would prune %d of %d live %s (over 50%%); use --allow-shrink to proceed", deleted, entry.copied, entry.name)
+			}
+		}
+		return nil
+	})
+}
+
 func pruneFull(ctx context.Context, conn *sql.Conn, written writtenKeys, budget packetBudget) error {
 	if len(written.words) == 0 || len(written.quotes) == 0 {
 		return errors.New("a full import must write at least one word and one quote")

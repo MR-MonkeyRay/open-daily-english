@@ -5,6 +5,8 @@ package pipeline
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -86,7 +88,7 @@ func TestCorpusStreams(t *testing.T) {
 				missing := filepath.Join(t.TempDir(), "no-kaikki")
 				cfg.KaikkiJSONLPath = &missing
 			}
-			in, err := corpusInput(cfg, tc.mode, "mode:"+tc.mode, "fixture", paths)
+			in, err := corpusInput(t.Context(), cfg, tc.mode, "mode:"+tc.mode, "fixture", paths)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,5 +136,46 @@ func TestCorpusStreams(t *testing.T) {
 				t.Errorf("got %d quotes, want 12 seed quotes", quotes)
 			}
 		})
+	}
+}
+
+func TestEmptyUpstreamsFailBeforeConnecting(t *testing.T) {
+	for _, tc := range []struct{ name, mode, want string }{
+		{"ECDICT", config.ModeIncremental, "upstream ECDICT yielded no usable words"},
+		{"ManyThings", config.ModeFull, "upstream ManyThings yielded no usable examples"},
+		{"Kaikki", config.ModeFull, "upstream Kaikki yielded no usable English words"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := goldenVariantFixtures(t, false, false)
+			cfg := config.Config{ETL: config.JobSettings{Mode: tc.mode}}
+			switch tc.name {
+			case "ECDICT":
+				limit := 1 // The fixture's first row has no usable senses.
+				cfg.ETL.MaxUpstreamWords = &limit
+			case "ManyThings":
+				goldenRewriteManyThings(t, filepath.Join(dir, "cmn-eng.zip"), func([]byte) ([]byte, bool) {
+					return nil, false
+				})
+			case "Kaikki":
+				path := filepath.Join(dir, "no-english.jsonl")
+				if err := os.WriteFile(path, []byte("{\"lang_code\":\"fr\",\"word\":\"chat\"}\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				cfg.ETL.KaikkiJSONLPath = &path
+			}
+			// Port 0 ensures a DB connection would fail with a different error.
+			result, err := goldenFixtureRunner(dir).Run(t.Context(), cfg, Options{})
+			if result != nil || err == nil || err.Error() != tc.want {
+				t.Fatalf("Run = %v, %v; want %q before connecting", result, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRequireRecordsPreservesSourceError(t *testing.T) {
+	boom := errors.New("parse failed")
+	source := func(yield func(int, error) bool) { yield(0, boom) }
+	if err := requireRecords(t.Context(), "fixture", "rows", source); !errors.Is(err, boom) {
+		t.Fatalf("requireRecords = %v; want source error", err)
 	}
 }

@@ -19,13 +19,14 @@ import (
 
 const usageLine = "usage: ode-etl [-h] [--config CONFIG] [--mode {seed,incremental,full}]\n" +
 	"               [--verify-only | --migrate-only | --bootstrap] [--force]\n" +
-	"               [--lock-timeout SECONDS] [--version]\n"
+	"               [--allow-shrink] [--lock-timeout SECONDS] [--version]\n"
 
 type options struct {
 	configPath  string
 	mode        string
 	command     pipeline.Command
 	force       bool
+	allowShrink bool
 	lockTimeout int
 	help        bool
 	showVersion bool
@@ -33,7 +34,7 @@ type options struct {
 
 var longOptions = []string{
 	"--help", "--config", "--mode", "--verify-only", "--migrate-only",
-	"--bootstrap", "--force", "--lock-timeout", "--version",
+	"--bootstrap", "--force", "--allow-shrink", "--lock-timeout", "--version",
 }
 
 func parseArgs(args []string) (options, error) {
@@ -84,7 +85,7 @@ func parseArgs(args []string) (options, error) {
 				}
 				opts.lockTimeout = timeout
 			}
-		case "--help", "--version", "--force", "--verify-only", "--migrate-only", "--bootstrap":
+		case "--help", "--version", "--force", "--allow-shrink", "--verify-only", "--migrate-only", "--bootstrap":
 			if hasValue {
 				return options{}, fmt.Errorf("argument %s: ignored explicit argument %s", name, argRepr(value))
 			}
@@ -97,6 +98,8 @@ func parseArgs(args []string) (options, error) {
 				return opts, nil
 			case "--force":
 				opts.force = true
+			case "--allow-shrink":
+				opts.allowShrink = true
 			default:
 				if commandFlag != "" && commandFlag != name {
 					return options{}, fmt.Errorf("argument %s: not allowed with argument %s", name, commandFlag)
@@ -179,5 +182,5 @@ func argRepr(s string) string {
 }
 
 func writeHelp(w io.Writer) {
-	_, _ = fmt.Fprint(w, usageLine+"\nOpen Daily English batch ETL command (YAML-configured)\n\noptions:\n  -h, --help            show this help message and exit\n  --config CONFIG       Path to etl.yaml configuration file.\n  --mode {seed,incremental,full}\n                        Optional CLI override for etl.mode in YAML.\n  --verify-only         Only verify existing database integrity without importing.\n  --migrate-only        Only apply schema migrations.\n  --bootstrap           Initialize an empty database from seeds.\n  --force               Publish even if inputs are unchanged.\n  --lock-timeout SECONDS\n                        Seconds to wait for the ETL database lock (default: 0).\n  --version             show program's version number and exit\n")
+	_, _ = fmt.Fprint(w, usageLine+"\nOpen Daily English batch ETL command (YAML-configured)\n\noptions:\n  -h, --help            show this help message and exit\n  --config CONFIG       Path to etl.yaml configuration file.\n  --mode {seed,incremental,full}\n                        Optional CLI override for etl.mode in YAML.\n  --verify-only         Only verify existing database integrity without importing.\n  --migrate-only        Only apply schema migrations.\n  --bootstrap           Initialize an empty database from seeds.\n  --force               Publish even if inputs are unchanged.\n  --allow-shrink        Allow full mode to prune more than half of live words or examples.\n  --lock-timeout SECONDS\n                        Seconds to wait for the ETL database lock (default: 0).\n  --version             show program's version number and exit\n")
 }

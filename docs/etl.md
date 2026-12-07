@@ -16,7 +16,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按来源顺序读取并归一化语料�
 
 ### 1.1 输入链与覆盖顺序
 
-输入为 `etl.yaml`、内置种子、上游下载缓存（非 `seed`）、可选的本地 Kaikki 文件（仅 `full`），以及已有的数据库内容和刊期。目标库须预先创建，发布需要对该库及其暂存/旧表具备 [`scripts/grants.example.sql:23–28`](../scripts/grants.example.sql#L23-L28) 所列的写入和 DDL 权限。输出是发布后的语料、版本元数据与 CLI 结果 JSON。依据：[`runWith`](../cmd/ode-etl/run.go)、[`pipeline.Runner.importCorpus`](../internal/etl/pipeline/pipeline.go)。
+输入为 `etl.yaml`、内置种子、上游下载缓存（非 `seed`）、可选的本地 Kaikki 文件（仅 `full`），以及已有的数据库内容和刊期。目标库须预先创建，发布需要对该库及其暂存/旧表具备 [`scripts/grants.example.sql:23–28`](../scripts/grants.example.sql#L23-L28) 所列的写入和 DDL 权限。输出是发布后的语料、版本元数据与 CLI 结果 JSON。依据：[`runWith`](../cmd/ode-etl/run.go)、[`pipeline.importCorpus`](../internal/etl/pipeline/pipeline.go)。
 
 | 模式 | 词条及释义（写入顺序） | 例句（写入顺序） | 删除行为 |
 | :--- | :--- | :--- | :--- |
@@ -24,7 +24,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按来源顺序读取并归一化语料�
 | `incremental` | ECDICT → `words` | ManyThings → `examples` | 同 `seed`；仍复制并替换整套语料表，不是只写差量。 |
 | `full` | ECDICT → Kaikki（配置路径时） → `words` | ManyThings → `examples` | 裁剪未写入的词条、例句、名言及孤立关联、释义，保护刊期引用；见第 7 节。 |
 
-三种模式的名言均只取 `quotes`，在词条和例句之后写入。非 `seed` 模式按清单顺序取完全部五个远端文件；跳过判断未命中时，先构造 CEFR-J + Octanove 映射，再读 `lemma.en.txt`，随后以惰性迭代器依序消费各来源。词条、释义等不按来源整体去重：实际优先级由逐列 SQL 决定，例如后写的非 NULL IPA 优先，星级取最大值、词性位掩码取并集。所有真正发布都会重新计算整个暂存词表的每日候选资格。依据：[`pipeline.Runner.importCorpus`](../internal/etl/pipeline/pipeline.go)、[`publish.Publish`](../internal/etl/publish/publish.go)。
+三种模式的名言均只取 `quotes`，在词条和例句之后写入。非 `seed` 模式按清单顺序取完全部五个远端文件；连库前构造 CEFR-J + Octanove 和 lemma 映射，并逐个探读 ECDICT、ManyThings 及配置的 Kaikki，确认每个来源至少产出一条有效记录。种子不参与此检查。实际发布时重新打开各来源，以惰性迭代器按顺序消费。词条、释义等不按来源整体去重：实际优先级由逐列 SQL 决定，例如后写的非 NULL IPA 优先，星级取最大值、词性位掩码取并集。所有真正发布都会重新计算整个暂存词表的每日候选资格。依据：[`pipeline.importCorpus`](../internal/etl/pipeline/pipeline.go)、[`publish.Publish`](../internal/etl/publish/publish.go)。
 
 ### 1.2 数据表与列
 
@@ -56,11 +56,12 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按来源顺序读取并归一化语料�
 | `--migrate-only` | 默认 false。取锁、探测迁移，且仅在 `init_schema: true` 时应用所需迁移和 schema，然后退出；不恢复换表、不导入、不校验数据。 |
 | `--bootstrap` | 默认 false。取锁、迁移/建表，再按第 8 节决定是否写入种子。 |
 | `--force` | 默认 false。普通导入跳过指纹匹配判断，不跳过下载校验、模式保护或锁。其他命令接受但忽略（引导的种子发布总是强制）。 |
+| `--allow-shrink` | 默认 false。仅允许 `full` 裁掉超过一半的现有词条或例句；不跳过空源检查或其他裁剪保护。 |
 | `--lock-timeout SECONDS` | 接受带可选正负号、位间单个下划线的 Unicode 十进制整数，允许首尾空白；超出 Go `int` 范围为用法错误。默认 `0`（立即尝试）；负数触发用法错误 `--lock-timeout must be at least 0`。只改变 `GET_LOCK` 等待时间。 |
 | `-h`, `--help` | 向 stdout 输出帮助后退出 0，不读配置。 |
 | `--version` | 向 stdout 输出构建版本后退出 0，不读配置。 |
 
-`--verify-only`、`--migrate-only`、`--bootstrap` 三者互斥；其他参数不属于互斥组。无位置参数。支持 `--flag=value` 形式的带值选项和无歧义长选项前缀。先解析参数、校验 YAML，再对普通导入校验实际模式，最后连库；三个专用命令绕过普通导入的 `full` 输入检查。连接与锁见第 7.1 节。依据：[`runWith`](../cmd/ode-etl/run.go)、[`publish.Open`](../internal/etl/publish/connection.go)。
+`--verify-only`、`--migrate-only`、`--bootstrap` 三者互斥；其他参数不属于互斥组。无位置参数。支持 `--flag=value` 形式的带值选项和无歧义长选项前缀。先解析参数、校验 YAML，再对普通导入校验实际模式，上游导入先下载并检查各来源非空，再连库；三个专用命令绕过普通导入的 `full` 输入检查。连接与锁见第 7.1 节。依据：[`runWith`](../cmd/ode-etl/run.go)、[`publish.Open`](../internal/etl/publish/connection.go)。
 
 ### 2.2 默认路径与 YAML 校验顺序
 
@@ -116,7 +117,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按来源顺序读取并归一化语料�
 
 ### 2.5 stdout、stderr 与退出码
 
-成功执行时 stdout 仅有一个 JSON 对象加换行（帮助和版本信息除外）。下表列出全部键，`*_count`、`version`、`dataset_version` 均为 JSON 整数；计数是 live 表行数（跳过时取既有元数据），不是批处理记录数，不返回释义或关联数。普通发布、跳过和只读校验使用两空格缩进；迁移和引导使用紧凑 JSON。依据：[`runWith`](../cmd/ode-etl/run.go)、[`pipeline.Runner.importCorpus`](../internal/etl/pipeline/pipeline.go)、[`publish.UnchangedDataset`](../internal/etl/publish/meta.go)、[`pipeline.Runner.bootstrap`](../internal/etl/pipeline/pipeline.go)、[`publish.Verify`](../internal/etl/publish/meta.go)。
+成功执行时 stdout 仅有一个 JSON 对象加换行（帮助和版本信息除外）。下表列出全部键，`*_count`、`version`、`dataset_version` 均为 JSON 整数；计数是 live 表行数（跳过时取既有元数据），不是批处理记录数，不返回释义或关联数。普通发布、跳过和只读校验使用两空格缩进；迁移和引导使用紧凑 JSON。依据：[`runWith`](../cmd/ode-etl/run.go)、[`pipeline.importCorpus`](../internal/etl/pipeline/pipeline.go)、[`publish.UnchangedDataset`](../internal/etl/publish/meta.go)、[`pipeline.Runner.bootstrap`](../internal/etl/pipeline/pipeline.go)、[`publish.Verify`](../internal/etl/publish/meta.go)。
 
 | 分支 | stdout JSON（示例值） |
 | :--- | :--- |
@@ -219,7 +220,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按来源顺序读取并归一化语料�
 | `octanove_c1c2` | `octanove_c1c2.csv` | `https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/d4e45b75b38f27b30dfc5c44d8c571aec7e7092f/octanove-vocabulary-profile-c1c2-1.0.csv` | `18c33a407f2f89f7b8de9671c6d45fe3ea0bce45e7d2d7dcaab48d73e0f7b380` | Octanove `C1`/`C2` 补充。 |
 | `manythings_cmn` | `cmn-eng.zip` | 滚动 URL `https://www.manythings.org/anki/cmn-eng.zip` | 清单中未固定摘要；可用配置项 `etl.manythings_sha256` 提供 64 位小写十六进制操作员固定值 | 中英双语例句。 |
 
-Kaikki **不在** `source.Manifest` 中；项目[语料致谢](../README.md#上游开源语料致谢tasl)给出上游地址 `https://kaikki.org/dictionary/English/`，但下载器不请求该地址，也没有其 commit、SHA-256 或 ETag 元数据。它只能通过 `etl.kaikki_jsonl_path` 指向已有的本地 JSONL 文件（文件名以 `.gz` 结尾时解压），并且仅由 `full` 模式读取。来源：[`pipeline.Runner.importCorpus`](../internal/etl/pipeline/pipeline.go)。
+Kaikki **不在** `source.Manifest` 中；项目[语料致谢](../README.md#上游开源语料致谢tasl)给出上游地址 `https://kaikki.org/dictionary/English/`，但下载器不请求该地址，也没有其 commit、SHA-256 或 ETag 元数据。它只能通过 `etl.kaikki_jsonl_path` 指向已有的本地 JSONL 文件（文件名以 `.gz` 结尾时解压），并且仅由 `full` 模式读取。来源：[`pipeline.importCorpus`](../internal/etl/pipeline/pipeline.go)。
 
 ### 4.2 缓存命名与完整性判定
 
@@ -634,6 +635,8 @@ ON DUPLICATE KEY UPDATE
 
 [`publish.pruneRows`](../internal/etl/publish/prune.go) 以 `id > after_id ORDER BY id LIMIT 1000` 分页扫描并在关闭查询 cursor 后删除；word 以 `id` 是否在 `written_words` 判断，example 以 `source_key`，quote 以 `quote_hash`。未写的 words/quotes 只有在没有任何 `daily_editions.word_id/quote_id` 引用时才删除；examples 没有刊期保护。若发现有待删除的 example 且 `written_examples` 为空（原表已经为空则不触发），报 `a full import cannot remove every example`。
 
+裁剪前分别比较词条和例句预定删除数与从 live 复制的行数。已有行且删除数超过一半时，拒绝发布并提示 `--allow-shrink`；恰好一半允许。受刊期保护的词条不计入预定删除数，新增行也不会抵消删除数。
+
 随后删除两类孤儿：没有对应 word 的 `word_senses`；以及没有对应 word 或 example 的 `word_example_map`。若某条孤儿清理语句确实删除了行，且清理后对应表为空，则报 `a full import cannot empty <table>`。如果删除数为 `0`，代码不会检查该表原本是否已空。全部裁剪成功后一次提交。
 
 ### 7.8 每日候选资格重算
@@ -713,19 +716,19 @@ END
 
 启用 bootstrap 且写配置是普通文件、命令可执行时，[`internal/bootstrap`](../internal/bootstrap/bootstrap.go) 在 API 启动时监督 `ode-etl --bootstrap` 子进程；写凭据仅由 ETL 读取，不进入 HTTP 进程。若返回 `upstream_pending: true`，API 在后台启动目标模式，成功后立即触发词库重载。锁冲突或同步失败时记日志，可手动重试；没有定时同步。Alpine 镜像的 `/usr/local/bin/ode-etl` 以 `nice -n 10` 执行 `/usr/local/libexec/open-daily-english/ode-etl`。依据：[`Dockerfile.api`](../build/package/Dockerfile.api)。
 
-[`pipeline.validateModeInputs`](../internal/etl/pipeline/pipeline.go)：普通导入在连库前和进入 `Runner.importCorpus` 时各校验一次实际模式。非 `full` 直接返回；`full` 任一调试上限已配置 就报 `debug row limits would prune the corpus in full mode`。随后，若已配置 Kaikki 路径但不存在或不是普通文件，报 `configured Kaikki JSONL is not an existing regular file: {kaikki}`。允许指向普通文件的符号链接；这一步不检查扩展名、内容完整性或最小词条数。引导可接受目标 `full` 加调试上限或无效 Kaikki 路径，直到实际运行 `full` 才会失败。发布还有第 7 节的裁剪保护。
+[`pipeline.validateModeInputs`](../internal/etl/pipeline/pipeline.go)：普通导入在连库前校验实际模式。非 `full` 直接返回；`full` 任一调试上限已配置 就报 `debug row limits would prune the corpus in full mode`。随后，若已配置 Kaikki 路径但不存在或不是普通文件，报 `configured Kaikki JSONL is not an existing regular file: {kaikki}`。允许指向普通文件的符号链接；这一步不检查扩展名、内容完整性或最小词条数。引导可接受目标 `full` 加调试上限或无效 Kaikki 路径，直到实际运行 `full` 才会失败。发布还有第 7 节的裁剪保护。
 
 ### 8.2 指纹与跳过条件
 
-依据：[`pipeline.revision`](../internal/etl/pipeline/fingerprint.go)、[`pipeline.fingerprint`](../internal/etl/pipeline/fingerprint.go)、[`publish.UnchangedDataset`](../internal/etl/publish/meta.go)、[`pipeline.Runner.importCorpus`](../internal/etl/pipeline/pipeline.go)。
+依据：[`pipeline.revision`](../internal/etl/pipeline/fingerprint.go)、[`pipeline.fingerprint`](../internal/etl/pipeline/fingerprint.go)、[`publish.UnchangedDataset`](../internal/etl/publish/meta.go)、[`pipeline.importCorpus`](../internal/etl/pipeline/pipeline.go)。
 
 - **管线版本**：[`pipeline.revision`](../internal/etl/pipeline/fingerprint.go) 对嵌入的 SQL（按相对 POSIX 路径排序）做 SHA-256，接着纳入种子 JSON、[`normalize.RulesRevision`](../internal/etl/normalize/text.go) 和 `version.Current()` 的版本及 commit。每项依次写入名称的 UTF-8 字节长度（4 字节无符号大端）、名称的 UTF-8 字节、内容原始字节（无内容长度或分隔符）；结果为小写十六进制。改变归一化规则（包括影响输出的 Unicode 数据更新）时须手动递增 `RulesRevision`。
 - **输入指纹**：对象键为 `source_tag`、`mode`、`pipeline_revision`、`upstream_sha256`（按源键排序的实际文件 SHA-256 对象；`seed` 为 `{}`）、`max_upstream_words`、`max_upstream_examples`（即使该模式不用也入指纹，缺省为 null）、`kaikki`。仅 `full` 且配置 Kaikki 时最后一项为 `{"path": <解析符号链接后的绝对路径>, "size": <字节数>, "mtime_ns": <纳秒修改时间>}`，否则为 null。Kaikki 不计算内容摘要；同路径、大小和纳秒修改时间下替换内容可能被视作未变。[`pipeline.encodeFingerprint`](../internal/etl/pipeline/fingerprint.go) 使用与旧版 `json.dumps(document, sort_keys=True, separators=(',', ':'), ensure_ascii=True)` 相同的紧凑编码，对 UTF-8 字节做 SHA-256，输出小写十六进制。认证、TLS、缓存目录、UA、建表与校验开关不直接入指纹；ManyThings pin 只影响获取到的内容。
-- **跳过**：在迁移/可选建表和**获取完上游之后**、解析之前判断。未指定 `--force`，且元数据版本 `>= 1`、`etl_fingerprint` 精确相等、当前 schema 中五张语料表均无 `_staging` 或 `_old` 残留，才返回 `skipped: true` 和元数据中的计数。不核对实际计数，也不更新语料、版本、指纹、来源标记或 `updated_at`；仍可能更新缓存、做迁移和执行后置校验。旧的 `word_random_buckets_*` 不在跳过探测中，由迁移/校验另行识别。
+- **跳过**：在获取及探读上游、连库取锁、迁移/可选建表之后，完整解析前判断。未指定 `--force`，且元数据版本 `>= 1`、`etl_fingerprint` 精确相等、当前 schema 中五张语料表均无 `_staging` 或 `_old` 残留，才返回 `skipped: true` 和元数据中的计数。不核对实际计数，也不更新语料、版本、指纹、来源标记或 `updated_at`；仍可能更新缓存、做迁移和执行后置校验。旧的 `word_random_buckets_*` 不在跳过探测中，由迁移/校验另行识别。
 
 ### 8.3 并发、中断与运行成本
 
-- **并发**：同一数据库中遵守协议的写入命令由连接级 `GET_LOCK` 串行化（含获取上游、跳过判定和后置校验）；它不锁 API 的刊期写入或无锁的 `--verify-only`，也不协调不同数据库共享的缓存目录。参见 [`publish.Lock`](../internal/etl/publish/connection.go)、[`runWith`](../cmd/ode-etl/run.go)。
+- **并发**：同一数据库中遵守协议的写入命令由连接级 `GET_LOCK` 串行化（含跳过判定和后置校验；上游下载和非空探读在取锁前）；它不锁 API 的刊期写入或无锁的 `--verify-only`，也不协调不同数据库共享的缓存目录。参见 [`publish.Lock`](../internal/etl/publish/connection.go)、[`runWith`](../cmd/ode-etl/run.go)。
 - **数据库发布中断**：第 7.10 节区分换名前、换名后未提交版本、版本已提交但旧表尚存三种状态。恢复只发生在下一次实际发布；迁移、下载缓存与数据库换表并不是一个事务。
 - **下载中断**：同目录 `.part` 只在下载完整且通过适用校验后才替换正式文件；正常异常退出清理临时文件，硬杀可遗留 `.part`，后续不续传；超过 24 小时后在下一次抓取该源时清理。旁车在文件替换后单独原子写入；若中断导致旧旁车仍在，下次抓取会校验摘要，不会复用不匹配的条件头。见 [`source.Fetch`](../internal/etl/source/fetch.go)。
 - **本地实测**：MariaDB 12.3 上用真实语料运行，Go `full` 约 **1 分 40 秒至 2 分 15 秒**（同等负载下旧版 Python 用时 **4–7 分钟**），Go `incremental` 约 **1 分 30 秒**，ETL 进程峰值 RSS 约 **250 MB**。旧版移除前已对真实语料验证两版发布结果一致，包括数据库 ID：**770,609 个词条、846,446 条释义、27,616 条例句、195,620 条关联**。`Staged …` 统计处理量（曾记录 **770,644 条词记录**），可含重复 upsert，不等于 live 去重后的行数。

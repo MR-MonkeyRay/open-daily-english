@@ -42,7 +42,7 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, runne
 	cfg, err := config.Load(opts.configPath)
 	if err == nil {
 		result, runErr := runner.Run(ctx, cfg, pipeline.Options{
-			Mode: opts.mode, Command: opts.command, Force: opts.force,
+			Mode: opts.mode, Command: opts.command, Force: opts.force, AllowShrink: opts.allowShrink,
 			LockTimeout: opts.lockTimeout, ConfigPath: opts.configPath,
 		})
 		err = runErr

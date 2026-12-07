@@ -375,7 +375,9 @@ func TestLiveFullPruneGuards(t *testing.T) {
 		{"alignments", []corpus.Word{keep}, []corpus.Example{unlinked}, "a full import cannot empty word_example_map_staging"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Publish(t.Context(), rw, liveInput("full", tc.words, tc.examples, []corpus.Quote{quote}))
+			input := liveInput("full", tc.words, tc.examples, []corpus.Quote{quote})
+			input.AllowShrink = true // Exercise the hard guards independently.
+			_, err := Publish(t.Context(), rw, input)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("Publish = %v, want %q", err, tc.want)
 			}
@@ -622,4 +624,36 @@ func TestLiveVerifyRejectsBrokenInvariants(t *testing.T) {
 	check("daily_quotes is empty")
 	liveExec(t, rw, "DELETE FROM words")
 	check("words is empty")
+}
+
+func TestLiveFullShrinkGuard(t *testing.T) {
+	rw := liveWriter(t)
+	words := []corpus.Word{liveWord("keep"), liveWord("retire"), liveWord("obsolete")}
+	examples := []corpus.Example{
+		liveExample("test:keep", "Please keep the good examples."),
+		liveExample("test:retired", "Please retire the old examples."),
+		liveExample("test:obsolete", "Please discard all obsolete examples."),
+	}
+	quotes := []corpus.Quote{liveQuote("Practice makes perfect.")}
+	prior := livePublish(t, rw, liveInput("seed", words, examples, quotes))
+	for _, tc := range []struct {
+		words    []corpus.Word
+		examples []corpus.Example
+		want     string
+	}{
+		{words[:1], examples, "prune 2 of 3 live words"},
+		{words, examples[:1], "prune 2 of 3 live examples"},
+	} {
+		_, err := Publish(t.Context(), rw, liveInput("full", tc.words, tc.examples, quotes))
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "--allow-shrink") {
+			t.Fatalf("Publish = %v; want %q and override guidance", err, tc.want)
+		}
+		liveVerify(t, rw, prior)
+	}
+	input := liveInput("full", words[:1], examples[:1], quotes)
+	input.AllowShrink = true
+	got := livePublish(t, rw, input)
+	if want := (Summary{Version: 2, WordCount: 1, ExampleCount: 1, QuoteCount: 1}); got != want {
+		t.Fatalf("Publish with AllowShrink = %+v; want %+v", got, want)
+	}
 }

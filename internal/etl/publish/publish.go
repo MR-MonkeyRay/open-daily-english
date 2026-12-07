@@ -34,6 +34,7 @@ func swapNames(suffix string) []string {
 // empty. An empty SourceTag defaults to "mode:" followed by Mode.
 type Input struct {
 	Mode        string
+	AllowShrink bool
 	Words       corpus.Words
 	Examples    corpus.Examples
 	Quotes      corpus.Quotes
@@ -73,7 +74,8 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 	if err := recoverEditions(ctx, conn); err != nil {
 		return Summary{}, fmt.Errorf("recover edition references: %w", err)
 	}
-	if err := createStaging(ctx, conn); err != nil {
+	var copied copiedRows
+	if err := createStaging(ctx, conn, &copied); err != nil {
 		return Summary{}, fmt.Errorf("create staging: %w", err)
 	}
 	budget, err := sessionBudget(context.WithoutCancel(ctx), conn)
@@ -98,6 +100,11 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 	}
 	slog.Info(fmt.Sprintf("Staged %d words, %d examples (%d alignments), and %d quotes", words, examples, links, quotes))
 	if input.Mode == "full" {
+		if !input.AllowShrink {
+			if err := guardShrink(ctx, conn, written, copied); err != nil {
+				return Summary{}, err
+			}
+		}
 		if err := pruneFull(ctx, conn, written, budget); err != nil {
 			return Summary{}, err
 		}
@@ -113,7 +120,9 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 
 var autoIncrement = regexp.MustCompile(`\bAUTO_INCREMENT=([0-9]+)`)
 
-func createStaging(ctx context.Context, conn *sql.Conn) error {
+type copiedRows struct{ words, examples int64 }
+
+func createStaging(ctx context.Context, conn *sql.Conn, copied *copiedRows) error {
 	sqlCtx := context.WithoutCancel(ctx)
 	exec := func(query string) error {
 		if err := ctx.Err(); err != nil {
@@ -130,7 +139,11 @@ func createStaging(ctx context.Context, conn *sql.Conn) error {
 		if err := exec("CREATE TABLE " + staging + " LIKE " + live); err != nil {
 			return err
 		}
-		if err := exec("INSERT INTO " + staging + " SELECT * FROM " + live); err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		result, err := conn.ExecContext(sqlCtx, "INSERT INTO "+staging+" SELECT * FROM "+live)
+		if err != nil {
 			return err
 		}
 		// Commit each copy at once, without a cancellation check in between:
@@ -138,6 +151,15 @@ func createStaging(ctx context.Context, conn *sql.Conn) error {
 		// whole copy (770k rows for words) for cleanup to ROLLBACK, which can
 		// outlast the cleanup timeout and leave the lock-holding session busy.
 		if _, err := conn.ExecContext(sqlCtx, "COMMIT"); err != nil {
+			return err
+		}
+		switch live {
+		case "words":
+			copied.words, err = result.RowsAffected()
+		case "examples":
+			copied.examples, err = result.RowsAffected()
+		}
+		if err != nil {
 			return err
 		}
 		if live == "word_example_map" {
