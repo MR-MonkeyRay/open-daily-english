@@ -292,7 +292,54 @@ const notCollectedBandPlugin: Plugin<'line'> = {
   },
 };
 
-const chartPlugins: Plugin<'line'>[] = [notCollectedBandPlugin];
+const inProgressPointIndex = computed<number | null>(() => {
+  const lastIdx = props.series.length - 1;
+  return lastIdx >= 0 && props.series[lastIdx]?.count !== null ? lastIdx : null;
+});
+
+const inProgressPointHaloPlugin: Plugin<'line'> = {
+  id: 'inProgressPointHalo',
+  afterDatasetsDraw(chart) {
+    const idx = inProgressPointIndex.value;
+    if (idx === null) {
+      return;
+    }
+    const meta = chart.getDatasetMeta(0);
+    if (meta?.hidden) {
+      return;
+    }
+    const point = meta?.data?.[idx] as unknown as
+      | Partial<{x: number; y: number; skip: boolean}>
+      | undefined;
+    if (
+      !point ||
+      point.skip ||
+      typeof point.x !== 'number' ||
+      typeof point.y !== 'number' ||
+      !Number.isFinite(point.x) ||
+      !Number.isFinite(point.y)
+    ) {
+      return;
+    }
+    const theme = tokens.value;
+    const {ctx} = chart;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, 7.75, 0, Math.PI * 2);
+    ctx.strokeStyle = colorWithAlpha(
+      theme.accentPrimary,
+      theme.isDark ? 0.28 : 0.2,
+    );
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+    ctx.restore();
+  },
+};
+
+const chartPlugins: Plugin<'line'>[] = [
+  notCollectedBandPlugin,
+  inProgressPointHaloPlugin,
+];
 
 const chartData = computed<ChartData<'line', Array<number | null>, string>>(() => {
   const theme = tokens.value;
@@ -300,10 +347,15 @@ const chartData = computed<ChartData<'line', Array<number | null>, string>>(() =
   const accent = theme.accentPrimary;
   const fillTopAlpha = theme.isDark ? 0.28 : 0.22;
   const lastIndex = props.series.length - 1;
+  const inProgressIdx = inProgressPointIndex.value;
+  const inProgressFill = theme.isDark ? theme.bgSubtle : theme.accentSoft;
 
   const pointRadii = props.series.map((pt, idx) => {
     if (pt.count === null) {
       return 0;
+    }
+    if (idx === inProgressIdx) {
+      return 5;
     }
     const prev = idx > 0 ? props.series[idx - 1]!.count : null;
     const next = idx < lastIndex ? props.series[idx + 1]!.count : null;
@@ -312,6 +364,18 @@ const chartData = computed<ChartData<'line', Array<number | null>, string>>(() =
     }
     return dense ? 0 : 2.5;
   });
+
+  const pointHoverRadii = props.series.map((pt, idx) =>
+    idx === inProgressIdx && pt.count !== null ? 6 : 4.5,
+  );
+
+  const pointBackgroundColors = props.series.map((_, idx) =>
+    idx === inProgressIdx ? inProgressFill : theme.bgSurface,
+  );
+
+  const pointBorderWidths = props.series.map((_, idx) =>
+    idx === inProgressIdx ? 2.25 : 1.75,
+  );
 
   const datasets: ChartData<'line', Array<number | null>, string>['datasets'] = [
     {
@@ -348,11 +412,11 @@ const chartData = computed<ChartData<'line', Array<number | null>, string>>(() =
         return gradient;
       },
       pointRadius: pointRadii,
-      pointHoverRadius: 4.5,
+      pointHoverRadius: pointHoverRadii,
       pointHitRadius: 10,
-      pointBackgroundColor: theme.bgSurface,
+      pointBackgroundColor: pointBackgroundColors,
       pointBorderColor: accent,
-      pointBorderWidth: 1.75,
+      pointBorderWidth: pointBorderWidths,
     },
   ];
 
@@ -391,13 +455,18 @@ const chartOptions = computed<ChartOptions<'line'>>(() => {
     : 1;
   const lastIndex = labels.length - 1;
   const lastStepped = shouldThin ? Math.floor(lastIndex / step) * step : lastIndex;
-  const lastPointInProgress =
-    lastIndex >= 0 && props.series[lastIndex]?.count !== null;
+  const lastPointInProgress = inProgressPointIndex.value !== null;
 
   return {
     responsive: true,
     maintainAspectRatio: false,
     animation: animation.value,
+    layout: {
+      padding: {
+        top: 10,
+        right: 10,
+      },
+    },
     interaction: {
       mode: 'index',
       intersect: false,

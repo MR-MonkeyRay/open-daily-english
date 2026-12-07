@@ -119,7 +119,13 @@
             </div>
             <p class="stats-freshness tabular-nums">
               <AppIcon name="clock" :size="13" class="stats-freshness-icon" />
-              <span class="stats-freshness-text">{{ freshnessLine }}</span>
+              <span class="stats-freshness-text">
+                <span class="stats-freshness-part">
+                  <span>{{ freshnessAsOf }}</span>
+                  <span class="stats-freshness-sep" aria-hidden="true">·</span>
+                </span>
+                <span class="stats-freshness-part">{{ freshnessInterval }}</span>
+              </span>
             </p>
           </div>
 
@@ -829,7 +835,7 @@ const refreshIntervalSeconds = computed<number>(() => {
   return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : 300;
 });
 
-const freshnessLine = computed<string>(() => {
+const freshnessAsOf = computed<string>(() => {
   const data = payload.value;
   if (!data) {
     return '';
@@ -839,19 +845,20 @@ const freshnessLine = computed<string>(() => {
     locale.value,
     effectiveTimezone.value,
   );
+  return t('stats.freshnessAsOf', {
+    time,
+    tz: effectiveTimezone.value,
+  });
+});
+
+const freshnessInterval = computed<string>(() => {
   const seconds = refreshIntervalSeconds.value;
   if (seconds >= 60) {
-    return t('stats.freshness', {
-      time,
-      tz: effectiveTimezone.value,
+    return t('stats.freshnessIntervalMinutes', {
       minutes: Math.max(1, Math.round(seconds / 60)),
     });
   }
-  return t('stats.freshnessSeconds', {
-    time,
-    tz: effectiveTimezone.value,
-    seconds,
-  });
+  return t('stats.freshnessIntervalSeconds', {seconds});
 });
 
 const refreshIntervalText = computed<string>(() => {

@@ -209,10 +209,13 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('.stats-skeleton').exists()).toBe(true);
     await flushPromises();
 
-    // 01-05 TOC items
+    // 01-05 TOC items & two-part freshness line (breaks cleanly between as-of and interval)
     expect(wrapper.findAll('.toc-link')).toHaveLength(5);
-    expect(wrapper.find('.stats-freshness').text()).toContain('Asia/Shanghai');
-    expect(wrapper.find('.stats-freshness').text()).toContain('10 分钟');
+    const zhFreshParts = wrapper.findAll('.stats-freshness-part');
+    expect(zhFreshParts).toHaveLength(2);
+    expect(zhFreshParts[0]!.text()).toContain('数据截至');
+    expect(zhFreshParts[0]!.text()).toContain('Asia/Shanghai');
+    expect(zhFreshParts[1]!.text()).toBe('约每 10 分钟更新');
 
     // 4 KPI tiles + positive delta with comparison window tooltip & accessible description
     const kpis = wrapper.findAll('.stats-kpi-card');
@@ -253,7 +256,11 @@ describe('StatsView.vue', () => {
     // Switch to English and verify localization updates live
     setLocale('en');
     await flushPromises();
-    expect(wrapper.find('.stats-freshness').text()).toContain('refreshes every ~10 min');
+    const enFreshParts = wrapper.findAll('.stats-freshness-part');
+    expect(enFreshParts).toHaveLength(2);
+    expect(enFreshParts[0]!.text()).toContain('Data as of');
+    expect(enFreshParts[0]!.text()).toContain('Asia/Shanghai');
+    expect(enFreshParts[1]!.text()).toBe('refreshes every ~10 min');
     expect(kpis[0]!.find('.stats-kpi-label').text()).toBe('Requests');
     expect(deltaPill.text()).toContain('vs prev. period');
     expect(deltaPill.attributes('title')).toBe('vs Nov 23 00:00 \u2013 Nov 29 10:38');
@@ -264,6 +271,29 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('#stats-almanac').text()).toContain('same elapsed span of the previous period');
     expect(editionCards[0]!.attributes('aria-label')).toBe('Open the 2026-12-06 edition: serendipity (C1)');
     expect(editionCards[1]!.attributes('aria-label')).toBe('Open the 2026-12-05 edition: pragmatic');
+
+    wrapper.unmount();
+  });
+
+  it('formats sub-minute freshness interval as two distinct parts in zh-CN and en', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResp(makeStatsEnvelope({refreshInterval: 30}))),
+    );
+    const wrapper = mount(StatsView);
+    await flushPromises();
+
+    const zhParts = wrapper.findAll('.stats-freshness-part');
+    expect(zhParts).toHaveLength(2);
+    expect(zhParts[0]!.text()).toContain('数据截至');
+    expect(zhParts[1]!.text()).toBe('约每 30 秒更新');
+
+    setLocale('en');
+    await flushPromises();
+    const enParts = wrapper.findAll('.stats-freshness-part');
+    expect(enParts).toHaveLength(2);
+    expect(enParts[0]!.text()).toContain('Data as of');
+    expect(enParts[1]!.text()).toBe('refreshes every ~30s');
 
     wrapper.unmount();
   });

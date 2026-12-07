@@ -164,7 +164,7 @@ describe('TrendChart.vue', () => {
     wrapper.unmount();
   });
 
-  it('thins x-axis ticks and hides dense point markers when rendering 365 daily points (1y)', () => {
+  it('thins x-axis ticks, hides intermediate dense markers, and highlights the in-progress last point on 365 daily points (1y)', () => {
     const start = Date.UTC(2025, 11, 7);
     const series: StatsSeriesPoint[] = Array.from({length: 365}, (_, idx) => {
       const dt = new Date(start + idx * 86_400_000);
@@ -176,11 +176,50 @@ describe('TrendChart.vue', () => {
     const stub = wrapper.findComponent({name: 'LineChartStub'});
     const data = stub.props('data') as ChartData<'line', Array<number | null>, string>;
     const options = stub.props('options') as ChartOptions<'line'>;
+    const plugins = stub.props('plugins') as Array<Plugin<'line'>>;
 
     expect(data.labels).toHaveLength(365);
-    const radii = data.datasets[0]!.pointRadius as number[];
+    const primary = data.datasets[0]!;
+    const radii = primary.pointRadius as number[];
+    const hoverRadii = primary.pointHoverRadius as number[];
+    const bgColors = primary.pointBackgroundColor as string[];
+    const borderWidths = primary.pointBorderWidth as number[];
+
     expect(radii).toHaveLength(365);
-    expect(radii.every((r) => r === 0)).toBe(true);
+    expect(radii.slice(0, 364).every((r) => r === 0)).toBe(true);
+    // Final non-null point gets a distinct hollow ring marker even on dense series.
+    expect(radii[364]).toBe(5);
+    expect(hoverRadii[364]).toBe(6);
+    expect(borderWidths[364]).toBe(2.25);
+    expect(borderWidths[0]).toBe(1.75);
+    expect(bgColors[364]).not.toBe(bgColors[0]);
+
+    // Halo plugin strokes a subtle outer ring around the last point.
+    const haloPlugin = plugins.find((p) => p.id === 'inProgressPointHalo');
+    expect(haloPlugin).toBeDefined();
+    const arc = vi.fn();
+    const stroke = vi.fn();
+    const mockCtx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      arc,
+      stroke,
+      strokeStyle: '',
+      lineWidth: 0,
+    };
+    const fakePoints = Array.from({length: 365}, (_, i) => ({x: 40 + i, y: 120}));
+    haloPlugin!.afterDatasetsDraw!(
+      {
+        ctx: mockCtx,
+        getDatasetMeta: () => ({data: fakePoints}),
+      } as unknown as Chart<'line'>,
+      {},
+      {},
+      false,
+    );
+    expect(arc).toHaveBeenCalledWith(404, 120, 7.75, 0, Math.PI * 2);
+    expect(stroke).toHaveBeenCalledTimes(1);
 
     const tickCb = options.scales?.x?.ticks?.callback as (v: number) => string | null;
     const shownTicks = Array.from({length: 365}, (_, i) => tickCb(i)).filter(
@@ -191,6 +230,62 @@ describe('TrendChart.vue', () => {
     // Labels are MM-DD formatted.
     expect(shownTicks[0]).toMatch(/^\d{2}-\d{2}$/);
     wrapper.unmount();
+  });
+
+  it('distinguishes isolated non-null dots from the in-progress last marker and omits halo when last point is null', () => {
+    const start = Date.UTC(2026, 8, 8);
+    // Dense 90d series with an isolated point in the middle and an in-progress last point.
+    const series: StatsSeriesPoint[] = Array.from({length: 90}, (_, idx) => {
+      const iso = new Date(start + idx * 86_400_000).toISOString().slice(0, 10);
+      const count = idx === 40 ? 420 : idx === 89 ? 180 : null;
+      return {t: iso, count};
+    });
+
+    const wrapper = mountTrend({series, granularity: 'day', timezone: 'Asia/Shanghai'});
+    const primary = (
+      wrapper.findComponent({name: 'LineChartStub'}).props('data') as ChartData<
+        'line',
+        Array<number | null>,
+        string
+      >
+    ).datasets[0]!;
+    const radii = primary.pointRadius as number[];
+    const borderWidths = primary.pointBorderWidth as number[];
+    const bgColors = primary.pointBackgroundColor as string[];
+
+    expect(radii[40]).toBe(4);
+    expect(borderWidths[40]).toBe(1.75);
+    expect(radii[89]).toBe(5);
+    expect(borderWidths[89]).toBe(2.25);
+    expect(bgColors[89]).not.toBe(bgColors[40]);
+    wrapper.unmount();
+
+    // Trailing null last point does not receive a marker or halo.
+    const trailingNull = mountTrend({
+      series: [
+        {t: '2026-12-01', count: 10},
+        {t: '2026-12-02', count: null},
+      ],
+      granularity: 'day',
+    });
+    const nullStub = trailingNull.findComponent({name: 'LineChartStub'});
+    const nullData = nullStub.props('data') as ChartData<'line', Array<number | null>, string>;
+    const nullPlugins = nullStub.props('plugins') as Array<Plugin<'line'>>;
+    expect((nullData.datasets[0]!.pointRadius as number[])[1]).toBe(0);
+
+    const haloPlugin = nullPlugins.find((p) => p.id === 'inProgressPointHalo');
+    const stroke = vi.fn();
+    haloPlugin!.afterDatasetsDraw!(
+      {
+        ctx: {save: vi.fn(), restore: vi.fn(), beginPath: vi.fn(), arc: vi.fn(), stroke},
+        getDatasetMeta: () => ({data: [{x: 40, y: 100}, {x: 80, y: 100}]}),
+      } as unknown as Chart<'line'>,
+      {},
+      {},
+      false,
+    );
+    expect(stroke).not.toHaveBeenCalled();
+    trailingNull.unmount();
   });
 
   it('handles all-null series without rendering a dashed average dataset', () => {

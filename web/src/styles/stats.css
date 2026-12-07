@@ -233,7 +233,7 @@
   color: var(--ink-secondary);
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 500;
   min-width: 20px;
 }
@@ -280,7 +280,8 @@
 .ranked-pct {
   color: var(--ink-secondary);
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
+  font-weight: 500;
 }
 
 .ranked-row-arrow {
@@ -497,7 +498,8 @@
 .segbar-legend-pct {
   color: var(--ink-secondary);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
+  font-weight: 500;
 }
 
 /* --- Shared Empty State --- */
@@ -650,8 +652,21 @@
 }
 
 .stats-freshness-text {
+  column-gap: 6px;
+  display: flex;
   flex: 1;
+  flex-wrap: wrap;
   min-width: 0;
+  row-gap: 2px;
+}
+
+.stats-freshness-part {
+  max-width: 100%;
+}
+
+.stats-freshness-sep {
+  margin-left: 6px;
+  user-select: none;
 }
 
 .stats-section-title-row {
@@ -762,8 +777,8 @@
   display: inline-flex;
   flex-wrap: wrap;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 500;
+  font-size: 0.75rem;
+  font-weight: 600;
   gap: 1px 5px;
   line-height: 1.3;
   max-width: 100%;
@@ -1114,6 +1129,28 @@ html[data-theme='dark'] .stats-progress-tag {
 }
 
 @media (max-width: 640px) {
+  .stats-stage .stats-toc-nav {
+    gap: 5px;
+  }
+
+  .stats-stage .stats-toc-nav .toc-link {
+    font-size: 0.8rem;
+    min-height: 42px;
+    padding: 0 9px;
+  }
+
+  .stats-stage .stats-toc-nav .toc-index {
+    display: none;
+  }
+
+  .stats-freshness-text {
+    flex-direction: column;
+  }
+
+  .stats-freshness-sep {
+    display: none;
+  }
+
   .stats-main {
     gap: 28px;
   }
@@ -1132,10 +1169,28 @@ html[data-theme='dark'] .stats-progress-tag {
     padding: 14px;
   }
 
+  .stats-kpi-head {
+    flex-wrap: wrap;
+  }
+
+  .stats-kpi-range-tag,
+  .ranked-cefr,
+  .stats-peak-tag,
+  .stats-progress-tag {
+    font-size: 0.75rem;
+  }
+
+  .stats-kpi-range-tag {
+    padding: 1px 6px;
+  }
+
   .stats-kpi-delta {
     border-radius: var(--radius-md);
-    font-size: 0.7rem;
     padding: 3px 7px;
+  }
+
+  .stats-chart-legend {
+    font-size: 0.8125rem;
   }
 
   .stats-panel {
