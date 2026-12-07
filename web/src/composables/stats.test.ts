@@ -3,6 +3,7 @@
  * module-level per-range TTL cache, sequence/abort ordering, and RFC 9457 error mapping.
  */
 
+import {effectScope} from 'vue';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {ApiEnvelope, StatsPayload, StatsRange} from '../types';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from './i18n';
@@ -18,6 +19,7 @@ function makeStatsPayload(
   overrides: {
     refreshInterval?: number;
     totalRequests?: number;
+    generatedAt?: string;
   } = {},
 ): StatsPayload {
   return {
@@ -49,7 +51,7 @@ function makeStatsPayload(
     },
     usage: {
       enabled: true,
-      generated_at: '2026-12-06T10:00:00+08:00',
+      generated_at: overrides.generatedAt ?? '2026-12-06T10:00:00+08:00',
       refresh_interval_seconds: overrides.refreshInterval ?? 600,
       persistence: 'file',
       since: '2026-11-20T15:00:00+08:00',
@@ -62,6 +64,8 @@ function makeStatsPayload(
         end: '2026-12-06T10:00:00+08:00',
         total_requests: overrides.totalRequests ?? 12840,
         previous_total_requests: 11020,
+        previous_start: '2026-11-23T00:00:00+08:00',
+        previous_end: '2026-11-29T10:00:00+08:00',
         series: [
           {t: '2026-11-30', count: null},
           {t: '2026-12-01', count: 1200},
@@ -81,7 +85,12 @@ function makeStatsPayload(
 
 function makeStatsResponse(
   range: StatsRange,
-  overrides: {refreshInterval?: number; totalRequests?: number} = {},
+  overrides: {
+    refreshInterval?: number;
+    totalRequests?: number;
+    generatedAt?: string;
+    headers?: Record<string, string>;
+  } = {},
 ): Response {
   const envelope: ApiEnvelope<StatsPayload> = {
     data: makeStatsPayload(range, overrides),
@@ -93,7 +102,7 @@ function makeStatsResponse(
   };
   return new Response(JSON.stringify(envelope), {
     status: 200,
-    headers: {'Content-Type': 'application/json'},
+    headers: {'Content-Type': 'application/json', ...overrides.headers},
   });
 }
 
@@ -166,33 +175,256 @@ describe('useStats composable', () => {
     expect(stats.data.value?.usage.summary?.total_requests).toBe(3000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    vi.advanceTimersByTime(299_000);
+    // 30d had refresh_interval_seconds=0 -> falls back to 300s + 30s grace.
+    vi.advanceTimersByTime(329_000);
     await stats.setRange('7d');
     expect(stats.data.value?.usage.summary?.total_requests).toBe(700);
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    // 30d had refresh_interval_seconds=0 -> falls back to 300s TTL.
     await stats.setRange('30d');
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    // After 301s total, 30d expires (300s fallback) while 7d is still fresh (600s).
+    // After 331s total, 30d expires and revalidates with cache:'no-cache', while 7d is still fresh (630s).
     vi.advanceTimersByTime(2_000);
     await stats.setRange('30d');
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[2]![1]?.cache).toBe('no-cache');
 
     await stats.setRange('7d');
     expect(fetchMock).toHaveBeenCalledTimes(3);
 
-    // After 600s total, 7d expires and re-fetches.
+    // After 631s total, 7d expires and revalidates with cache:'no-cache'.
     vi.advanceTimersByTime(300_000);
     await stats.setRange('7d');
     expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock.mock.calls[3]![1]?.cache).toBe('no-cache');
 
     // Another composable instance shares the module-level cache synchronously.
+    // Even if the snapshot was stale at receipt, the 30s floor keeps it fresh briefly.
     const second = useStats('7d');
     expect(second.loading.value).toBe(false);
     expect(second.data.value?.usage.summary?.total_requests).toBe(700);
     expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('bases expiry on snapshot generated_at + grace, enforces 30s floor for stale-at-receipt, and corrects clock skew from Date/Age headers', async () => {
+    // 1. Stale-at-receipt snapshot (generated 12 min before now, 600s interval): floor is 30s, not 600s.
+    let callNum = 0;
+    const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => {
+      void _input;
+      void _init;
+      callNum += 1;
+      return makeStatsResponse('7d', {
+        refreshInterval: 600,
+        generatedAt: callNum === 1 ? '2026-12-06T09:48:00+08:00' : '2026-12-06T10:00:30+08:00',
+        totalRequests: callNum === 1 ? 100 : 200,
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const stats = useStats('7d');
+    await vi.waitFor(() => expect(stats.data.value?.usage.summary?.total_requests).toBe(100));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Within 30s floor: no revalidation.
+    vi.advanceTimersByTime(29_000);
+    await stats.revalidateIfExpired();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Past 30s floor: revalidates with cache:'no-cache'.
+    vi.advanceTimersByTime(2_000);
+    await stats.revalidateIfExpired();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]![1]?.cache).toBe('no-cache');
+    expect(stats.data.value?.usage.summary?.total_requests).toBe(200);
+
+    // 2. Client clock 1 hour fast vs server Date header: uses Date to measure true remaining lifetime.
+    clearStatsCache();
+    vi.setSystemTime(new Date('2026-12-06T11:04:00+08:00')); // client 1h fast
+    const skewFetch = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => {
+      void _input;
+      void _init;
+      return makeStatsResponse('30d', {
+        refreshInterval: 600,
+        generatedAt: '2026-12-06T10:00:00+08:00',
+        headers: {
+          Date: new Date('2026-12-06T10:04:00+08:00').toUTCString(),
+        },
+        totalRequests: 500,
+      });
+    });
+    vi.stubGlobal('fetch', skewFetch);
+
+    const skewed = useStats('30d');
+    await vi.waitFor(() => expect(skewed.data.value?.usage.summary?.total_requests).toBe(500));
+    // Remaining = (10:00 + 630s) - 10:04 = 390s.
+    vi.advanceTimersByTime(389_000);
+    await skewed.revalidateIfExpired();
+    expect(skewFetch).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(2_000);
+    await skewed.revalidateIfExpired();
+    expect(skewFetch).toHaveBeenCalledTimes(2);
+    expect(skewFetch.mock.calls[1]![1]?.cache).toBe('no-cache');
+
+    // 3. Date + Age header reflects proxy cache age accurately.
+    clearStatsCache();
+    vi.setSystemTime(new Date('2026-12-06T10:05:00+08:00'));
+    const ageFetch = vi.fn(async () =>
+      makeStatsResponse('today', {
+        refreshInterval: 600,
+        generatedAt: '2026-12-06T10:00:00+08:00',
+        headers: {
+          Date: new Date('2026-12-06T10:01:00+08:00').toUTCString(),
+          Age: '240', // serverNow = 10:05:00 -> remaining = 330s
+        },
+        totalRequests: 42,
+      }),
+    );
+    vi.stubGlobal('fetch', ageFetch);
+
+    const aged = useStats('today');
+    await vi.waitFor(() => expect(aged.data.value?.usage.summary?.total_requests).toBe(42));
+    vi.advanceTimersByTime(329_000);
+    await aged.revalidateIfExpired();
+    expect(ageFetch).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(2_000);
+    await aged.revalidateIfExpired();
+    expect(ageFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('revalidates on visibilitychange when expired, deduplicates concurrent requests, and aborts on range switch', async () => {
+    const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const pending: Array<{
+      range: StatsRange;
+      resolve: (r: Response) => void;
+      signal?: AbortSignal | null;
+      cache?: RequestCache;
+    }> = [];
+    let sevenDayCalls = 0;
+
+    const fetchMock = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+      const r = new URL(String(input), 'http://localhost').searchParams.get('range') as StatsRange;
+      if (r === '7d') {
+        sevenDayCalls += 1;
+        if (sevenDayCalls === 1) {
+          return Promise.resolve(
+            makeStatsResponse('7d', {
+              refreshInterval: 600,
+              generatedAt: '2026-12-06T10:00:00+08:00',
+              totalRequests: 700,
+            }),
+          );
+        }
+      }
+      return new Promise<Response>((resolve) => {
+        pending.push({
+          range: r,
+          resolve,
+          signal: init?.signal,
+          cache: init?.cache,
+        });
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const scope = effectScope();
+    const stats = scope.run(() => useStats('7d'))!;
+    try {
+      await vi.waitFor(() => expect(stats.data.value?.usage.summary?.total_requests).toBe(700));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Fresh: visibilitychange does nothing.
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Advance past expiry (630s): hidden does nothing; visible starts one background revalidation.
+      vi.advanceTimersByTime(635_000);
+      visibilitySpy.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      visibilitySpy.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(pending[0]?.cache).toBe('no-cache');
+      // Old data remains visible and foreground loading is false during background revalidation.
+      expect(stats.data.value?.usage.summary?.total_requests).toBe(700);
+      expect(stats.loading.value).toBe(false);
+      expect(stats.revalidating.value).toBe(true);
+
+      // Repeated visibilitychange while revalidation is in flight must not duplicate requests.
+      document.dispatchEvent(new Event('visibilitychange'));
+      await stats.revalidateIfExpired();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      // Switching to 30d while 7d revalidation is in flight aborts 7d and discards its late reply.
+      const p30 = stats.setRange('30d');
+      expect(pending[0]?.signal?.aborted).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+
+      pending[1]!.resolve(makeStatsResponse('30d', {totalRequests: 3000}));
+      await p30;
+      expect(stats.data.value?.usage.summary?.range).toBe('30d');
+      expect(stats.data.value?.usage.summary?.total_requests).toBe(3000);
+
+      pending[0]!.resolve(makeStatsResponse('7d', {totalRequests: 999}));
+      await Promise.resolve();
+      expect(stats.data.value?.usage.summary?.range).toBe('30d');
+      expect(stats.data.value?.usage.summary?.total_requests).toBe(3000);
+
+      // Re-mounting after expiry shows cached data immediately and revalidates in background.
+      vi.advanceTimersByTime(635_000);
+      const revisitScope = effectScope();
+      const revisit = revisitScope.run(() => useStats('30d'))!;
+      expect(revisit.initialLoading.value).toBe(false);
+      expect(revisit.data.value?.usage.summary?.total_requests).toBe(3000);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(pending[2]?.cache).toBe('no-cache');
+      pending[2]!.resolve(
+        makeStatsResponse('30d', {
+          generatedAt: new Date(Date.now()).toISOString(),
+          totalRequests: 3500,
+        }),
+      );
+      await vi.waitFor(() => expect(revisit.data.value?.usage.summary?.total_requests).toBe(3500));
+      revisitScope.stop();
+
+      // Stopping the scope removes the visibilitychange listener.
+      scope.stop();
+      vi.advanceTimersByTime(635_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      scope.stop();
+      visibilitySpy.mockRestore();
+    }
+  });
+
+  it('reverts range to loadedRange on failed switch and retries the failed range on retry()', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(makeStatsResponse('7d', {totalRequests: 700}))
+      .mockRejectedValueOnce(new TypeError('offline'))
+      .mockResolvedValueOnce(makeStatsResponse('30d', {totalRequests: 3000}));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const stats = useStats('7d');
+    await vi.waitFor(() => expect(stats.loadedRange.value).toBe('7d'));
+
+    await stats.setRange('30d');
+    expect(stats.range.value).toBe('7d');
+    expect(stats.loadedRange.value).toBe('7d');
+    expect(stats.failedRange.value).toBe('30d');
+    expect(stats.error.value).not.toBeNull();
+
+    await stats.retry();
+    expect(String(fetchMock.mock.calls[2]![0])).toBe('/api/v1/stats?range=30d');
+    expect(fetchMock.mock.calls[2]![1]?.cache).toBe('no-cache');
+    expect(stats.range.value).toBe('30d');
+    expect(stats.loadedRange.value).toBe('30d');
+    expect(stats.failedRange.value).toBeNull();
+    expect(stats.error.value).toBeNull();
   });
 
   it('keeps previous data visible while switching and discards out-of-order / aborted responses', async () => {

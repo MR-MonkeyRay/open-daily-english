@@ -232,6 +232,8 @@ export interface StatsUsageSummary {
   end: string;
   total_requests: number;
   previous_total_requests: number | null;
+  previous_start?: string | null;
+  previous_end?: string | null;
   series: StatsSeriesPoint[];
   hour_of_day: number[];
   by_endpoint: TagStat[];
