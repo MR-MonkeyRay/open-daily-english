@@ -728,8 +728,11 @@ END
 
 ## 9. Go 移植说明
 
-以下是移植计划指定的变化；前八节描述 Python 基线。用 Python 生成黄金样例时按前文保留现状，尤其是第 6 节的 Unicode 数字行为：计划中的“只接受 ASCII 数字”与实际 `.isdigit()` + `int()` 不一致。
+以下是 Go 版的行为差异；前八节描述 Python 基线。用 Python 生成黄金样例时按前文保留现状，尤其是第 6 节的 Unicode 数字行为：计划中的“只接受 ASCII 数字”与实际 `.isdigit()` + `int()` 不一致。
 
+- **默认配置路径**：若 `/etc/open-daily-english` 是目录，仍使用其下的 `etl.yaml`，即使文件不存在也不回退。否则从进程工作目录查找 `deployments/configs/etl.yaml`；若不存在，使用 `deployments/configs/etl.example.yaml`。Go 不再从 Python 模块位置推导仓库根目录。从其他目录启动时可用 `--config` 指定路径。
+- **配置值**：Go 保留黄金样例涉及的 PyYAML 标量语义（包括未加引号的 `on/off` 转布尔和重复键后值覆盖），并支持六十进制整数。`max_upstream_words` 和 `max_upstream_examples` 超出 Go 的 `int` 范围时报配置错误，而不是使用 Python 的任意精度整数。
+- **数据库 TLS**：`verify-full` 在省略 `ca_file` 时由 Go TLS 使用系统根证书。自定义 CA 文件应使用标准 PEM 证书块；Go 不接受 OpenSSL 专用的 `TRUSTED CERTIFICATE` 块。
 - **ECDICT 整数**：Go 保留 Unicode 十进制数字（`Nd`，如全角数字）的解析。Python 的 `.isdigit()` 也接受 `²` 等非十进制字符，但随后的 `int()` 会报错；Go 将无法解析的字段视为 `0`。
 - **管线版本**：改用嵌入 SQL、嵌入种子 JSON、手动递增的 `normalize.RulesRevision`、`version.Current()` 的 version + commit 做 SHA-256。外层指纹输入与跳过规则保留；切换 Go 后首次实际导入预期会重新发布。
 - **信号**：SIGINT 和 SIGTERM 都取消 Go 运行上下文；发布器在批边界停止，用独立短时上下文清理 `_staging`，保留恢复所需的 `_old`，显式退出 `130`。
