@@ -11,7 +11,7 @@ CREATE DATABASE IF NOT EXISTS open_daily_english
   COLLATE utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS open_daily_english.daily_editions (
-    edition_date DATE NOT NULL PRIMARY KEY COMMENT '服务端本地时区日期 YYYY-MM-DD',
+    edition_date DATE NOT NULL PRIMARY KEY COMMENT '配置时区（server.timezone）下的刊期日期 YYYY-MM-DD',
     word_id      INT UNSIGNED NOT NULL,
     quote_id     INT UNSIGNED NOT NULL,
     server_tz    VARCHAR(64) NOT NULL,

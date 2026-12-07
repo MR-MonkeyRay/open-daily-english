@@ -613,7 +613,8 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "server_timezone": "Asia/Shanghai",
     "utc_offset": "+08:00",
     "next_rollover_in_sec": 39600,
-    "count": 1
+    "count": 1,
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
 }`,
   },
@@ -631,10 +632,20 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       `curl -sS "${base}/api/v1/daily/history?days=5"\ncurl -sS "${base}/api/v1/daily/history.csv?days=7"`,
     responseJson: `{
   "data": [
-    { "date": "2026-12-06", "server_tz": "Asia/Shanghai", "word": { "id": 1, "word": "serendipity", "cefr": "C1" }, "quote": { "id": 1, "author": "Louis Pasteur" } },
-    { "date": "2026-12-05", "server_tz": "Asia/Shanghai", "word": { "id": 2, "word": "ephemeral", "cefr": "C2" }, "quote": { "id": 2, "author": "Seneca" } }
+    {
+      "date": "2026-12-06",
+      "server_tz": "Asia/Shanghai",
+      "word": { "id": 1, "word": "serendipity", "cefr": "C1" },
+      "quote": { "id": 1, "en": "Fortune favors the prepared mind.", "zh": "机遇偏爱有准备的头脑。", "author": "Louis Pasteur", "category": "wisdom", "source": "wikiquote", "attribution": "Wikiquote (Louis Pasteur) · CC BY-SA 4.0", "license": "CC-BY-SA-4.0" }
+    },
+    {
+      "date": "2026-12-05",
+      "server_tz": "Asia/Shanghai",
+      "word": { "id": 2, "word": "ephemeral", "cefr": "C2" },
+      "quote": { "id": 2, "en": "While we postpone, life speeds by.", "zh": "在我们拖延之际，生命飞逝而过。", "author": "Seneca", "category": "wisdom", "source": "wikiquote", "attribution": "Wikiquote (Seneca) · CC BY-SA 4.0", "license": "CC-BY-SA-4.0" }
+    }
   ],
-  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2 }
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
   },
   {
@@ -658,7 +669,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       { "date": "2026-12-06", "word": "serendipity", "cefr": "C1", "zh": "机缘巧合" }
     ]
   },
-  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2 }
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
   },
   {
@@ -696,7 +707,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "senses": [{ "pos": "adj", "zh": "务实的；实用的", "en": "dealing with things sensibly and realistically" }]
     }
   ],
-  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "seed": "study-01", "count": 1 }
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "seed": "study-01", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
   },
   {
@@ -730,7 +741,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "license": "CC-BY-SA-4.0"
     }
   ],
-  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1 }
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
   },
   {
@@ -764,7 +775,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "senses": [{ "pos": "adj", "zh": "宁静的；安详的", "en": "calm, peaceful, and untroubled" }]
     }
   ],
-  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2 }
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
   },
   {
@@ -793,7 +804,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "cefr_source": "curated",
     "senses": [{ "pos": "n", "zh": "机缘巧合；意外发现珍奇事物的本领", "en": "happy chance discovery" }]
   },
-  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1 }
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
   },
   {
@@ -809,7 +820,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     responseJson: `{
   "data": {
     "service": "open-daily-english",
-    "version": "v0.1.4",
+    "version": "v0.1.6",
     "dataset_version": 1,
     "word_count": 3240,
     "example_count": 6480,
@@ -830,7 +841,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "server_date": "2026-12-06",
     "server_timezone": "Asia/Shanghai",
     "utc_offset": "+08:00",
-    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); ..."
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
 }`,
   },
@@ -855,13 +866,13 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "example_count": 27616,
       "quote_count": 1200,
       "daily_pool_word_count": 8056,
-      "cefr_levels": [{ "name": "B1", "count": 320 }, { "name": "B2", "count": 280 }],
-      "pos_list": [{ "name": "n", "count": 650 }, { "name": "v", "count": 420 }],
-      "tags": [{ "name": "cet4", "count": 220 }, { "name": "ielts", "count": 180 }],
-      "quote_categories": [{ "name": "wisdom", "count": 180 }, { "name": "learning", "count": 120 }],
-      "ngsl_tiers": [{ "name": "unlisted", "count": 700 }, { "name": "NGSL", "count": 300 }],
-      "collins_stars": [{ "name": "0", "count": 850 }, { "name": "3", "count": 150 }],
-      "word_length_buckets": [{ "name": "5-8", "count": 510 }, { "name": "1-4", "count": 230 }]
+      "cefr_levels": [{ "name": "C2", "count": 18400 }, { "name": "C1", "count": 12600 }, { "name": "B2", "count": 7800 }, { "name": "B1", "count": 4900 }, { "name": "A2", "count": 2400 }, { "name": "A1", "count": 1200 }],
+      "pos_list": [{ "name": "n", "count": 412500 }, { "name": "adj", "count": 168200 }, { "name": "v", "count": 124800 }, { "name": "adv", "count": 38400 }],
+      "tags": [{ "name": "gre", "count": 7490 }, { "name": "toefl", "count": 6980 }, { "name": "ielts", "count": 5040 }, { "name": "cet6", "count": 4520 }, { "name": "cet4", "count": 3860 }],
+      "quote_categories": [{ "name": "wisdom", "count": 480 }, { "name": "learning", "count": 390 }, { "name": "perseverance", "count": 330 }],
+      "ngsl_tiers": [{ "name": "unlisted", "count": 765458 }, { "name": "NGSL", "count": 2801 }, { "name": "NAWL", "count": 963 }, { "name": "TSL", "count": 680 }, { "name": "BSL", "count": 520 }, { "name": "NGSL_SPOKEN", "count": 187 }],
+      "collins_stars": [{ "name": "0", "count": 741289 }, { "name": "1", "count": 13620 }, { "name": "2", "count": 7240 }, { "name": "3", "count": 4810 }, { "name": "4", "count": 2290 }, { "name": "5", "count": 1360 }],
+      "word_length_buckets": [{ "name": "9-12", "count": 312400 }, { "name": "5-8", "count": 289500 }, { "name": "13+", "count": 134209 }, { "name": "1-4", "count": 34500 }]
     },
     "editions": {
       "total": 186,
@@ -913,7 +924,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
         },
         "hot_words": [
           { "name": "serendipity", "count": 57, "cefr": "C1" },
-          { "name": "pragmatic", "count": 28, "cefr": "B1" }
+          { "name": "pragmatic", "count": 28, "cefr": "C1" }
         ]
       }
     }
@@ -922,7 +933,8 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "dataset_version": 42,
     "server_date": "2026-12-06",
     "server_timezone": "Asia/Shanghai",
-    "utc_offset": "+08:00"
+    "utc_offset": "+08:00",
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
 }`,
   },
@@ -935,13 +947,13 @@ const ERROR_ROWS: ReadonlyArray<{
   triggerKey: MessageKey;
   actionKey: MessageKey;
 }> = [
-  {code: 400, tone: 'warn', title: 'Invalid Query Parameter / Future Date Forbidden', triggerKey: 'docs.err.400.trigger', actionKey: 'docs.err.400.action'},
+  {code: 400, tone: 'warn', title: 'Invalid Query Parameter / Invalid Range Parameter / Future Date Forbidden', triggerKey: 'docs.err.400.trigger', actionKey: 'docs.err.400.action'},
   {code: 404, tone: 'warn', title: 'Word Not Found', triggerKey: 'docs.err.404.trigger', actionKey: 'docs.err.404.action'},
   {code: 405, tone: 'warn', title: 'Method Not Allowed', triggerKey: 'docs.err.405.trigger', actionKey: 'docs.err.405.action'},
   {code: 406, tone: 'warn', title: 'Not Acceptable', triggerKey: 'docs.err.406.trigger', actionKey: 'docs.err.406.action'},
   {code: 429, tone: 'danger', title: 'Too Many Requests', triggerKey: 'docs.err.429.trigger', actionKey: 'docs.err.429.action'},
-  {code: 500, tone: 'danger', title: 'Internal Server Error', triggerKey: 'docs.err.500.trigger', actionKey: 'docs.err.500.action'},
-  {code: 503, tone: 'danger', title: 'Service Unavailable', triggerKey: 'docs.err.503.trigger', actionKey: 'docs.err.503.action'},
+  {code: 500, tone: 'danger', title: 'Daily Resolution Error / Lookup Error / Word Query Error', triggerKey: 'docs.err.500.trigger', actionKey: 'docs.err.500.action'},
+  {code: 503, tone: 'danger', title: 'Database Unavailable / Snapshot Not Ready', triggerKey: 'docs.err.503.trigger', actionKey: 'docs.err.503.action'},
 ];
 
 const RATE_LIMIT_429_SAMPLE = `HTTP/1.1 429 Too Many Requests
@@ -953,7 +965,7 @@ X-Request-ID: 8f3b2c9a1d4e7f0a
   "type": "about:blank",
   "title": "Too Many Requests",
   "status": 429,
-  "detail": "rate limit exceeded; respect Retry-After"
+  "detail": "rate limit exceeded at gateway; respect Retry-After"
 }`;
 
 const PROBLEM_DETAILS_SAMPLE = `{

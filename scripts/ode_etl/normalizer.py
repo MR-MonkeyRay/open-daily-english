@@ -271,7 +271,13 @@ def infer_cefr_level(
         return 'A1' if 0 < best_rank <= 500 else 'A2'
     if 'gk' in tag_set or 'cet4' in tag_set or (1000 < best_rank <= 3500) or collins == 4:
         return 'B1'
-    if 'cet6' in tag_set or 'kaoyan' in tag_set or (3500 < best_rank <= 8000) or collins == 3:
+    if (
+        'cet6' in tag_set
+        or 'ky' in tag_set
+        or 'kaoyan' in tag_set
+        or (3500 < best_rank <= 8000)
+        or collins == 3
+    ):
         return 'B2'
     if 'ielts' in tag_set or 'toefl' in tag_set or (8000 < best_rank <= 16000) or collins == 2:
         return 'C1'

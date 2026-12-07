@@ -40,9 +40,9 @@ etl:
   verify_after_import: true
 
   # 以下为高阶可选配置项，默认不启用；如需限制抓取规模、指定离线语料或自定义请求头，请取消对应注释：
-  # 默认读取完整 ecdict.csv（约 77 万行）。调试时可用正整数限制读取的 CSV 行数；不限制下载大小。
+  # 默认读取完整 ecdict.csv（约 77 万行）。调试时可用正整数限制每个上游词源（ecdict.csv 及 full 模式下的 kaikki_jsonl_path）读取的原始记录数；不限制下载大小。
   # max_upstream_words: 50000
-  # 上游双语例句最大解析数量上限（正整数，默认不限制；调试抽样示例：100000）
+  # 上游双语例句文件最大读取原始行数上限（正整数，过滤前计数，默认不限制；调试抽样示例：100000）
   # max_upstream_examples: 100000
   # 本地预下载的 Kaikki Wiktionary 词典文件路径（支持 .jsonl 或 .jsonl.gz，仅 full 模式生效）
   # kaikki_jsonl_path: "/work/data/kaikki.org-dictionary-English.jsonl.gz"

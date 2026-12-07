@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS word_senses (
     pos         VARCHAR(16) NOT NULL COMMENT 'Canonical POS tag: n, v, adj, adv, prep, pron, conj, interj, phrase',
     zh_def      TEXT DEFAULT NULL,
     en_def      TEXT DEFAULT NULL,
-    source      VARCHAR(32) NOT NULL COMMENT 'ecdict | kaikki | oewn | cow | curated',
+    source      VARCHAR(32) NOT NULL COMMENT 'ecdict | kaikki | ecdict+oewn | kaikki+oewn',
     sort_order  TINYINT UNSIGNED NOT NULL DEFAULT 0,
     UNIQUE KEY uk_word_pos_order (word_id, pos, sort_order),
     KEY idx_word_sort (word_id, sort_order)
@@ -51,10 +51,10 @@ CREATE TABLE IF NOT EXISTS examples (
     en_text       TEXT NOT NULL,
     zh_text       TEXT NOT NULL,
     word_count    TINYINT UNSIGNED NOT NULL,
-    source        VARCHAR(32) NOT NULL COMMENT 'tatoeba | manythings | opus_news | kaikki | curated_cc0',
+    source        VARCHAR(32) NOT NULL COMMENT 'manythings | curated_cc0',
     source_ref_id VARCHAR(64) DEFAULT NULL,
     attribution   VARCHAR(255) NOT NULL COMMENT 'Mandatory license and author attribution notice',
-    license       VARCHAR(32) NOT NULL COMMENT 'CC-BY-2.0-FR | CC0-1.0 | CC-BY-SA-4.0',
+    license       VARCHAR(32) NOT NULL COMMENT 'CC-BY-2.0-FR | CC0-1.0',
     audio_url     VARCHAR(255) DEFAULT NULL,
     UNIQUE KEY uk_source_key (source_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -78,16 +78,16 @@ CREATE TABLE IF NOT EXISTS daily_quotes (
     author      VARCHAR(128) NOT NULL DEFAULT 'Anonymous',
     category    VARCHAR(32) NOT NULL DEFAULT 'wisdom',
     char_len    SMALLINT UNSIGNED NOT NULL,
-    source      VARCHAR(32) NOT NULL,
+    source      VARCHAR(32) NOT NULL COMMENT 'wikiquote | public_domain | tatoeba_proverb',
     attribution VARCHAR(255) NOT NULL,
-    license     VARCHAR(32) NOT NULL,
+    license     VARCHAR(32) NOT NULL COMMENT 'CC-BY-SA-4.0 | CC0-1.0',
     UNIQUE KEY uk_quote_hash (quote_hash),
     KEY idx_category (category)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 6. Materialized Daily Editions (API Server Timezone, Immutable History)
+-- 6. Materialized Daily Editions (Configured API Timezone, Immutable History)
 CREATE TABLE IF NOT EXISTS daily_editions (
-    edition_date DATE NOT NULL PRIMARY KEY COMMENT 'Server host local date YYYY-MM-DD',
+    edition_date DATE NOT NULL PRIMARY KEY COMMENT 'Edition date YYYY-MM-DD in configured server.timezone',
     word_id      INT UNSIGNED NOT NULL,
     quote_id     INT UNSIGNED NOT NULL,
     server_tz    VARCHAR(64) NOT NULL,
