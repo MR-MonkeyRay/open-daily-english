@@ -2,65 +2,85 @@
   <p v-if="items.length === 0 && emptyText" class="stats-empty-note" role="status">
     {{ emptyText }}
   </p>
-  <ol v-else class="ranked-list" :aria-label="ariaLabel">
-    <li v-for="(item, idx) in items" :key="item.name" class="ranked-item">
-      <component
-        :is="interactive ? 'button' : 'div'"
-        :type="interactive ? 'button' : undefined"
-        class="ranked-row"
-        :class="{'ranked-row-btn': interactive}"
-        :title="item.hint"
-        @click="interactive ? emit('select', item.name) : undefined"
-      >
-        <div class="ranked-row-head">
-          <span class="ranked-rank tabular-nums" aria-hidden="true">
-            {{ formatRank(idx) }}
-          </span>
-          <span
-            class="ranked-label"
-            :class="{'ranked-label-headword': headword}"
-          >
-            {{ item.label ?? item.name }}
-          </span>
-          <span
-            v-if="item.cefr"
-            class="meta-badge meta-badge-cefr ranked-cefr"
-            :data-cefr="item.cefr"
-          >
-            {{ item.cefr }}
-          </span>
-          <span class="ranked-metrics">
-            <span class="ranked-count tabular-nums">
-              {{ formatInteger(item.count, locale) }}
-            </span>
-            <span
-              v-if="showPercent && percentDenominator > 0"
-              class="ranked-pct tabular-nums"
-            >
-              {{ formatPercent(item.count / percentDenominator, locale) }}
-            </span>
-            <AppIcon
-              v-if="interactive"
-              name="arrow-up-right"
-              :size="13"
-              class="ranked-row-arrow"
-            />
-          </span>
-        </div>
-        <span class="ranked-bar-track" aria-hidden="true">
+  <div v-else class="ranked-ledger">
+    <ol class="ranked-list" :aria-label="ariaLabel">
+      <li v-for="(item, idx) in visibleItems" :key="item.name" class="ranked-item">
+        <component
+          :is="interactive ? 'button' : 'div'"
+          :type="interactive ? 'button' : undefined"
+          class="ranked-row"
+          :class="[`is-tone-${tone}`, {'ranked-row-btn': interactive}]"
+          :title="item.hint"
+          @click="interactive ? emit('select', item.name) : undefined"
+        >
           <span
             class="ranked-bar-fill"
             :class="`is-${tone}`"
             :style="{width: `${barWidth(item.count)}%`}"
+            aria-hidden="true"
           />
-        </span>
-      </component>
-    </li>
-  </ol>
+          <span class="ranked-row-head">
+            <span class="ranked-rank tabular-nums" aria-hidden="true">
+              {{ formatRank(idx) }}
+            </span>
+            <span
+              class="ranked-label"
+              :class="{
+                'ranked-label-headword': headword,
+                'ranked-label-pos': posStamp,
+              }"
+            >
+              {{ item.label ?? item.name }}
+            </span>
+            <span
+              v-if="item.cefr"
+              class="meta-badge meta-badge-cefr ranked-cefr"
+              :data-cefr="item.cefr"
+            >
+              {{ item.cefr }}
+            </span>
+            <span class="ranked-metrics">
+              <span class="ranked-count tabular-nums">
+                {{ formatInteger(item.count, locale) }}
+              </span>
+              <span
+                v-if="showPercent && percentDenominator > 0"
+                class="ranked-pct tabular-nums"
+              >
+                {{ formatPercent(item.count / percentDenominator, locale) }}
+              </span>
+            </span>
+          </span>
+        </component>
+      </li>
+    </ol>
+
+    <button
+      v-if="canCollapse"
+      type="button"
+      class="ranked-expand-btn"
+      :aria-expanded="expanded"
+      @click="expanded = !expanded"
+    >
+      <span>
+        {{
+          expanded
+            ? t('stats.list.collapse')
+            : t('stats.list.showAll', {n: items.length})
+        }}
+      </span>
+      <AppIcon
+        name="chevron-down"
+        :size="13"
+        class="ranked-expand-caret"
+        :class="{'is-open': expanded}"
+      />
+    </button>
+  </div>
 </template>
 
 <script setup lang="ts">
-import {computed} from 'vue';
+import {computed, ref} from 'vue';
 import {formatInteger, formatPercent} from '../../composables/format';
 import {useI18n} from '../../composables/i18n';
 import AppIcon from '../AppIcon.vue';
@@ -84,12 +104,16 @@ const props = withDefaults(
     items: readonly RankedBarItem[];
     /** Renders labels in display serif typography (for English headwords). */
     headword?: boolean;
+    /** Renders labels as italic dictionary part-of-speech stamps. */
+    posStamp?: boolean;
     /** Makes each row a clickable button emitting `select(name)`. */
     interactive?: boolean;
     /** Displays share percentage alongside the exact count. */
     showPercent?: boolean;
     /** Optional explicit denominator for percentages (defaults to sum of `items`). */
     total?: number;
+    /** Optional visible row cap before showing an inline expand toggle. */
+    maxVisible?: number;
     /** Accessible list label. */
     ariaLabel?: string;
     /** Message rendered when `items` is empty. */
@@ -99,9 +123,11 @@ const props = withDefaults(
   }>(),
   {
     headword: false,
+    posStamp: false,
     interactive: false,
     showPercent: false,
     total: undefined,
+    maxVisible: 0,
     ariaLabel: undefined,
     emptyText: '',
     tone: 'accent',
@@ -112,7 +138,19 @@ const emit = defineEmits<{
   select: [name: string];
 }>();
 
-const {locale} = useI18n();
+const {locale, t} = useI18n();
+const expanded = ref<boolean>(false);
+
+const canCollapse = computed<boolean>(
+  () => props.maxVisible > 0 && props.items.length > props.maxVisible,
+);
+
+const visibleItems = computed<readonly RankedBarItem[]>(() => {
+  if (!canCollapse.value || expanded.value) {
+    return props.items;
+  }
+  return props.items.slice(0, props.maxVisible);
+});
 
 const maxCount = computed<number>(() => {
   let max = 0;

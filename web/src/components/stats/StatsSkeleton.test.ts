@@ -1,6 +1,6 @@
 /**
  * @fileoverview Unit tests for `StatsSkeleton.vue`: accessible busy state and
- * reuse of shared skeleton classes.
+ * full-width Pulse Folio + dual-chart Bento skeleton structure.
  */
 
 import {mount} from '@vue/test-utils';
@@ -21,7 +21,7 @@ describe('StatsSkeleton.vue', () => {
     initLocalePreference();
   });
 
-  it('renders KPI, chart, and panel skeletons using shared .skeleton-line classes', () => {
+  it('renders masthead, 4-KPI ribbon, dual-chart stage, and Bento panel skeletons', () => {
     const wrapper = mount(StatsSkeleton);
     const root = wrapper.find('.stats-skeleton');
     expect(root.attributes('role')).toBe('status');
@@ -30,6 +30,7 @@ describe('StatsSkeleton.vue', () => {
 
     expect(wrapper.findAll('.stats-skeleton-kpis .stats-skeleton-card')).toHaveLength(4);
     expect(wrapper.find('.stats-skeleton-chart').exists()).toBe(true);
+    expect(wrapper.findAll('.stats-skeleton-chart-col')).toHaveLength(2);
     expect(wrapper.findAll('.stats-skeleton-panel')).toHaveLength(2);
     expect(wrapper.findAll('.skeleton-line').length).toBeGreaterThan(10);
     expect(wrapper.findAll('.skeleton-divider').length).toBeGreaterThanOrEqual(3);

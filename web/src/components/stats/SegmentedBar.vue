@@ -2,7 +2,7 @@
   <p v-if="segments.length === 0 && emptyText" class="stats-empty-note" role="status">
     {{ emptyText }}
   </p>
-  <div v-else class="segbar">
+  <div v-else class="segbar" :class="{'segbar-cefr': palette === 'cefr'}">
     <div class="segbar-track" role="group" :aria-label="ariaLabel">
       <component
         :is="interactive ? 'button' : 'span'"
@@ -19,19 +19,25 @@
       />
     </div>
 
-    <ul class="segbar-legend">
+    <ul
+      class="segbar-legend"
+      :class="{'segbar-legend-grid': palette === 'cefr'}"
+    >
       <li v-for="seg in segments" :key="seg.name" class="segbar-legend-item">
         <component
           :is="interactive ? 'button' : 'div'"
           :type="interactive ? 'button' : undefined"
           class="segbar-legend-entry"
           :class="{'segbar-legend-btn': interactive}"
+          :data-tone="seg.tone"
           @click="interactive ? emit('select', seg.name) : undefined"
         >
-          <span class="segbar-swatch" :data-tone="seg.tone" aria-hidden="true" />
-          <span class="segbar-legend-label">{{ seg.label }}</span>
+          <span class="segbar-legend-top">
+            <span class="segbar-swatch" :data-tone="seg.tone" aria-hidden="true" />
+            <span class="segbar-legend-label">{{ seg.label }}</span>
+            <span class="segbar-legend-pct tabular-nums">{{ seg.formattedPercent }}</span>
+          </span>
           <span class="segbar-legend-val tabular-nums">{{ seg.formattedCount }}</span>
-          <span class="segbar-legend-pct tabular-nums">{{ seg.formattedPercent }}</span>
         </component>
       </li>
     </ul>
@@ -62,12 +68,12 @@ const CEFR_TONES: Readonly<Record<string, string>> = {
   C2: 'cefr-c2',
 };
 
-const CATEGORICAL_TONE_COUNT = 8;
+const CATEGORICAL_TONE_COUNT = 6;
 
 const props = withDefaults(
   defineProps<{
     items: readonly SegmentedBarItem[];
-    /** `'cefr'` maps A1–C2 onto `--cefr-a/b/c-*`; `'categorical'` cycles Lexicon Press tokens. */
+    /** `'cefr'` maps A1–C2 onto solid `--chart-cefr-*`; `'categorical'` uses restrained tones. */
     palette?: 'cefr' | 'categorical';
     /** Renders segments and legend entries as clickable buttons emitting `select(name)`. */
     interactive?: boolean;

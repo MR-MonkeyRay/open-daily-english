@@ -1,6 +1,7 @@
 /**
- * @fileoverview Unit tests for `RankedBarList.vue`: semantic `<ol>`, mono ranks,
- * serif headword mode, CEFR badge reuse, proportional bars, and interactive selection.
+ * @fileoverview Unit tests for `RankedBarList.vue`: compact inline bar ledger,
+ * mono ranks, serif headword / italic POS modes, CEFR badge reuse, collapsible
+ * `maxVisible` toggle, and interactive selection.
  */
 
 import {mount} from '@vue/test-utils';
@@ -21,12 +22,13 @@ describe('RankedBarList.vue', () => {
     initLocalePreference();
   });
 
-  it('renders ranked headwords with 01-style numbers, CEFR badges, relative bars, and emits select', async () => {
+  it('renders compact inline bars with 01-style ranks, CEFR badges, collapsible overflow, and emits select', async () => {
     const wrapper = mount(RankedBarList, {
       props: {
         headword: true,
         interactive: true,
         showPercent: true,
+        maxVisible: 2,
         items: [
           {name: 'serendipity', count: 100, cefr: 'C1'},
           {name: 'ephemeral', count: 50, cefr: 'C2'},
@@ -36,25 +38,28 @@ describe('RankedBarList.vue', () => {
     });
 
     expect(wrapper.find('ol.ranked-list').exists()).toBe(true);
+    expect(wrapper.findAll('ol > li')).toHaveLength(2);
+
+    const expandBtn = wrapper.find('button.ranked-expand-btn');
+    expect(expandBtn.exists()).toBe(true);
+    expect(expandBtn.text()).toContain('展开全部（3）');
+    await expandBtn.trigger('click');
+
     const items = wrapper.findAll('ol > li');
     expect(items).toHaveLength(3);
-
     expect(items.map((li) => li.find('.ranked-rank').text())).toEqual(['01', '02', '03']);
     expect(items[0]!.find('.ranked-label').classes()).toContain('ranked-label-headword');
 
-    // CEFR badge reuses existing WordCard classes and data-cefr attribute.
     const badge = items[0]!.find('.meta-badge.meta-badge-cefr');
     expect(badge.exists()).toBe(true);
     expect(badge.attributes('data-cefr')).toBe('C1');
     expect(badge.text()).toBe('C1');
     expect(items[2]!.find('.meta-badge').exists()).toBe(false);
 
-    // Relative bars scale against the top item (100 -> 100%, 50 -> 50%, 25 -> 25%).
     expect(items[0]!.find('.ranked-bar-fill').attributes('style')).toBe('width: 100%;');
     expect(items[1]!.find('.ranked-bar-fill').attributes('style')).toBe('width: 50%;');
     expect(items[2]!.find('.ranked-bar-fill').attributes('style')).toBe('width: 25%;');
 
-    // Clicking an interactive row emits select with canonical item name.
     const buttons = wrapper.findAll('button.ranked-row-btn');
     expect(buttons).toHaveLength(3);
     await buttons[1]!.trigger('click');
@@ -63,15 +68,17 @@ describe('RankedBarList.vue', () => {
     wrapper.unmount();
   });
 
-  it('renders non-interactive display labels and empty-state text when empty', () => {
+  it('renders non-interactive POS stamps and empty-state text when empty', () => {
     const wrapper = mount(RankedBarList, {
       props: {
         interactive: false,
-        items: [{name: 'random_words', label: '随机抽词', count: 1200}],
+        posStamp: true,
+        items: [{name: 'n', label: 'n.', count: 1200}],
       },
     });
     expect(wrapper.find('button').exists()).toBe(false);
-    expect(wrapper.find('.ranked-label').text()).toBe('随机抽词');
+    expect(wrapper.find('.ranked-label').classes()).toContain('ranked-label-pos');
+    expect(wrapper.find('.ranked-label').text()).toBe('n.');
     expect(wrapper.find('.ranked-count').text()).toBe('1,200');
     wrapper.unmount();
 
