@@ -7,8 +7,8 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -153,18 +153,33 @@ func (g *kaikkiGzip) Read(p []byte) (int, error) {
 	}
 }
 
-func kaikkiWord(raw []byte) (corpus.Word, error) {
+func decodeKaikkiObject(raw []byte) (map[string]any, error) {
 	if !utf8.Valid(raw) {
-		return corpus.Word{}, errors.New("invalid UTF-8 in JSON")
+		return nil, errors.New("invalid UTF-8 in JSON")
 	}
-	// Decode one object at a time without coercing unused fields. Python
-	// validates JSON before filtering, but only accesses lexical fields for en.
+	// v1 replaces unpaired surrogate escapes with U+FFFD. Keep the
+	// parser's strict Unicode check on lines that may contain escapes.
+	if bytes.Contains(raw, []byte(`\u`)) && !jsontext.Value(raw).IsValid(jsontext.AllowDuplicateNames(true)) {
+		return nil, errors.New("invalid JSON or Unicode escape")
+	}
+	// v1 replaces each map value wholesale, including nested duplicate
+	// objects and keys whose type changes. Unmarshal also rejects trailing data.
 	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj, jsontext.AllowDuplicateNames(true)); err != nil {
-		return corpus.Word{}, err
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
 	}
 	if obj == nil {
-		return corpus.Word{}, errors.New("expected a JSON object")
+		return nil, errors.New("expected a JSON object")
+	}
+	return obj, nil
+}
+
+func kaikkiWord(raw []byte) (corpus.Word, error) {
+	// Validate the entire object before filtering; lexical fields are read
+	// only for English entries.
+	obj, err := decodeKaikkiObject(raw)
+	if err != nil {
+		return corpus.Word{}, err
 	}
 	if obj["lang_code"] != "en" {
 		return corpus.Word{}, nil

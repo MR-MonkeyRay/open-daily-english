@@ -468,3 +468,48 @@ func TestManyThingsZIPLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestKaikkiDuplicateKeysReplacePreviousValues(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		want        map[string]any
+	}{
+		{"replace object", `{"a":{"x":1},"a":{"y":2}}`, map[string]any{"a": map[string]any{"y": float64(2)}}},
+		{"array to object", `{"a":[1],"a":{"y":2}}`, map[string]any{"a": map[string]any{"y": float64(2)}}},
+		{"string to number", `{"a":"s","a":5}`, map[string]any{"a": float64(5)}},
+		{"nested object to array", `{"s":[{"k":{"x":1},"k":[2]}]}`, map[string]any{"s": []any{map[string]any{"k": []any{float64(2)}}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := decodeKaikkiObject([]byte(tc.input))
+			if err != nil || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("decoded = %#v, error = %v, want %#v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestKaikkiJSONDecodingCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+	}{
+		{"invalid UTF-8", "{\"a\":\"\xff\"}"},
+		{"unpaired surrogate in unused value", `{"lang_code":"fr","a":"\ud800"}`},
+		{"unpaired surrogate in key", `{"\udc00":1}`},
+		{"invalid overwritten string", `{"a":"\ud800","a":"valid"}`},
+		{"trailing object", `{"a":1} {}`},
+		{"trailing garbage", `{"a":1} garbage`},
+		{"overflowing float", `{"a":1e400}`},
+		{"nonstandard number", `{"a":NaN}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := decodeKaikkiObject([]byte(tc.input)); err == nil {
+				t.Fatal("invalid JSON was accepted")
+			}
+		})
+	}
+	got, err := decodeKaikkiObject([]byte(`{"paired":"\ud83d\ude00","rounded":9007199254740993,"tiny":1e-400}   `))
+	want := map[string]any{"paired": "😀", "rounded": float64(9007199254740992), "tiny": float64(0)}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded = %#v, error = %v, want %#v", got, err, want)
+	}
+}

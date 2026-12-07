@@ -332,7 +332,7 @@ collins, oxford_3000, pos_mask, tag_csv, exchange, senses
 
 `source.ParseKaikki` 仅当路径最终后缀**恰好**为 `.gz` 时用 gzip 解压，否则按未压缩二进制文件读取。空 gzip 文件视为空输入，允许 gzip 成员间有零字节填充。每个解压后的物理行最多读取 256 MiB（不含 LF）；超限报错并指出文件与从 1 开始的行号。仅用 ASCII 空白判断物理行是否为空，非空行原样交给 JSON 解码器（无 UTF-8 替换）；坏 JSON、坏 gzip 或 I/O 错误均向上传播。`max_rows` 限制的是**已产出记录数**，每次取出一行后、解析前检查；空行和所有被过滤行不消耗额度。来源：[`source.ParseKaikki`](../internal/etl/source/kaikki.go)。
 
-仅接受 `obj.get('lang_code') == 'en'`；缺失视为不匹配。顶层必须是 JSON 对象；重复键以后值为准。内部字段按需读取，实际访问的字段类型不符可报错。词头取 `(obj.get('word') or '').strip()`，随后计算 `sw`；`sw` 为空或 Unicode 码点数 `> 96` 跳过。POS 取 `normalize.CanonicalizePOS(obj.get('pos') or 'n')`。
+仅接受 `obj.get('lang_code') == 'en'`；缺失视为不匹配。顶层必须是单个 JSON 对象，后面只能有 JSON 空白。任意嵌套层级的重复键均由最后一个值完整替换前值；对象不会合并，值的类型可以变化。内部字段按需读取，实际访问的字段类型不符可报错。非法 UTF-8 和孤立的 UTF-16 代理项转义仍报错（Python 可保留孤立代理项）；数字仍按 `float64` 解码，溢出或 `NaN`、`Infinity` 等非标准字面量仍报错。词头取 `(obj.get('word') or '').strip()`，随后计算 `sw`；`sw` 为空或 Unicode 码点数 `> 96` 跳过。POS 取 `normalize.CanonicalizePOS(obj.get('pos') or 'n')`。
 
 音标严格按 `sounds` 原顺序填槽：
 
