@@ -4,9 +4,13 @@
 package source
 
 import (
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -15,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -92,7 +97,7 @@ func TestFetchDigestMismatchPreservesDestinationAndRemovesPart(t *testing.T) {
 }
 
 func TestFetchRollingETag304Reuse(t *testing.T) {
-	content := []byte("cached")
+	content := zipBody(t, "cached")
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -124,7 +129,7 @@ func TestFetchRollingETag304Reuse(t *testing.T) {
 }
 
 func TestFetchRollingPinMismatchDoesNotSendValidators(t *testing.T) {
-	content := []byte("replacement")
+	content := zipBody(t, "replacement")
 	conditional := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conditional <- r.Header.Get("If-None-Match")
@@ -136,7 +141,7 @@ func TestFetchRollingPinMismatchDoesNotSendValidators(t *testing.T) {
 	if err := os.WriteFile(dest, []byte("stale"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	meta := `{"url":"` + server.URL + `","etag":"\"stale\""}`
+	meta := `{"url":"` + server.URL + `","sha256":"` + digest([]byte("stale")) + `","etag":"\"stale\""}`
 	if err := os.WriteFile(dest+".etag.json", []byte(meta), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -151,9 +156,9 @@ func TestFetchRollingPinMismatchDoesNotSendValidators(t *testing.T) {
 
 func TestRollingMetadataIgnoresFalsyValidators(t *testing.T) {
 	const upstream = "https://example.test/corpus.zip"
-	sidecar := writeInput(t, "corpus.zip.etag.json", `{"url":"`+upstream+`","etag":0,"last_modified":[]}`)
+	sidecar := writeInput(t, "corpus.zip.etag.json", `{"url":"`+upstream+`","sha256":"matching","etag":0,"last_modified":[]}`)
 	headers := make(http.Header)
-	if err := loadValidators(sidecar, upstream, headers); err != nil || len(headers) != 0 {
+	if err := loadValidators(sidecar, upstream, "matching", headers); err != nil || len(headers) != 0 {
 		t.Fatalf("headers = %v, error = %v", headers, err)
 	}
 }
@@ -348,3 +353,276 @@ func TestProxyNoProxyBypass(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func zipBody(t *testing.T, content string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	member, err := z.Create("corpus.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(member, content); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestFetchRejectsNon200Responses(t *testing.T) {
+	for _, status := range []int{http.StatusCreated, http.StatusNoContent, http.StatusPartialContent, http.StatusNotModified} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(server.Close)
+			src := Source{Name: "test", Filename: "corpus.csv", URL: server.URL}
+			dest := writeInput(t, src.Filename, "previous")
+			_, err := Fetch(t.Context(), src, filepath.Dir(dest), FetchOptions{})
+			if err == nil || !strings.Contains(err.Error(), "HTTP "+strconv.Itoa(status)) {
+				t.Fatalf("Fetch error = %v", err)
+			}
+			assertFileContents(t, dest, "previous")
+		})
+	}
+}
+
+func TestFetchRedirectLimits(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("followed a downgrade to HTTP")
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(plain.Close)
+	tls := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL, http.StatusFound)
+	}))
+	t.Cleanup(tls.Close)
+	src := Source{Name: "test", Filename: "corpus.csv", URL: tls.URL}
+	_, err := Fetch(t.Context(), src, t.TempDir(), FetchOptions{Client: tls.Client()})
+	if err == nil || !strings.Contains(err.Error(), "refusing redirect") {
+		t.Fatalf("TLS redirect error = %v", err)
+	}
+
+	chain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, err := strconv.Atoi(r.URL.Query().Get("remaining"))
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if n == 0 {
+			_, _ = io.WriteString(w, "done")
+			return
+		}
+		http.Redirect(w, r, "/?remaining="+strconv.Itoa(n-1), http.StatusFound)
+	}))
+	t.Cleanup(chain.Close)
+	src.URL = chain.URL + "/?remaining=20"
+	if _, err := Fetch(t.Context(), src, t.TempDir(), FetchOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	src.URL = chain.URL + "/?remaining=21"
+	if _, err := Fetch(t.Context(), src, t.TempDir(), FetchOptions{}); err == nil || !strings.Contains(err.Error(), "after 20 redirects") {
+		t.Fatalf("redirect error = %v", err)
+	}
+}
+
+func TestFetchLimitsDecodedDownloadBytes(t *testing.T) {
+	const limit = 1024
+	for _, n := range []int{limit, limit + 1} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			body := strings.Repeat("a", n)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Accept-Encoding") != "gzip" {
+					t.Error("default client did not negotiate gzip")
+				}
+				w.Header().Set("Content-Encoding", "gzip")
+				gz := gzip.NewWriter(w)
+				_, writeErr := io.WriteString(gz, body)
+				if err := gz.Close(); err != nil || writeErr != nil {
+					t.Errorf("writing gzip: %v, %v", writeErr, err)
+				}
+			}))
+			t.Cleanup(server.Close)
+			dest := writeInput(t, "corpus.csv", "previous")
+			src := Source{Name: "test", Filename: filepath.Base(dest), URL: server.URL}
+			_, err := Fetch(t.Context(), src, filepath.Dir(dest), FetchOptions{downloadBytes: limit})
+			if n == limit {
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertFileContents(t, dest, body)
+			} else {
+				if err == nil || !strings.Contains(err.Error(), "download exceeds 1024 bytes") {
+					t.Fatalf("Fetch error = %v", err)
+				}
+				assertFileContents(t, dest, "previous")
+			}
+		})
+	}
+}
+
+func TestFetchOverallDeadlineDuringActiveDownload(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tick := time.NewTicker(5 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			if _, err := io.WriteString(w, "more data"); err != nil {
+				return
+			}
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+	dest := writeInput(t, "corpus.csv", "previous")
+	src := Source{Name: "test", Filename: filepath.Base(dest), URL: server.URL}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	_, err := Fetch(ctx, src, filepath.Dir(dest), FetchOptions{Timeout: time.Second, downloadTime: 100 * time.Millisecond})
+	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		t.Fatalf("download deadline error = %v, parent = %v", err, ctx.Err())
+	}
+	assertFileContents(t, dest, "previous")
+}
+
+func TestFetchRejectsInvalidZIPBeforeReplace(t *testing.T) {
+	previous := zipBody(t, "previous")
+	dest := writeInput(t, "corpus.zip", string(previous))
+	const previousMeta = "{}"
+	sidecar := dest + ".etag.json"
+	if err := os.WriteFile(sidecar, []byte(previousMeta), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", "`bad`")
+		_, _ = io.WriteString(w, "upstream error page")
+	}))
+	t.Cleanup(server.Close)
+	src := Source{Name: "test", Filename: filepath.Base(dest), URL: server.URL}
+	_, err := Fetch(t.Context(), src, filepath.Dir(dest), FetchOptions{})
+	if err == nil || !strings.Contains(err.Error(), "invalid ZIP download") {
+		t.Fatalf("Fetch error = %v", err)
+	}
+	assertFileContents(t, dest, string(previous))
+	assertFileContents(t, sidecar, previousMeta)
+	parts, err := filepath.Glob(dest + ".*.part")
+	if err != nil || len(parts) != 0 {
+		t.Fatalf("parts = %v, error = %v", parts, err)
+	}
+}
+
+func TestFetchIgnoresUnboundRollingValidators(t *testing.T) {
+	oldBody, replacedBody := zipBody(t, "old"), zipBody(t, "replacement")
+	for _, change := range []string{"cached file changed", "legacy metadata lacks digest"} {
+		t.Run(change, func(t *testing.T) {
+			dest := writeInput(t, "corpus.zip", string(oldBody))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("If-None-Match") != "" || r.Header.Get("If-Modified-Since") != "" {
+					t.Error("sent validators for a different or unknown digest")
+				}
+				_, _ = w.Write(replacedBody)
+			}))
+			t.Cleanup(server.Close)
+			meta := map[string]string{"url": server.URL, "etag": `"old"`, "last_modified": "Wed, 21 Oct 2015 07:28:00 GMT"}
+			if change == "cached file changed" {
+				meta["sha256"] = digest(oldBody)
+				if err := os.WriteFile(dest, zipBody(t, "locally edited"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data, err := json.Marshal(meta)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(dest+".etag.json", data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			src := Source{Name: "test", Filename: filepath.Base(dest), URL: server.URL}
+			if _, err := Fetch(t.Context(), src, filepath.Dir(dest), FetchOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			assertFileContents(t, dest, string(replacedBody))
+		})
+	}
+}
+
+func TestFetchReplacesMetadataSymlinkWithoutWritingThroughIt(t *testing.T) {
+	body := zipBody(t, "new")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"new"`)
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(server.Close)
+	dest := writeInput(t, "corpus.zip", "stale")
+	target := writeInput(t, "unrelated", "leave intact")
+	metaPath := dest + ".etag.json"
+	if err := os.Symlink(target, metaPath); err != nil {
+		t.Fatal(err)
+	}
+	src := Source{Name: "test", Filename: filepath.Base(dest), URL: server.URL}
+	if _, err := Fetch(t.Context(), src, filepath.Dir(dest), FetchOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	assertFileContents(t, target, "leave intact")
+	info, err := os.Lstat(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() {
+		t.Fatalf("metadata has mode %v", info.Mode())
+	}
+	data, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta map[string]string
+	if err := json.Unmarshal(data, &meta); err != nil || meta["sha256"] != digest(body) || meta["etag"] != `"new"` {
+		t.Fatalf("metadata = %v, error = %v", meta, err)
+	}
+}
+
+func TestFetchRemovesOnlyStalePartsForItsSource(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	for name, age := range map[string]time.Duration{
+		"corpus.csv.stale.part": 25 * time.Hour,
+		"corpus.csv.fresh.part": time.Hour,
+		"other.csv.stale.part":  25 * time.Hour,
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := os.Stat(filepath.Join(dir, "corpus.csv.stale.part")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("stale part still exists or could not be checked: %v", err)
+		}
+		_, _ = io.WriteString(w, "new")
+	}))
+	t.Cleanup(server.Close)
+	src := Source{Name: "test", Filename: "corpus.csv", URL: server.URL}
+	if _, err := Fetch(t.Context(), src, dir, FetchOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	assertFileContents(t, filepath.Join(dir, "corpus.csv.fresh.part"), "")
+	assertFileContents(t, filepath.Join(dir, "other.csv.stale.part"), "")
+}
+
+func assertFileContents(t *testing.T, path, want string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != want {
+		t.Fatalf("%s contents = %q, want %q (error: %v)", path, data, want, err)
+	}
+}

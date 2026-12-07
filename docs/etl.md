@@ -229,39 +229,40 @@ User-Agent: OpenDailyEnglish-ETL (+https://github.com/MR-MonkeyRay/open-daily-en
 
 依据：[`source.DefaultUserAgent`](../internal/etl/source/fetch.go)、[`source.FetchResult`](../internal/etl/source/fetch.go)。
 
-目标文件位于 `data_dir` 下，使用清单指定的文件名；未直接命中固定缓存时先递归创建目录。滚动源的元数据文件为在完整文件名后追加 `.etag.json`，例如 `cmn-eng.zip.etag.json`。清单摘要非空时用清单值，否则视为滚动源，预期摘要取操作员固定值（如有）。文件指纹包含文件字节的 SHA-256 和读取的字节数。来源：[`source.Fetch`](../internal/etl/source/fetch.go)、[`source.fingerprint`](../internal/etl/source/fetch.go)。
+目标文件位于 `data_dir` 下，使用清单指定的文件名；抓取开始时递归创建目录。滚动源的元数据文件为在完整文件名后追加 `.etag.json`，例如 `cmn-eng.zip.etag.json`。清单摘要非空时用清单值，否则视为滚动源，预期摘要取操作员固定值（如有）。文件指纹包含文件字节的 SHA-256 和读取的字节数。来源：[`source.Fetch`](../internal/etl/source/fetch.go)、[`source.fingerprint`](../internal/etl/source/fetch.go)。
 
 缓存判定必须保持以下不对称行为：
 
 1. **固定源**：仅当目标存在且 SHA-256 等于清单固定值时，直接返回且完全不发 HTTP 请求；缺失或摘要不符时重新下载。
-2. **滚动源且配置了 `manythings_sha256`**：先计算已有目标的摘要，但即使相符也仍发条件请求；相符缓存才有资格携带旧 ETag/Last-Modified。摘要不符的缓存不得发送条件头，必须重新下载并校验，旧文件在成功替换前保留。
-3. **滚动源且未固定摘要**：调用前不预先计算缓存摘要；只要目标和有效元数据文件都存在，就可发条件请求。无 pin 时即使缓存内容已被本地改动，仍可能收到 304 并采用改动后的字节。收到合法 `304` 后才读取目标并计算摘要。
+2. **滚动源且配置了 `manythings_sha256`**：先计算已有目标的摘要，但即使相符也仍发条件请求；相符缓存才有资格按第 4.3 节携带旧 ETag/Last-Modified。摘要不符的缓存不得发送条件头，必须重新下载并校验，旧文件在成功替换前保留。
+3. **滚动源且未固定摘要**：存在元数据时先计算缓存摘要。只有缓存摘要与元数据中的摘要一致时，才使用旧 ETag/Last-Modified。
 
 每次命中缓存或完成下载都以 INFO 记录 URL、摘要和大小，格式为 `Cached|Downloaded <url>: sha256=<hex> size=<decimal> bytes`。来源：[`source.logSource`](../internal/etl/source/fetch.go)。
 
 ### 4.3 ETag / Last-Modified 协商
 
-只有滚动源会读取 `.etag.json`。必须同时满足：目标文件存在；若有操作员摘要固定值，现有文件摘要与其一致；元数据文件存在。元数据以 UTF-8 JSON 读取；读取失败或 JSON 非法时静默忽略。只有顶层为对象且其中 `url` 与当前 `source.url` **完全相等**时，才分别把为真值的 `etag` 和 `last_modified` 值送为 `If-None-Match` 与 `If-Modified-Since`（为真值的非字符串会报元数据错误；无效的头字符串也可导致请求出错）。来源：[`source.Fetch`](../internal/etl/source/fetch.go)。
+只有滚动源会读取 `.etag.json`。必须同时满足：目标文件存在；若有操作员摘要固定值，现有文件摘要与其一致；元数据文件存在。元数据以 UTF-8 JSON 读取；读取失败或 JSON 非法时静默忽略。只有顶层为对象且其中 `url` 与当前 `source.url`、`sha256` 与实际缓存摘要均**完全相等**时，才分别把为真值的 `etag` 和 `last_modified` 值送为 `If-None-Match` 与 `If-Modified-Since`（为真值的非字符串会报元数据错误；无效的头字符串也可导致请求出错）。来源：[`source.Fetch`](../internal/etl/source/fetch.go)。
 
-只有在响应状态为 `304` 且本次确实发送了至少一个条件头时，才视为缓存命中；摘要取前面已计算的 `cached`，否则现场计算目标文件。若没有发送条件头，`304` 不走缓存分支，而作为非 2xx 响应报错。来源：[`source.Fetch`](../internal/etl/source/fetch.go)。
+只有在响应状态为 `304` 且本次确实发送了至少一个条件头时，才视为缓存命中；复用发送条件头前计算的摘要。若没有发送条件头，`304` 报错。来源：[`source.Fetch`](../internal/etl/source/fetch.go)。
 
-滚动源成功收到并安装非 `304` 响应后，覆盖写入以下 JSON；JSON 使用两空格缩进，无额外末尾换行；转义方式可与旧版不同。`ETag` 或 `Last-Modified` 缺失时值为 JSON `null`：
+滚动源成功安装 `200` 响应的语料后，写入以下 JSON；JSON 使用两空格缩进，无额外末尾换行；转义方式可与旧版不同。`ETag` 或 `Last-Modified` 缺失时值为 JSON `null`：
 
 ```json
 {
   "url": "https://www.manythings.org/anki/cmn-eng.zip",
+  "sha256": "<归档文件的 SHA-256>",
   "etag": "\"example-etag\"",
   "last_modified": null
 }
 ```
 
-元数据写入不是临时文件加原子替换；若写入失败，语料目标可能已经成功替换。来源：[`source.Fetch`](../internal/etl/source/fetch.go)。
+元数据先写入同目录临时文件，再原子替换旁车路径；若原路径为符号链接，则替换链接本身，不写入其指向的文件。若写入失败，语料目标可能已替换；下次抓取会忽略摘要不符或缺少摘要的旧旁车。来源：[`source.Fetch`](../internal/etl/source/fetch.go)。
 
 ### 4.4 HTTP、流式落盘与失败语义
 
-下载使用 `net/http` 以 `GET` 流式读取，最多跟随 20 次重定向。按请求协议选用 `HTTP_PROXY` 或 `HTTPS_PROXY`，未设置时才使用 `ALL_PROXY`（各变量也支持小写，大写优先）。所有代理使用相同的 `NO_PROXY` / `no_proxy` 规则，包括子域通配符和 CIDR；代理配置错误只报告变量名，不显示值。默认 120 秒分别用于建连、TLS 握手、等待响应头和正文读取的无数据间隔，不限制整次下载的总时长。UA 使用配置中去空白后的非空值，否则使用默认请求头。除条件请求命中的 `304` 外，只接受 2xx 响应；ETL 不主动重试或在失败时退回旧缓存。来源：[`source.Fetch`](../internal/etl/source/fetch.go)、[`source.fetchClient`](../internal/etl/source/fetch.go)。
+下载使用 `net/http` 以 `GET` 流式读取，最多跟随 20 次重定向，拒绝从 HTTPS 跳转到非 HTTPS URL。按请求协议选用 `HTTP_PROXY` 或 `HTTPS_PROXY`，未设置时才使用 `ALL_PROXY`（各变量也支持小写，大写优先）。所有代理使用相同的 `NO_PROXY` / `no_proxy` 规则，包括子域通配符和 CIDR；代理配置错误只报告变量名，不显示值。默认 120 秒分别用于建连、TLS 握手、等待响应头和正文读取的无数据间隔，每次下载另有 30 分钟总时限。UA 使用配置中去空白后的非空值，否则使用默认请求头。除条件请求命中的 `304` 外，只接受 `200` 响应；ETL 不主动重试或在失败时退回旧缓存。来源：[`source.Fetch`](../internal/etl/source/fetch.go)、[`source.fetchClient`](../internal/etl/source/fetch.go)。
 
-以 131,072 字节缓冲区流式复制响应体，末块可更短。`net/http` 自动协商 gzip 传输压缩并在计算摘要前解压。临时文件与目标位于同一 `data_dir`，名字形如 `<目标文件名>.<随机串>.part`；写入同时累计 SHA-256 和字节数。写完先 `fsync` 再关闭，记录 `Downloaded`，校验预期摘要，最后用同目录原子改名替换目标。无论读取、写入、校验还是替换是否成功，退出时均尝试删除尚存的 `.part` 文件。来源：[`source.Fetch`](../internal/etl/source/fetch.go)。
+以 131,072 字节缓冲区流式复制响应体，末块可更短。`net/http` 自动协商 gzip 传输压缩并在计算摘要前解压；解压后的正文最多写入 2 GiB，超过即报错。临时文件与目标位于同一 `data_dir`，名字形如 `<目标文件名>.<随机串>.part`；写入同时累计 SHA-256 和字节数。写完先 `fsync` 再关闭，记录 `Downloaded`，校验预期摘要；目标名以 `.zip` 结尾时，还须确认临时文件可作为 ZIP 打开。通过检查后，用同目录原子改名替换目标。无论读取、写入、校验还是替换是否成功，退出时均尝试删除尚存的 `.part` 文件。每次抓取开始时，删除并记录该源超过 24 小时的 `.part` 文件。来源：[`source.Fetch`](../internal/etl/source/fetch.go)。
 
 失败契约如下：
 
@@ -726,7 +727,7 @@ END
 
 - **并发**：同一数据库中遵守协议的写入命令由连接级 `GET_LOCK` 串行化（含获取上游、跳过判定和后置校验）；它不锁 API 的刊期写入或无锁的 `--verify-only`，也不协调不同数据库共享的缓存目录。参见 [`publish.Lock`](../internal/etl/publish/connection.go)、[`runWith`](../cmd/ode-etl/run.go)。
 - **数据库发布中断**：第 7.10 节区分换名前、换名后未提交版本、版本已提交但旧表尚存三种状态。恢复只发生在下一次实际发布；迁移、下载缓存与数据库换表并不是一个事务。
-- **下载中断**：同目录 `.part` 只在下载完整且通过适用校验后才替换正式文件；正常异常退出清理临时文件，硬杀可遗留 `.part`，后续不续传。旁车在文件替换后单独写入，可能丢失、损坏或仍是旧值。见 [`source.Fetch`](../internal/etl/source/fetch.go)。
+- **下载中断**：同目录 `.part` 只在下载完整且通过适用校验后才替换正式文件；正常异常退出清理临时文件，硬杀可遗留 `.part`，后续不续传；超过 24 小时后在下一次抓取该源时清理。旁车在文件替换后单独原子写入；若中断导致旧旁车仍在，下次抓取会校验摘要，不会复用不匹配的条件头。见 [`source.Fetch`](../internal/etl/source/fetch.go)。
 - **本地实测**：MariaDB 12.3 上用真实语料运行，Go `full` 约 **1 分 40 秒至 2 分 15 秒**（同等负载下旧版 Python 用时 **4–7 分钟**），Go `incremental` 约 **1 分 30 秒**，ETL 进程峰值 RSS 约 **250 MB**。旧版移除前已对真实语料验证两版发布结果一致，包括数据库 ID：**770,609 个词条、846,446 条释义、27,616 条例句、195,620 条关联**。`Staged …` 统计处理量（曾记录 **770,644 条词记录**），可含重复 upsert，不等于 live 去重后的行数。
 
 源解析按行进行，词条和例句每批 1,000 条；例句关联流式扫描词表，但在内存中保留词头和词形索引，`full` 还保留本次写入键集合。部署时须为完整暂存表、索引和写入日志预留磁盘空间。依据：[`publish.Publish`](../internal/etl/publish/publish.go)、[`publish.loadAlignment`](../internal/etl/publish/examples.go)。

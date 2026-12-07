@@ -4,6 +4,7 @@
 package source
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,6 +22,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/renameio/v2"
 	"golang.org/x/net/http/httpproxy"
 )
 
@@ -29,6 +31,9 @@ const (
 	DefaultUserAgent = "OpenDailyEnglish-ETL (+https://github.com/MR-MonkeyRay/open-daily-english)"
 	defaultTimeout   = 120 * time.Second
 	downloadBufSize  = 128 * 1024
+	maxDownloadBytes = 2 << 30
+	maxDownloadTime  = 30 * time.Minute
+	stalePartAge     = 24 * time.Hour
 )
 
 // Source identifies one upstream file and, for immutable URLs, its SHA-256.
@@ -55,12 +60,16 @@ var Manifest = []Source{
 }
 
 // FetchOptions customizes fetching. The default client honors proxy environment
-// variables and follows at most 20 redirects, matching HTTPX's defaults.
+// variables. All downloads follow at most 20 redirects without downgrading HTTPS.
 type FetchOptions struct {
 	Client           *http.Client
 	Timeout          time.Duration
 	UserAgent        string
 	ManyThingsSHA256 string
+
+	// Test overrides; zero uses the production limits.
+	downloadBytes int64
+	downloadTime  time.Duration
 }
 
 // FetchResult identifies the cached file and its observed digest.
@@ -85,7 +94,14 @@ func FetchAll(ctx context.Context, dataDir string, opts FetchOptions) ([]FetchRe
 
 // Fetch downloads one source after checking the cache and verifying its digest.
 func Fetch(ctx context.Context, src Source, dataDir string, opts FetchOptions) (FetchResult, error) {
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return FetchResult{}, err
+	}
+	if err := cleanStaleParts(dataDir, src.Filename); err != nil {
+		return FetchResult{}, err
+	}
 	dest := filepath.Join(dataDir, src.Filename)
+	metaPath := dest + ".etag.json"
 	expected := src.SHA256
 	rolling := expected == ""
 	if rolling {
@@ -93,7 +109,7 @@ func Fetch(ctx context.Context, src Source, dataDir string, opts FetchOptions) (
 	}
 
 	var cached *fileFingerprint
-	if expected != "" {
+	if expected != "" || fileExists(metaPath) {
 		fp, err := fingerprint(dest)
 		if err == nil {
 			cached = &fp
@@ -105,9 +121,6 @@ func Fetch(ctx context.Context, src Source, dataDir string, opts FetchOptions) (
 		logSource("Cached", src, *cached)
 		return FetchResult{Source: src.Name, Path: dest, SHA256: cached.digest}, nil
 	}
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		return FetchResult{}, err
-	}
 
 	headers := make(http.Header)
 	userAgent := strings.TrimSpace(opts.UserAgent)
@@ -115,14 +128,17 @@ func Fetch(ctx context.Context, src Source, dataDir string, opts FetchOptions) (
 		userAgent = DefaultUserAgent
 	}
 	headers.Set("User-Agent", userAgent)
-	metaPath := dest + ".etag.json"
-	if rolling && fileExists(dest) && (expected == "" || cached != nil && cached.digest == expected) && fileExists(metaPath) {
-		if err := loadValidators(metaPath, src.URL, headers); err != nil {
+	if rolling && cached != nil && (expected == "" || cached.digest == expected) {
+		if err := loadValidators(metaPath, src.URL, cached.digest, headers); err != nil {
 			return FetchResult{}, err
 		}
 	}
 
-	requestCtx, cancelRequest := context.WithCancel(ctx)
+	total := opts.downloadTime
+	if total <= 0 {
+		total = maxDownloadTime
+	}
+	requestCtx, cancelRequest := context.WithTimeout(ctx, total)
 	defer cancelRequest()
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, src.URL, nil)
 	if err != nil {
@@ -138,17 +154,10 @@ func Fetch(ctx context.Context, src Source, dataDir string, opts FetchOptions) (
 	defer func() { _ = resp.Body.Close() }()
 	conditional := headers.Get("If-None-Match") != "" || headers.Get("If-Modified-Since") != ""
 	if resp.StatusCode == http.StatusNotModified && conditional {
-		if cached == nil {
-			fp, fpErr := fingerprint(dest)
-			if fpErr != nil {
-				return FetchResult{}, fpErr
-			}
-			cached = &fp
-		}
 		logSource("Cached", src, *cached)
 		return FetchResult{Source: src.Name, Path: dest, SHA256: cached.digest}, nil
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if resp.StatusCode != http.StatusOK {
 		return FetchResult{}, fmt.Errorf("GET %s: HTTP %s", src.URL, resp.Status)
 	}
 
@@ -163,7 +172,11 @@ func Fetch(ctx context.Context, src Source, dataDir string, opts FetchOptions) (
 	if timeout > 0 {
 		body = &timeoutReader{body: resp.Body, cancel: cancelRequest, timeout: timeout}
 	}
-	size, copyErr := io.CopyBuffer(io.MultiWriter(part, hash), body, make([]byte, downloadBufSize))
+	limit := opts.downloadBytes
+	if limit <= 0 {
+		limit = maxDownloadBytes
+	}
+	size, copyErr := copyDownload(io.MultiWriter(part, hash), body, limit)
 	if copyErr == nil {
 		copyErr = part.Sync()
 	}
@@ -178,18 +191,78 @@ func Fetch(ctx context.Context, src Source, dataDir string, opts FetchOptions) (
 	if expected != "" && observed != expected {
 		return FetchResult{}, fmt.Errorf("SHA-256 mismatch for %s: expected %s, got %s", src.URL, expected, observed)
 	}
-	if err := ctx.Err(); err != nil {
+	if strings.HasSuffix(dest, ".zip") {
+		z, err := zip.OpenReader(partPath)
+		if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
+			return FetchResult{}, fmt.Errorf("invalid ZIP download for %s: %w", src.URL, err)
+		}
+		if err := z.Close(); err != nil {
+			return FetchResult{}, err
+		}
+	}
+	if err := requestCtx.Err(); err != nil {
 		return FetchResult{}, err
 	}
 	if err := os.Rename(partPath, dest); err != nil {
 		return FetchResult{}, err
 	}
 	if rolling {
-		if err := saveValidators(metaPath, src.URL, resp.Header.Get("ETag"), resp.Header.Get("Last-Modified")); err != nil {
+		if err := saveValidators(metaPath, src.URL, observed, resp.Header.Get("ETag"), resp.Header.Get("Last-Modified")); err != nil {
 			return FetchResult{}, err
 		}
 	}
 	return FetchResult{Source: src.Name, Path: dest, SHA256: observed}, nil
+}
+
+func copyDownload(dst io.Writer, body io.Reader, limit int64) (int64, error) {
+	size, err := io.CopyBuffer(dst, io.LimitReader(body, limit), make([]byte, downloadBufSize))
+	if err != nil || size < limit {
+		return size, err
+	}
+	// Probe for overflow without writing or hashing the surplus byte.
+	var extra [1]byte
+	n, err := io.ReadFull(body, extra[:])
+	if n != 0 {
+		return size, fmt.Errorf("download exceeds %d bytes", limit)
+	}
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return size, err
+}
+
+func cleanStaleParts(dir, filename string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	cutoff := time.Now().Add(-stalePartAge)
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, filename+".") || !strings.HasSuffix(name, ".part") ||
+			len(name) < len(filename)+len("..part") || entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.ModTime().Before(cutoff) {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if err := os.Remove(path); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		log.Printf("Removed stale download part %s", path)
+	}
+	return nil
 }
 
 func logSource(action string, src Source, fp fileFingerprint) {
@@ -220,7 +293,7 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-func loadValidators(path, sourceURL string, headers http.Header) error {
+func loadValidators(path, sourceURL, digest string, headers http.Header) error {
 	data, err := os.ReadFile(path)
 	if err != nil || !utf8.Valid(data) {
 		return nil
@@ -230,7 +303,7 @@ func loadValidators(path, sourceURL string, headers http.Header) error {
 		return nil
 	}
 	urlValue, ok := meta["url"].(string)
-	if !ok || urlValue != sourceURL {
+	if !ok || urlValue != sourceURL || meta["sha256"] != digest {
 		return nil
 	}
 	for key, header := range map[string]string{"etag": "If-None-Match", "last_modified": "If-Modified-Since"} {
@@ -247,13 +320,14 @@ func loadValidators(path, sourceURL string, headers http.Header) error {
 	return nil
 }
 
-func saveValidators(path, sourceURL, etag, lastModified string) error {
+func saveValidators(path, sourceURL, digest, etag, lastModified string) error {
 	type metadata struct {
 		URL          string  `json:"url"`
+		SHA256       string  `json:"sha256"`
 		ETag         *string `json:"etag"`
 		LastModified *string `json:"last_modified"`
 	}
-	meta := metadata{URL: sourceURL}
+	meta := metadata{URL: sourceURL, SHA256: digest}
 	if etag != "" {
 		meta.ETag = &etag
 	}
@@ -264,7 +338,15 @@ func saveValidators(path, sourceURL, etag, lastModified string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	pf, err := renameio.NewPendingFile(path, renameio.WithStaticPermissions(0o644), renameio.WithTempDir(filepath.Dir(path)))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = pf.Cleanup() }()
+	if _, err := pf.Write(data); err != nil {
+		return err
+	}
+	return pf.CloseAtomicallyReplace()
 }
 
 func fetchClient(opts FetchOptions) (*http.Client, time.Duration, func()) {
@@ -272,24 +354,33 @@ func fetchClient(opts FetchOptions) (*http.Client, time.Duration, func()) {
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
+	var client http.Client
+	closeIdle := func() {}
 	if opts.Client != nil {
-		return opts.Client, timeout, func() {}
+		client = *opts.Client
+	} else {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = proxyFromEnvironment
+		transport.DialContext = (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext
+		transport.TLSHandshakeTimeout = timeout
+		transport.ResponseHeaderTimeout = timeout
+		client.Transport = transport
+		closeIdle = transport.CloseIdleConnections
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = proxyFromEnvironment
-	transport.DialContext = (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext
-	transport.TLSHandshakeTimeout = timeout
-	transport.ResponseHeaderTimeout = timeout
-	client := &http.Client{
-		Transport: transport,
-		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
-			if len(via) > 20 {
-				return errors.New("stopped after 20 redirects")
-			}
-			return nil
-		},
+	checkRedirect := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 20 {
+			return errors.New("stopped after 20 redirects")
+		}
+		if len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+			return errors.New("refusing redirect from HTTPS to a non-HTTPS URL")
+		}
+		if checkRedirect != nil {
+			return checkRedirect(req, via)
+		}
+		return nil
 	}
-	return client, timeout, transport.CloseIdleConnections
+	return &client, timeout, closeIdle
 }
 
 func proxyFromEnvironment(req *http.Request) (*url.URL, error) {
