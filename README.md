@@ -124,10 +124,10 @@ docker compose run --rm --no-deps --entrypoint ode-etl api-server --mode increme
 | 模式 | 导入内容与清理行为 |
 | :--- | :--- |
 | `seed` | 写入内置精选种子词库，不下载上游语料，也不清理旧条目。 |
-| `incremental` | 导入上游语料，**不清理**本次未写入的条目；仍会复制并重写语料表，不是仅导入差量。 |
-| `full` | 导入上游语料并清理本次未写入的条目，保留已发布刊期引用的数据。配置了 `max_upstream_words` 或 `max_upstream_examples`，或配置的 `kaikki_jsonl_path` 不是现有普通文件时，拒绝运行。 |
+| `incremental` | 导入上游语料，**不清理**本次未写入的条目或词义（上游删改的旧词义会保留，需 `full` 清除）；仍会复制并重写语料表，不是仅导入差量。 |
+| `full` | 导入上游语料，重建词义并清理本次未写入的条目，保留已发布刊期引用的数据。配置了 `max_upstream_words` 或 `max_upstream_examples`，或配置的 `kaikki_jsonl_path` 不是现有普通文件时，拒绝运行；将裁掉超过一半的现有词条或例句时拒绝发布，确认上游确实缩减后加 `--allow-shrink` 重试。 |
 
-输入未变化时跳过发布（输出 `"skipped": true`，数据版本与更新时间不变）；需要重发时加 `--force`。有其他 ETL 持有数据库锁时退出码为 `75`，可待其结束后重试。真实语料在 MariaDB 12.3 上的增量导入实测约 `1 分 30 秒`。建议在低峰期执行任何上游导入（`incremental` 或 `full`）：两种模式都会复制并重写语料表，增加数据库负载。若在 API 容器中运行，ETL 与 API 共用内存额度；Go ETL 完整导入时峰值 RSS 约 `250 MB`（不含 API 和数据库）。
+任一上游源（ECDICT、ManyThings，及已配置的 Kaikki）解析出 0 条记录时，`incremental` 与 `full` 都会在改动数据库前失败。输入未变化时跳过发布（输出 `"skipped": true`，数据版本与更新时间不变）；需要重发时加 `--force`。有其他 ETL 持有数据库锁时退出码为 `75`，可待其结束后重试。真实语料在 MariaDB 12.3 上的增量与完整导入实测均约 `2 分钟`。建议在低峰期执行任何上游导入（`incremental` 或 `full`）：两种模式都会复制并重写语料表，增加数据库负载。若在 API 容器中运行，ETL 与 API 共用内存额度；Go ETL 导入时峰值 RSS 约 `170 MB`（不含 API 和数据库）。
 
 **进程分离与写凭据**：HTTP 服务使用 `ode_api_ro`，`ode-etl` 使用独立的写账号。默认部署中两者在同一容器内以同一 UID 运行，API 进程也能读取挂载的 `etl.yaml`。若必须隔离写凭据，请从 Compose 的 `api-server` 服务移除 `etl.yaml` 及其密码文件（若单独挂载），并重新创建常驻容器。空库先用一次性容器以 `--mode seed` 初始化；后续同步也只在一次性容器中挂载写配置和所需凭据：
 
