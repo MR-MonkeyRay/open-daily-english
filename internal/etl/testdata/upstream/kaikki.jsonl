@@ -1,0 +1,12 @@
+
+{"lang_code":"fr","word":"orbit","pos":"noun","senses":[{"glosses":["filtered language"]}]}
+{"lang_code":"en","word":"Orbit","pos":"noun","sounds":[{"ipa":"/generic-first/"},{"ipa":"/later-uk/","tags":["Received-Pronunciation"]},{"ipa":"/later-us/","tags":["General-American"]}],"translations":[{"code":"zh","word":"轨道"},{"code":"cmn","word":"軌道"},{"code":"zh","word":"轨道"},{"code":"zh","word":"运行范围"},{"code":"cmn","word":"眼眶"},{"code":"zh","word":"第五义"},{"code":"zh","word":"第六义"},{"code":"ja","word":"軌道"}],"senses":[{"glosses":["A <b>curved</b> path","unused second in same sense"]},{"glosses":["A curved path","A repeated-normalized gloss falls through"]},{"glosses":["Ｆｕｌｌ　ｗｉｄｔｈ gloss"]},{"glosses":["fourth gloss is capped"]}]}
+{"lang_code":"en","word":"tagged-ipa","pos":"vt. & vi.","sounds":[{"ipa":"/uk/","tags":["UK"]},{"ipa":"/us/","tags":["US"]},{"ipa":"/generic-late/"}],"translations":[{"code":"zh","word":"测试音标"}],"senses":[]}
+{"lang_code":"en","word":"gloss-only","pos":"adverb","sounds":[],"translations":[],"senses":[{"glosses":["same"]},{"glosses":["same","fallback unique"]},{"glosses":["third"]},{"glosses":["fourth capped"]}]}
+{"lang_code":"en","word":"İstanbul","pos":"proper noun","translations":[{"code":"cmn","word":"伊斯坦布尔"}],"senses":[{"glosses":["A city with dotted İ"]}]}
+{"lang_code":"en","word":"---","pos":"n","translations":[{"code":"zh","word":"filtered empty sw"}],"senses":[]}
+{"lang_code":"en","word":"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz","pos":"n","translations":[{"code":"zh","word":"filtered long word"}],"senses":[]}
+{"lang_code":"en","word":"empty-entry","pos":"n","translations":[],"senses":[{"glosses":["   "]}]}
+
+{"lang_code":"en","word":"regional-ipa","sounds":[{"tags":["uk"]},{"ipa":" UK raw ","tags":["Received-Pronunciation","US"]},{"ipa":"/ga/","tags":["General-American"]},{"ipa":"/generic-late/"}],"translations":[{"code":"ja","word":"除外"},{"code":"zh","word":"<b></b>"}],"senses":[{"glosses":["<b></b>","Default noun with raw IPA"]}]}
+{"lang_code":"en","word":"journey","pos":"noun","sounds":[{"ipa":"/kaikki-journey/"}],"translations":[{"code":"zh","word":"合成旅行"}],"senses":[{"glosses":["Travel in the synthetic Kaikki source"]}]}

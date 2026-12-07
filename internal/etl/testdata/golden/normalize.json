@@ -1,0 +1,5439 @@
+{
+  "canonicalize_pos": [
+    {
+      "input": [
+        "a"
+      ],
+      "output": "adj"
+    },
+    {
+      "input": [
+        "abbr"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "ad"
+      ],
+      "output": "adv"
+    },
+    {
+      "input": [
+        "adj"
+      ],
+      "output": "adj"
+    },
+    {
+      "input": [
+        "adjective"
+      ],
+      "output": "adj"
+    },
+    {
+      "input": [
+        "adv"
+      ],
+      "output": "adv"
+    },
+    {
+      "input": [
+        "adverb"
+      ],
+      "output": "adv"
+    },
+    {
+      "input": [
+        "art"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "aux"
+      ],
+      "output": "v"
+    },
+    {
+      "input": [
+        "comb"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "conj"
+      ],
+      "output": "conj"
+    },
+    {
+      "input": [
+        "conjunction"
+      ],
+      "output": "conj"
+    },
+    {
+      "input": [
+        "exclam"
+      ],
+      "output": "interj"
+    },
+    {
+      "input": [
+        "idiom"
+      ],
+      "output": "phrase"
+    },
+    {
+      "input": [
+        "imp"
+      ],
+      "output": "v"
+    },
+    {
+      "input": [
+        "int"
+      ],
+      "output": "interj"
+    },
+    {
+      "input": [
+        "interj"
+      ],
+      "output": "interj"
+    },
+    {
+      "input": [
+        "interjection"
+      ],
+      "output": "interj"
+    },
+    {
+      "input": [
+        "intj"
+      ],
+      "output": "interj"
+    },
+    {
+      "input": [
+        "n"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "na"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "noun"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "num"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "p"
+      ],
+      "output": "v"
+    },
+    {
+      "input": [
+        "phr"
+      ],
+      "output": "phrase"
+    },
+    {
+      "input": [
+        "phrase"
+      ],
+      "output": "phrase"
+    },
+    {
+      "input": [
+        "pl"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "pp"
+      ],
+      "output": "v"
+    },
+    {
+      "input": [
+        "pr"
+      ],
+      "output": "phrase"
+    },
+    {
+      "input": [
+        "pref"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "prep"
+      ],
+      "output": "prep"
+    },
+    {
+      "input": [
+        "preposition"
+      ],
+      "output": "prep"
+    },
+    {
+      "input": [
+        "pret"
+      ],
+      "output": "v"
+    },
+    {
+      "input": [
+        "pron"
+      ],
+      "output": "pron"
+    },
+    {
+      "input": [
+        "pronoun"
+      ],
+      "output": "pron"
+    },
+    {
+      "input": [
+        "proverb"
+      ],
+      "output": "phrase"
+    },
+    {
+      "input": [
+        "r"
+      ],
+      "output": "adv"
+    },
+    {
+      "input": [
+        "s"
+      ],
+      "output": "adj"
+    },
+    {
+      "input": [
+        "st"
+      ],
+      "output": "phrase"
+    },
+    {
+      "input": [
+        "suf"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "suff"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "superl"
+      ],
+      "output": "adj"
+    },
+    {
+      "input": [
+        "un"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "v"
+      ],
+      "output": "v"
+    },
+    {
+      "input": [
+        "vbl"
+      ],
+      "output": "v"
+    },
+    {
+      "input": [
+        "verb"
+      ],
+      "output": "v"
+    },
+    {
+      "input": [
+        "vi"
+      ],
+      "output": "v"
+    },
+    {
+      "input": [
+        "vt"
+      ],
+      "output": "v"
+    },
+    {
+      "input": [
+        ""
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        " 　NOUN...\u001f"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "unknown"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "two words"
+      ],
+      "output": "phrase"
+    },
+    {
+      "input": [
+        "two\twords"
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "vt.& vi."
+      ],
+      "output": "v"
+    },
+    {
+      "input": [
+        "adj. / adv."
+      ],
+      "output": "adj"
+    },
+    {
+      "input": [
+        "vt&vi/n."
+      ],
+      "output": "v"
+    },
+    {
+      "input": [
+        "vt. vi. & n."
+      ],
+      "output": "v"
+    },
+    {
+      "input": [
+        "unknown / n."
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "unknown word / n."
+      ],
+      "output": "n"
+    },
+    {
+      "input": [
+        "/vt"
+      ],
+      "output": "n"
+    }
+  ],
+  "compute_pos_mask": [
+    {
+      "input": [
+        []
+      ],
+      "output": 0
+    },
+    {
+      "input": [
+        [
+          "a"
+        ]
+      ],
+      "output": 4
+    },
+    {
+      "input": [
+        [
+          "abbr"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "ad"
+        ]
+      ],
+      "output": 8
+    },
+    {
+      "input": [
+        [
+          "adj"
+        ]
+      ],
+      "output": 4
+    },
+    {
+      "input": [
+        [
+          "adjective"
+        ]
+      ],
+      "output": 4
+    },
+    {
+      "input": [
+        [
+          "adv"
+        ]
+      ],
+      "output": 8
+    },
+    {
+      "input": [
+        [
+          "adverb"
+        ]
+      ],
+      "output": 8
+    },
+    {
+      "input": [
+        [
+          "art"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "aux"
+        ]
+      ],
+      "output": 2
+    },
+    {
+      "input": [
+        [
+          "comb"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "conj"
+        ]
+      ],
+      "output": 64
+    },
+    {
+      "input": [
+        [
+          "conjunction"
+        ]
+      ],
+      "output": 64
+    },
+    {
+      "input": [
+        [
+          "exclam"
+        ]
+      ],
+      "output": 128
+    },
+    {
+      "input": [
+        [
+          "idiom"
+        ]
+      ],
+      "output": 256
+    },
+    {
+      "input": [
+        [
+          "imp"
+        ]
+      ],
+      "output": 2
+    },
+    {
+      "input": [
+        [
+          "int"
+        ]
+      ],
+      "output": 128
+    },
+    {
+      "input": [
+        [
+          "interj"
+        ]
+      ],
+      "output": 128
+    },
+    {
+      "input": [
+        [
+          "interjection"
+        ]
+      ],
+      "output": 128
+    },
+    {
+      "input": [
+        [
+          "intj"
+        ]
+      ],
+      "output": 128
+    },
+    {
+      "input": [
+        [
+          "n"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "na"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "noun"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "num"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "p"
+        ]
+      ],
+      "output": 2
+    },
+    {
+      "input": [
+        [
+          "phr"
+        ]
+      ],
+      "output": 256
+    },
+    {
+      "input": [
+        [
+          "phrase"
+        ]
+      ],
+      "output": 256
+    },
+    {
+      "input": [
+        [
+          "pl"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "pp"
+        ]
+      ],
+      "output": 2
+    },
+    {
+      "input": [
+        [
+          "pr"
+        ]
+      ],
+      "output": 256
+    },
+    {
+      "input": [
+        [
+          "pref"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "prep"
+        ]
+      ],
+      "output": 16
+    },
+    {
+      "input": [
+        [
+          "preposition"
+        ]
+      ],
+      "output": 16
+    },
+    {
+      "input": [
+        [
+          "pret"
+        ]
+      ],
+      "output": 2
+    },
+    {
+      "input": [
+        [
+          "pron"
+        ]
+      ],
+      "output": 32
+    },
+    {
+      "input": [
+        [
+          "pronoun"
+        ]
+      ],
+      "output": 32
+    },
+    {
+      "input": [
+        [
+          "proverb"
+        ]
+      ],
+      "output": 256
+    },
+    {
+      "input": [
+        [
+          "r"
+        ]
+      ],
+      "output": 8
+    },
+    {
+      "input": [
+        [
+          "s"
+        ]
+      ],
+      "output": 4
+    },
+    {
+      "input": [
+        [
+          "st"
+        ]
+      ],
+      "output": 256
+    },
+    {
+      "input": [
+        [
+          "suf"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "suff"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "superl"
+        ]
+      ],
+      "output": 4
+    },
+    {
+      "input": [
+        [
+          "un"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "v"
+        ]
+      ],
+      "output": 2
+    },
+    {
+      "input": [
+        [
+          "vbl"
+        ]
+      ],
+      "output": 2
+    },
+    {
+      "input": [
+        [
+          "verb"
+        ]
+      ],
+      "output": 2
+    },
+    {
+      "input": [
+        [
+          "vi"
+        ]
+      ],
+      "output": 2
+    },
+    {
+      "input": [
+        [
+          "vt"
+        ]
+      ],
+      "output": 2
+    },
+    {
+      "input": [
+        [
+          ""
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          " 　NOUN...\u001f"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "unknown"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "two words"
+        ]
+      ],
+      "output": 256
+    },
+    {
+      "input": [
+        [
+          "two\twords"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "vt.& vi."
+        ]
+      ],
+      "output": 2
+    },
+    {
+      "input": [
+        [
+          "adj. / adv."
+        ]
+      ],
+      "output": 4
+    },
+    {
+      "input": [
+        [
+          "vt&vi/n."
+        ]
+      ],
+      "output": 2
+    },
+    {
+      "input": [
+        [
+          "vt. vi. & n."
+        ]
+      ],
+      "output": 2
+    },
+    {
+      "input": [
+        [
+          "unknown / n."
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "unknown word / n."
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "/vt"
+        ]
+      ],
+      "output": 1
+    },
+    {
+      "input": [
+        [
+          "a",
+          "abbr",
+          "ad",
+          "adj",
+          "adjective",
+          "adv",
+          "adverb",
+          "art",
+          "aux",
+          "comb",
+          "conj",
+          "conjunction",
+          "exclam",
+          "idiom",
+          "imp",
+          "int",
+          "interj",
+          "interjection",
+          "intj",
+          "n",
+          "na",
+          "noun",
+          "num",
+          "p",
+          "phr",
+          "phrase",
+          "pl",
+          "pp",
+          "pr",
+          "pref",
+          "prep",
+          "preposition",
+          "pret",
+          "pron",
+          "pronoun",
+          "proverb",
+          "r",
+          "s",
+          "st",
+          "suf",
+          "suff",
+          "superl",
+          "un",
+          "v",
+          "vbl",
+          "verb",
+          "vi",
+          "vt",
+          "",
+          " 　NOUN...\u001f",
+          "unknown",
+          "two words",
+          "two\twords",
+          "vt.& vi.",
+          "adj. / adv.",
+          "vt&vi/n.",
+          "vt. vi. & n.",
+          "unknown / n.",
+          "unknown word / n.",
+          "/vt"
+        ]
+      ],
+      "output": 511
+    }
+  ],
+  "infer_cefr_level": [
+    {
+      "input": [
+        "a1",
+        400,
+        350,
+        5,
+        "zk"
+      ],
+      "output": "A1"
+    },
+    {
+      "input": [
+        "a2",
+        400,
+        350,
+        5,
+        "zk"
+      ],
+      "output": "A2"
+    },
+    {
+      "input": [
+        "b1",
+        400,
+        350,
+        5,
+        "zk"
+      ],
+      "output": "B1"
+    },
+    {
+      "input": [
+        "b2",
+        400,
+        350,
+        5,
+        "zk"
+      ],
+      "output": "B2"
+    },
+    {
+      "input": [
+        "c1",
+        400,
+        350,
+        5,
+        "zk"
+      ],
+      "output": "C1"
+    },
+    {
+      "input": [
+        "c2",
+        400,
+        350,
+        5,
+        "zk"
+      ],
+      "output": "C2"
+    },
+    {
+      "input": [
+        " A1 ",
+        1500,
+        1600,
+        0,
+        null
+      ],
+      "output": "B1"
+    },
+    {
+      "input": [
+        "a3",
+        0,
+        0,
+        0,
+        null
+      ],
+      "output": null
+    },
+    {
+      "input": [
+        null,
+        -1,
+        0,
+        0,
+        null
+      ],
+      "output": null
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        0,
+        null
+      ],
+      "output": null
+    },
+    {
+      "input": [
+        null,
+        1,
+        0,
+        0,
+        null
+      ],
+      "output": "A1"
+    },
+    {
+      "input": [
+        null,
+        500,
+        0,
+        0,
+        null
+      ],
+      "output": "A1"
+    },
+    {
+      "input": [
+        null,
+        501,
+        0,
+        0,
+        null
+      ],
+      "output": "A2"
+    },
+    {
+      "input": [
+        null,
+        1000,
+        0,
+        0,
+        null
+      ],
+      "output": "A2"
+    },
+    {
+      "input": [
+        null,
+        1001,
+        0,
+        0,
+        null
+      ],
+      "output": "B1"
+    },
+    {
+      "input": [
+        null,
+        3500,
+        0,
+        0,
+        null
+      ],
+      "output": "B1"
+    },
+    {
+      "input": [
+        null,
+        3501,
+        0,
+        0,
+        null
+      ],
+      "output": "B2"
+    },
+    {
+      "input": [
+        null,
+        8000,
+        0,
+        0,
+        null
+      ],
+      "output": "B2"
+    },
+    {
+      "input": [
+        null,
+        8001,
+        0,
+        0,
+        null
+      ],
+      "output": "C1"
+    },
+    {
+      "input": [
+        null,
+        16000,
+        0,
+        0,
+        null
+      ],
+      "output": "C1"
+    },
+    {
+      "input": [
+        null,
+        16001,
+        0,
+        0,
+        null
+      ],
+      "output": "C2"
+    },
+    {
+      "input": [
+        null,
+        35000,
+        0,
+        0,
+        null
+      ],
+      "output": "C2"
+    },
+    {
+      "input": [
+        null,
+        35001,
+        0,
+        0,
+        null
+      ],
+      "output": null
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        1,
+        null
+      ],
+      "output": "C2"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        2,
+        null
+      ],
+      "output": "C1"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        3,
+        null
+      ],
+      "output": "B2"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        4,
+        null
+      ],
+      "output": "B1"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        5,
+        null
+      ],
+      "output": "A2"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        6,
+        null
+      ],
+      "output": null
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        0,
+        "zk"
+      ],
+      "output": "A2"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        0,
+        "gk"
+      ],
+      "output": "B1"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        0,
+        "cet4"
+      ],
+      "output": "B1"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        0,
+        "cet6"
+      ],
+      "output": "B2"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        0,
+        "ky"
+      ],
+      "output": "B2"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        0,
+        "kaoyan"
+      ],
+      "output": "B2"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        0,
+        "ielts"
+      ],
+      "output": "C1"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        0,
+        "toefl"
+      ],
+      "output": "C1"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        0,
+        "gre"
+      ],
+      "output": "C2"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        0,
+        "GK, zk"
+      ],
+      "output": null
+    },
+    {
+      "input": [
+        null,
+        35000,
+        500,
+        0,
+        null
+      ],
+      "output": "A1"
+    },
+    {
+      "input": [
+        null,
+        -1,
+        500,
+        0,
+        null
+      ],
+      "output": "A1"
+    },
+    {
+      "input": [
+        null,
+        4000,
+        0,
+        0,
+        "zk,gre"
+      ],
+      "output": "A2"
+    },
+    {
+      "input": [
+        null,
+        400,
+        0,
+        0,
+        "gre"
+      ],
+      "output": "A1"
+    },
+    {
+      "input": [
+        null,
+        0,
+        0,
+        2,
+        "cet6"
+      ],
+      "output": "B2"
+    }
+  ],
+  "lower": [
+    {
+      "input": [
+        "İ"
+      ],
+      "output": "i̇"
+    },
+    {
+      "input": [
+        "İSTANBUL"
+      ],
+      "output": "i̇stanbul"
+    },
+    {
+      "input": [
+        "ΟΣ"
+      ],
+      "output": "ος"
+    },
+    {
+      "input": [
+        "ΟΣΑ"
+      ],
+      "output": "οσα"
+    },
+    {
+      "input": [
+        "ΣΟΣ"
+      ],
+      "output": "σος"
+    },
+    {
+      "input": [
+        "Σ"
+      ],
+      "output": "σ"
+    },
+    {
+      "input": [
+        "AΣ́"
+      ],
+      "output": "aς́"
+    },
+    {
+      "input": [
+        "AΣ́B"
+      ],
+      "output": "aσ́b"
+    },
+    {
+      "input": [
+        "AΣ B"
+      ],
+      "output": "aς b"
+    },
+    {
+      "input": [
+        "orbit"
+      ],
+      "output": "orbit"
+    },
+    {
+      "input": [
+        "tieword"
+      ],
+      "output": "tieword"
+    },
+    {
+      "input": [
+        "slash-one"
+      ],
+      "output": "slash-one"
+    },
+    {
+      "input": [
+        "slash-two"
+      ],
+      "output": "slash-two"
+    },
+    {
+      "input": [
+        "case"
+      ],
+      "output": "case"
+    },
+    {
+      "input": [
+        "quoted\nheadword"
+      ],
+      "output": "quoted\nheadword"
+    },
+    {
+      "input": [
+        "word-fallback"
+      ],
+      "output": "word-fallback"
+    },
+    {
+      "input": [
+        "octanove-only"
+      ],
+      "output": "octanove-only"
+    },
+    {
+      "input": [
+        "spaced-variant"
+      ],
+      "output": "spaced-variant"
+    },
+    {
+      "input": [
+        "spaced-level"
+      ],
+      "output": "spaced-level"
+    },
+    {
+      "input": [
+        "AǅKẞß"
+      ],
+      "output": "aǆkßß"
+    },
+    {
+      "input": [
+        "Ａ"
+      ],
+      "output": "ａ"
+    }
+  ],
+  "normalize_tags": [
+    {
+      "input": [
+        null
+      ],
+      "output": null
+    },
+    {
+      "input": [
+        "cet6|biology"
+      ],
+      "output": "biology,cet6"
+    },
+    {
+      "input": [
+        "GK, space"
+      ],
+      "output": "gk,space"
+    },
+    {
+      "input": [
+        "zk"
+      ],
+      "output": "zk"
+    },
+    {
+      "input": [
+        ""
+      ],
+      "output": null
+    },
+    {
+      "input": [
+        "IELTS  ielts|toefl"
+      ],
+      "output": "ielts,toefl"
+    },
+    {
+      "input": [
+        "gre"
+      ],
+      "output": "gre"
+    },
+    {
+      "input": [
+        "CET4 gk"
+      ],
+      "output": "cet4,gk"
+    },
+    {
+      "input": [
+        "标签00 标签01 标签02 标签03 标签04 标签05 标签06 标签07 标签08 标签09 标签10 标签11 标签12 标签13 标签14 标签15 标签16 标签17 标签18 标签19 标签20 标签21 标签22 标签23 标签24 标签25 标签26 标签27 标签28 标签29"
+      ],
+      "output": "标签00,标签01,标签02,标签03,标签04,标签05,标签06,标签07,标签08,标签09,标签10,标签11,标签12,标签13,标签14,标签15,标签16,标签17,标签18,标签19,标签20,标签21,标签22,标签23,标签24,标签2"
+    },
+    {
+      "input": [
+        null,
+        null
+      ],
+      "output": null
+    },
+    {
+      "input": [
+        " \t|,\u001f "
+      ],
+      "output": null
+    },
+    {
+      "input": [
+        "GK|IELTS\u001fzk, gk",
+        "NGSL2"
+      ],
+      "output": "gk,ielts,ngsl2,zk"
+    },
+    {
+      "input": [
+        "gk",
+        " Ngsl, B "
+      ],
+      "output": " ngsl, b ,gk"
+    },
+    {
+      "input": [
+        null,
+        "　"
+      ],
+      "output": "　"
+    },
+    {
+      "input": [
+        "i I İ ΟΣ ΟΣΑ"
+      ],
+      "output": "i,i̇,ος,οσα"
+    },
+    {
+      "input": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|猫"
+      ],
+      "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,"
+    },
+    {
+      "input": [
+        "鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼尾"
+      ],
+      "output": "鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼"
+    }
+  ],
+  "normalize_text": [
+    {
+      "input": [
+        null
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        ""
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "Å ﬃ ① Ａ Ⅳ ㍑ ½"
+      ],
+      "output": "Å ffi 1 A IV リットル 1⁄2"
+    },
+    {
+      "input": [
+        "é ＨＴＭＬ"
+      ],
+      "output": "é HTML"
+    },
+    {
+      "input": [
+        "one<em\nx>two</em> <> three <broken"
+      ],
+      "output": "onetwo <> three <broken"
+    },
+    {
+      "input": [
+        "first\\nsecond\\rthird"
+      ],
+      "output": "first\nsecondthird"
+    },
+    {
+      "input": [
+        "＜b＞Ｚ＜/b＞＼n next ＼r last"
+      ],
+      "output": "Z\nnext last"
+    },
+    {
+      "input": [
+        "\t\n\u000b\f\r\u001c\u001d\u001e\u001f                  　"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "\r\n"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "\r\r\n"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "\n\n"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "\nx\n"
+      ],
+      "output": "x"
+    },
+    {
+      "input": [
+        "a\n\nb"
+      ],
+      "output": "a\nb"
+    },
+    {
+      "input": [
+        "a \t b"
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        "\ta\t\tb\t"
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        "\na\n\nb\n"
+      ],
+      "output": "a\nb"
+    },
+    {
+      "input": [
+        "\u000ba\u000b\u000bb\u000b"
+      ],
+      "output": "a\nb"
+    },
+    {
+      "input": [
+        "\fa\f\fb\f"
+      ],
+      "output": "a\nb"
+    },
+    {
+      "input": [
+        "\ra\r\rb\r"
+      ],
+      "output": "a\nb"
+    },
+    {
+      "input": [
+        "\u001ca\u001c\u001cb\u001c"
+      ],
+      "output": "a\nb"
+    },
+    {
+      "input": [
+        "\u001da\u001d\u001db\u001d"
+      ],
+      "output": "a\nb"
+    },
+    {
+      "input": [
+        "\u001ea\u001e\u001eb\u001e"
+      ],
+      "output": "a\nb"
+    },
+    {
+      "input": [
+        "\u001fa\u001f\u001fb\u001f"
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        "ab"
+      ],
+      "output": "a\nb"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a\nb"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a\nb"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        "　a　　b　"
+      ],
+      "output": "a b"
+    },
+    {
+      "input": [
+        "\u0000a\u0000\u0000b\u0000"
+      ],
+      "output": "\u0000a\u0000\u0000b\u0000"
+    },
+    {
+      "input": [
+        "\u001ba\u001b\u001bb\u001b"
+      ],
+      "output": "\u001ba\u001b\u001bb\u001b"
+    },
+    {
+      "input": [
+        "᠎a᠎᠎b᠎"
+      ],
+      "output": "᠎a᠎᠎b᠎"
+    },
+    {
+      "input": [
+        "​a​​b​"
+      ],
+      "output": "​a​​b​"
+    },
+    {
+      "input": [
+        "﻿a﻿﻿b﻿"
+      ],
+      "output": "﻿a﻿﻿b﻿"
+    },
+    {
+      "input": [
+        "<b></b>"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "<i></i>"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "n. A small deep-sea fish"
+      ],
+      "output": "n. A small deep-sea fish"
+    },
+    {
+      "input": [
+        "n. 灯笼鱼"
+      ],
+      "output": "n. 灯笼鱼"
+    },
+    {
+      "input": [
+        "ˈlæn.tən.fɪʃ"
+      ],
+      "output": "ˈlæn.tən.fɪʃ"
+    },
+    {
+      "input": [
+        "n. A curved path\nv. To travel around"
+      ],
+      "output": "n. A curved path\nv. To travel around"
+    },
+    {
+      "input": [
+        "n. 轨道\nv. 绕行"
+      ],
+      "output": "n. 轨道\nv. 绕行"
+    },
+    {
+      "input": [
+        "/ˈɔːbɪt/"
+      ],
+      "output": "/ˈɔːbɪt/"
+    },
+    {
+      "input": [
+        "n. An uppercase case"
+      ],
+      "output": "n. An uppercase case"
+    },
+    {
+      "input": [
+        "n. 大写形式"
+      ],
+      "output": "n. 大写形式"
+    },
+    {
+      "input": [
+        "keɪs"
+      ],
+      "output": "keɪs"
+    },
+    {
+      "input": [
+        "n. A lowercase case"
+      ],
+      "output": "n. A lowercase case"
+    },
+    {
+      "input": [
+        "n. 小写形式"
+      ],
+      "output": "n. 小写形式"
+    },
+    {
+      "input": [
+        "n. noun marker\nnoun. noun long\nabbr. abbreviation\npl. plural\nnum. number\nart. article\npref. prefix\nsuf. suffix\nsuff. suffix alt\ncomb. combining\nun. uncountable\nna. noun adjective\nv. verb marker\nvt. transitive\nvi. intransitive\nverb. verb long\naux. auxiliary\nvbl. verbal\npp. participle\nimp. imperative\np. past\npret. preterite\nadj. adjective marker\na. adjective short\nadjective. adjective long\ns. adjective satellite\nsuperl. superlative\nadv. adverb marker\nr. adverb short\nadverb. adverb long\nad. adverb alt\nprep. preposition marker\npreposition. preposition long\npron. pronoun marker\npronoun. pronoun long\nconj. conjunction marker\nconjunction. conjunction long\nint. interjection marker\ninterj. interjection short\ninterjection. interjection long\nexclam. exclamation\nintj. interjection alt\nphrase. phrase marker\nidiom. idiom marker\nproverb. proverb marker\nphr. phrase short\nst. phrase st\npr. phrase pr\nvt. & vi. compound verb\nadj. / adv. compound adjective"
+      ],
+      "output": "n. noun marker\nnoun. noun long\nabbr. abbreviation\npl. plural\nnum. number\nart. article\npref. prefix\nsuf. suffix\nsuff. suffix alt\ncomb. combining\nun. uncountable\nna. noun adjective\nv. verb marker\nvt. transitive\nvi. intransitive\nverb. verb long\naux. auxiliary\nvbl. verbal\npp. participle\nimp. imperative\np. past\npret. preterite\nadj. adjective marker\na. adjective short\nadjective. adjective long\ns. adjective satellite\nsuperl. superlative\nadv. adverb marker\nr. adverb short\nadverb. adverb long\nad. adverb alt\nprep. preposition marker\npreposition. preposition long\npron. pronoun marker\npronoun. pronoun long\nconj. conjunction marker\nconjunction. conjunction long\nint. interjection marker\ninterj. interjection short\ninterjection. interjection long\nexclam. exclamation\nintj. interjection alt\nphrase. phrase marker\nidiom. idiom marker\nproverb. proverb marker\nphr. phrase short\nst. phrase st\npr. phrase pr\nvt. & vi. compound verb\nadj. / adv. compound adjective"
+    },
+    {
+      "input": [
+        "n. 全部词性别名"
+      ],
+      "output": "n. 全部词性别名"
+    },
+    {
+      "input": [
+        "n. A \"quoted\", comma-bearing gloss\nv. spans a physical\nCSV line"
+      ],
+      "output": "n. A \"quoted\", comma-bearing gloss\nv. spans a physical\nCSV line"
+    },
+    {
+      "input": [
+        "n. 含“引号”、逗号的释义\n[注] 此行在有其他释义时忽略\nshort phrase here"
+      ],
+      "output": "n. 含“引号”、逗号的释义\n[注] 此行在有其他释义时忽略\nshort phrase here"
+    },
+    {
+      "input": [
+        "kwəʊt"
+      ],
+      "output": "kwəʊt"
+    },
+    {
+      "input": [
+        "[网络] 仅注释释义"
+      ],
+      "output": "[网络] 仅注释释义"
+    },
+    {
+      "input": [
+        "n. ＜b＞Ｆｕｌｌ　ｗｉｄｔｈ＜／b＞ and HTML <i>kept text</i> adv. linebreak\u001cphrase words"
+      ],
+      "output": "n. Full width and HTML kept text\nadv. line\nbreak\nphrase words"
+    },
+    {
+      "input": [
+        "n. ＮＦＫＣ　空白 adv. 第二行"
+      ],
+      "output": "n. NFKC 空白\nadv. 第二行"
+    },
+    {
+      "input": [
+        "n. invalid � byte survives replacement"
+      ],
+      "output": "n. invalid � byte survives replacement"
+    },
+    {
+      "input": [
+        "n. 非法字节替换"
+      ],
+      "output": "n. 非法字节替换"
+    },
+    {
+      "input": [
+        "n. rank branch A1"
+      ],
+      "output": "n. rank branch A1"
+    },
+    {
+      "input": [
+        "n. 频率分支"
+      ],
+      "output": "n. 频率分支"
+    },
+    {
+      "input": [
+        "n. tag branch A2"
+      ],
+      "output": "n. tag branch A2"
+    },
+    {
+      "input": [
+        "n. 标签分支"
+      ],
+      "output": "n. 标签分支"
+    },
+    {
+      "input": [
+        "n. rank branch B1"
+      ],
+      "output": "n. rank branch B1"
+    },
+    {
+      "input": [
+        "n. rank branch B2"
+      ],
+      "output": "n. rank branch B2"
+    },
+    {
+      "input": [
+        "n. rank branch C1"
+      ],
+      "output": "n. rank branch C1"
+    },
+    {
+      "input": [
+        "n. rank branch C2"
+      ],
+      "output": "n. rank branch C2"
+    },
+    {
+      "input": [
+        "n. no inference"
+      ],
+      "output": "n. no inference"
+    },
+    {
+      "input": [
+        "n. 无推断"
+      ],
+      "output": "n. 无推断"
+    },
+    {
+      "input": [
+        "n. explicit CEFR tie"
+      ],
+      "output": "n. explicit CEFR tie"
+    },
+    {
+      "input": [
+        "n. 等级并列"
+      ],
+      "output": "n. 等级并列"
+    },
+    {
+      "input": [
+        "n. slash variant one"
+      ],
+      "output": "n. slash variant one"
+    },
+    {
+      "input": [
+        "n. 斜线变体一"
+      ],
+      "output": "n. 斜线变体一"
+    },
+    {
+      "input": [
+        "n. slash variant two"
+      ],
+      "output": "n. slash variant two"
+    },
+    {
+      "input": [
+        "n. 斜线变体二"
+      ],
+      "output": "n. 斜线变体二"
+    },
+    {
+      "input": [
+        "n. Unicode capital dotted I"
+      ],
+      "output": "n. Unicode capital dotted I"
+    },
+    {
+      "input": [
+        "n. 伊斯坦布尔"
+      ],
+      "output": "n. 伊斯坦布尔"
+    },
+    {
+      "input": [
+        "n. Exactly ninety-six code points"
+      ],
+      "output": "n. Exactly ninety-six code points"
+    },
+    {
+      "input": [
+        "n. 九十六字符词头"
+      ],
+      "output": "n. 九十六字符词头"
+    },
+    {
+      "input": [
+        "n. Rejected overlong headword"
+      ],
+      "output": "n. Rejected overlong headword"
+    },
+    {
+      "input": [
+        "n. 超长词头"
+      ],
+      "output": "n. 超长词头"
+    },
+    {
+      "input": [
+        "n. Empty stripword"
+      ],
+      "output": "n. Empty stripword"
+    },
+    {
+      "input": [
+        "n. 空规范词头"
+      ],
+      "output": "n. 空规范词头"
+    },
+    {
+      "input": [
+        "n. Empty word"
+      ],
+      "output": "n. Empty word"
+    },
+    {
+      "input": [
+        "n. 空词"
+      ],
+      "output": "n. 空词"
+    },
+    {
+      "input": [
+        "n. Only English"
+      ],
+      "output": "n. Only English"
+    },
+    {
+      "input": [
+        "n. 多余字段"
+      ],
+      "output": "n. 多余字段"
+    },
+    {
+      "input": [
+        "v. Move quickly"
+      ],
+      "output": "v. Move quickly"
+    },
+    {
+      "input": [
+        "v. 奔跑"
+      ],
+      "output": "v. 奔跑"
+    },
+    {
+      "input": [
+        "v. Move at ease"
+      ],
+      "output": "v. Move at ease"
+    },
+    {
+      "input": [
+        "v. 漫步"
+      ],
+      "output": "v. 漫步"
+    },
+    {
+      "input": [
+        "n. A place to live"
+      ],
+      "output": "n. A place to live"
+    },
+    {
+      "input": [
+        "n. 城市"
+      ],
+      "output": "n. 城市"
+    },
+    {
+      "input": [
+        "n. A timed contest"
+      ],
+      "output": "n. A timed contest"
+    },
+    {
+      "input": [
+        "n. 赛跑"
+      ],
+      "output": "n. 赛跑"
+    },
+    {
+      "input": [
+        "n. Travel in the synthetic lexicon"
+      ],
+      "output": "n. Travel in the synthetic lexicon"
+    },
+    {
+      "input": [
+        "n. 合成词典中的旅行"
+      ],
+      "output": "n. 合成词典中的旅行"
+    },
+    {
+      "input": [
+        "ˈdʒɜːni"
+      ],
+      "output": "ˈdʒɜːni"
+    }
+  ],
+  "parse_ecdict_exchange": [
+    {
+      "input": [
+        null
+      ],
+      "output": {}
+    },
+    {
+      "input": [
+        ""
+      ],
+      "output": {}
+    },
+    {
+      "input": [
+        "/:x/key:/p:　/bad//"
+      ],
+      "output": {}
+    },
+    {
+      "input": [
+        "i: early /p:甲:乙/r: two words /i: last"
+      ],
+      "output": {
+        "i": "last",
+        "p": "甲:乙",
+        "r": "two words"
+      }
+    },
+    {
+      "input": [
+        "p:lanternfishes/d: lanternfish /bad/x:/p:lantern-fish/p:lanternfishes"
+      ],
+      "output": {
+        "d": "lanternfish",
+        "p": "lanternfishes"
+      }
+    },
+    {
+      "input": [
+        "i:orbiting/p:orbited/3:orbits"
+      ],
+      "output": {
+        "3": "orbits",
+        "i": "orbiting",
+        "p": "orbited"
+      }
+    },
+    {
+      "input": [
+        "p:Cases"
+      ],
+      "output": {
+        "p": "Cases"
+      }
+    },
+    {
+      "input": [
+        "p:cases"
+      ],
+      "output": {
+        "p": "cases"
+      }
+    },
+    {
+      "input": [
+        " p : first / broken / p: second / colon:a:b / :empty /x: "
+      ],
+      "output": {
+        "colon": "a:b",
+        "p": "second"
+      }
+    },
+    {
+      "input": [
+        "p:ran/i:running"
+      ],
+      "output": {
+        "i": "running",
+        "p": "ran"
+      }
+    },
+    {
+      "input": [
+        "i:running"
+      ],
+      "output": {
+        "i": "running"
+      }
+    },
+    {
+      "input": [
+        "s:journeys"
+      ],
+      "output": {
+        "s": "journeys"
+      }
+    }
+  ],
+  "score_example_sentence": [
+    {
+      "input": [
+        "The lanternfish glows quietly under dark ocean waves.",
+        "灯笼鱼在黑暗的海浪下静静发光。"
+      ],
+      "output": [
+        8,
+        98
+      ]
+    },
+    {
+      "input": [
+        "Orbiting planets trace paths through silent space.",
+        "环绕运行的行星在寂静太空中划出轨迹。"
+      ],
+      "output": [
+        7,
+        98
+      ]
+    },
+    {
+      "input": [
+        "Full width words become a valid sentence now.",
+        "全角字符经过 NFKC。"
+      ],
+      "output": [
+        8,
+        98
+      ]
+    },
+    {
+      "input": [
+        "HTML tags disappear from this useful sentence.",
+        "HTML 标签会删除。"
+      ],
+      "output": [
+        7,
+        98
+      ]
+    },
+    {
+      "input": [
+        "This valid sentence contains a malformed attribution byte.",
+        "这条有效句子的署名字节非法。"
+      ],
+      "output": [
+        8,
+        98
+      ]
+    },
+    {
+      "input": [
+        "This sentence has extra columns and remains valid.",
+        "这句话有多余列。"
+      ],
+      "output": [
+        8,
+        98
+      ]
+    },
+    {
+      "input": [
+        "Case markers label cities while we ran running races.",
+        "我们奔跑时,标记区分了各个城市。"
+      ],
+      "output": [
+        9,
+        98
+      ]
+    },
+    {
+      "input": [
+        "",
+        ""
+      ],
+      "output": [
+        0,
+        0
+      ]
+    },
+    {
+      "input": [
+        "One two three four.",
+        "\u001f　"
+      ],
+      "output": [
+        4,
+        0
+      ]
+    },
+    {
+      "input": [
+        "One two three four.",
+        "​"
+      ],
+      "output": [
+        4,
+        63
+      ]
+    },
+    {
+      "input": [
+        "Word.",
+        "例"
+      ],
+      "output": [
+        1,
+        0
+      ]
+    },
+    {
+      "input": [
+        "Word word word.",
+        "例"
+      ],
+      "output": [
+        3,
+        0
+      ]
+    },
+    {
+      "input": [
+        "Word word word word.",
+        "例"
+      ],
+      "output": [
+        4,
+        63
+      ]
+    },
+    {
+      "input": [
+        "Word word word word word.",
+        "例"
+      ],
+      "output": [
+        5,
+        83
+      ]
+    },
+    {
+      "input": [
+        "Word word word word word word.",
+        "例"
+      ],
+      "output": [
+        6,
+        83
+      ]
+    },
+    {
+      "input": [
+        "Word word word word word word word.",
+        "例"
+      ],
+      "output": [
+        7,
+        98
+      ]
+    },
+    {
+      "input": [
+        "Word word word word word word word word word word word word word word word word word word.",
+        "例"
+      ],
+      "output": [
+        18,
+        98
+      ]
+    },
+    {
+      "input": [
+        "Word word word word word word word word word word word word word word word word word word word.",
+        "例"
+      ],
+      "output": [
+        19,
+        83
+      ]
+    },
+    {
+      "input": [
+        "Word word word word word word word word word word word word word word word word word word word word word word word word.",
+        "例"
+      ],
+      "output": [
+        24,
+        83
+      ]
+    },
+    {
+      "input": [
+        "Word word word word word word word word word word word word word word word word word word word word word word word word word.",
+        "例"
+      ],
+      "output": [
+        25,
+        63
+      ]
+    },
+    {
+      "input": [
+        "Word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word.",
+        "例"
+      ],
+      "output": [
+        32,
+        63
+      ]
+    },
+    {
+      "input": [
+        "Word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word.",
+        "例"
+      ],
+      "output": [
+        33,
+        0
+      ]
+    },
+    {
+      "input": [
+        "İ one two three four!",
+        "例"
+      ],
+      "output": [
+        4,
+        63
+      ]
+    },
+    {
+      "input": [
+        "Σ one two three four?",
+        "例"
+      ],
+      "output": [
+        4,
+        63
+      ]
+    },
+    {
+      "input": [
+        "É one two three four.",
+        "例"
+      ],
+      "output": [
+        4,
+        63
+      ]
+    },
+    {
+      "input": [
+        "lowercase one two three four.",
+        "例"
+      ],
+      "output": [
+        5,
+        75
+      ]
+    },
+    {
+      "input": [
+        " Uppercase one two three four.",
+        "例"
+      ],
+      "output": [
+        5,
+        75
+      ]
+    },
+    {
+      "input": [
+        "Uppercase one two three four。",
+        "例"
+      ],
+      "output": [
+        5,
+        75
+      ]
+    },
+    {
+      "input": [
+        "Uppercase one two three four. ",
+        "例"
+      ],
+      "output": [
+        5,
+        75
+      ]
+    },
+    {
+      "input": [
+        "Uppercase one two three four",
+        "例"
+      ],
+      "output": [
+        5,
+        75
+      ]
+    }
+  ],
+  "sha1_hex": [
+    {
+      "input": [
+        ""
+      ],
+      "output": "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+    },
+    {
+      "input": [
+        "　\u001f"
+      ],
+      "output": "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+    },
+    {
+      "input": [
+        "  HELLO"
+      ],
+      "output": "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"
+    },
+    {
+      "input": [
+        "two  spaces"
+      ],
+      "output": "72062d9d2dd9519b28f67d121112458690e6d9f5"
+    },
+    {
+      "input": [
+        "two spaces"
+      ],
+      "output": "6b08676a98fc036f0b6f74d4a4e028ecc3ae4902"
+    },
+    {
+      "input": [
+        "Ａ"
+      ],
+      "output": "1664b8a675366e26f218b8bde0f30466401e0c47"
+    },
+    {
+      "input": [
+        "A"
+      ],
+      "output": "86f7e437faa5a7fce15d1ddcb9eaeaea377667b8"
+    },
+    {
+      "input": [
+        "ﬃ"
+      ],
+      "output": "f88c4f1b1a398222556f05ca7aeaa8fa9ca316e2"
+    },
+    {
+      "input": [
+        "ffi"
+      ],
+      "output": "1370ebd534807c69ad0db6461cbf3f3fd03c434f"
+    },
+    {
+      "input": [
+        "é"
+      ],
+      "output": "bf15be717ac1b080b4f1c456692825891ff5073d"
+    },
+    {
+      "input": [
+        "é"
+      ],
+      "output": "7e3fbcf1b6a69221cd8eef7442ef3b51a253bb49"
+    },
+    {
+      "input": [
+        "İ"
+      ],
+      "output": "3b988a21a3706a5334e4352307d0d7da95760528"
+    },
+    {
+      "input": [
+        "İSTANBUL"
+      ],
+      "output": "4e4700bf003146a4ca136615707d15cd27efe038"
+    },
+    {
+      "input": [
+        "ΟΣ"
+      ],
+      "output": "f9ceaf52a41fb319ac5c384f223e3e7ed37afa38"
+    },
+    {
+      "input": [
+        "ΟΣΑ"
+      ],
+      "output": "e2b08d73a6258766c92a977384f3dfa806defc43"
+    },
+    {
+      "input": [
+        "ΣΟΣ"
+      ],
+      "output": "d3bc1aeda459ccfc0904c02754a97fef767953d6"
+    },
+    {
+      "input": [
+        "Σ"
+      ],
+      "output": "358e2e7b20e2d27743c34c2b4f03e87916edec7d"
+    },
+    {
+      "input": [
+        "AΣ́"
+      ],
+      "output": "1a39cc6ffc82eeae00f9187d397749183812a630"
+    },
+    {
+      "input": [
+        "AΣ́B"
+      ],
+      "output": "fcec3ee8b6a2e87caafc65bb5e1f9850b49cfb85"
+    },
+    {
+      "input": [
+        "AΣ B"
+      ],
+      "output": "327518b6162aa32a9dd648ed9d041058d096f0de"
+    },
+    {
+      "input": [
+        "The lanternfish glows quietly under dark ocean waves."
+      ],
+      "output": "09b15a3b089b6c843cbd563e95dc08240dc8ae10"
+    },
+    {
+      "input": [
+        "Orbiting planets trace paths through silent space."
+      ],
+      "output": "551da79c03f91086a888028ac41c56ec4446fb0a"
+    },
+    {
+      "input": [
+        "Full width words become a valid sentence now."
+      ],
+      "output": "0a0f7e4aa8b3c5effc463baa91c9d0d110985193"
+    },
+    {
+      "input": [
+        "HTML tags disappear from this useful sentence."
+      ],
+      "output": "1207cf0462f79c6270bda423ceb8b2ae641c8aa8"
+    },
+    {
+      "input": [
+        "This valid sentence contains a malformed attribution byte."
+      ],
+      "output": "4ccdfc388286d2f2e5075d895735a6da295df865"
+    },
+    {
+      "input": [
+        "This sentence has extra columns and remains valid."
+      ],
+      "output": "1881f64dd092b56b92f03c34b385d64215bcc2db"
+    },
+    {
+      "input": [
+        "Case markers label cities while we ran running races."
+      ],
+      "output": "3f0d164457e2f9aa800f08bd419993e4179069ea"
+    }
+  ],
+  "split": [
+    {
+      "input": [
+        ""
+      ],
+      "output": []
+    },
+    {
+      "input": [
+        "\t\n\u000b\f\r\u001c\u001d\u001e\u001f                  　"
+      ],
+      "output": []
+    },
+    {
+      "input": [
+        "\r\n"
+      ],
+      "output": []
+    },
+    {
+      "input": [
+        "\r\r\n"
+      ],
+      "output": []
+    },
+    {
+      "input": [
+        "\n\n"
+      ],
+      "output": []
+    },
+    {
+      "input": [
+        "\nx\n"
+      ],
+      "output": [
+        "x"
+      ]
+    },
+    {
+      "input": [
+        "a\n\nb"
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "a \t b"
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\ta\t\tb\t"
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\na\n\nb\n"
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\u000ba\u000b\u000bb\u000b"
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\fa\f\fb\f"
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\ra\r\rb\r"
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\u001ca\u001c\u001cb\u001c"
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\u001da\u001d\u001db\u001d"
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\u001ea\u001e\u001eb\u001e"
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\u001fa\u001f\u001fb\u001f"
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "ab"
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "　a　　b　"
+      ],
+      "output": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\u0000a\u0000\u0000b\u0000"
+      ],
+      "output": [
+        "\u0000a\u0000\u0000b\u0000"
+      ]
+    },
+    {
+      "input": [
+        "\u001ba\u001b\u001bb\u001b"
+      ],
+      "output": [
+        "\u001ba\u001b\u001bb\u001b"
+      ]
+    },
+    {
+      "input": [
+        "᠎a᠎᠎b᠎"
+      ],
+      "output": [
+        "᠎a᠎᠎b᠎"
+      ]
+    },
+    {
+      "input": [
+        "​a​​b​"
+      ],
+      "output": [
+        "​a​​b​"
+      ]
+    },
+    {
+      "input": [
+        "﻿a﻿﻿b﻿"
+      ],
+      "output": [
+        "﻿a﻿﻿b﻿"
+      ]
+    }
+  ],
+  "split_bilingual_senses": [
+    {
+      "input": [
+        "<b></b>",
+        "<i></i>"
+      ],
+      "output": []
+    },
+    {
+      "input": [
+        "n. A small deep-sea fish",
+        "n. 灯笼鱼"
+      ],
+      "output": [
+        [
+          "n",
+          "灯笼鱼",
+          "A small deep-sea fish",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. A curved path\nv. To travel around",
+        "n. 轨道\nv. 绕行"
+      ],
+      "output": [
+        [
+          "n",
+          "轨道",
+          "A curved path",
+          "ecdict"
+        ],
+        [
+          "v",
+          "绕行",
+          "To travel around",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. An uppercase case",
+        "n. 大写形式"
+      ],
+      "output": [
+        [
+          "n",
+          "大写形式",
+          "An uppercase case",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. A lowercase case",
+        "n. 小写形式"
+      ],
+      "output": [
+        [
+          "n",
+          "小写形式",
+          "A lowercase case",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. noun marker\nnoun. noun long\nabbr. abbreviation\npl. plural\nnum. number\nart. article\npref. prefix\nsuf. suffix\nsuff. suffix alt\ncomb. combining\nun. uncountable\nna. noun adjective\nv. verb marker\nvt. transitive\nvi. intransitive\nverb. verb long\naux. auxiliary\nvbl. verbal\npp. participle\nimp. imperative\np. past\npret. preterite\nadj. adjective marker\na. adjective short\nadjective. adjective long\ns. adjective satellite\nsuperl. superlative\nadv. adverb marker\nr. adverb short\nadverb. adverb long\nad. adverb alt\nprep. preposition marker\npreposition. preposition long\npron. pronoun marker\npronoun. pronoun long\nconj. conjunction marker\nconjunction. conjunction long\nint. interjection marker\ninterj. interjection short\ninterjection. interjection long\nexclam. exclamation\nintj. interjection alt\nphrase. phrase marker\nidiom. idiom marker\nproverb. proverb marker\nphr. phrase short\nst. phrase st\npr. phrase pr\nvt. & vi. compound verb\nadj. / adv. compound adjective",
+        "n. 全部词性别名"
+      ],
+      "output": [
+        [
+          "n",
+          "全部词性别名",
+          "noun marker; noun long; abbreviation; plural; number; article; prefix; suffix; suffix alt; combining; uncountable; noun adjective; preposition. preposition long; conjunction. conjunction long; interjection. interjection long",
+          "ecdict"
+        ],
+        [
+          "v",
+          null,
+          "verb marker; transitive; intransitive; verb long; auxiliary; verbal; participle; imperative; past; preterite; compound verb",
+          "ecdict"
+        ],
+        [
+          "adj",
+          null,
+          "adjective marker; adjective short; adjective long; adjective satellite; superlative; compound adjective",
+          "ecdict"
+        ],
+        [
+          "adv",
+          null,
+          "adverb marker; adverb short; adverb long; adverb alt",
+          "ecdict"
+        ],
+        [
+          "prep",
+          null,
+          "preposition marker",
+          "ecdict"
+        ],
+        [
+          "pron",
+          null,
+          "pronoun marker; pronoun long",
+          "ecdict"
+        ],
+        [
+          "conj",
+          null,
+          "conjunction marker",
+          "ecdict"
+        ],
+        [
+          "interj",
+          null,
+          "interjection marker; interjection short; exclamation; interjection alt",
+          "ecdict"
+        ],
+        [
+          "phrase",
+          null,
+          "phrase marker; idiom marker; proverb marker; phrase short; phrase st; phrase pr",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. A \"quoted\", comma-bearing gloss\nv. spans a physical\nCSV line",
+        "n. 含“引号”、逗号的释义\n[注] 此行在有其他释义时忽略\nshort phrase here"
+      ],
+      "output": [
+        [
+          "n",
+          "含“引号”、逗号的释义",
+          "A \"quoted\", comma-bearing gloss",
+          "ecdict"
+        ],
+        [
+          "phrase",
+          "short phrase here",
+          "CSV line",
+          "ecdict"
+        ],
+        [
+          "v",
+          null,
+          "spans a physical",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "",
+        "[网络] 仅注释释义"
+      ],
+      "output": [
+        [
+          "n",
+          "[网络] 仅注释释义",
+          null,
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. ＜b＞Ｆｕｌｌ　ｗｉｄｔｈ＜／b＞ and HTML <i>kept text</i> adv. linebreak\u001cphrase words",
+        "n. ＮＦＫＣ　空白 adv. 第二行"
+      ],
+      "output": [
+        [
+          "n",
+          "NFKC 空白",
+          "Full width and HTML kept text; break",
+          "ecdict"
+        ],
+        [
+          "adv",
+          "第二行",
+          "line",
+          "ecdict"
+        ],
+        [
+          "phrase",
+          null,
+          "phrase words",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. invalid � byte survives replacement",
+        "n. 非法字节替换"
+      ],
+      "output": [
+        [
+          "n",
+          "非法字节替换",
+          "invalid � byte survives replacement",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. rank branch A1",
+        "n. 频率分支"
+      ],
+      "output": [
+        [
+          "n",
+          "频率分支",
+          "rank branch A1",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. tag branch A2",
+        "n. 标签分支"
+      ],
+      "output": [
+        [
+          "n",
+          "标签分支",
+          "tag branch A2",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. rank branch B1",
+        "n. 频率分支"
+      ],
+      "output": [
+        [
+          "n",
+          "频率分支",
+          "rank branch B1",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. rank branch B2",
+        "n. 频率分支"
+      ],
+      "output": [
+        [
+          "n",
+          "频率分支",
+          "rank branch B2",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. rank branch C1",
+        "n. 频率分支"
+      ],
+      "output": [
+        [
+          "n",
+          "频率分支",
+          "rank branch C1",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. rank branch C2",
+        "n. 频率分支"
+      ],
+      "output": [
+        [
+          "n",
+          "频率分支",
+          "rank branch C2",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. no inference",
+        "n. 无推断"
+      ],
+      "output": [
+        [
+          "n",
+          "无推断",
+          "no inference",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. explicit CEFR tie",
+        "n. 等级并列"
+      ],
+      "output": [
+        [
+          "n",
+          "等级并列",
+          "explicit CEFR tie",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. slash variant one",
+        "n. 斜线变体一"
+      ],
+      "output": [
+        [
+          "n",
+          "斜线变体一",
+          "slash variant one",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. slash variant two",
+        "n. 斜线变体二"
+      ],
+      "output": [
+        [
+          "n",
+          "斜线变体二",
+          "slash variant two",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. Unicode capital dotted I",
+        "n. 伊斯坦布尔"
+      ],
+      "output": [
+        [
+          "n",
+          "伊斯坦布尔",
+          "Unicode capital dotted I",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. Exactly ninety-six code points",
+        "n. 九十六字符词头"
+      ],
+      "output": [
+        [
+          "n",
+          "九十六字符词头",
+          "Exactly ninety-six code points",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. Rejected overlong headword",
+        "n. 超长词头"
+      ],
+      "output": [
+        [
+          "n",
+          "超长词头",
+          "Rejected overlong headword",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. Empty stripword",
+        "n. 空规范词头"
+      ],
+      "output": [
+        [
+          "n",
+          "空规范词头",
+          "Empty stripword",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. Empty word",
+        "n. 空词"
+      ],
+      "output": [
+        [
+          "n",
+          "空词",
+          "Empty word",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. Only English",
+        null
+      ],
+      "output": [
+        [
+          "n",
+          null,
+          "Only English",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "",
+        "n. 多余字段"
+      ],
+      "output": [
+        [
+          "n",
+          "多余字段",
+          null,
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "v. Move quickly",
+        "v. 奔跑"
+      ],
+      "output": [
+        [
+          "v",
+          "奔跑",
+          "Move quickly",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "v. Move at ease",
+        "v. 漫步"
+      ],
+      "output": [
+        [
+          "v",
+          "漫步",
+          "Move at ease",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. A place to live",
+        "n. 城市"
+      ],
+      "output": [
+        [
+          "n",
+          "城市",
+          "A place to live",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. A timed contest",
+        "n. 赛跑"
+      ],
+      "output": [
+        [
+          "n",
+          "赛跑",
+          "A timed contest",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. Travel in the synthetic lexicon",
+        "n. 合成词典中的旅行"
+      ],
+      "output": [
+        [
+          "n",
+          "合成词典中的旅行",
+          "Travel in the synthetic lexicon",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        null,
+        null
+      ],
+      "output": []
+    },
+    {
+      "input": [
+        "<b></b>",
+        "　"
+      ],
+      "output": []
+    },
+    {
+      "input": [
+        "[one]\n[two] more",
+        "[三] 文本",
+        "custom"
+      ],
+      "output": [
+        [
+          "n",
+          "[三] 文本",
+          "[one]\n[two] more",
+          "custom"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. real\n[ignored] extra\n[open bracket",
+        null
+      ],
+      "output": [
+        [
+          "n",
+          null,
+          "real",
+          "ecdict"
+        ],
+        [
+          "phrase",
+          null,
+          "[open bracket",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "x yzzzzzzzzzzzzzzzzzzzzz",
+        "x yzzzzzzzzzzzzzzzzzzzzzz"
+      ],
+      "output": [
+        [
+          "n",
+          "x yzzzzzzzzzzzzzzzzzzzzzz",
+          null,
+          "ecdict"
+        ],
+        [
+          "phrase",
+          null,
+          "x yzzzzzzzzzzzzzzzzzzzzz",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n.\nv. \nvt & vi. travel",
+        null
+      ],
+      "output": [
+        [
+          "n",
+          null,
+          "n.; v.",
+          "ecdict"
+        ],
+        [
+          "v",
+          null,
+          "travel",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "été. input\nabcdefghij. input\nabcdefghijk. input",
+        "adj. 好"
+      ],
+      "output": [
+        [
+          "adj",
+          "好",
+          null,
+          "ecdict"
+        ],
+        [
+          "phrase",
+          null,
+          "été. input; abcdefghijk. input",
+          "ecdict"
+        ],
+        [
+          "n",
+          null,
+          "abcdefghij. input",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. & v. gloss\nvt.&vi. gloss\nimp. & p. p. of Abase",
+        "adj./adv. 好"
+      ],
+      "output": [
+        [
+          "adj",
+          "好",
+          null,
+          "ecdict"
+        ],
+        [
+          "n",
+          null,
+          "gloss",
+          "ecdict"
+        ],
+        [
+          "v",
+          null,
+          "gloss; p. of Abase",
+          "ecdict"
+        ]
+      ]
+    },
+    {
+      "input": [
+        "n. one\nv. two\nn. one\nn. three",
+        "v. 二\nn. 一\nv. 二\na. 好"
+      ],
+      "output": [
+        [
+          "v",
+          "二",
+          "two",
+          "ecdict"
+        ],
+        [
+          "n",
+          "一",
+          "one; three",
+          "ecdict"
+        ],
+        [
+          "adj",
+          "好",
+          null,
+          "ecdict"
+        ]
+      ]
+    }
+  ],
+  "splitlines": [
+    {
+      "input": [
+        ""
+      ],
+      "output": []
+    },
+    {
+      "input": [
+        "\t\n\u000b\f\r\u001c\u001d\u001e\u001f                  　"
+      ],
+      "output": [
+        "\t",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "\u001f ",
+        "             ",
+        "",
+        "  　"
+      ]
+    },
+    {
+      "input": [
+        "\r\n"
+      ],
+      "output": [
+        ""
+      ]
+    },
+    {
+      "input": [
+        "\r\r\n"
+      ],
+      "output": [
+        "",
+        ""
+      ]
+    },
+    {
+      "input": [
+        "\n\n"
+      ],
+      "output": [
+        "",
+        ""
+      ]
+    },
+    {
+      "input": [
+        "\nx\n"
+      ],
+      "output": [
+        "",
+        "x"
+      ]
+    },
+    {
+      "input": [
+        "a\n\nb"
+      ],
+      "output": [
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "a \t b"
+      ],
+      "output": [
+        "a \t b"
+      ]
+    },
+    {
+      "input": [
+        "\ta\t\tb\t"
+      ],
+      "output": [
+        "\ta\t\tb\t"
+      ]
+    },
+    {
+      "input": [
+        "\na\n\nb\n"
+      ],
+      "output": [
+        "",
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\u000ba\u000b\u000bb\u000b"
+      ],
+      "output": [
+        "",
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\fa\f\fb\f"
+      ],
+      "output": [
+        "",
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\ra\r\rb\r"
+      ],
+      "output": [
+        "",
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\u001ca\u001c\u001cb\u001c"
+      ],
+      "output": [
+        "",
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\u001da\u001d\u001db\u001d"
+      ],
+      "output": [
+        "",
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\u001ea\u001e\u001eb\u001e"
+      ],
+      "output": [
+        "",
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        "\u001fa\u001f\u001fb\u001f"
+      ],
+      "output": [
+        "\u001fa\u001f\u001fb\u001f"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        "ab"
+      ],
+      "output": [
+        "",
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "",
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        "",
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": [
+        " a  b "
+      ]
+    },
+    {
+      "input": [
+        "　a　　b　"
+      ],
+      "output": [
+        "　a　　b　"
+      ]
+    },
+    {
+      "input": [
+        "\u0000a\u0000\u0000b\u0000"
+      ],
+      "output": [
+        "\u0000a\u0000\u0000b\u0000"
+      ]
+    },
+    {
+      "input": [
+        "\u001ba\u001b\u001bb\u001b"
+      ],
+      "output": [
+        "\u001ba\u001b\u001bb\u001b"
+      ]
+    },
+    {
+      "input": [
+        "᠎a᠎᠎b᠎"
+      ],
+      "output": [
+        "᠎a᠎᠎b᠎"
+      ]
+    },
+    {
+      "input": [
+        "​a​​b​"
+      ],
+      "output": [
+        "​a​​b​"
+      ]
+    },
+    {
+      "input": [
+        "﻿a﻿﻿b﻿"
+      ],
+      "output": [
+        "﻿a﻿﻿b﻿"
+      ]
+    }
+  ],
+  "strip": [
+    {
+      "input": [
+        ""
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "\t\n\u000b\f\r\u001c\u001d\u001e\u001f                  　"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "\r\n"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "\r\r\n"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "\n\n"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "\nx\n"
+      ],
+      "output": "x"
+    },
+    {
+      "input": [
+        "a\n\nb"
+      ],
+      "output": "a\n\nb"
+    },
+    {
+      "input": [
+        "a \t b"
+      ],
+      "output": "a \t b"
+    },
+    {
+      "input": [
+        "\ta\t\tb\t"
+      ],
+      "output": "a\t\tb"
+    },
+    {
+      "input": [
+        "\na\n\nb\n"
+      ],
+      "output": "a\n\nb"
+    },
+    {
+      "input": [
+        "\u000ba\u000b\u000bb\u000b"
+      ],
+      "output": "a\u000b\u000bb"
+    },
+    {
+      "input": [
+        "\fa\f\fb\f"
+      ],
+      "output": "a\f\fb"
+    },
+    {
+      "input": [
+        "\ra\r\rb\r"
+      ],
+      "output": "a\r\rb"
+    },
+    {
+      "input": [
+        "\u001ca\u001c\u001cb\u001c"
+      ],
+      "output": "a\u001c\u001cb"
+    },
+    {
+      "input": [
+        "\u001da\u001d\u001db\u001d"
+      ],
+      "output": "a\u001d\u001db"
+    },
+    {
+      "input": [
+        "\u001ea\u001e\u001eb\u001e"
+      ],
+      "output": "a\u001e\u001eb"
+    },
+    {
+      "input": [
+        "\u001fa\u001f\u001fb\u001f"
+      ],
+      "output": "a\u001f\u001fb"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        "ab"
+      ],
+      "output": "ab"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        " a  b "
+      ],
+      "output": "a  b"
+    },
+    {
+      "input": [
+        "　a　　b　"
+      ],
+      "output": "a　　b"
+    },
+    {
+      "input": [
+        "\u0000a\u0000\u0000b\u0000"
+      ],
+      "output": "\u0000a\u0000\u0000b\u0000"
+    },
+    {
+      "input": [
+        "\u001ba\u001b\u001bb\u001b"
+      ],
+      "output": "\u001ba\u001b\u001bb\u001b"
+    },
+    {
+      "input": [
+        "᠎a᠎᠎b᠎"
+      ],
+      "output": "᠎a᠎᠎b᠎"
+    },
+    {
+      "input": [
+        "​a​​b​"
+      ],
+      "output": "​a​​b​"
+    },
+    {
+      "input": [
+        "﻿a﻿﻿b﻿"
+      ],
+      "output": "﻿a﻿﻿b﻿"
+    }
+  ],
+  "strip_word": [
+    {
+      "input": [
+        ""
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "Co-operate!"
+      ],
+      "output": "cooperate"
+    },
+    {
+      "input": [
+        "AI-2026"
+      ],
+      "output": "ai2026"
+    },
+    {
+      "input": [
+        "é ﬁ Ａ ３ ß"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "é"
+      ],
+      "output": "e"
+    },
+    {
+      "input": [
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAZ"
+      ],
+      "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "input": [
+        "İ"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "İSTANBUL"
+      ],
+      "output": "stanbul"
+    },
+    {
+      "input": [
+        "ΟΣ"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "ΟΣΑ"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "ΣΟΣ"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "Σ"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "AΣ́"
+      ],
+      "output": "a"
+    },
+    {
+      "input": [
+        "AΣ́B"
+      ],
+      "output": "ab"
+    },
+    {
+      "input": [
+        "AΣ B"
+      ],
+      "output": "ab"
+    },
+    {
+      "input": [
+        "empty-senses"
+      ],
+      "output": "emptysenses"
+    },
+    {
+      "input": [
+        "lanternfish"
+      ],
+      "output": "lanternfish"
+    },
+    {
+      "input": [
+        "Orbit"
+      ],
+      "output": "orbit"
+    },
+    {
+      "input": [
+        "Case"
+      ],
+      "output": "case"
+    },
+    {
+      "input": [
+        "case"
+      ],
+      "output": "case"
+    },
+    {
+      "input": [
+        "pos-aliases"
+      ],
+      "output": "posaliases"
+    },
+    {
+      "input": [
+        "quoted-entry"
+      ],
+      "output": "quotedentry"
+    },
+    {
+      "input": [
+        "annotation-only"
+      ],
+      "output": "annotationonly"
+    },
+    {
+      "input": [
+        "unicode-text"
+      ],
+      "output": "unicodetext"
+    },
+    {
+      "input": [
+        "invalid-byte"
+      ],
+      "output": "invalidbyte"
+    },
+    {
+      "input": [
+        "infer-a1"
+      ],
+      "output": "infera1"
+    },
+    {
+      "input": [
+        "infer-a2"
+      ],
+      "output": "infera2"
+    },
+    {
+      "input": [
+        "infer-b1"
+      ],
+      "output": "inferb1"
+    },
+    {
+      "input": [
+        "infer-b2"
+      ],
+      "output": "inferb2"
+    },
+    {
+      "input": [
+        "infer-c1"
+      ],
+      "output": "inferc1"
+    },
+    {
+      "input": [
+        "infer-c2"
+      ],
+      "output": "inferc2"
+    },
+    {
+      "input": [
+        "infer-none"
+      ],
+      "output": "infernone"
+    },
+    {
+      "input": [
+        "tieword"
+      ],
+      "output": "tieword"
+    },
+    {
+      "input": [
+        "slash-one"
+      ],
+      "output": "slashone"
+    },
+    {
+      "input": [
+        "slash-two"
+      ],
+      "output": "slashtwo"
+    },
+    {
+      "input": [
+        "İstanbul"
+      ],
+      "output": "stanbul"
+    },
+    {
+      "input": [
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx🦉"
+      ],
+      "output": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "input": [
+        "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy🦉"
+      ],
+      "output": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    },
+    {
+      "input": [
+        "---"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "short-row"
+      ],
+      "output": "shortrow"
+    },
+    {
+      "input": [
+        "extra-columns"
+      ],
+      "output": "extracolumns"
+    },
+    {
+      "input": [
+        "run"
+      ],
+      "output": "run"
+    },
+    {
+      "input": [
+        "amble"
+      ],
+      "output": "amble"
+    },
+    {
+      "input": [
+        "city"
+      ],
+      "output": "city"
+    },
+    {
+      "input": [
+        "race"
+      ],
+      "output": "race"
+    },
+    {
+      "input": [
+        "journey"
+      ],
+      "output": "journey"
+    }
+  ],
+  "tokenize_and_lemmatize": [
+    {
+      "input": [
+        "The lanternfish glows quietly under dark ocean waves.",
+        {
+          "cities": "city",
+          "fishes": "fish",
+          "i̇stanbuls": "i̇stanbul",
+          "lanternfishes": "fish",
+          "malformed�form": "invalid",
+          "ran": "override",
+          "running": "run",
+          "runs": "run",
+          "shared": "second",
+          "ος": "ος",
+          "οσος": "ος"
+        },
+        [
+          "empty-senses",
+          "lanternfish",
+          "orbit",
+          "case",
+          "case",
+          "pos-aliases",
+          "quoted-entry",
+          "annotation-only",
+          "unicode-text",
+          "invalid-byte",
+          "infer-a1",
+          "infer-a2",
+          "infer-b1",
+          "infer-b2",
+          "infer-c1",
+          "infer-c2",
+          "infer-none",
+          "tieword",
+          "slash-one",
+          "slash-two",
+          "i̇stanbul",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx🦉",
+          "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy🦉",
+          "---",
+          "short-row",
+          "extra-columns",
+          "run",
+          "amble",
+          "city",
+          "race",
+          "journey"
+        ]
+      ],
+      "output": [
+        "dark",
+        "glow",
+        "glows",
+        "lanternfish",
+        "ocean",
+        "quietly",
+        "the",
+        "under",
+        "wav",
+        "wave",
+        "waves"
+      ]
+    },
+    {
+      "input": [
+        "Orbiting planets trace paths through silent space.",
+        {
+          "cities": "city",
+          "fishes": "fish",
+          "i̇stanbuls": "i̇stanbul",
+          "lanternfishes": "fish",
+          "malformed�form": "invalid",
+          "ran": "override",
+          "running": "run",
+          "runs": "run",
+          "shared": "second",
+          "ος": "ος",
+          "οσος": "ος"
+        },
+        [
+          "empty-senses",
+          "lanternfish",
+          "orbit",
+          "case",
+          "case",
+          "pos-aliases",
+          "quoted-entry",
+          "annotation-only",
+          "unicode-text",
+          "invalid-byte",
+          "infer-a1",
+          "infer-a2",
+          "infer-b1",
+          "infer-b2",
+          "infer-c1",
+          "infer-c2",
+          "infer-none",
+          "tieword",
+          "slash-one",
+          "slash-two",
+          "i̇stanbul",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx🦉",
+          "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy🦉",
+          "---",
+          "short-row",
+          "extra-columns",
+          "run",
+          "amble",
+          "city",
+          "race",
+          "journey"
+        ]
+      ],
+      "output": [
+        "orbit",
+        "orbite",
+        "orbiting",
+        "path",
+        "paths",
+        "planet",
+        "planets",
+        "silent",
+        "space",
+        "through",
+        "trace"
+      ]
+    },
+    {
+      "input": [
+        "Full width words become a valid sentence now.",
+        {
+          "cities": "city",
+          "fishes": "fish",
+          "i̇stanbuls": "i̇stanbul",
+          "lanternfishes": "fish",
+          "malformed�form": "invalid",
+          "ran": "override",
+          "running": "run",
+          "runs": "run",
+          "shared": "second",
+          "ος": "ος",
+          "οσος": "ος"
+        },
+        [
+          "empty-senses",
+          "lanternfish",
+          "orbit",
+          "case",
+          "case",
+          "pos-aliases",
+          "quoted-entry",
+          "annotation-only",
+          "unicode-text",
+          "invalid-byte",
+          "infer-a1",
+          "infer-a2",
+          "infer-b1",
+          "infer-b2",
+          "infer-c1",
+          "infer-c2",
+          "infer-none",
+          "tieword",
+          "slash-one",
+          "slash-two",
+          "i̇stanbul",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx🦉",
+          "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy🦉",
+          "---",
+          "short-row",
+          "extra-columns",
+          "run",
+          "amble",
+          "city",
+          "race",
+          "journey"
+        ]
+      ],
+      "output": [
+        "become",
+        "full",
+        "now",
+        "sentence",
+        "valid",
+        "width",
+        "word",
+        "words"
+      ]
+    },
+    {
+      "input": [
+        "HTML tags disappear from this useful sentence.",
+        {
+          "cities": "city",
+          "fishes": "fish",
+          "i̇stanbuls": "i̇stanbul",
+          "lanternfishes": "fish",
+          "malformed�form": "invalid",
+          "ran": "override",
+          "running": "run",
+          "runs": "run",
+          "shared": "second",
+          "ος": "ος",
+          "οσος": "ος"
+        },
+        [
+          "empty-senses",
+          "lanternfish",
+          "orbit",
+          "case",
+          "case",
+          "pos-aliases",
+          "quoted-entry",
+          "annotation-only",
+          "unicode-text",
+          "invalid-byte",
+          "infer-a1",
+          "infer-a2",
+          "infer-b1",
+          "infer-b2",
+          "infer-c1",
+          "infer-c2",
+          "infer-none",
+          "tieword",
+          "slash-one",
+          "slash-two",
+          "i̇stanbul",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx🦉",
+          "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy🦉",
+          "---",
+          "short-row",
+          "extra-columns",
+          "run",
+          "amble",
+          "city",
+          "race",
+          "journey"
+        ]
+      ],
+      "output": [
+        "disappear",
+        "from",
+        "html",
+        "sentence",
+        "tag",
+        "tags",
+        "thi",
+        "this",
+        "useful"
+      ]
+    },
+    {
+      "input": [
+        "This valid sentence contains a malformed attribution byte.",
+        {
+          "cities": "city",
+          "fishes": "fish",
+          "i̇stanbuls": "i̇stanbul",
+          "lanternfishes": "fish",
+          "malformed�form": "invalid",
+          "ran": "override",
+          "running": "run",
+          "runs": "run",
+          "shared": "second",
+          "ος": "ος",
+          "οσος": "ος"
+        },
+        [
+          "empty-senses",
+          "lanternfish",
+          "orbit",
+          "case",
+          "case",
+          "pos-aliases",
+          "quoted-entry",
+          "annotation-only",
+          "unicode-text",
+          "invalid-byte",
+          "infer-a1",
+          "infer-a2",
+          "infer-b1",
+          "infer-b2",
+          "infer-c1",
+          "infer-c2",
+          "infer-none",
+          "tieword",
+          "slash-one",
+          "slash-two",
+          "i̇stanbul",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx🦉",
+          "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy🦉",
+          "---",
+          "short-row",
+          "extra-columns",
+          "run",
+          "amble",
+          "city",
+          "race",
+          "journey"
+        ]
+      ],
+      "output": [
+        "attribution",
+        "byte",
+        "contain",
+        "contains",
+        "malform",
+        "malforme",
+        "malformed",
+        "sentence",
+        "thi",
+        "this",
+        "valid"
+      ]
+    },
+    {
+      "input": [
+        "This sentence has extra columns and remains valid.",
+        {
+          "cities": "city",
+          "fishes": "fish",
+          "i̇stanbuls": "i̇stanbul",
+          "lanternfishes": "fish",
+          "malformed�form": "invalid",
+          "ran": "override",
+          "running": "run",
+          "runs": "run",
+          "shared": "second",
+          "ος": "ος",
+          "οσος": "ος"
+        },
+        [
+          "empty-senses",
+          "lanternfish",
+          "orbit",
+          "case",
+          "case",
+          "pos-aliases",
+          "quoted-entry",
+          "annotation-only",
+          "unicode-text",
+          "invalid-byte",
+          "infer-a1",
+          "infer-a2",
+          "infer-b1",
+          "infer-b2",
+          "infer-c1",
+          "infer-c2",
+          "infer-none",
+          "tieword",
+          "slash-one",
+          "slash-two",
+          "i̇stanbul",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx🦉",
+          "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy🦉",
+          "---",
+          "short-row",
+          "extra-columns",
+          "run",
+          "amble",
+          "city",
+          "race",
+          "journey"
+        ]
+      ],
+      "output": [
+        "and",
+        "column",
+        "columns",
+        "extra",
+        "has",
+        "remain",
+        "remains",
+        "sentence",
+        "thi",
+        "this",
+        "valid"
+      ]
+    },
+    {
+      "input": [
+        "Case markers label cities while we ran running races.",
+        {
+          "cities": "city",
+          "fishes": "fish",
+          "i̇stanbuls": "i̇stanbul",
+          "lanternfishes": "fish",
+          "malformed�form": "invalid",
+          "ran": "override",
+          "running": "run",
+          "runs": "run",
+          "shared": "second",
+          "ος": "ος",
+          "οσος": "ος"
+        },
+        [
+          "empty-senses",
+          "lanternfish",
+          "orbit",
+          "case",
+          "case",
+          "pos-aliases",
+          "quoted-entry",
+          "annotation-only",
+          "unicode-text",
+          "invalid-byte",
+          "infer-a1",
+          "infer-a2",
+          "infer-b1",
+          "infer-b2",
+          "infer-c1",
+          "infer-c2",
+          "infer-none",
+          "tieword",
+          "slash-one",
+          "slash-two",
+          "i̇stanbul",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx🦉",
+          "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy🦉",
+          "---",
+          "short-row",
+          "extra-columns",
+          "run",
+          "amble",
+          "city",
+          "race",
+          "journey"
+        ]
+      ],
+      "output": [
+        "case",
+        "cities",
+        "city",
+        "label",
+        "marker",
+        "markers",
+        "override",
+        "rac",
+        "race",
+        "races",
+        "ran",
+        "run",
+        "running",
+        "we",
+        "while"
+      ]
+    },
+    {
+      "input": [
+        "",
+        {}
+      ],
+      "output": []
+    },
+    {
+      "input": [
+        "A I Été Straße ﬁre O'NEILL re-run -edge- a--b 'hi' 2026test",
+        {}
+      ],
+      "output": [
+        "a--b",
+        "edge",
+        "hi",
+        "o'neill",
+        "re",
+        "re-run",
+        "stra",
+        "test"
+      ]
+    },
+    {
+      "input": [
+        "flies ties wishes toes cats bus glass running going joined fed",
+        {}
+      ],
+      "output": [
+        "bus",
+        "cat",
+        "cats",
+        "fed",
+        "flies",
+        "fly",
+        "glass",
+        "going",
+        "join",
+        "joine",
+        "joined",
+        "runn",
+        "runne",
+        "running",
+        "tie",
+        "ties",
+        "toe",
+        "toes",
+        "wish",
+        "wishe",
+        "wishes"
+      ]
+    },
+    {
+      "input": [
+        "flies wishes cats running joined",
+        {},
+        [
+          "flies",
+          "cats",
+          "joined"
+        ]
+      ],
+      "output": [
+        "cats",
+        "flies",
+        "joined",
+        "runn",
+        "runne",
+        "running",
+        "wish",
+        "wishe",
+        "wishes"
+      ]
+    },
+    {
+      "input": [
+        "went running news",
+        {
+          "news": "news wire",
+          "running": "run",
+          "went": "GO"
+        },
+        [
+          "went"
+        ]
+      ],
+      "output": [
+        "GO",
+        "news",
+        "news wire",
+        "run",
+        "running",
+        "went"
+      ]
+    },
+    {
+      "input": [
+        "running running runs run",
+        {}
+      ],
+      "output": [
+        "run",
+        "runn",
+        "runne",
+        "running",
+        "runs"
+      ]
+    }
+  ],
+  "truncate": [
+    {
+      "input": [
+        "",
+        0
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "",
+        1
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "",
+        128
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "",
+        255
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "",
+        256
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼🦉é猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫𠀀尾",
+        0
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼🦉é猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫𠀀尾",
+        1
+      ],
+      "output": "鱼"
+    },
+    {
+      "input": [
+        "鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼🦉é猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫𠀀尾",
+        128
+      ],
+      "output": "鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼🦉"
+    },
+    {
+      "input": [
+        "鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼🦉é猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫𠀀尾",
+        255
+      ],
+      "output": "鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼🦉é猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫"
+    },
+    {
+      "input": [
+        "鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼🦉é猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫𠀀尾",
+        256
+      ],
+      "output": "鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼鱼🦉é猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫"
+    }
+  ],
+  "upper": [
+    {
+      "input": [
+        ""
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "a2"
+      ],
+      "output": "A2"
+    },
+    {
+      "input": [
+        "ﬃ ı i İ ß ς σ"
+      ],
+      "output": "FFI I I İ SS Σ Σ"
+    },
+    {
+      "input": [
+        "ǅ"
+      ],
+      "output": "Ǆ"
+    }
+  ]
+}

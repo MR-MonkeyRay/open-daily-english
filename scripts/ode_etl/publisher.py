@@ -396,11 +396,11 @@ def upsert_examples_and_align(
     """
     lowercase_ids: dict[str, int] = {}
     variant_ids: dict[str, int | None] = {}
-    # Exchange forms override the upstream lemma lookup without copying it.
+    # Exchange forms override the upstream lemma lookup; the highest word ID wins ties.
     dynamic_lemma = ChainMap({}, lemma_lookup)
 
     with conn.cursor(pymysql.cursors.SSDictCursor) as stream_cur:
-        stream_cur.execute(f'SELECT id, word, exchange_json FROM {tables.words}')
+        stream_cur.execute(f'SELECT id, word, exchange_json FROM {tables.words} ORDER BY id')
         for row in stream_cur:
             word = row['word']
             w_low = word.lower()

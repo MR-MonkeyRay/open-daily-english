@@ -1,0 +1,1131 @@
+{
+  "examples": [
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Finding that rare bilingual edition in a tiny bookstore was pure serendipity.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-001",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:001",
+      "zh": "在一家小书店里淘到那本罕见的双语版纯属机缘巧合。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Resilient communities adapt quickly and rebuild stronger after unexpected storms.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-002",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:002",
+      "zh": "充满韧性的社区能够迅速适应，并在突如其来的风暴后重建得更加稳固。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Smartphones have become so ubiquitous that we rarely notice how much we rely on them.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-003",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:003",
+      "zh": "智能手机已经变得如此无处不在，以至于我们很少意识到自己有多依赖它们。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Cherry blossoms remind us how precious and ephemeral spring beauty can be.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-004",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:004",
+      "zh": "樱花提醒着我们，春日的绚烂是多么珍贵而又转瞬即逝。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Instead of debating abstract theories, the team adopted a pragmatic approach to solve the issue.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-005",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:005",
+      "zh": "团队没有争论抽象的理论，而是采取了务实的方法来解决问题。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Her meticulous notes made reviewing the entire semester effortless.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-006",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:006",
+      "zh": "她严谨细致的笔记让复习整个学期的课程变得毫不费力。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "An eloquent speaker knows when a brief pause says more than a hundred words.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-007",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:007",
+      "zh": "雄辩的演讲者深知，有时片刻的停顿胜过千言万语。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Open data acted as a powerful catalyst for cross-disciplinary scientific breakthroughs.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-008",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:008",
+      "zh": "开放数据成为了推动跨学科科学重大突破的强力催化剂。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Clear contracts avoid ambiguous phrasing so every participant understands their responsibilities.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-009",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:009",
+      "zh": "清晰的合同避免使用模棱两可的措辞，让每位参与者都明确自身责任。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "A short walk in fresh air can alleviate mental fatigue during long study sessions.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-010",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:010",
+      "zh": "在长时间学习间隙到新鲜空气中散步片刻，能有效缓解大脑疲劳。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Independent researchers scrutinized the raw measurements before publishing their empirical findings.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-011",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:011",
+      "zh": "独立研究人员在发表实证研究结果之前，对原始测量数据进行了细致审查。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Sustainable habits grow from small daily actions rather than exhausting bursts of effort.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-012",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:012",
+      "zh": "可持续的习惯源于微小的日常行动，而非透支精力的短暂冲刺。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Once the open-source project gained momentum, contributors from twelve countries collaborated daily.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-013",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:013",
+      "zh": "一旦该开源项目建立起发展势头，来自十二个国家的贡献者便每天协同开发。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Reading authentic materials broadens your horizon and deepens cultural perspective.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-014",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:014",
+      "zh": "阅读地道原版材料能够拓宽你的眼界，并深化文化视角。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Designing idempotent scripts ensures that retrying an import never creates duplicate records.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-015",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:015",
+      "zh": "设计幂等脚本能确保即使重复运行导入任务，也绝不会产生重复记录。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Verifying primary citations helps prevent subtle hallucination errors in automated summaries.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-016",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:016",
+      "zh": "核查一手引用来源有助于防止自动化摘要中出现隐蔽的幻觉偏差。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Modern agentic workflows orchestrate search, verification, and synthesis across independent stages.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-017",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:017",
+      "zh": "现代智能体工作流能够在独立阶段之间统筹编排检索、验证与综合。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Immutable historical snapshots guarantee that past daily editions never drift when dictionaries grow.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-018",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:018",
+      "zh": "不可变的历史快照保证了即便词库持续扩充，往期的每日内容也绝不发生漂移。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Genuine curiosity turns every unfamiliar word into an invitation to discover a new world.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-019",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:019",
+      "zh": "真正的好奇心会把每一个陌生单词都变成探索新世界的邀请函。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Those who persevere through the quiet plateau eventually cross the fluency threshold.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-020",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:020",
+      "zh": "在沉寂的瓶颈期里坚持不懈的人，终将跨过流利表达的临界门槛。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "A concise benchmark report can illuminate performance bottlenecks better than pages of speculation.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-021",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:021",
+      "zh": "一份简明的基准测试报告比连篇累牍的臆测更能阐明性能瓶颈所在。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "To cultivate lasting harmony in a team, listen first and offer viable solutions second.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-022",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:022",
+      "zh": "要在团队中培养持久的融洽氛围，应先倾听，再提出切实可行的方案。"
+    },
+    {
+      "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0",
+      "en": "Every long journey begins with the courage to take one deliberate step forward.",
+      "license": "CC0-1.0",
+      "ref_id": "cc0-023",
+      "source": "curated_cc0",
+      "source_key": "tatoeba_cc0:023",
+      "zh": "每一段漫长的旅程，都始于勇敢而笃定地迈出第一步。"
+    }
+  ],
+  "quotes": [
+    {
+      "attribution": "Wikiquote (Louis Pasteur) · CC BY-SA 4.0",
+      "author": "Louis Pasteur",
+      "category": "wisdom",
+      "en": "Fortune favors the prepared mind.",
+      "license": "CC-BY-SA-4.0",
+      "source": "wikiquote",
+      "zh": "机遇偏爱有准备的头脑。"
+    },
+    {
+      "attribution": "Tractatus Logico-Philosophicus / Wikiquote · CC BY-SA 4.0",
+      "author": "Ludwig Wittgenstein",
+      "category": "learning",
+      "en": "The limits of my language mean the limits of my world.",
+      "license": "CC-BY-SA-4.0",
+      "source": "wikiquote",
+      "zh": "我语言的界限，意味着我世界的界限。"
+    },
+    {
+      "attribution": "Wikiquote (EWD498) · CC BY-SA 4.0",
+      "author": "Edsger W. Dijkstra",
+      "category": "science",
+      "en": "Simplicity is prerequisite for reliability.",
+      "license": "CC-BY-SA-4.0",
+      "source": "wikiquote",
+      "zh": "简洁是可靠的先决条件。"
+    },
+    {
+      "attribution": "Tatoeba Proverb Subset · CC0 1.0",
+      "author": "Aristotle",
+      "category": "proverb",
+      "en": "Well begun is half done.",
+      "license": "CC0-1.0",
+      "source": "tatoeba_proverb",
+      "zh": "良好的开端是成功的一半。"
+    },
+    {
+      "attribution": "Don Juan (1821, Public Domain) · CC0 1.0",
+      "author": "Lord Byron",
+      "category": "literature",
+      "en": "A drop of ink may make a million think.",
+      "license": "CC0-1.0",
+      "source": "public_domain",
+      "zh": "一滴墨水，可启迪百万人深思。"
+    },
+    {
+      "attribution": "Tatoeba Proverb Subset · CC0 1.0",
+      "author": "English Proverb",
+      "category": "proverb",
+      "en": "Still waters run deep.",
+      "license": "CC0-1.0",
+      "source": "tatoeba_proverb",
+      "zh": "静水流深。"
+    },
+    {
+      "attribution": "Wikiquote · CC BY-SA 4.0",
+      "author": "Jimi Hendrix",
+      "category": "wisdom",
+      "en": "Knowledge speaks, but wisdom listens.",
+      "license": "CC-BY-SA-4.0",
+      "source": "wikiquote",
+      "zh": "知识善于言辞，而智慧懂得倾听。"
+    },
+    {
+      "attribution": "Poor Richard's Almanack (1750, Public Domain) · CC0 1.0",
+      "author": "Benjamin Franklin",
+      "category": "proverb",
+      "en": "Little strokes fell great oaks.",
+      "license": "CC0-1.0",
+      "source": "public_domain",
+      "zh": "水滴石穿，绳锯木断。"
+    },
+    {
+      "attribution": "Wikiquote (Caltech Blackboard, 1988) · CC BY-SA 4.0",
+      "author": "Richard P. Feynman",
+      "category": "science",
+      "en": "What I cannot create, I do not understand.",
+      "license": "CC-BY-SA-4.0",
+      "source": "wikiquote",
+      "zh": "凡我不能亲手创造之物，我便尚未真正理解。"
+    },
+    {
+      "attribution": "Wikiquote · CC BY-SA 4.0",
+      "author": "Charlemagne",
+      "category": "learning",
+      "en": "To have another language is to possess a second soul.",
+      "license": "CC-BY-SA-4.0",
+      "source": "wikiquote",
+      "zh": "掌握另一门语言，就如同拥有第二个灵魂。"
+    },
+    {
+      "attribution": "Tatoeba Proverb Subset · CC0 1.0",
+      "author": "Proverb",
+      "category": "proverb",
+      "en": "Smooth seas do not make skillful sailors.",
+      "license": "CC0-1.0",
+      "source": "tatoeba_proverb",
+      "zh": "平静的海面练不出娴熟的水手。"
+    },
+    {
+      "attribution": "The Story of Philosophy / Wikiquote · CC BY-SA 4.0",
+      "author": "Will Durant",
+      "category": "wisdom",
+      "en": "We are what we repeatedly do. Excellence, then, is not an act, but a habit.",
+      "license": "CC-BY-SA-4.0",
+      "source": "wikiquote",
+      "zh": "我们重复做的事造就了我们。因此，卓越不是一次行为，而是一种习惯。"
+    }
+  ],
+  "words": [
+    {
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {
+        "s": "serendipities"
+      },
+      "ipa_uk": "/ˌser.ənˈdɪp.ə.ti/",
+      "ipa_us": "/ˌser.ənˈdɪp.ə.t̬i/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "n",
+          "意外发现珍奇事物的本领；机缘巧合",
+          "the occurrence and development of events by chance in a happy or beneficial way",
+          "kaikki+oewn"
+        ]
+      ],
+      "tags": "ielts,toefl,gre",
+      "word": "serendipity"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange": {
+        "r": "more resilient",
+        "t": "most resilient"
+      },
+      "ipa_uk": "/rɪˈzɪl.i.ənt/",
+      "ipa_us": "/rɪˈzɪl.jənt/",
+      "ngsl_tier": "NAWL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "有弹性的；能迅速恢复的；坚韧不拔的",
+          "able to withstand or recover quickly from difficult conditions",
+          "kaikki+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl,gre",
+      "word": "resilient"
+    },
+    {
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {},
+      "ipa_uk": "/juːˈbɪk.wɪ.təs/",
+      "ipa_us": "/juːˈbɪk.wə.t̬əs/",
+      "ngsl_tier": "NAWL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "无处不在的；普遍存在的",
+          "present, appearing, or found everywhere",
+          "kaikki+oewn"
+        ]
+      ],
+      "tags": "ielts,toefl,gre,kaoyan",
+      "word": "ubiquitous"
+    },
+    {
+      "cefr": "C2",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {},
+      "ipa_uk": "/ɪˈfem.ər.əl/",
+      "ipa_us": "/ɪˈfem.ɚ.əl/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "短暂的；朝生暮死的；转瞬即逝的",
+          "lasting for a very short time",
+          "kaikki+oewn"
+        ]
+      ],
+      "tags": "toefl,gre",
+      "word": "ephemeral"
+    },
+    {
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange": {},
+      "ipa_uk": "/præɡˈmæt.ɪk/",
+      "ipa_us": "/præɡˈmæt̬.ɪk/",
+      "ngsl_tier": "NAWL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "务实的；讲究实效的；实用主义的",
+          "dealing with things sensibly and realistically based on practical considerations",
+          "kaikki+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl,gre",
+      "word": "pragmatic"
+    },
+    {
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {},
+      "ipa_uk": "/məˈtɪk.jə.ləs/",
+      "ipa_us": "/məˈtɪk.jə.ləs/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "一丝不苟的；严谨细致的",
+          "showing great attention to detail; very careful and precise",
+          "kaikki+oewn"
+        ]
+      ],
+      "tags": "ielts,toefl,gre,kaoyan",
+      "word": "meticulous"
+    },
+    {
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {},
+      "ipa_uk": "/ˈel.ə.kwənt/",
+      "ipa_us": "/ˈel.ə.kwənt/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "雄辩的；有说服力的；富于表现力的",
+          "fluent or persuasive in speaking or writing",
+          "kaikki+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl,gre",
+      "word": "eloquent"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {
+        "s": "catalysts"
+      },
+      "ipa_uk": "/ˈkæt.əl.ɪst/",
+      "ipa_us": "/ˈkæt̬.əl.ɪst/",
+      "ngsl_tier": "NAWL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "n",
+          "催化剂；促进因素；引发重大变化的人或事",
+          "a substance that increases reaction rate; a person or thing that precipitates an event",
+          "kaikki+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl,gre",
+      "word": "catalyst"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange": {},
+      "ipa_uk": "/æmˈbɪɡ.ju.əs/",
+      "ipa_us": "/æmˈbɪɡ.ju.əs/",
+      "ngsl_tier": "NAWL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "模棱两可的；含糊不清的；有歧义的",
+          "open to more than one interpretation; not having one obvious meaning",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet4,cet6,kaoyan,ielts,toefl,gre",
+      "word": "ambiguous"
+    },
+    {
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {
+        "3": "alleviates",
+        "d": "alleviated",
+        "i": "alleviating",
+        "p": "alleviated"
+      },
+      "ipa_uk": "/əˈliː.vi.eɪt/",
+      "ipa_us": "/əˈliː.vi.eɪt/",
+      "ngsl_tier": "NAWL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "v",
+          "减轻；缓和；缓解（痛苦或困难）",
+          "make suffering, deficiency, or a problem less severe",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl,gre",
+      "word": "alleviate"
+    },
+    {
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {
+        "3": "scrutinizes",
+        "d": "scrutinized",
+        "i": "scrutinizing",
+        "p": "scrutinized"
+      },
+      "ipa_uk": "/ˈskruː.tɪ.naɪz/",
+      "ipa_us": "/ˈskruː.t̬ən.aɪz/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "v",
+          "仔细检查；细致审查",
+          "examine or inspect closely and thoroughly",
+          "kaikki+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl,gre",
+      "word": "scrutinize"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange": {},
+      "ipa_uk": "/səˈsteɪ.nə.bəl/",
+      "ipa_us": "/səˈsteɪ.nə.bəl/",
+      "ngsl_tier": "BSL",
+      "oxford_3000": 1,
+      "senses": [
+        [
+          "adj",
+          "可持续的；不破坏生态平衡的；能长期维持的",
+          "able to be maintained at a certain rate or level; conserving an ecological balance",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet4,cet6,kaoyan,ielts,toefl",
+      "word": "sustainable"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange": {},
+      "ipa_uk": "/məˈmen.təm/",
+      "ipa_us": "/moʊˈmen.t̬əm/",
+      "ngsl_tier": "BSL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "n",
+          "势头；冲力；动量；发展契机",
+          "the impetus gained by a moving object; the driving force gained by a process",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl,gre",
+      "word": "momentum"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange": {},
+      "ipa_uk": "/ɔːˈθen.tɪk/",
+      "ipa_us": "/ɑːˈθen.t̬ɪk/",
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "真正的；正宗的；真实可信的",
+          "of undisputed origin and not a copy; genuine",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl",
+      "word": "authentic"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange": {},
+      "ipa_uk": "/ˈvaɪ.ə.bəl/",
+      "ipa_us": "/ˈvaɪ.ə.bəl/",
+      "ngsl_tier": "BSL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "切实可行的；能独立生存或发展的",
+          "capable of working successfully; feasible",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl,gre",
+      "word": "viable"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {
+        "d": "benchmarked",
+        "i": "benchmarking",
+        "p": "benchmarked",
+        "s": "benchmarks"
+      },
+      "ipa_uk": "/ˈbentʃ.mɑːk/",
+      "ipa_us": "/ˈbentʃ.mɑːrk/",
+      "ngsl_tier": "BSL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "n",
+          "基准；参照标准；基准测试",
+          "a standard or point of reference against which things may be compared",
+          "kaikki+oewn"
+        ],
+        [
+          "v",
+          "按基准评估；对……进行基准测试",
+          "evaluate or check something by comparison with a standard",
+          "kaikki+oewn"
+        ]
+      ],
+      "tags": "cet6,ielts,toefl",
+      "word": "benchmark"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange": {
+        "s": "thresholds"
+      },
+      "ipa_uk": "/ˈθreʃ.həʊld/",
+      "ipa_us": "/ˈθreʃ.hoʊld/",
+      "ngsl_tier": "NAWL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "n",
+          "门槛；阈值；开端；临界点",
+          "the magnitude or intensity that must be exceeded for a reaction or phenomenon to occur",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl,gre",
+      "word": "threshold"
+    },
+    {
+      "cefr": "C2",
+      "cefr_source": "curated",
+      "collins": 1,
+      "exchange": {},
+      "ipa_uk": "/ˌaɪ.demˈpəʊ.tənt/",
+      "ipa_us": "/ˌaɪ.demˈpoʊ.t̬ənt/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "幂等的（多次执行所产生的影响与一次执行完全相同）",
+          "denoting an operation that produces the same result even when applied multiple times",
+          "kaikki"
+        ]
+      ],
+      "tags": "toefl,gre",
+      "word": "idempotent"
+    },
+    {
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {
+        "s": "hallucinations"
+      },
+      "ipa_uk": "/həˌluː.sɪˈneɪ.ʃən/",
+      "ipa_us": "/həˌluː.sənˈeɪ.ʃən/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "n",
+          "幻觉；（人工智能大模型生成的）虚构或失真内容",
+          "apparent perception of something not present; plausible but false output generated by an AI model",
+          "kaikki"
+        ]
+      ],
+      "tags": "ielts,toefl,gre",
+      "word": "hallucination"
+    },
+    {
+      "cefr": "C2",
+      "cefr_source": "curated",
+      "collins": 1,
+      "exchange": {},
+      "ipa_uk": "/eɪˈdʒen.tɪk/",
+      "ipa_us": "/eɪˈdʒen.t̬ɪk/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "具有自主能动性的；（智能体）可自主规划并调用工具执行的",
+          "able to exercise agency independently; capable of autonomous planning and goal-directed action",
+          "kaikki"
+        ]
+      ],
+      "tags": "toefl,gre",
+      "word": "agentic"
+    },
+    {
+      "cefr": "C2",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {},
+      "ipa_uk": "/ɪˈmjuː.tə.bəl/",
+      "ipa_us": "/ɪˈmjuː.t̬ə.bəl/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "不可改变的；永恒不变的；（状态）创建后不可修改的",
+          "unchanging over time or unable to be changed",
+          "kaikki+oewn"
+        ]
+      ],
+      "tags": "toefl,gre",
+      "word": "immutable"
+    },
+    {
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {
+        "3": "orchestrates",
+        "d": "orchestrated",
+        "i": "orchestrating",
+        "p": "orchestrated"
+      },
+      "ipa_uk": "/ˈɔː.kɪ.streɪt/",
+      "ipa_us": "/ˈɔːr.kə.streɪt/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "v",
+          "精心安排；统筹编排；把……改编成管弦乐",
+          "plan or coordinate the elements of a situation to produce a desired effect",
+          "kaikki+oewn"
+        ]
+      ],
+      "tags": "cet6,ielts,toefl,gre",
+      "word": "orchestrate"
+    },
+    {
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange": {
+        "s": "curiosities"
+      },
+      "ipa_uk": "/ˌkjʊə.riˈɒs.ə.ti/",
+      "ipa_us": "/ˌkjʊr.iˈɑː.sə.t̬i/",
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "senses": [
+        [
+          "n",
+          "好奇心；求知欲；奇物；珍品",
+          "a strong desire to know or learn something",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "gk,cet4,cet6,kaoyan,ielts",
+      "word": "curiosity"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {
+        "3": "perseveres",
+        "d": "persevered",
+        "i": "persevering",
+        "p": "persevered"
+      },
+      "ipa_uk": "/ˌpɜː.sɪˈvɪər/",
+      "ipa_us": "/ˌpɝː.səˈvɪr/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "v",
+          "坚持不懈；锲而不舍",
+          "continue in a course of action even in the face of difficulty",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet4,cet6,kaoyan,ielts,toefl",
+      "word": "persevere"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 4,
+      "exchange": {
+        "s": "perspectives"
+      },
+      "ipa_uk": "/pəˈspek.tɪv/",
+      "ipa_us": "/pɚˈspek.tɪv/",
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "senses": [
+        [
+          "n",
+          "视角；观点；远景；透视法",
+          "a particular attitude toward or way of regarding something; a point of view",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "gk,cet4,cet6,kaoyan,ielts,toefl",
+      "word": "perspective"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {
+        "3": "illuminates",
+        "d": "illuminated",
+        "i": "illuminating",
+        "p": "illuminated"
+      },
+      "ipa_uk": "/ɪˈluː.mɪ.neɪt/",
+      "ipa_us": "/ɪˈluː.mə.neɪt/",
+      "ngsl_tier": "NAWL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "v",
+          "照亮；阐明；启发（某问题或主题）",
+          "light up; help to clarify or explain a subject or matter",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl,gre",
+      "word": "illuminate"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange": {
+        "3": "cultivates",
+        "d": "cultivated",
+        "i": "cultivating",
+        "p": "cultivated"
+      },
+      "ipa_uk": "/ˈkʌl.tɪ.veɪt/",
+      "ipa_us": "/ˈkʌl.tə.veɪt/",
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "v",
+          "培养（品质、习惯或关系）；耕作；栽培",
+          "try to acquire or develop a quality or skill; prepare and use land for crops",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet4,cet6,kaoyan,ielts,toefl,gre",
+      "word": "cultivate"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {
+        "r": "more concise",
+        "t": "most concise"
+      },
+      "ipa_uk": "/kənˈsaɪs/",
+      "ipa_us": "/kənˈsaɪs/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "简明的；言简意赅的",
+          "giving a lot of information clearly and in a few words; brief but comprehensive",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl,gre",
+      "word": "concise"
+    },
+    {
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {
+        "s": "syntheses"
+      },
+      "ipa_uk": "/ˈsɪn.θə.sɪs/",
+      "ipa_us": "/ˈsɪn.θə.sɪs/",
+      "ngsl_tier": "NAWL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "n",
+          "综合；结合体；（化学或生物）合成",
+          "the combination of components or elements to form a connected whole",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl,gre",
+      "word": "synthesis"
+    },
+    {
+      "cefr": "C1",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {},
+      "ipa_uk": "/ɪmˈpɪr.ɪ.kəl/",
+      "ipa_us": "/ɪmˈpɪr.ɪ.kəl/",
+      "ngsl_tier": "NAWL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "adj",
+          "实证的；以观察或实验为依据的；经验主义的",
+          "based on, concerned with, or verifiable by observation or experience rather than pure logic",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl,gre",
+      "word": "empirical"
+    },
+    {
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "collins": 4,
+      "exchange": {
+        "d": "journeyed",
+        "i": "journeying",
+        "p": "journeyed",
+        "s": "journeys"
+      },
+      "ipa_uk": "/ˈdʒɜː.ni/",
+      "ipa_us": "/ˈdʒɝː.ni/",
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "senses": [
+        [
+          "n",
+          "旅程；行程；心路历程",
+          "an act of traveling from one place to another",
+          "ecdict+oewn"
+        ],
+        [
+          "v",
+          "旅行；长途跋涉",
+          "travel somewhere",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "zk,gk,cet4,ngsl",
+      "word": "journey"
+    },
+    {
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "collins": 4,
+      "exchange": {
+        "3": "discovers",
+        "d": "discovered",
+        "i": "discovering",
+        "p": "discovered"
+      },
+      "ipa_uk": "/dɪˈskʌv.ər/",
+      "ipa_us": "/dɪˈskʌv.ɚ/",
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "senses": [
+        [
+          "v",
+          "发现；找到；了解到",
+          "find unexpectedly or during a search; become aware of a fact or situation",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "zk,gk,cet4,ngsl",
+      "word": "discover"
+    },
+    {
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange": {
+        "s": "horizons"
+      },
+      "ipa_uk": "/həˈraɪ.zən/",
+      "ipa_us": "/həˈraɪ.zən/",
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "senses": [
+        [
+          "n",
+          "地平线；眼界；见识；视野范围",
+          "the line at which earth and sky appear to meet; the limit of mental perception",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "gk,cet4,cet6,kaoyan,ielts",
+      "word": "horizon"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange": {
+        "s": "harmonies"
+      },
+      "ipa_uk": "/ˈhɑː.mə.ni/",
+      "ipa_us": "/ˈhɑːr.mə.ni/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "n",
+          "和谐；融洽；和声",
+          "the quality of forming a pleasing and consistent whole; agreement or concord",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "gk,cet4,cet6,kaoyan,ielts",
+      "word": "harmony"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange": {
+        "s": "breakthroughs"
+      },
+      "ipa_uk": "/ˈbreɪk.θruː/",
+      "ipa_us": "/ˈbreɪk.θruː/",
+      "ngsl_tier": "BSL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "n",
+          "重大突破；突破性进展",
+          "a sudden, dramatic, and important discovery or development",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet4,cet6,kaoyan,ielts,toefl",
+      "word": "breakthrough"
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "curated",
+      "collins": 2,
+      "exchange": {
+        "3": "collaborates",
+        "d": "collaborated",
+        "i": "collaborating",
+        "p": "collaborated"
+      },
+      "ipa_uk": "/kəˈlæb.ə.reɪt/",
+      "ipa_us": "/kəˈlæb.ə.reɪt/",
+      "ngsl_tier": "BSL",
+      "oxford_3000": 0,
+      "senses": [
+        [
+          "v",
+          "合作；协作；协同工作",
+          "work jointly on an activity or project",
+          "ecdict+oewn"
+        ]
+      ],
+      "tags": "cet6,kaoyan,ielts,toefl",
+      "word": "collaborate"
+    }
+  ]
+}

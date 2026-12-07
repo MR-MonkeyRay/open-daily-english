@@ -792,7 +792,7 @@ def test_example_alignment_prefers_lowercase_then_unique_variant(
 
     assert publisher.upsert_examples_and_align(conn, [example], {}) == (1, 2)
     stream_cursor.__enter__.return_value.execute.assert_called_once_with(
-        'SELECT id, word, exchange_json FROM words_staging'
+        'SELECT id, word, exchange_json FROM words_staging ORDER BY id'
     )
 
     assert {
@@ -840,6 +840,37 @@ def test_example_alignment_refreshes_links_with_headwords_and_exchange() -> None
     assert {
         (word_id, example_id) for word_id, example_id, _ in stream.executemany.call_args.args[1]
     } == {(ids[word], 21) for word in ('News', 'evening', 'during', 'series', 'cat', 'go', 'run')}
+
+
+def test_example_alignment_exchange_conflict_prefers_highest_word_id() -> None:
+    # Use real SQL ordering: insert out of ID order and make alphabetical order
+    # disagree with ID order too. The final row overrides even the upstream lemma.
+    with contextlib.closing(sqlite3.connect(':memory:')) as db:
+        db.row_factory = sqlite3.Row
+        db.execute('CREATE TABLE words_staging (id INTEGER, word TEXT, exchange_json TEXT)')
+        db.executemany(
+            'INSERT INTO words_staging VALUES (?, ?, ?)',
+            [
+                (30, 'amble', '{"i":"roaming"}'),
+                (10, 'wander', '{"i":"roaming"}'),
+                (20, 'travel', None),
+            ],
+        )
+        conn = mock.MagicMock()
+        stream_cursor = mock.MagicMock()
+        scan = stream_cursor.__enter__.return_value
+        scan.__iter__.side_effect = lambda: iter(db.execute(*scan.execute.call_args.args))
+        cursor = mock.MagicMock()
+        cursor.__enter__.return_value.fetchall.return_value = [{'source_key': 'sample', 'id': 21}]
+        conn.cursor.side_effect = [stream_cursor, cursor]
+        example = {
+            **seed_corpus.SEED_EXAMPLES[0],
+            'source_key': 'sample',
+            'en': 'They went roaming through the nearby hills.',
+        }
+
+        assert publisher.upsert_examples_and_align(conn, [example], {'roaming': 'travel'}) == (1, 1)
+        assert cursor.__enter__.return_value.executemany.call_args.args[1] == [(30, 21, 98)]
 
 
 def test_daily_eligibility_requires_learner_relevance_and_bilingual_sense() -> None:

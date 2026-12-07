@@ -1,0 +1,89 @@
+word,phonetic,definition,translation,pos,collins,oxford,tag,bnc,frq,exchange
+
+empty-senses,,<b></b>,<i></i>
+lanternfish,ˈlæn.tən.fɪʃ,n. A small deep-sea fish,n. 灯笼鱼,n,3,1,cet6|biology,4200,4300,p:lanternfishes/d: lanternfish /bad/x:/p:lantern-fish/p:lanternfishes
+Orbit,/ˈɔːbɪt/,"n. A curved path
+v. To travel around","n. 轨道
+v. 绕行",n,４,1,"GK, space",１２００,２５００,i:orbiting/p:orbited/3:orbits
+Case,keɪs,n. An uppercase case,n. 大写形式,n,5,0,zk,600,500,p:Cases
+case,keɪs,n. A lowercase case,n. 小写形式,n,0,0,,0,0,p:cases
+pos-aliases,,"n. noun marker
+noun. noun long
+abbr. abbreviation
+pl. plural
+num. number
+art. article
+pref. prefix
+suf. suffix
+suff. suffix alt
+comb. combining
+un. uncountable
+na. noun adjective
+v. verb marker
+vt. transitive
+vi. intransitive
+verb. verb long
+aux. auxiliary
+vbl. verbal
+pp. participle
+imp. imperative
+p. past
+pret. preterite
+adj. adjective marker
+a. adjective short
+adjective. adjective long
+s. adjective satellite
+superl. superlative
+adv. adverb marker
+r. adverb short
+adverb. adverb long
+ad. adverb alt
+prep. preposition marker
+preposition. preposition long
+pron. pronoun marker
+pronoun. pronoun long
+conj. conjunction marker
+conjunction. conjunction long
+int. interjection marker
+interj. interjection short
+interjection. interjection long
+exclam. exclamation
+intj. interjection alt
+phrase. phrase marker
+idiom. idiom marker
+proverb. proverb marker
+phr. phrase short
+st. phrase st
+pr. phrase pr
+vt. & vi. compound verb
+adj. / adv. compound adjective",n. 全部词性别名,n,0,0,,0,0,
+quoted-entry,kwəʊt,"n. A ""quoted"", comma-bearing gloss
+v. spans a physical
+CSV line","n. 含“引号”、逗号的释义
+[注] 此行在有其他释义时忽略
+short phrase here",n,2,0,IELTS  ielts|toefl,9000,10000, p : first / broken / p: second / colon:a:b / :empty /x: 
+annotation-only,,,[网络] 仅注释释义,n,1,0,gre,20000,25000,
+unicode-text,,n. ＜b＞Ｆｕｌｌ　ｗｉｄｔｈ＜／b＞ and HTML <i>kept text</i> adv. linebreakphrase words,n. ＮＦＫＣ　空白 adv. 第二行,n,0,0,CET4 gk,0,0,
+invalid-byte,,n. invalid � byte survives replacement,n. 非法字节替换,n,0,0,,0,0,
+infer-a1,,n. rank branch A1,n. 频率分支,n,0,0,,５００,0,
+infer-a2,,n. tag branch A2,n. 标签分支,n,0,0,zk,0,0,
+infer-b1,,n. rank branch B1,n. 频率分支,n,0,0,,1001,0,
+infer-b2,,n. rank branch B2,n. 频率分支,n,0,0,,0,３５０１,
+infer-c1,,n. rank branch C1,n. 频率分支,n,0,0,,8001,0,
+infer-c2,,n. rank branch C2,n. 频率分支,n,0,0,,16001,0,
+infer-none,,n. no inference,n. 无推断,n,0,0,标签00 标签01 标签02 标签03 标签04 标签05 标签06 标签07 标签08 标签09 标签10 标签11 标签12 标签13 标签14 标签15 标签16 标签17 标签18 标签19 标签20 标签21 标签22 标签23 标签24 标签25 标签26 标签27 标签28 标签29,35001,0,
+tieword,,n. explicit CEFR tie,n. 等级并列,n,0,0,,0,0,
+slash-one,,n. slash variant one,n. 斜线变体一,n,0,0,,0,0,
+slash-two,,n. slash variant two,n. 斜线变体二,n,0,0,,0,0,
+İstanbul,,n. Unicode capital dotted I,n. 伊斯坦布尔,n,0,0,,0,0,
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx🦉,,n. Exactly ninety-six code points,n. 九十六字符词头,n,0,0,,0,0,
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy🦉,,n. Rejected overlong headword,n. 超长词头,n,0,0,,0,0,
+---,,n. Empty stripword,n. 空规范词头,n,0,0,,0,0,
+,,n. Empty word,n. 空词,n,0,0,,0,0,
+short-row,,n. Only English
+extra-columns,,,n. 多余字段,,,,,,,,discarded
+run,,v. Move quickly,v. 奔跑,v,0,0,,0,0,p:ran/i:running
+amble,,v. Move at ease,v. 漫步,v,0,0,,0,0,i:running
+city,,n. A place to live,n. 城市,n,0,0,,0,0,
+race,,n. A timed contest,n. 赛跑,n,0,0,,0,0,
+journey,ˈdʒɜːni,n. Travel in the synthetic lexicon,n. 合成词典中的旅行,n,1,0,,0,0,s:journeys

@@ -1,0 +1,1592 @@
+{
+  "cefr_map": {
+    "case": [
+      "A1",
+      "octanove"
+    ],
+    "octanove-only": [
+      "C2",
+      "octanove"
+    ],
+    "orbit": [
+      "B1",
+      "octanove"
+    ],
+    "quoted\nheadword": [
+      "A1",
+      "cefrj"
+    ],
+    "slash-one": [
+      "B2",
+      "cefrj"
+    ],
+    "slash-two": [
+      "B2",
+      "cefrj"
+    ],
+    "spaced-level": [
+      "C2",
+      "octanove"
+    ],
+    "spaced-variant": [
+      "C2",
+      "octanove"
+    ],
+    "tieword": [
+      "C1",
+      "cefrj"
+    ],
+    "word-fallback": [
+      "A1",
+      "cefrj"
+    ]
+  },
+  "cefrj_only": {
+    "case": [
+      "A2",
+      "cefrj"
+    ],
+    "orbit": [
+      "B2",
+      "cefrj"
+    ],
+    "quoted\nheadword": [
+      "A1",
+      "cefrj"
+    ],
+    "slash-one": [
+      "B2",
+      "cefrj"
+    ],
+    "slash-two": [
+      "B2",
+      "cefrj"
+    ],
+    "tieword": [
+      "C1",
+      "cefrj"
+    ],
+    "word-fallback": [
+      "A1",
+      "cefrj"
+    ]
+  },
+  "ecdict": [
+    {
+      "cefr": "B2",
+      "cefr_source": "inferred",
+      "collins": 3,
+      "exchange": {
+        "d": "lanternfish",
+        "p": "lanternfishes"
+      },
+      "ipa_uk": "/ˈlæn.tən.fɪʃ/",
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 1,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "灯笼鱼",
+          "A small deep-sea fish",
+          "ecdict"
+        ]
+      ],
+      "sw": "lanternfish",
+      "tag_csv": "biology,cet6",
+      "word": "lanternfish",
+      "word_len": 11
+    },
+    {
+      "cefr": "B1",
+      "cefr_source": "octanove",
+      "collins": 4,
+      "exchange": {
+        "3": "orbits",
+        "i": "orbiting",
+        "p": "orbited"
+      },
+      "ipa_uk": "/ˈɔːbɪt/",
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 1,
+      "pos_mask": 3,
+      "senses": [
+        [
+          "n",
+          "轨道",
+          "A curved path",
+          "ecdict"
+        ],
+        [
+          "v",
+          "绕行",
+          "To travel around",
+          "ecdict"
+        ]
+      ],
+      "sw": "orbit",
+      "tag_csv": "gk,space",
+      "word": "Orbit",
+      "word_len": 5
+    },
+    {
+      "cefr": "A1",
+      "cefr_source": "octanove",
+      "collins": 5,
+      "exchange": {
+        "p": "Cases"
+      },
+      "ipa_uk": "/keɪs/",
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "大写形式",
+          "An uppercase case",
+          "ecdict"
+        ]
+      ],
+      "sw": "case",
+      "tag_csv": "zk",
+      "word": "Case",
+      "word_len": 4
+    },
+    {
+      "cefr": "A1",
+      "cefr_source": "octanove",
+      "collins": 0,
+      "exchange": {
+        "p": "cases"
+      },
+      "ipa_uk": "/keɪs/",
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "小写形式",
+          "A lowercase case",
+          "ecdict"
+        ]
+      ],
+      "sw": "case",
+      "tag_csv": null,
+      "word": "case",
+      "word_len": 4
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 511,
+      "senses": [
+        [
+          "n",
+          "全部词性别名",
+          "noun marker; noun long; abbreviation; plural; number; article; prefix; suffix; suffix alt; combining; uncountable; noun adjective; preposition. preposition long; conjunction. conjunction long; interjection. interjection long",
+          "ecdict"
+        ],
+        [
+          "v",
+          null,
+          "verb marker; transitive; intransitive; verb long; auxiliary; verbal; participle; imperative; past; preterite; compound verb",
+          "ecdict"
+        ],
+        [
+          "adj",
+          null,
+          "adjective marker; adjective short; adjective long; adjective satellite; superlative; compound adjective",
+          "ecdict"
+        ],
+        [
+          "adv",
+          null,
+          "adverb marker; adverb short; adverb long; adverb alt",
+          "ecdict"
+        ],
+        [
+          "prep",
+          null,
+          "preposition marker",
+          "ecdict"
+        ],
+        [
+          "pron",
+          null,
+          "pronoun marker; pronoun long",
+          "ecdict"
+        ],
+        [
+          "conj",
+          null,
+          "conjunction marker",
+          "ecdict"
+        ],
+        [
+          "interj",
+          null,
+          "interjection marker; interjection short; exclamation; interjection alt",
+          "ecdict"
+        ],
+        [
+          "phrase",
+          null,
+          "phrase marker; idiom marker; proverb marker; phrase short; phrase st; phrase pr",
+          "ecdict"
+        ]
+      ],
+      "sw": "posaliases",
+      "tag_csv": null,
+      "word": "pos-aliases",
+      "word_len": 11
+    },
+    {
+      "cefr": "C1",
+      "cefr_source": "inferred",
+      "collins": 2,
+      "exchange": {
+        "colon": "a:b",
+        "p": "second"
+      },
+      "ipa_uk": "/kwəʊt/",
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 259,
+      "senses": [
+        [
+          "n",
+          "含“引号”、逗号的释义",
+          "A \"quoted\", comma-bearing gloss",
+          "ecdict"
+        ],
+        [
+          "phrase",
+          "short phrase here",
+          "CSV line",
+          "ecdict"
+        ],
+        [
+          "v",
+          null,
+          "spans a physical",
+          "ecdict"
+        ]
+      ],
+      "sw": "quotedentry",
+      "tag_csv": "ielts,toefl",
+      "word": "quoted-entry",
+      "word_len": 12
+    },
+    {
+      "cefr": "C2",
+      "cefr_source": "inferred",
+      "collins": 1,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "[网络] 仅注释释义",
+          null,
+          "ecdict"
+        ]
+      ],
+      "sw": "annotationonly",
+      "tag_csv": "gre",
+      "word": "annotation-only",
+      "word_len": 15
+    },
+    {
+      "cefr": "B1",
+      "cefr_source": "inferred",
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 265,
+      "senses": [
+        [
+          "n",
+          "NFKC 空白",
+          "Full width and HTML kept text; break",
+          "ecdict"
+        ],
+        [
+          "adv",
+          "第二行",
+          "line",
+          "ecdict"
+        ],
+        [
+          "phrase",
+          null,
+          "phrase words",
+          "ecdict"
+        ]
+      ],
+      "sw": "unicodetext",
+      "tag_csv": "cet4,gk",
+      "word": "unicode-text",
+      "word_len": 12
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "非法字节替换",
+          "invalid � byte survives replacement",
+          "ecdict"
+        ]
+      ],
+      "sw": "invalidbyte",
+      "tag_csv": null,
+      "word": "invalid-byte",
+      "word_len": 12
+    },
+    {
+      "cefr": "A1",
+      "cefr_source": "inferred",
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "频率分支",
+          "rank branch A1",
+          "ecdict"
+        ]
+      ],
+      "sw": "infera1",
+      "tag_csv": null,
+      "word": "infer-a1",
+      "word_len": 8
+    },
+    {
+      "cefr": "A2",
+      "cefr_source": "inferred",
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "标签分支",
+          "tag branch A2",
+          "ecdict"
+        ]
+      ],
+      "sw": "infera2",
+      "tag_csv": "zk",
+      "word": "infer-a2",
+      "word_len": 8
+    },
+    {
+      "cefr": "B1",
+      "cefr_source": "inferred",
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "频率分支",
+          "rank branch B1",
+          "ecdict"
+        ]
+      ],
+      "sw": "inferb1",
+      "tag_csv": null,
+      "word": "infer-b1",
+      "word_len": 8
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "inferred",
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "频率分支",
+          "rank branch B2",
+          "ecdict"
+        ]
+      ],
+      "sw": "inferb2",
+      "tag_csv": null,
+      "word": "infer-b2",
+      "word_len": 8
+    },
+    {
+      "cefr": "C1",
+      "cefr_source": "inferred",
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "频率分支",
+          "rank branch C1",
+          "ecdict"
+        ]
+      ],
+      "sw": "inferc1",
+      "tag_csv": null,
+      "word": "infer-c1",
+      "word_len": 8
+    },
+    {
+      "cefr": "C2",
+      "cefr_source": "inferred",
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "频率分支",
+          "rank branch C2",
+          "ecdict"
+        ]
+      ],
+      "sw": "inferc2",
+      "tag_csv": null,
+      "word": "infer-c2",
+      "word_len": 8
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "无推断",
+          "no inference",
+          "ecdict"
+        ]
+      ],
+      "sw": "infernone",
+      "tag_csv": "标签00,标签01,标签02,标签03,标签04,标签05,标签06,标签07,标签08,标签09,标签10,标签11,标签12,标签13,标签14,标签15,标签16,标签17,标签18,标签19,标签20,标签21,标签22,标签23,标签24,标签2",
+      "word": "infer-none",
+      "word_len": 10
+    },
+    {
+      "cefr": "C1",
+      "cefr_source": "cefrj",
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "等级并列",
+          "explicit CEFR tie",
+          "ecdict"
+        ]
+      ],
+      "sw": "tieword",
+      "tag_csv": null,
+      "word": "tieword",
+      "word_len": 7
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "cefrj",
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "斜线变体一",
+          "slash variant one",
+          "ecdict"
+        ]
+      ],
+      "sw": "slashone",
+      "tag_csv": null,
+      "word": "slash-one",
+      "word_len": 9
+    },
+    {
+      "cefr": "B2",
+      "cefr_source": "cefrj",
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "斜线变体二",
+          "slash variant two",
+          "ecdict"
+        ]
+      ],
+      "sw": "slashtwo",
+      "tag_csv": null,
+      "word": "slash-two",
+      "word_len": 9
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "伊斯坦布尔",
+          "Unicode capital dotted I",
+          "ecdict"
+        ]
+      ],
+      "sw": "stanbul",
+      "tag_csv": null,
+      "word": "İstanbul",
+      "word_len": 8
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "九十六字符词头",
+          "Exactly ninety-six code points",
+          "ecdict"
+        ]
+      ],
+      "sw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tag_csv": null,
+      "word": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx🦉",
+      "word_len": 96
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          null,
+          "Only English",
+          "ecdict"
+        ]
+      ],
+      "sw": "shortrow",
+      "tag_csv": null,
+      "word": "short-row",
+      "word_len": 9
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "多余字段",
+          null,
+          "ecdict"
+        ]
+      ],
+      "sw": "extracolumns",
+      "tag_csv": null,
+      "word": "extra-columns",
+      "word_len": 13
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {
+        "i": "running",
+        "p": "ran"
+      },
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 2,
+      "senses": [
+        [
+          "v",
+          "奔跑",
+          "Move quickly",
+          "ecdict"
+        ]
+      ],
+      "sw": "run",
+      "tag_csv": null,
+      "word": "run",
+      "word_len": 3
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {
+        "i": "running"
+      },
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 2,
+      "senses": [
+        [
+          "v",
+          "漫步",
+          "Move at ease",
+          "ecdict"
+        ]
+      ],
+      "sw": "amble",
+      "tag_csv": null,
+      "word": "amble",
+      "word_len": 5
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "城市",
+          "A place to live",
+          "ecdict"
+        ]
+      ],
+      "sw": "city",
+      "tag_csv": null,
+      "word": "city",
+      "word_len": 4
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "赛跑",
+          "A timed contest",
+          "ecdict"
+        ]
+      ],
+      "sw": "race",
+      "tag_csv": null,
+      "word": "race",
+      "word_len": 4
+    },
+    {
+      "cefr": "C2",
+      "cefr_source": "inferred",
+      "collins": 1,
+      "exchange": {
+        "s": "journeys"
+      },
+      "ipa_uk": "/ˈdʒɜːni/",
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "合成词典中的旅行",
+          "Travel in the synthetic lexicon",
+          "ecdict"
+        ]
+      ],
+      "sw": "journey",
+      "tag_csv": null,
+      "word": "journey",
+      "word_len": 7
+    }
+  ],
+  "ecdict_bom": [],
+  "ecdict_header_edges": [
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "后列胜出",
+          "Later header wins",
+          "ecdict"
+        ]
+      ],
+      "sw": "headerwinner",
+      "tag_csv": null,
+      "word": "header-winner",
+      "word_len": 13
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "未闭合",
+          "Permissive quoting",
+          "ecdict"
+        ]
+      ],
+      "sw": "permissive",
+      "tag_csv": null,
+      "word": "permissive",
+      "word_len": 10
+    }
+  ],
+  "ecdict_limited": {
+    "max_rows": 6,
+    "ngsl_map": {
+      "orbit": "NGSL"
+    },
+    "records": [
+      {
+        "cefr": "B2",
+        "cefr_source": "inferred",
+        "collins": 3,
+        "exchange": {
+          "d": "lanternfish",
+          "p": "lanternfishes"
+        },
+        "ipa_uk": "/ˈlæn.tən.fɪʃ/",
+        "ipa_us": null,
+        "ngsl_tier": null,
+        "oxford_3000": 1,
+        "pos_mask": 1,
+        "senses": [
+          [
+            "n",
+            "灯笼鱼",
+            "A small deep-sea fish",
+            "ecdict"
+          ]
+        ],
+        "sw": "lanternfish",
+        "tag_csv": "biology,cet6",
+        "word": "lanternfish",
+        "word_len": 11
+      },
+      {
+        "cefr": "B1",
+        "cefr_source": "octanove",
+        "collins": 4,
+        "exchange": {
+          "3": "orbits",
+          "i": "orbiting",
+          "p": "orbited"
+        },
+        "ipa_uk": "/ˈɔːbɪt/",
+        "ipa_us": null,
+        "ngsl_tier": "NGSL",
+        "oxford_3000": 1,
+        "pos_mask": 3,
+        "senses": [
+          [
+            "n",
+            "轨道",
+            "A curved path",
+            "ecdict"
+          ],
+          [
+            "v",
+            "绕行",
+            "To travel around",
+            "ecdict"
+          ]
+        ],
+        "sw": "orbit",
+        "tag_csv": "gk,ngsl,space",
+        "word": "Orbit",
+        "word_len": 5
+      },
+      {
+        "cefr": "A1",
+        "cefr_source": "octanove",
+        "collins": 5,
+        "exchange": {
+          "p": "Cases"
+        },
+        "ipa_uk": "/keɪs/",
+        "ipa_us": null,
+        "ngsl_tier": null,
+        "oxford_3000": 0,
+        "pos_mask": 1,
+        "senses": [
+          [
+            "n",
+            "大写形式",
+            "An uppercase case",
+            "ecdict"
+          ]
+        ],
+        "sw": "case",
+        "tag_csv": "zk",
+        "word": "Case",
+        "word_len": 4
+      },
+      {
+        "cefr": "A1",
+        "cefr_source": "octanove",
+        "collins": 0,
+        "exchange": {
+          "p": "cases"
+        },
+        "ipa_uk": "/keɪs/",
+        "ipa_us": null,
+        "ngsl_tier": null,
+        "oxford_3000": 0,
+        "pos_mask": 1,
+        "senses": [
+          [
+            "n",
+            "小写形式",
+            "A lowercase case",
+            "ecdict"
+          ]
+        ],
+        "sw": "case",
+        "tag_csv": null,
+        "word": "case",
+        "word_len": 4
+      },
+      {
+        "cefr": null,
+        "cefr_source": null,
+        "collins": 0,
+        "exchange": {},
+        "ipa_uk": null,
+        "ipa_us": null,
+        "ngsl_tier": null,
+        "oxford_3000": 0,
+        "pos_mask": 511,
+        "senses": [
+          [
+            "n",
+            "全部词性别名",
+            "noun marker; noun long; abbreviation; plural; number; article; prefix; suffix; suffix alt; combining; uncountable; noun adjective; preposition. preposition long; conjunction. conjunction long; interjection. interjection long",
+            "ecdict"
+          ],
+          [
+            "v",
+            null,
+            "verb marker; transitive; intransitive; verb long; auxiliary; verbal; participle; imperative; past; preterite; compound verb",
+            "ecdict"
+          ],
+          [
+            "adj",
+            null,
+            "adjective marker; adjective short; adjective long; adjective satellite; superlative; compound adjective",
+            "ecdict"
+          ],
+          [
+            "adv",
+            null,
+            "adverb marker; adverb short; adverb long; adverb alt",
+            "ecdict"
+          ],
+          [
+            "prep",
+            null,
+            "preposition marker",
+            "ecdict"
+          ],
+          [
+            "pron",
+            null,
+            "pronoun marker; pronoun long",
+            "ecdict"
+          ],
+          [
+            "conj",
+            null,
+            "conjunction marker",
+            "ecdict"
+          ],
+          [
+            "interj",
+            null,
+            "interjection marker; interjection short; exclamation; interjection alt",
+            "ecdict"
+          ],
+          [
+            "phrase",
+            null,
+            "phrase marker; idiom marker; proverb marker; phrase short; phrase st; phrase pr",
+            "ecdict"
+          ]
+        ],
+        "sw": "posaliases",
+        "tag_csv": null,
+        "word": "pos-aliases",
+        "word_len": 11
+      }
+    ]
+  },
+  "kaikki_invalid": {
+    "error": "JSONDecodeError"
+  },
+  "kaikki_jsonl": [
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": "/generic-first/",
+      "ipa_us": "/generic-first/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "轨道；軌道；运行范围；眼眶；第五义",
+          "A curved path; A repeated-normalized gloss falls through; Full width gloss",
+          "kaikki"
+        ]
+      ],
+      "sw": "orbit",
+      "tag_csv": null,
+      "word": "Orbit",
+      "word_len": 5
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": "/uk/",
+      "ipa_us": "/us/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 2,
+      "senses": [
+        [
+          "v",
+          "测试音标",
+          null,
+          "kaikki"
+        ]
+      ],
+      "sw": "taggedipa",
+      "tag_csv": null,
+      "word": "tagged-ipa",
+      "word_len": 10
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 8,
+      "senses": [
+        [
+          "adv",
+          null,
+          "same; fallback unique; third",
+          "kaikki"
+        ]
+      ],
+      "sw": "glossonly",
+      "tag_csv": null,
+      "word": "gloss-only",
+      "word_len": 10
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 256,
+      "senses": [
+        [
+          "phrase",
+          "伊斯坦布尔",
+          "A city with dotted İ",
+          "kaikki"
+        ]
+      ],
+      "sw": "stanbul",
+      "tag_csv": null,
+      "word": "İstanbul",
+      "word_len": 8
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": " UK raw ",
+      "ipa_us": "/ga/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          null,
+          "Default noun with raw IPA",
+          "kaikki"
+        ]
+      ],
+      "sw": "regionalipa",
+      "tag_csv": null,
+      "word": "regional-ipa",
+      "word_len": 12
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": "/kaikki-journey/",
+      "ipa_us": "/kaikki-journey/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "合成旅行",
+          "Travel in the synthetic Kaikki source",
+          "kaikki"
+        ]
+      ],
+      "sw": "journey",
+      "tag_csv": null,
+      "word": "journey",
+      "word_len": 7
+    }
+  ],
+  "kaikki_jsonl_gz": [
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": "/generic-first/",
+      "ipa_us": "/generic-first/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "轨道；軌道；运行范围；眼眶；第五义",
+          "A curved path; A repeated-normalized gloss falls through; Full width gloss",
+          "kaikki"
+        ]
+      ],
+      "sw": "orbit",
+      "tag_csv": null,
+      "word": "Orbit",
+      "word_len": 5
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": "/uk/",
+      "ipa_us": "/us/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 2,
+      "senses": [
+        [
+          "v",
+          "测试音标",
+          null,
+          "kaikki"
+        ]
+      ],
+      "sw": "taggedipa",
+      "tag_csv": null,
+      "word": "tagged-ipa",
+      "word_len": 10
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 8,
+      "senses": [
+        [
+          "adv",
+          null,
+          "same; fallback unique; third",
+          "kaikki"
+        ]
+      ],
+      "sw": "glossonly",
+      "tag_csv": null,
+      "word": "gloss-only",
+      "word_len": 10
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": null,
+      "ipa_us": null,
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 256,
+      "senses": [
+        [
+          "phrase",
+          "伊斯坦布尔",
+          "A city with dotted İ",
+          "kaikki"
+        ]
+      ],
+      "sw": "stanbul",
+      "tag_csv": null,
+      "word": "İstanbul",
+      "word_len": 8
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": " UK raw ",
+      "ipa_us": "/ga/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          null,
+          "Default noun with raw IPA",
+          "kaikki"
+        ]
+      ],
+      "sw": "regionalipa",
+      "tag_csv": null,
+      "word": "regional-ipa",
+      "word_len": 12
+    },
+    {
+      "cefr": null,
+      "cefr_source": null,
+      "collins": 0,
+      "exchange": {},
+      "ipa_uk": "/kaikki-journey/",
+      "ipa_us": "/kaikki-journey/",
+      "ngsl_tier": null,
+      "oxford_3000": 0,
+      "pos_mask": 1,
+      "senses": [
+        [
+          "n",
+          "合成旅行",
+          "Travel in the synthetic Kaikki source",
+          "kaikki"
+        ]
+      ],
+      "sw": "journey",
+      "tag_csv": null,
+      "word": "journey",
+      "word_len": 7
+    }
+  ],
+  "kaikki_limited": {
+    "max_rows": 2,
+    "records": [
+      {
+        "cefr": null,
+        "cefr_source": null,
+        "collins": 0,
+        "exchange": {},
+        "ipa_uk": "/generic-first/",
+        "ipa_us": "/generic-first/",
+        "ngsl_tier": null,
+        "oxford_3000": 0,
+        "pos_mask": 1,
+        "senses": [
+          [
+            "n",
+            "轨道；軌道；运行范围；眼眶；第五义",
+            "A curved path; A repeated-normalized gloss falls through; Full width gloss",
+            "kaikki"
+          ]
+        ],
+        "sw": "orbit",
+        "tag_csv": null,
+        "word": "Orbit",
+        "word_len": 5
+      },
+      {
+        "cefr": null,
+        "cefr_source": null,
+        "collins": 0,
+        "exchange": {},
+        "ipa_uk": "/uk/",
+        "ipa_us": "/us/",
+        "ngsl_tier": null,
+        "oxford_3000": 0,
+        "pos_mask": 2,
+        "senses": [
+          [
+            "v",
+            "测试音标",
+            null,
+            "kaikki"
+          ]
+        ],
+        "sw": "taggedipa",
+        "tag_csv": null,
+        "word": "tagged-ipa",
+        "word_len": 10
+      }
+    ]
+  },
+  "lemma_lookup": {
+    "cities": "city",
+    "fishes": "fish",
+    "i̇stanbuls": "i̇stanbul",
+    "lanternfishes": "fish",
+    "malformed�form": "invalid",
+    "ran": "override",
+    "running": "run",
+    "runs": "run",
+    "shared": "second",
+    "ος": "ος",
+    "οσος": "ος"
+  },
+  "manythings_limited": {
+    "max_rows": 5,
+    "records": [
+      {
+        "attribution": "Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR",
+        "en": "The lanternfish glows quietly under dark ocean waves.",
+        "license": "CC-BY-2.0-FR",
+        "ref_id": "09b15a3b089b",
+        "source": "manythings",
+        "source_key": "manythings:09b15a3b089b6c843cbd563e",
+        "zh": "灯笼鱼在黑暗的海浪下静静发光。"
+      },
+      {
+        "attribution": "Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR",
+        "en": "Orbiting planets trace paths through silent space.",
+        "license": "CC-BY-2.0-FR",
+        "ref_id": "551da79c03f9",
+        "source": "manythings",
+        "source_key": "manythings:551da79c03f91086a888028a",
+        "zh": "环绕运行的行星在寂静太空中划出轨迹。"
+      }
+    ]
+  },
+  "manythings_no_corpus": [],
+  "manythings_tsv": [
+    {
+      "attribution": "Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR",
+      "en": "The lanternfish glows quietly under dark ocean waves.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "09b15a3b089b",
+      "source": "manythings",
+      "source_key": "manythings:09b15a3b089b6c843cbd563e",
+      "zh": "灯笼鱼在黑暗的海浪下静静发光。"
+    },
+    {
+      "attribution": "Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR",
+      "en": "Orbiting planets trace paths through silent space.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "551da79c03f9",
+      "source": "manythings",
+      "source_key": "manythings:551da79c03f91086a888028a",
+      "zh": "环绕运行的行星在寂静太空中划出轨迹。"
+    },
+    {
+      "attribution": "署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署",
+      "en": "Full width words become a valid sentence now.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "0a0f7e4aa8b3",
+      "source": "manythings",
+      "source_key": "manythings:0a0f7e4aa8b3c5effc463baa",
+      "zh": "全角字符经过 NFKC。"
+    },
+    {
+      "attribution": "Markup fixture",
+      "en": "HTML tags disappear from this useful sentence.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "1207cf0462f7",
+      "source": "manythings",
+      "source_key": "manythings:1207cf0462f79c6270bda423",
+      "zh": "HTML 标签会删除。"
+    },
+    {
+      "attribution": "bad�credit",
+      "en": "This valid sentence contains a malformed attribution byte.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "4ccdfc388286",
+      "source": "manythings",
+      "source_key": "manythings:4ccdfc388286d2f2e5075d89",
+      "zh": "这条有效句子的署名字节非法。"
+    },
+    {
+      "attribution": "Named source",
+      "en": "This sentence has extra columns and remains valid.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "1881f64dd092",
+      "source": "manythings",
+      "source_key": "manythings:1881f64dd092b56b92f03c34",
+      "zh": "这句话有多余列。"
+    },
+    {
+      "attribution": "Synthetic alignment example",
+      "en": "Case markers label cities while we ran running races.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "3f0d164457e2",
+      "source": "manythings",
+      "source_key": "manythings:3f0d164457e2f9aa800f08bd",
+      "zh": "我们奔跑时,标记区分了各个城市。"
+    }
+  ],
+  "manythings_zip": [
+    {
+      "attribution": "Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR",
+      "en": "The lanternfish glows quietly under dark ocean waves.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "09b15a3b089b",
+      "source": "manythings",
+      "source_key": "manythings:09b15a3b089b6c843cbd563e",
+      "zh": "灯笼鱼在黑暗的海浪下静静发光。"
+    },
+    {
+      "attribution": "Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR",
+      "en": "Orbiting planets trace paths through silent space.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "551da79c03f9",
+      "source": "manythings",
+      "source_key": "manythings:551da79c03f91086a888028a",
+      "zh": "环绕运行的行星在寂静太空中划出轨迹。"
+    },
+    {
+      "attribution": "署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署",
+      "en": "Full width words become a valid sentence now.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "0a0f7e4aa8b3",
+      "source": "manythings",
+      "source_key": "manythings:0a0f7e4aa8b3c5effc463baa",
+      "zh": "全角字符经过 NFKC。"
+    },
+    {
+      "attribution": "Markup fixture",
+      "en": "HTML tags disappear from this useful sentence.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "1207cf0462f7",
+      "source": "manythings",
+      "source_key": "manythings:1207cf0462f79c6270bda423",
+      "zh": "HTML 标签会删除。"
+    },
+    {
+      "attribution": "bad�credit",
+      "en": "This valid sentence contains a malformed attribution byte.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "4ccdfc388286",
+      "source": "manythings",
+      "source_key": "manythings:4ccdfc388286d2f2e5075d89",
+      "zh": "这条有效句子的署名字节非法。"
+    },
+    {
+      "attribution": "Named source",
+      "en": "This sentence has extra columns and remains valid.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "1881f64dd092",
+      "source": "manythings",
+      "source_key": "manythings:1881f64dd092b56b92f03c34",
+      "zh": "这句话有多余列。"
+    },
+    {
+      "attribution": "Synthetic alignment example",
+      "en": "Case markers label cities while we ran running races.",
+      "license": "CC-BY-2.0-FR",
+      "ref_id": "3f0d164457e2",
+      "source": "manythings",
+      "source_key": "manythings:3f0d164457e2f9aa800f08bd",
+      "zh": "我们奔跑时,标记区分了各个城市。"
+    }
+  ],
+  "missing_lemma": {},
+  "octanove_only": {
+    "case": [
+      "A1",
+      "octanove"
+    ],
+    "octanove-only": [
+      "C2",
+      "octanove"
+    ],
+    "orbit": [
+      "B1",
+      "octanove"
+    ],
+    "slash-one": [
+      "C2",
+      "octanove"
+    ],
+    "slash-two": [
+      "C2",
+      "octanove"
+    ],
+    "spaced-level": [
+      "C2",
+      "octanove"
+    ],
+    "spaced-variant": [
+      "C2",
+      "octanove"
+    ],
+    "tieword": [
+      "C1",
+      "octanove"
+    ]
+  }
+}

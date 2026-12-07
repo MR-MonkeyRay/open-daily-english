@@ -317,7 +317,7 @@ ECDICT、lemma、两份 CEFR CSV 和 ManyThings 文本以 UTF-8 和 `errors='rep
 7. 若 `cefr_map[word_key]` 存在，原样采用其 `(cefr, cefr_source)`；否则调用 `infer_cefr_level(None, bnc, frq, collins, tags_csv)`，有结果时来源为 `inferred`，无结果时二者均为 `None`。
 8. `exchange = parse_ecdict_exchange(row.get('exchange'))`；`pos_mask = compute_pos_mask(s[0] for s in senses)`。
 
-每个产出对象的键和值如下；顺序也应作为 golden 输出的稳定顺序保留：
+每个产出对象的键如下。黄金文件中的记录按产出顺序排列，JSON 对象键按名称排序：
 
 ```text
 word, sw, word_len, ipa_uk, ipa_us, cefr, cefr_source, ngsl_tier,
@@ -593,7 +593,7 @@ ON DUPLICATE KEY UPDATE
 - 若 `word == word.lower()`，`lowercase_ids[word.lower()] = id`；精确小写词优先。
 - 其余大小写变体按小写值归组：唯一变体保存其 ID，同一小写值出现第二个非小写变体后永久变成 `None`，避免歧义。
 - `known_headwords = ChainMap(lowercase_ids, variant_ids)` 只用于 membership；即使歧义变体的值是 `None`，键仍视为已知词。
-- `dynamic_lemma = ChainMap({}, lemma_lookup)`；每个可解析的 `exchange_json` 中，键属于 `{'p','d','i','3','r','t','s'}` 且值是字符串时，以 `form.lower() -> headword.lower()` 写入最前层，覆盖上游 lemma。SQL 未指定 `ORDER BY`；同一小写词形被多个词头声称时，最后扫描到的行胜出，SQL 不保证冲突时的顺序。词形不修剪、不拆分。JSON 是字符串时先 `json.loads()`；`TypeError`、`ValueError` 被忽略。代码假定解析结果有 `.items()`；JSON 为合法的非对象值时可能抛出未捕获的 `AttributeError`。
+- `dynamic_lemma = ChainMap({}, lemma_lookup)`；每个可解析的 `exchange_json` 中，键属于 `{'p','d','i','3','r','t','s'}` 且值是字符串时，以 `form.lower() -> headword.lower()` 写入最前层，覆盖上游 lemma。SQL 按 `ORDER BY id` 升序扫描；同一小写词形被多个词头声称时，ID 最大的词头胜出。词形不修剪、不拆分。JSON 是字符串时先 `json.loads()`；`TypeError`、`ValueError` 被忽略。代码假定解析结果有 `.items()`；JSON 为合法的非对象值时可能抛出未捕获的 `AttributeError`。
 
 输入例句先调用 `score_example_sentence(en, zh)`；返回 `score == 0` 时完全跳过。其余保持输入顺序，每 `1000` 条一个事务批次；`ex_count` 是通过评分并尝试写入的数量。每批写入 `source_key`、`en` → `en_text`、`zh` → `zh_text`、评分函数返回的 `word_count`、`source`、`ref_id` → `source_ref_id`、`attribution`、`license`、`audio_url`。`ref_id`、`audio_url` 缺失时写 NULL。（`scripts/ode_etl/publisher.py:425-465,504-514`）
 
@@ -730,6 +730,7 @@ END
 
 以下是移植计划指定的变化；前八节描述 Python 基线。用 Python 生成黄金样例时按前文保留现状，尤其是第 6 节的 Unicode 数字行为：计划中的“只接受 ASCII 数字”与实际 `.isdigit()` + `int()` 不一致。
 
+- **ECDICT 整数**：Go 保留 Unicode 十进制数字（`Nd`，如全角数字）的解析。Python 的 `.isdigit()` 也接受 `²` 等非十进制字符，但随后的 `int()` 会报错；Go 将无法解析的字段视为 `0`。
 - **管线版本**：改用嵌入 SQL、嵌入种子 JSON、手动递增的 `normalize.RulesRevision`、`version.Current()` 的 version + commit 做 SHA-256。外层指纹输入与跳过规则保留；切换 Go 后首次实际导入预期会重新发布。
 - **信号**：SIGINT 和 SIGTERM 都取消 Go 运行上下文；发布器在批边界停止，用独立短时上下文清理 `_staging`，保留恢复所需的 `_old`，显式退出 `130`。
 - **打包**：用 `go:embed` 读取 `internal/etl/publish/sql/` 的 schema 和 001–006 迁移；并存期间测试 SQL 与 Python 目录逐字节相同。种子一次性导出至 `internal/etl/seed/seed_corpus.json` 并嵌入，保留所有字段和顺序；移除 Python 后该 JSON 成为权威来源。API 进程仍监督独立的 `ode-etl` 子进程，数据库写凭据不进入 HTTP 进程。

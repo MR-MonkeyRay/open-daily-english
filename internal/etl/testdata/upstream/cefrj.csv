@@ -1,0 +1,14 @@
+headword,word,CEFR,note
+Orbit,,B2,"quoted, note with ""double quotes"""
+tieword,,C1,first
+tieword,,C1,same-level duplicate
+slash-one / slash-two,,B2,slash variants
+Case,,A2,case distinct upper
+case,,B1,case distinct lower but same lowercase key
+"quoted
+headword",,A1,embedded newline in quoted field
+fallback-word,,,invalid level
+,word-fallback,A1,fallback column
+bad-level,,D1,ignored
+invalid-cefr,,D2,badÿnote
+ ,no-fallback,A1,whitespace headword is truthy
