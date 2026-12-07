@@ -79,7 +79,7 @@ func Migrate(ctx context.Context, conn *sql.Conn, initSchema bool) error {
 			if i == 0 {
 				reason = fmt.Sprintf("words.word uses collation '%s'; ", pending)
 			}
-			return fmt.Errorf("%sapply internal/etl/publish/sql/%s to the selected database before importing with etl.init_schema=false", reason, file)
+			return fmt.Errorf("%sapply sql/%s from the release archive (or /usr/local/share/open-daily-english/sql/%s in the API image) to the selected database, or run ode-etl --migrate-only with etl.init_schema=true", reason, file, file)
 		}
 		slog.Info("Applying migration " + file)
 		if err := applySQLFile(ctx, conn, file); err != nil {

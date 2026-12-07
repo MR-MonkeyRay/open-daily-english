@@ -563,9 +563,19 @@ func TestLiveMigrationPreflightAndUpgrades(t *testing.T) {
 	} {
 		liveExec(t, rw, ddl)
 	}
-	if err := Migrate(t.Context(), rw, false); err == nil ||
-		!strings.Contains(err.Error(), "words.word uses collation 'utf8mb4_unicode_ci'; apply internal/etl/publish/sql/migrations/001_case_sensitive_headwords.sql") {
-		t.Fatalf("Migrate with initSchema=false = %v, want first pending migration and collation", err)
+	err := Migrate(t.Context(), rw, false)
+	if err == nil {
+		t.Fatal("expected a pending migration error with initSchema=false")
+	}
+	for _, want := range []string{
+		"words.word uses collation 'utf8mb4_unicode_ci'",
+		"sql/migrations/001_case_sensitive_headwords.sql from the release archive",
+		"/usr/local/share/open-daily-english/sql/migrations/001_case_sensitive_headwords.sql in the API image",
+		"ode-etl --migrate-only with etl.init_schema=true",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Migrate error = %v; missing %q", err, want)
+		}
 	}
 	if err := Migrate(t.Context(), rw, true); err != nil {
 		t.Fatal(err)

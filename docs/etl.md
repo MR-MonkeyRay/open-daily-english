@@ -540,7 +540,7 @@ license     = "CC-BY-2.0-FR"
 5. [`005_drop_sense_synset_id.sql`](../internal/etl/publish/sql/migrations/005_drop_sense_synset_id.sql)：`word_senses.synset_id` 存在。迁移先从存在该列的 `word_senses_old` 删除它，再从 `word_senses` 删除它。
 6. [`006_add_etl_fingerprint.sql`](../internal/etl/publish/sql/migrations/006_add_etl_fingerprint.sql)：`dataset_meta` 存在但没有 `etl_fingerprint`。迁移执行 `ALTER TABLE dataset_meta ADD COLUMN etl_fingerprint CHAR(64) NULL AFTER etl_source_ts`。
 
-发现待迁移且 `init_schema=true` 时，记录 `Applying migration migrations/<文件名>` 并执行对应 SQL。`init_schema=false` 时不改库，立即报错：一般为 `apply internal/etl/publish/sql/migrations/<文件名> to the selected database before importing with etl.init_schema=false`；对 `001`，前面还会加 `words.word uses collation '<实际值>'; `。
+发现待迁移且 `init_schema=true` 时，记录 `Applying migration migrations/<文件名>` 并执行对应 SQL。`init_schema=false` 时不改库，报错指出待执行的 SQL：发行包中的 `sql/migrations/<文件名>`，或 API 镜像中的 `/usr/local/share/open-daily-english/sql/migrations/<文件名>`。也可在所选库的 ETL 配置中设置 `etl.init_schema: true` 后运行 `ode-etl --migrate-only`。对 `001`，错误还会注明当前排序规则。
 
 探针均限定 `TABLE_SCHEMA = DATABASE()`：001/003/005 查询 `information_schema.COLUMNS`，002 查询 `information_schema.TABLES` 的表名集合（`LIMIT 1`），004/006 查询存在的 live 表并以 `NOT EXISTS` 检查对应列。空库中的缺表本身不会触发迁移；`init_schema=true` 时探针全部处理后应用 schema（`SET NAMES utf8mb4;` 与七条 `CREATE TABLE IF NOT EXISTS`）。`init_schema=false` 且无待迁移时不执行 schema，因此 `--migrate-only` 即使遇到缺表也可能返回成功。
 
