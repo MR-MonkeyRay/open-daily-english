@@ -236,7 +236,7 @@ curl -sS "http://localhost:10620/api/v1/stats?range=7d"
 
 没有符合每日抽样资格的词条时，每日抽样回退到全词库，`corpus.daily_pool_word_count` 等于 `corpus.word_count`，热门词条不采集且榜单为空。
 
-每个 API 实例在内存中维护统计，并按 `stats.flush_interval` 原子更新自己的 `stats.data_file` JSON 文件；实例之间不能共享文件。后台按 `stats.refresh_interval`（默认 10 分钟）生成用量视图并刷新刊期摘要，请求路径不访问数据库。刊期摘要在首次成功读取前为 `null`，之后刷新失败时保留上一份结果。`persistence` 为 `file`、未配置文件时的 `memory`，或文件读写失败后继续使用内存统计的 `degraded`。
+每个 API 实例在内存中维护统计，并按 `stats.flush_interval` 原子更新自己的 `stats.data_file` JSON 文件；实例之间不能共享文件。后台按 `stats.refresh_interval`（默认 10 分钟）生成用量视图并刷新刊期摘要，请求路径不访问数据库。刊期摘要在首次成功读取前为 `null`，之后刷新失败时保留上一份结果。`persistence` 为 `file`、未配置文件时的 `memory`（计数在进程重启时丢失），或文件读写失败后继续使用内存统计的 `degraded`。
 
 ### 每日双语一词与名言：`GET /api/v1/daily`
 

@@ -150,7 +150,12 @@ func (c *Collector) Metrics() Metrics {
 	return Metrics{SaveFailures: c.saveFailures.Load(), LoadFailures: c.loadFailures.Load(), Dropped: c.dropped.Load()}
 }
 
-func (c *Collector) Persistence() Persistence { return c.persistence.Load().(Persistence) }
+func (c *Collector) Persistence() Persistence {
+	if c == nil {
+		return PersistenceMemory
+	}
+	return c.persistence.Load().(Persistence)
+}
 
 func (c *Collector) Record(e Event) {
 	if !c.Enabled() {

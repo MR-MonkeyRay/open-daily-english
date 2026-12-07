@@ -99,3 +99,20 @@ func TestDisabledCollector(t *testing.T) {
 		t.Fatal("disabled collector did work")
 	}
 }
+
+func TestNilCollector(t *testing.T) {
+	var c *Collector
+	c.Record(Event{Endpoint: "daily", Format: "json"})
+	c.RunFlusher(t.Context())
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatalf("nil Flush() = %v, want nil", err)
+	}
+	if c.Enabled() || c.Metrics() != (Metrics{}) || c.Persistence() != PersistenceMemory {
+		t.Fatalf("nil collector state: enabled=%v metrics=%+v persistence=%s", c.Enabled(), c.Metrics(), c.Persistence())
+	}
+	for name, snapshot := range map[string]Snapshot{"Snapshot": c.Snapshot(), "SnapshotAt": c.SnapshotAt(time.Now())} {
+		if snapshot.Enabled() || snapshot.Persistence() != PersistenceMemory || snapshot.Summarize("7d", time.Now()) != nil {
+			t.Errorf("nil collector %s did not produce a disabled memory-mode snapshot", name)
+		}
+	}
+}

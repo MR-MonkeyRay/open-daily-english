@@ -88,6 +88,14 @@ docker compose --profile etl run --rm etl-worker
 docker compose up -d api-server web-gateway
 ```
 
+**升级已有部署：** 从 [`api.example.yaml`](deployments/configs/api.example.yaml) 将 `stats` 段加入现有的 `configs/api.yaml`，保留其他配置。在 `deployments/` 下创建 `data/api`，将其所有者设为 `1000:1000`，再应用新版 Compose 文件，使统计卷挂载和 `stop_grace_period` 生效：
+
+```bash
+mkdir -p data/api
+chown 1000:1000 data/api
+docker compose up -d
+```
+
 服务就绪后可通过以下地址访问验证：
 
 - **双语门户（今日一词与词历日历、词库探索与静态 API 文档）**：`http://localhost:10620/`
@@ -112,7 +120,7 @@ docker compose up -d api-server web-gateway
 
 无需鉴权的 `GET /api/v1/stats` 提供调用趋势、热门项、语料规模与近期刊期，默认展示 `7d`，也可选择从 `24h` 到 `1y` 的滚动窗口或今天、本周、本月、本年；支持 JSON、YAML、路径后缀和强 `ETag` 缓存验证。完整范围与字段见 [API 指南](docs/api.md#公开用量与语料统计get-apiv1stats)。
 
-API 在内存中维护小时与日期聚合桶，并按 `stats.flush_interval` 将变更原子写入 `stats.data_file` 指定的本地 JSON 文件。每个 API 实例必须配置独立文件，不能共享同一路径；不需要落盘时可将 `data_file` 设为空字符串。过期桶会在保存时自动裁剪，但运维人员仍需按需清理重置后遗留的旧文件和自动隔离的 `.corrupt-*` 损坏文件；如需重置统计，请先停止该实例，再移走当前 JSON 文件并重启。首次采集后的停机时段按零请求显示；超过保留期限的时段显示为无数据。
+API 在内存中维护小时与日期聚合桶，并按 `stats.flush_interval` 将变更原子写入 `stats.data_file` 指定的本地 JSON 文件。每个 API 实例必须配置独立文件，不能共享同一路径；留空则只在内存中计数，重启后丢失。过期桶会在保存时自动裁剪，但运维人员仍需按需清理重置后遗留的旧文件和自动隔离的 `.corrupt-*` 损坏文件；如需重置统计，请先停止该实例，再移走当前 JSON 文件并重启。首次采集后的停机时段按零请求显示；超过保留期限的时段显示为无数据。
 
 ## API 概览与接口文档
 

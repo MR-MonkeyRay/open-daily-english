@@ -96,13 +96,19 @@ func (c *Collector) load() {
 		c.hourlyCoverageFloor = *state.HourlyCoverageFloor
 	}
 	droppedHours := false
+	hourCut := hoursBefore(hourStart(now), c.opts.HourlyRetentionHours-1)
 	for key, b := range state.Hours {
 		if b != nil {
+			parsed, parseErr := time.Parse(time.RFC3339, key)
+			if parseErr == nil && parsed.Before(hourCut) {
+				c.revision++ // Persist pruning, as for expired buckets removed by prune.
+				continue
+			}
 			// Reuse an existing bucket when the new clock has the same
 			// hour boundary at this instant, even if its offset differs.
-			if t, err := time.Parse(time.RFC3339, key); err == nil {
-				local := t.In(now.Location())
-				if !hourStart(local).Equal(t) {
+			if parseErr == nil {
+				local := parsed.In(now.Location())
+				if !hourStart(local).Equal(parsed) {
 					droppedHours = true
 					continue
 				}
@@ -164,6 +170,9 @@ func (c *Collector) SnapshotAt(now time.Time) Snapshot {
 }
 
 func (c *Collector) snapshot(now time.Time) Snapshot {
+	if c == nil {
+		return Snapshot{persistence: PersistenceMemory}
+	}
 	s := Snapshot{
 		enabled:              c.Enabled(),
 		timezone:             c.timezone,
@@ -186,7 +195,7 @@ func (c *Collector) snapshot(now time.Time) Snapshot {
 	return s
 }
 
-// Flush saves dirty data, even during retry backoff. A canceled context
+// Flush saves dirty data or retries degraded persistence, even during backoff. A canceled context
 // prevents starting a save, but cannot interrupt an atomic filesystem write.
 func (c *Collector) Flush(ctx context.Context) error {
 	if !c.Enabled() || c.opts.DataFile == "" {
@@ -204,7 +213,7 @@ func (c *Collector) Flush(ctx context.Context) error {
 	now := c.opts.Clock.Now()
 	c.mu.Lock()
 	c.prune(now)
-	if c.revision == c.saved {
+	if c.revision == c.saved && !c.readFailed && !c.quarantinePending && c.Persistence() == PersistenceFile {
 		c.mu.Unlock()
 		return nil
 	}

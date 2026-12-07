@@ -172,6 +172,51 @@ func TestPersistenceDegradedRecovery(t *testing.T) {
 	}
 }
 
+func TestPersistenceIdleRecovery(t *testing.T) {
+	t.Run("read failure after file moved aside", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "stats.json")
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		c := New(Options{Enabled: true, Clock: realClock{}, DataFile: path})
+		if err := os.Rename(path, filepath.Join(dir, "saved")); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Flush(t.Context()); err != nil || c.Persistence() != PersistenceFile {
+			t.Fatalf("idle recovery: error=%v persistence=%s", err, c.Persistence())
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("recovered file: %v", err)
+		}
+	})
+
+	t.Run("pending quarantine", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "stats.json")
+		if err := os.WriteFile(path, []byte("invalid"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		clk := &fixedClock{time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)}
+		c := New(Options{Enabled: true, Clock: clk})
+		c.opts.DataFile = path
+		c.quarantinePending = true
+		c.persistence.Store(PersistenceDegraded)
+		if err := c.Flush(t.Context()); err != nil || c.Persistence() != PersistenceFile {
+			t.Fatalf("idle quarantine recovery: error=%v persistence=%s", err, c.Persistence())
+		}
+		if _, err := os.Stat(path + ".corrupt-20261206T090000.000000000Z"); err != nil {
+			t.Fatalf("quarantined file: %v", err)
+		}
+		c.writeFile = func(string, []byte) error {
+			t.Error("healthy idle flush tried to rewrite the file")
+			return nil
+		}
+		if err := c.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 type realClock struct{}
 
 func (realClock) Now() time.Time       { return time.Now().UTC() }
@@ -403,6 +448,45 @@ func TestPersistenceUnalignedTimezoneChangeResetsHourlyCoverage(t *testing.T) {
 	}
 	if got := s.Summarize("7d", clk.t).TotalRequests; got != 4 {
 		t.Errorf("7d total after restart = %d, want 4", got)
+	}
+}
+
+func TestPersistenceExpiredHoursSkippedBeforeTimezoneAlignment(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "stats.json")
+	now := time.Date(2026, 12, 6, 9, 45, 0, 0, mustLocation(t, "Asia/Kolkata"))
+	first := now.UTC().AddDate(0, 0, -30).Truncate(time.Hour)
+	state := diskState{
+		SchemaVersion:    schemaVersion,
+		Timezone:         "UTC",
+		SavedAt:          now.AddDate(0, 0, -30),
+		FirstCollectedAt: &first,
+		Hours:            make(map[string]*bucket),
+		Days:             make(map[string]*dayBucket),
+	}
+	for i := range 168 {
+		key := now.UTC().AddDate(0, 0, -30).Add(-time.Duration(i) * time.Hour).Truncate(time.Hour).Format(time.RFC3339)
+		state.Hours[key] = &bucket{}
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := New(Options{Enabled: true, Clock: &fixedClock{now}, DataFile: path, HourlyRetentionHours: 168})
+	if len(c.hours) != 0 || !c.hourlyCoverageFloor.IsZero() {
+		t.Fatalf("expired hours changed coverage: hours=%d floor=%v", len(c.hours), c.hourlyCoverageFloor)
+	}
+	s := c.Snapshot().Summarize("3d", now)
+	for _, point := range s.Series {
+		if point.Count == nil || *point.Count != 0 {
+			t.Fatalf("hour %s should be covered with zero requests, got %v", point.T, point.Count)
+		}
+	}
+	if s.PreviousTotalRequests == nil || *s.PreviousTotalRequests != 0 {
+		t.Fatalf("previous hours should also be covered with zero requests, got %v", s.PreviousTotalRequests)
 	}
 }
 

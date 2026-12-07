@@ -41,6 +41,12 @@ func warnIfDefaultDailySecretSalt(salt string) {
 	}
 }
 
+func warnIfStatsMemoryOnly(cfg config.StatsConfig) {
+	if cfg.Enabled && cfg.DataFile == "" {
+		slog.Warn("Usage statistics are enabled without stats.data_file; counts are memory-only and will be lost on restart. Set stats.data_file to enable persistence.")
+	}
+}
+
 func run(ctx context.Context, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("api-server", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -65,6 +71,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 
 	warnIfDefaultDailySecretSalt(cfg.Lexicon.DailySecretSalt)
+	warnIfStatsMemoryOnly(cfg.Stats)
 
 	clk, err := clock.New(cfg.Server.Timezone)
 	if err != nil {

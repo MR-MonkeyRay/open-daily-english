@@ -1154,6 +1154,7 @@ components:
         persistence:
           type: string
           enum: [file, memory, degraded]
+          description: With memory, counts are not persisted and are lost on restart.
         since:
           type: [string, 'null']
           format: date-time
