@@ -3,10 +3,12 @@ package store_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
 )
@@ -51,6 +53,87 @@ func TestReloaderFollowsVersionResetAndIgnoresMissingMarker(t *testing.T) {
 	if rel.CheckAndReloadOnce(ctx) {
 		t.Error("CheckAndReloadOnce() = true for unchanged v1, want false")
 	}
+}
+
+func TestConcurrentReloadCannotInstallOlderSnapshotLast(t *testing.T) {
+	newSnapshot := func(version uint64) *sampler.Snapshot {
+		return sampler.NewSnapshot(version, 0, 0, 0, "", nil, nil)
+	}
+	dbStore := &orderedReloadStore{
+		version: 1,
+		initial: newSnapshot(1),
+		stale:   newSnapshot(2),
+		latest:  newSnapshot(3),
+		loading: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	reloader := store.NewReloader(dbStore, stubClock{tz: "UTC"}, "salt", time.Hour)
+	if err := reloader.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	dbStore.setVersion(2)
+	firstDone := make(chan struct{})
+	go func() {
+		reloader.CheckAndReloadOnce(t.Context())
+		close(firstDone)
+	}()
+	<-dbStore.loading
+	dbStore.setVersion(3)
+	secondDone := make(chan struct{})
+	go func() {
+		reloader.CheckAndReloadOnce(t.Context())
+		close(secondDone)
+	}()
+	close(dbStore.release)
+	<-firstDone
+	<-secondDone
+	if got := reloader.Snapshot().Version; got != 3 {
+		t.Errorf("Snapshot().Version = %d, want latest version 3", got)
+	}
+}
+
+type orderedReloadStore struct {
+	mu      sync.Mutex
+	version uint64
+	loads   int
+	initial *sampler.Snapshot
+	stale   *sampler.Snapshot
+	latest  *sampler.Snapshot
+	loading chan struct{}
+	release chan struct{}
+}
+
+func (s *orderedReloadStore) setVersion(version uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.version = version
+}
+
+func (s *orderedReloadStore) FetchDatasetVersion(context.Context) (uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.version, nil
+}
+
+func (s *orderedReloadStore) LoadSnapshot(context.Context) (*sampler.Snapshot, error) {
+	s.mu.Lock()
+	s.loads++
+	load := s.loads
+	s.mu.Unlock()
+	switch load {
+	case 1:
+		return s.initial, nil
+	case 2:
+		close(s.loading)
+		<-s.release
+		return s.stale, nil
+	default:
+		return s.latest, nil
+	}
+}
+
+func (*orderedReloadStore) ResolveDailyEdition(context.Context, string, string, string, string, *sampler.Snapshot, bool) (lexicon.DailyResolution, error) {
+	return lexicon.DailyResolution{}, nil
 }
 
 func TestReloaderSkipsMaterializationWithIncompleteSnapshot(t *testing.T) {

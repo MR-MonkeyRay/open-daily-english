@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -37,6 +38,7 @@ type Reloader struct {
 	pollInterval   time.Duration
 	snapPtr        atomic.Pointer[sampler.Snapshot]
 	reloadFailures atomic.Uint64
+	reloadMu       sync.Mutex
 }
 
 // NewReloader constructs a Reloader without starting background goroutines.
@@ -88,6 +90,15 @@ func (r *Reloader) Start(ctx context.Context) {
 // the database was rebuilt) also reloads; version 0 means the marker is absent
 // and keeps the current Snapshot.
 func (r *Reloader) CheckAndReloadOnce(ctx context.Context) bool {
+	// The poller and an ETL completion notification can arrive together. Keep
+	// version check, load, and swap in one critical section so an older load
+	// cannot overwrite a newer snapshot.
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	if ctx.Err() != nil {
+		return false
+	}
+
 	cur := r.snapPtr.Load()
 	var curVer uint64
 	if cur != nil {

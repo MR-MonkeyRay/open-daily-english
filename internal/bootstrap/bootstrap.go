@@ -1,0 +1,165 @@
+// Package bootstrap supervises ode-etl during API server startup.
+package bootstrap
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"strconv"
+	"time"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
+)
+
+// Result is the machine-readable result of ode-etl --bootstrap.
+type Result struct {
+	Bootstrap       string `json:"bootstrap"`
+	DatasetVersion  uint64 `json:"dataset_version"`
+	UpstreamPending bool   `json:"upstream_pending"`
+	UpstreamMode    string `json:"upstream_mode"`
+}
+
+// Executor runs an ETL command. It is implemented by CommandExecutor and test fakes.
+type Executor interface {
+	Run(context.Context, config.BootstrapConfig, bool) (Result, error)
+}
+
+// Reloader reloads the in-memory dataset after a successful background import.
+type Reloader interface {
+	CheckAndReloadOnce(context.Context) bool
+}
+
+// CommandExecutor runs ode-etl as a directly supervised child process.
+type CommandExecutor struct {
+	Stderr    io.Writer
+	WaitDelay time.Duration
+}
+
+// Run invokes ode-etl and parses its JSON stdout for bootstrap runs.
+func (e CommandExecutor) Run(ctx context.Context, cfg config.BootstrapConfig, bootstrap bool) (Result, error) {
+	args := []string{"--config", cfg.ETLConfig}
+	if bootstrap {
+		args = append(args, "--bootstrap")
+	}
+	// ode-etl takes whole seconds; round a fractional timeout up, not down to "fail fast".
+	wholeSeconds := int64(cfg.LockTimeout / time.Second)
+	if cfg.LockTimeout > 0 && cfg.LockTimeout%time.Second != 0 {
+		wholeSeconds++
+	}
+	args = append(args, "--mode", cfg.Mode, "--lock-timeout", strconv.FormatInt(wholeSeconds, 10))
+	cmd := exec.CommandContext(ctx, cfg.ETLCommand, args...)
+	cmd.Cancel = func() error {
+		err := cmd.Process.Signal(os.Interrupt)
+		if errors.Is(err, os.ErrProcessDone) {
+			return nil
+		}
+		return err
+	}
+	cmd.WaitDelay = e.WaitDelay
+	if cmd.WaitDelay == 0 {
+		cmd.WaitDelay = 5 * time.Second
+	}
+	cmd.Stderr = e.Stderr
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		return Result{}, fmt.Errorf("run %s: %w", cfg.ETLCommand, err)
+	}
+	if !bootstrap {
+		return Result{}, nil
+	}
+	var result Result
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		return Result{}, fmt.Errorf("parse %s bootstrap result: %w", cfg.ETLCommand, err)
+	}
+	return result, nil
+}
+
+// Prepare runs synchronous bootstrap when it is enabled and its files are available.
+// The bool reports whether the ETL command was run.
+func Prepare(ctx context.Context, cfg config.BootstrapConfig, executor Executor) (Result, bool) {
+	if !cfg.Enabled {
+		slog.InfoContext(ctx, "Dataset bootstrap skipped", "reason", "disabled in configuration")
+		return Result{}, false
+	}
+	if info, err := os.Stat(cfg.ETLConfig); err != nil || !info.Mode().IsRegular() {
+		reason := "writer config not mounted as a regular file"
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			reason = err.Error()
+		}
+		slog.InfoContext(ctx, "Dataset bootstrap skipped", "reason", reason, "etl_config", cfg.ETLConfig)
+		return Result{}, false
+	}
+	resolvedCommand, err := exec.LookPath(cfg.ETLCommand)
+	if err != nil {
+		slog.InfoContext(ctx, "Dataset bootstrap skipped", "reason", "ETL command not found or not executable", "etl_command", cfg.ETLCommand)
+		return Result{}, false
+	}
+	info, err := os.Stat(resolvedCommand)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		reason := "ETL command not found or not executable"
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			reason = err.Error()
+		}
+		slog.InfoContext(ctx, "Dataset bootstrap skipped", "reason", reason, "etl_command", cfg.ETLCommand)
+		return Result{}, false
+	}
+	cfg.ETLCommand = resolvedCommand
+
+	result, err := executor.Run(ctx, cfg, true)
+	if ctx.Err() != nil {
+		slog.InfoContext(ctx, "Dataset bootstrap stopped", "error", ctx.Err())
+		return Result{}, true
+	}
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 75 {
+			slog.WarnContext(ctx, "Dataset bootstrap skipped because another ETL run holds the lock",
+				"command", manualCommand(cfg.Mode))
+			return Result{}, true
+		}
+		slog.ErrorContext(ctx, "Dataset bootstrap failed; run the ETL manually",
+			"error", err, "command", manualCommand(cfg.Mode))
+		return Result{}, true
+	}
+	slog.InfoContext(ctx, "Dataset bootstrap completed", "status", result.Bootstrap,
+		"dataset_version", result.DatasetVersion, "upstream_pending", result.UpstreamPending)
+	return result, true
+}
+
+// StartUpstream starts the pending upstream import in the background.
+func StartUpstream(ctx context.Context, cfg config.BootstrapConfig, executor Executor, reloader Reloader) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, err := executor.Run(ctx, cfg, false)
+		if err == nil {
+			slog.InfoContext(ctx, "Background upstream import completed", "mode", cfg.Mode)
+			reloader.CheckAndReloadOnce(ctx)
+			return
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 75 {
+			slog.WarnContext(ctx, "Background upstream import skipped because another ETL run holds the lock",
+				"command", manualCommand(cfg.Mode))
+			return
+		}
+		if ctx.Err() != nil {
+			slog.InfoContext(ctx, "Background upstream import stopped", "error", err)
+			return
+		}
+		slog.ErrorContext(ctx, "Background upstream import failed; run the ETL manually",
+			"error", err, "command", manualCommand(cfg.Mode))
+	}()
+	return done
+}
+
+func manualCommand(mode string) string {
+	return "docker compose exec api-server ode-etl --mode " + mode
+}

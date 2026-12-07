@@ -71,13 +71,23 @@ type StatsConfig struct {
 	HourlyRetentionHours int           `yaml:"hourly_retention_hours"`
 }
 
+// BootstrapConfig configures first-start dataset initialization with ode-etl.
+type BootstrapConfig struct {
+	Enabled     bool          `yaml:"enabled"`
+	Mode        string        `yaml:"mode"`
+	ETLCommand  string        `yaml:"etl_command"`
+	ETLConfig   string        `yaml:"etl_config"`
+	LockTimeout time.Duration `yaml:"lock_timeout"`
+}
+
 // Config aggregates all YAML configuration sections for the API server.
 type Config struct {
-	Server   ServerConfig   `yaml:"server"`
-	Database DatabaseConfig `yaml:"database"`
-	Lexicon  LexiconConfig  `yaml:"lexicon"`
-	Security SecurityConfig `yaml:"security"`
-	Stats    StatsConfig    `yaml:"stats"`
+	Server    ServerConfig    `yaml:"server"`
+	Database  DatabaseConfig  `yaml:"database"`
+	Lexicon   LexiconConfig   `yaml:"lexicon"`
+	Security  SecurityConfig  `yaml:"security"`
+	Stats     StatsConfig     `yaml:"stats"`
+	Bootstrap BootstrapConfig `yaml:"bootstrap"`
 }
 
 // Default returns a Config populated with production-ready baseline settings.
@@ -122,6 +132,13 @@ func Default() Config {
 			RefreshInterval:      10 * time.Minute,
 			RetentionDays:        400,
 			HourlyRetentionHours: 168,
+		},
+		Bootstrap: BootstrapConfig{
+			Enabled:     true,
+			Mode:        "full",
+			ETLCommand:  "/usr/local/bin/ode-etl",
+			ETLConfig:   "/etc/open-daily-english/etl.yaml",
+			LockTimeout: 10 * time.Minute,
 		},
 	}
 }
@@ -253,6 +270,18 @@ func (c *Config) Validate() error {
 	}
 	if c.Stats.HourlyRetentionHours > 744 {
 		return errors.New("stats.hourly_retention_hours must be at most 744")
+	}
+	if c.Bootstrap.Mode != "seed" && c.Bootstrap.Mode != "incremental" && c.Bootstrap.Mode != "full" {
+		return fmt.Errorf("bootstrap.mode must be seed, incremental, or full, got %q", c.Bootstrap.Mode)
+	}
+	if strings.TrimSpace(c.Bootstrap.ETLCommand) == "" {
+		return errors.New("bootstrap.etl_command must not be empty")
+	}
+	if strings.TrimSpace(c.Bootstrap.ETLConfig) == "" {
+		return errors.New("bootstrap.etl_config must not be empty")
+	}
+	if c.Bootstrap.LockTimeout < 0 {
+		return errors.New("bootstrap.lock_timeout must be non-negative")
 	}
 	var prefixes []netip.Prefix
 	for _, cidr := range c.Security.TrustedProxyCIDRs {

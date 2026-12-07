@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/MR-MonkeyRay/open-daily-english/internal/bootstrap"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
@@ -52,6 +54,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	fs.SetOutput(io.Discard)
 	configPath := fs.String("config", defaultConfigPath(), "Path to YAML configuration file")
 	showVersion := fs.Bool("version", false, "Print version information and exit")
+	healthcheck := fs.Bool("healthcheck", false, "Check /readyz and exit")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
@@ -68,6 +71,9 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
+	}
+	if *healthcheck {
+		return runHealthcheck(ctx, cfg)
 	}
 
 	warnIfDefaultDailySecretSalt(cfg.Lexicon.DailySecretSalt)
@@ -103,15 +109,34 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		)
 	}
 
+	etlExecutor := bootstrap.CommandExecutor{Stderr: os.Stderr}
+	bootstrapResult, _ := bootstrap.Prepare(ctx, cfg.Bootstrap, etlExecutor)
+	if ctx.Err() != nil {
+		return nil
+	}
+
 	mgr := store.NewReloader(db, clk, cfg.Lexicon.DailySecretSalt, cfg.Lexicon.ReloadPollInterval)
 	if err := mgr.Init(ctx); err != nil {
-		return fmt.Errorf("load initial snapshot: %w", err)
+		return fmt.Errorf("load initial snapshot (mount etl.yaml for automatic bootstrap or run ode-etl manually): %w", err)
 	}
 	// Stop the reloader whenever run returns, not only when the caller cancels;
 	// this deferred cancel runs before the database is closed.
 	workerCtx, stopWorkers := context.WithCancel(ctx)
-	defer stopWorkers()
+	var upstreamDone <-chan struct{}
+	defer func() {
+		stopWorkers()
+		if upstreamDone != nil {
+			select {
+			case <-upstreamDone:
+			case <-time.After(6 * time.Second):
+				slog.Warn("Timed out waiting for background upstream import to stop")
+			}
+		}
+	}()
 	mgr.Start(workerCtx)
+	if bootstrapResult.UpstreamPending {
+		upstreamDone = bootstrap.StartUpstream(workerCtx, cfg.Bootstrap, etlExecutor, mgr)
+	}
 
 	stats := usagestats.New(usagestats.Options{
 		Enabled:              cfg.Stats.Enabled,
@@ -183,6 +208,48 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		return err
 	}
+}
+
+func runHealthcheck(ctx context.Context, cfg config.Config) error {
+	url := healthcheckURL(cfg.Server)
+	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(checkCtx, http.MethodGet, url, nil)
+	if err != nil {
+		return fmt.Errorf("create healthcheck request: %w", err)
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("GET %s: %w", url, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return fmt.Errorf("GET %s: status %s", url, resp.Status)
+	}
+	if err := resp.Body.Close(); err != nil {
+		return fmt.Errorf("close GET %s response: %w", url, err)
+	}
+	return nil
+}
+
+func healthcheckURL(server config.ServerConfig) string {
+	host := server.Host
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	return "http://" + net.JoinHostPort(host, fmt.Sprint(server.Port)) + "/readyz"
 }
 
 // Bound process shutdown even if a filesystem syscall inside Flush stalls.
