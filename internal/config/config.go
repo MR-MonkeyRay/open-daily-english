@@ -61,12 +61,23 @@ type SecurityConfig struct {
 	RateLimit            RateLimitConfig `yaml:"rate_limit"`
 }
 
+// StatsConfig configures in-process public usage statistics and optional JSON-file persistence.
+type StatsConfig struct {
+	Enabled              bool          `yaml:"enabled"`
+	DataFile             string        `yaml:"data_file"`
+	FlushInterval        time.Duration `yaml:"flush_interval"`
+	RefreshInterval      time.Duration `yaml:"refresh_interval"`
+	RetentionDays        int           `yaml:"retention_days"`
+	HourlyRetentionHours int           `yaml:"hourly_retention_hours"`
+}
+
 // Config aggregates all YAML configuration sections for the API server.
 type Config struct {
 	Server   ServerConfig   `yaml:"server"`
 	Database DatabaseConfig `yaml:"database"`
 	Lexicon  LexiconConfig  `yaml:"lexicon"`
 	Security SecurityConfig `yaml:"security"`
+	Stats    StatsConfig    `yaml:"stats"`
 }
 
 // Default returns a Config populated with production-ready baseline settings.
@@ -104,6 +115,13 @@ func Default() Config {
 				RequestsPerSecond: 25,
 				Burst:             50,
 			},
+		},
+		Stats: StatsConfig{
+			Enabled:              true,
+			FlushInterval:        5 * time.Minute,
+			RefreshInterval:      10 * time.Minute,
+			RetentionDays:        400,
+			HourlyRetentionHours: 168,
 		},
 	}
 }
@@ -217,6 +235,24 @@ func (c *Config) Validate() error {
 	}
 	if rl := c.Security.RateLimit; rl.Enabled && (!(rl.RequestsPerSecond > 0) || math.IsInf(rl.RequestsPerSecond, 1) || rl.Burst < 1) {
 		return errors.New("security.rate_limit requires positive requests_per_second and burst >= 1 when enabled")
+	}
+	if c.Stats.FlushInterval < 30*time.Second {
+		return errors.New("stats.flush_interval must be at least 30s")
+	}
+	if c.Stats.RefreshInterval < time.Minute {
+		return errors.New("stats.refresh_interval must be at least 1m")
+	}
+	if c.Stats.RetentionDays < 366 {
+		return errors.New("stats.retention_days must be at least 366")
+	}
+	if c.Stats.RetentionDays > 3660 {
+		return errors.New("stats.retention_days must be at most 3660")
+	}
+	if c.Stats.HourlyRetentionHours < 144 {
+		return errors.New("stats.hourly_retention_hours must be at least 144")
+	}
+	if c.Stats.HourlyRetentionHours > 744 {
+		return errors.New("stats.hourly_retention_hours must be at most 744")
 	}
 	var prefixes []netip.Prefix
 	for _, cidr := range c.Security.TrustedProxyCIDRs {

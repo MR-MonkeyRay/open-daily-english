@@ -41,7 +41,7 @@ etl-seed: deploy-init
 	PYTHONPATH=scripts $(PYTHON) scripts/run_etl.py --config deployments/configs/etl.yaml --mode seed
 
 deploy-init:
-	mkdir -p deployments/data/etl
+	mkdir -p deployments/data/api deployments/data/etl
 	[ -f deployments/configs/api.yaml ] || cp deployments/configs/api.example.yaml deployments/configs/api.yaml
 	[ -f deployments/configs/etl.yaml ] || cp deployments/configs/etl.example.yaml deployments/configs/etl.yaml
 

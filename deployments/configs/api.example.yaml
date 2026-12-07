@@ -58,6 +58,20 @@ lexicon:
   # 后台轮询 dataset_meta.version 检测词库零停机热更新的间隔（最小 100ms，示例：30s、60s、5m）
   reload_poll_interval: 60s
 
+stats:
+  # 是否采集公开页面所需的匿名聚合使用统计；关闭后请求路径为低成本空操作
+  enabled: true
+  # 本地 JSON 数据文件；每个 API 实例必须使用独立文件。留空字符串表示仅保存在内存中
+  data_file: "/var/lib/open-daily-english/stats.json"
+  # 脏数据刷入 JSON 文件的间隔（最小 30s；写入失败时服务继续以内存模式运行并重试）
+  flush_interval: 5m
+  # 公开统计视图与数据库派生摘要的后台刷新间隔（最小 1m）
+  refresh_interval: 10m
+  # 日聚合桶保留天数（最小 366，最大 3660）
+  retention_days: 400
+  # 小时聚合桶保留小时数（最小 144，最大 744）
+  hourly_retention_hours: 168
+
 security:
   # CORS 允许的跨域来源（可选内容：默认 "*" 允许所有公共来源，或指定前端站点源如 "https://english.example.com"）
   cors_allow_origin: "*"

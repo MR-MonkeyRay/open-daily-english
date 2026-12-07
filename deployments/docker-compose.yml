@@ -2,7 +2,7 @@ name: open-daily-english
 
 # 自包含生产部署编排文件（直接拉取 GitHub Container Registry 官方镜像）
 # - 挂载说明：统一使用当前 deployments/ 目录下的相对路径挂载，不创建 Docker 命名数据卷（volumes）
-# - 权限说明：所有容器默认强制以非特权用户 "1000:1000" 运行（宿主机 ./data/etl 目录需具备 1000:1000 写权限）
+# - 权限说明：所有容器默认强制以非特权用户 "1000:1000" 运行（宿主机 ./data/api 与 ./data/etl 目录需具备 1000:1000 写权限）
 # - 网络说明：所有服务使用宿主机网络（network_mode: host），不再做端口映射，监听端口直接占用宿主机端口：
 #   10620 为前端网关（web-gateway，监听所有网卡），10621 为后端接口服务（api-server，监听地址取 api.yaml 的 server.host）。
 #   网关经 127.0.0.1:10621 转发 API；api.yaml 的 server.host 请保持 "127.0.0.1"，
@@ -13,7 +13,7 @@ name: open-daily-english
 #   例如 `ODE_VERSION=v0.1.4 docker compose up -d`；升级到最新版本执行 `docker compose pull` 后再 `docker compose up -d`
 #
 # 快速启动步骤（在 deployments/ 目录下执行）：
-#   mkdir -p data/etl
+#   mkdir -p data/api data/etl
 #   cp configs/api.example.yaml configs/api.yaml
 #   cp configs/etl.example.yaml configs/etl.yaml
 #   docker compose --profile etl run --rm etl-worker
@@ -27,9 +27,12 @@ services:
     user: "1000:1000"
     # 重启策略（可选值：unless-stopped | always | on-failure | "no"）
     restart: unless-stopped
+    # HTTP 排空 8s + 最终统计刷盘 3s
+    stop_grace_period: 15s
     network_mode: host
     volumes:
       - ./configs/api.yaml:/etc/open-daily-english/api.yaml:ro
+      - ./data/api:/var/lib/open-daily-english
     extra_hosts:
       # 兼容数据库地址仍填写 host.docker.internal 的旧配置（新配置直接填 127.0.0.1）
       - "host.docker.internal:host-gateway"

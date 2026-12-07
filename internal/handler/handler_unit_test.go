@@ -23,6 +23,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/usagestats"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 	"github.com/google/go-cmp/cmp"
 )
@@ -272,6 +273,160 @@ func TestRandomWordsPool(t *testing.T) {
 		})
 	}
 }
+
+func TestUsageStatsRequestRules(t *testing.T) {
+	clk := &usageTestClock{now: time.Date(2026, 11, 29, 12, 34, 0, 0, time.UTC)}
+	newMux := func(st *memStore, snap *sampler.Snapshot) (http.Handler, *usagestats.Collector) {
+		usage := usagestats.New(usagestats.Options{Enabled: true, Clock: clk})
+		return handler.New(st, memSnapProvider{snap: snap}, clk, handler.Options{UsageStats: usage}).Routes(), usage
+	}
+	endpointCount := func(t *testing.T, usage *usagestats.Collector, endpoint string) uint64 {
+		t.Helper()
+		summary := usage.Snapshot().Summarize("24h", clk.Now())
+		for _, item := range summary.ByEndpoint {
+			if item.Name == endpoint {
+				return item.Count
+			}
+		}
+		return 0
+	}
+
+	t.Run("GET 2xx and canonical format", func(t *testing.T) {
+		mux, usage := newMux(newMemStore(), buildMemSnapshot())
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/daily.yaml", nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if got := endpointCount(t, usage, "daily"); got != 1 {
+			t.Fatalf("daily count = %d, want 1", got)
+		}
+		summary := usage.Snapshot().Summarize("24h", clk.Now())
+		if len(summary.ByFormat) != 1 || summary.ByFormat[0].Name != "yaml" || summary.ByFormat[0].Count != 1 {
+			t.Fatalf("by_format = %+v, want yaml=1", summary.ByFormat)
+		}
+		calendar := httptest.NewRecorder()
+		mux.ServeHTTP(calendar, httptest.NewRequest(http.MethodGet, "/api/v1/daily/calendar", nil))
+		if got := endpointCount(t, usage, "daily_calendar"); got != 1 {
+			t.Fatalf("daily_calendar count = %d, want 1", got)
+		}
+	})
+
+	t.Run("HEAD errors and excluded routes", func(t *testing.T) {
+		mux, usage := newMux(newMemStore(), buildMemSnapshot())
+		first := httptest.NewRecorder()
+		mux.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/api/v1/dictionary/serendipity", nil))
+		conditional := httptest.NewRequest(http.MethodGet, "/api/v1/dictionary/serendipity", nil)
+		conditional.Header.Set("If-None-Match", first.Header().Get("ETag"))
+		conditionalRec := httptest.NewRecorder()
+		mux.ServeHTTP(conditionalRec, conditional)
+		if conditionalRec.Code != http.StatusNotModified {
+			t.Fatalf("conditional status = %d, want 304", conditionalRec.Code)
+		}
+		for _, tc := range []struct{ method, path string }{
+			{http.MethodHead, "/api/v1/daily"},
+			{http.MethodGet, "/api/v1/dictionary/missing"},
+			{http.MethodGet, "/api/v1/meta"},
+			{http.MethodGet, "/metrics"},
+			{http.MethodGet, "/livez"},
+		} {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		}
+		if got := usage.Snapshot().Summarize("24h", clk.Now()).TotalRequests; got != 1 {
+			t.Fatalf("total requests = %d, want 1 (only initial 200)", got)
+		}
+	})
+
+	t.Run("lookup alias merges and core gating", func(t *testing.T) {
+		clk.now = time.Date(2026, 11, 29, 12, 34, 0, 0, time.UTC)
+		properCore := sampler.NewSnapshot(1, 2, 0, 0, "", []sampler.WordEntry{
+			{ID: 1, DailyEligible: true}, {ID: 2},
+		}, nil)
+		mux, usage := newMux(newMemStore(), properCore)
+		for i, path := range []string{"/api/v1/dictionary/serendipity", "/api/v1/words/serendipity", "/api/v1/dictionary/serendipity"} {
+			if i == 2 {
+				clk.now = clk.now.Add(time.Hour)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		}
+		summary := usage.Snapshot().Summarize("24h", clk.Now())
+		if got := endpointCount(t, usage, "dictionary_lookup"); got != 3 {
+			t.Fatalf("dictionary_lookup count = %d, want 3", got)
+		}
+		if len(summary.HotWords) != 1 || summary.HotWords[0].Name != "serendipity" || summary.HotWords[0].Count != 3 {
+			t.Fatalf("hot words = %+v, want serendipity=3", summary.HotWords)
+		}
+		if summary.HotWords[0].CEFR == nil || *summary.HotWords[0].CEFR != "C1" {
+			t.Fatalf("hot word CEFR = %v, want C1", summary.HotWords[0].CEFR)
+		}
+
+		nonCoreStore := newMemStore()
+		nonCoreStore.words[2] = lexicon.Word{ID: 2, Word: "outsider", CEFR: "B2"}
+		mux, usage = newMux(nonCoreStore, properCore)
+		for i := range 3 {
+			if i == 2 {
+				clk.now = clk.now.Add(time.Hour)
+			}
+			mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/dictionary/outsider", nil))
+		}
+		if words := usage.Snapshot().Summarize("24h", clk.Now()).HotWords; len(words) != 0 {
+			t.Fatalf("non-core hot words = %+v, want none", words)
+		}
+
+		// No eligible word: core sampling falls back to all words, so lookups
+		// must not feed the hot-word list.
+		fallback := sampler.NewSnapshot(1, 1, 0, 0, "", []sampler.WordEntry{{ID: 1}}, nil)
+		mux, usage = newMux(newMemStore(), fallback)
+		for i := range 3 {
+			if i == 2 {
+				clk.now = clk.now.Add(time.Hour)
+			}
+			mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/dictionary/serendipity", nil))
+		}
+		if words := usage.Snapshot().Summarize("24h", clk.Now()).HotWords; len(words) != 0 {
+			t.Fatalf("fallback pool hot words = %+v, want none", words)
+		}
+	})
+
+	t.Run("random filters require non-empty response and are whitelisted", func(t *testing.T) {
+		clk.now = time.Date(2026, 11, 29, 12, 34, 0, 0, time.UTC)
+		st := newMemStore()
+		mux, usage := newMux(st, buildMemSnapshot())
+		for i := range 3 {
+			if i == 2 {
+				clk.now = clk.now.Add(time.Hour)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/words/random?cefr=C1&tag=ielts,unknown&seed=a", nil))
+		}
+		// Valid empty-result filters cross the threshold but must still not be recorded.
+		for i := range 3 {
+			if i == 2 {
+				clk.now = clk.now.Add(time.Hour)
+			}
+			mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/words/random?cefr=C2&tag=gre&seed=b", nil))
+		}
+		summary := usage.Snapshot().Summarize("24h", clk.Now())
+		if len(summary.HotFilters.CEFR) != 1 || summary.HotFilters.CEFR[0].Name != "C1" || summary.HotFilters.CEFR[0].Count != 3 {
+			t.Fatalf("CEFR filters = %+v, want C1=3", summary.HotFilters.CEFR)
+		}
+		if len(summary.HotFilters.Tags) != 1 || summary.HotFilters.Tags[0].Name != "ielts" || summary.HotFilters.Tags[0].Count != 3 {
+			t.Fatalf("tag filters = %+v, want ielts=3", summary.HotFilters.Tags)
+		}
+		for _, item := range summary.HotFilters.Tags {
+			if item.Name == "unknown" || item.Name == "gre" {
+				t.Fatalf("unexpected tag filter recorded: %+v", summary.HotFilters.Tags)
+			}
+		}
+	})
+}
+
+type usageTestClock struct {
+	now time.Time
+}
+
+func (c *usageTestClock) Now() time.Time       { return c.now }
+func (c *usageTestClock) TimezoneName() string { return "UTC" }
 
 func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
 	shLoc, err := time.LoadLocation("Asia/Shanghai")

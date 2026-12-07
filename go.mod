@@ -7,6 +7,7 @@ toolchain go1.27.4
 require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/google/go-cmp v0.7.0
+	github.com/google/renameio/v2 v2.0.2
 	go.yaml.in/yaml/v4 v4.0.0
 )
 

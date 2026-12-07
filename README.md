@@ -73,13 +73,13 @@ mysql -h "$MYSQL_HOST" -P 3306 -u root -p --database="$DB_NAME" < scripts/schema
 
 ```bash
 cd deployments
-mkdir -p data/etl
+mkdir -p data/api data/etl
 cp configs/api.example.yaml configs/api.yaml
 cp configs/etl.example.yaml configs/etl.yaml
 
 # 1. 编辑 configs/api.yaml 与 configs/etl.yaml 填入外部数据库连接地址与对应密码
 # 2. 所有容器默认以 1000:1000 非特权用户运行；若宿主机当前账号非 1000:1000，请授权数据目录可写：
-chown -R 1000:1000 data/etl
+chown -R 1000:1000 data/api data/etl
 
 # 3. 执行一次性词库初始化导入与完整性校验（默认 seed 模式无需外网下载，完成后自动退出）
 docker compose --profile etl run --rm etl-worker

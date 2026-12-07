@@ -19,6 +19,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/formatter"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/usagestats"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
@@ -84,6 +85,7 @@ type Options struct {
 	RateLimitEnabled     bool
 	RateLimitRPS         float64
 	RateLimitBurst       int
+	UsageStats           *usagestats.Collector
 }
 
 // API serves the auth-free public REST endpoints for Open Daily English.
@@ -98,6 +100,7 @@ type API struct {
 	health         healthState
 	dailyCache     dailyCache
 	metrics        apiMetrics
+	usageStats     *usagestats.Collector
 }
 
 // New constructs an API handler wired to db, mgr, clk, and opts.
@@ -128,6 +131,7 @@ func New(
 		corsOrigin:     corsOrigin,
 		trustedProxies: opts.TrustedProxyPrefixes,
 		limiter:        lim,
+		usageStats:     opts.UsageStats,
 		metrics: apiMetrics{
 			requests:  make(map[requestSeries]uint64),
 			durations: make(map[string]*durationHistogram),
@@ -254,6 +258,7 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "daily", format)
 
 	includeSet, ipaVar, includeEx, err := parseProjectionParams(query)
 	if err != nil {
@@ -326,6 +331,7 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "daily_history", format)
 
 	now := a.clk.Now()
 	today := clock.FormatDate(now)
@@ -378,6 +384,7 @@ func (a *API) handleDailyCalendar(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "daily_calendar", format)
 
 	now := a.clk.Now()
 	today := clock.FormatDate(now)
@@ -441,6 +448,7 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "random_words", format)
 
 	pool, specified := query["pool"]
 	if specified && (len(pool) != 1 || (pool[0] != "core" && pool[0] != "all")) {
@@ -515,6 +523,12 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 		writeServerError(w, r, http.StatusInternalServerError, "Word Query Error", "random words query", err)
 		return
 	}
+	if len(words) > 0 {
+		if u := usageForRequest(r); u != nil {
+			u.event.CEFR = mapKeys(cefrSet)
+			u.event.Tags = mapKeys(tagSet)
+		}
+	}
 	for i := range words {
 		words[i] = lexicon.ProjectWord(words[i], includeSet, ipaVar)
 	}
@@ -544,6 +558,7 @@ func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "random_quotes", format)
 
 	count, err := parseIntParam(query, "count", 1, 1, 20)
 	if err != nil {
@@ -623,6 +638,7 @@ func (a *API) handleWordSearch(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "dictionary_search", format)
 
 	rawQ := strings.TrimSpace(query.Get("q"))
 	if countASCIILetters(rawQ) < 3 {
@@ -689,6 +705,7 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "dictionary_lookup", format)
 
 	includeSet, ipaVar, includeEx, err := parseProjectionParams(query)
 	if err != nil {
@@ -709,6 +726,11 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
 	if item == nil {
 		formatter.WriteProblem(w, http.StatusNotFound, "Word Not Found", fmt.Sprintf("no entry matched %q", rawParam))
 		return
+	}
+	if u := usageForRequest(r); u != nil {
+		if snap := a.mgr.Snapshot(); snap != nil && snap.IsCoreWordID(item.ID) {
+			u.event.Word = &usagestats.WordHit{Headword: item.Word, CEFR: item.CEFR}
+		}
 	}
 
 	projected := lexicon.ProjectWord(*item, includeSet, ipaVar)
@@ -907,6 +929,17 @@ func parseCSVSet(raw string) map[string]bool {
 		if s != "" {
 			out[s] = true
 		}
+	}
+	return out
+}
+
+func mapKeys(set map[string]bool) []string {
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for key := range set {
+		out = append(out, key)
 	}
 	return out
 }

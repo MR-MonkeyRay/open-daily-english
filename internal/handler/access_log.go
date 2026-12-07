@@ -7,9 +7,29 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/usagestats"
 )
 
 const requestIDKey ctxKey = "ode_request_id"
+
+const usageRequestKey ctxKey = "ode_usage_request"
+
+type requestUsage struct {
+	event usagestats.Event
+}
+
+func usageForRequest(r *http.Request) *requestUsage {
+	u, _ := r.Context().Value(usageRequestKey).(*requestUsage)
+	return u
+}
+
+func setUsageRoute(r *http.Request, endpoint, format string) {
+	if u := usageForRequest(r); u != nil {
+		u.event.Endpoint = endpoint
+		u.event.Format = format
+	}
+}
 
 func requestID(ctx context.Context) string {
 	id, _ := ctx.Value(requestIDKey).(string)
@@ -73,12 +93,21 @@ func (a *API) observeRequest(mux *http.ServeMux) http.Handler {
 		w.Header().Set("X-Request-ID", id)
 
 		originalPath := r.URL.Path
-		r = withPathExtension(r.WithContext(context.WithValue(r.Context(), requestIDKey, id)))
+		ctx := context.WithValue(r.Context(), requestIDKey, id)
+		var usage *requestUsage
+		if a.usageStats != nil && a.usageStats.Enabled() && r.Method == http.MethodGet {
+			usage = &requestUsage{}
+			ctx = context.WithValue(ctx, usageRequestKey, usage)
+		}
+		r = withPathExtension(r.WithContext(ctx))
 		stats := &responseStats{ResponseWriter: w}
 		a.serveRequest(stats, r, clientIP, mux)
 		status := stats.status
 		if status == 0 {
 			status = http.StatusOK
+		}
+		if usage != nil && status >= 200 && status < 300 && usage.event.Endpoint != "" {
+			a.usageStats.Record(usage.event)
 		}
 		bodyBytes := stats.bytes
 		if r.Method == http.MethodHead {

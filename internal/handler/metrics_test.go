@@ -95,14 +95,17 @@ func TestMetricsExposition(t *testing.T) {
 	}
 
 	for name, want := range map[string]string{
-		"ode_http_requests_total":            "counter",
-		"ode_http_request_duration_seconds":  "histogram",
-		"ode_dataset_version":                "gauge",
-		"ode_snapshot_reload_failures_total": "counter",
-		"ode_readiness_probe_failures_total": "counter",
-		"ode_rate_limited_requests_total":    "counter",
-		"go_goroutines":                      "gauge",
-		"go_memstats_heap_inuse_bytes":       "gauge",
+		"ode_http_requests_total":             "counter",
+		"ode_http_request_duration_seconds":   "histogram",
+		"ode_dataset_version":                 "gauge",
+		"ode_snapshot_reload_failures_total":  "counter",
+		"ode_usage_stats_save_failures_total": "counter",
+		"ode_usage_stats_load_failures_total": "counter",
+		"ode_usage_stats_dropped_total":       "counter",
+		"ode_readiness_probe_failures_total":  "counter",
+		"ode_rate_limited_requests_total":     "counter",
+		"go_goroutines":                       "gauge",
+		"go_memstats_heap_inuse_bytes":        "gauge",
 	} {
 		if got := types[name]; got != want {
 			t.Errorf("%s type = %q, want %q", name, got, want)
