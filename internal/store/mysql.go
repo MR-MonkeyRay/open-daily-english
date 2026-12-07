@@ -85,7 +85,9 @@ func (s *MySQL) LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error) {
 
 	rows, err := s.db.QueryContext(
 		ctx,
-		`SELECT id, word_len, collins, COALESCE(cefr,''), COALESCE(ngsl_tier,''),
+		// Only core-pool headwords are kept, so skip sending the rest.
+		`SELECT id, CASE WHEN is_daily_eligible = 1 THEN word ELSE '' END,
+		        word_len, collins, COALESCE(cefr,''), COALESCE(ngsl_tier,''),
 		        pos_mask, COALESCE(tag_csv,''), is_daily_eligible
 		 FROM words ORDER BY id ASC`,
 	)
@@ -98,18 +100,23 @@ func (s *MySQL) LoadSnapshot(ctx context.Context) (*sampler.Snapshot, error) {
 	// initial capacity grow the index normally.
 	wordIndex := sampler.NewWordIndexBuilder(min(max(wordCnt, 64), 1_000_000))
 	var (
-		entry              sampler.WordEntry
-		cefr, ngsl, tagCSV sql.RawBytes
-		eligible           int
+		entry                        sampler.WordEntry
+		headword, cefr, ngsl, tagCSV sql.RawBytes
+		eligible                     int
 	)
 	for rows.Next() {
 		if err := rows.Scan(
-			&entry.ID, &entry.WordLen, &entry.Collins, &cefr, &ngsl,
+			&entry.ID, &headword, &entry.WordLen, &entry.Collins, &cefr, &ngsl,
 			&entry.POSMask, &tagCSV, &eligible,
 		); err != nil {
 			return nil, fmt.Errorf("scan word index row: %w", err)
 		}
 		entry.DailyEligible = eligible == 1
+		if entry.DailyEligible {
+			entry.Headword = string(headword)
+		} else {
+			entry.Headword = ""
+		}
 		entry.CEFR, entry.NGSLTier = string(cefr), string(ngsl)
 		entry.Tags = entry.Tags[:0]
 		for tag := range strings.SplitSeq(string(tagCSV), ",") {

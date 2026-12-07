@@ -158,10 +158,19 @@ func TestSampleWordsCorePool(t *testing.T) {
 
 func TestSnapshotCoreMembershipAndFallback(t *testing.T) {
 	snap := sampler.NewSnapshot(1, 3, 0, 0, "", []sampler.WordEntry{
-		{ID: 42, DailyEligible: true}, {ID: 7}, {ID: 11, DailyEligible: true},
+		{ID: 42, Headword: "zebra", DailyEligible: true}, {ID: 7, Headword: "tail"},
+		{ID: 11, Headword: "apple", DailyEligible: true},
 	}, nil)
 	if snap.DailyPoolFallback {
 		t.Fatal("DailyPoolFallback = true, want false for a proper subset")
+	}
+	for _, tc := range []struct {
+		headword string
+		want     bool
+	}{{"apple", true}, {"zebra", true}, {"tail", false}, {"Apple", false}, {"", false}} {
+		if got := snap.IsCoreHeadword(tc.headword); got != tc.want {
+			t.Errorf("IsCoreHeadword(%q) = %t, want %t", tc.headword, got, tc.want)
+		}
 	}
 	for _, tc := range []struct {
 		id   uint32
@@ -178,6 +187,13 @@ func TestSnapshotCoreMembershipAndFallback(t *testing.T) {
 	}
 	if fallback.IsCoreWordID(1) {
 		t.Error("IsCoreWordID(1) = true for fallback pool, want false")
+	}
+	if fallback.IsCoreHeadword("anything") {
+		t.Error("IsCoreHeadword(anything) = true for fallback pool, want false")
+	}
+	var nilSnapshot *sampler.Snapshot
+	if nilSnapshot.IsCoreHeadword("anything") {
+		t.Error("nil Snapshot.IsCoreHeadword(anything) = true, want false")
 	}
 
 	// Every word eligible: the core pool is the whole corpus, not a fallback.

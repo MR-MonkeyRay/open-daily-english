@@ -205,6 +205,29 @@ func TestMySQLFetchDatasetVersionLive(t *testing.T) {
 	}
 }
 
+func TestMySQLSnapshotCoreHeadwordsLive(t *testing.T) {
+	db := openLiveStore(t)
+	snap := liveSnapshot(t, db)
+	if snap.DailyPoolFallback {
+		t.Skip("seed database has no real daily-eligible core pool")
+	}
+	words, err := db.FetchWordsByIDs(t.Context(), snap.DailyWordIDs, false)
+	if err != nil {
+		t.Fatalf("FetchWordsByIDs(core IDs) error = %v", err)
+	}
+	if len(words) != len(snap.DailyWordIDs) {
+		t.Fatalf("fetched %d words for %d core IDs", len(words), len(snap.DailyWordIDs))
+	}
+	for _, word := range words {
+		if !snap.IsCoreHeadword(word.Word) {
+			t.Errorf("IsCoreHeadword(%q) = false for daily-eligible word ID %d", word.Word, word.ID)
+		}
+	}
+	if snap.IsCoreHeadword("odezznomatch987654321") {
+		t.Error("IsCoreHeadword(missing) = true, want false")
+	}
+}
+
 func TestMySQLFetchDailyHistoryLiveOrderingAndLimit(t *testing.T) {
 	db := openLiveStore(t)
 	snap := liveSnapshot(t, db)

@@ -88,6 +88,12 @@ func (s Snapshot) TodayRequests(now time.Time) uint64 {
 // Summarize calculates one contract range exclusively from the copied buckets.
 // Unknown ranges and disabled snapshots return nil. The empty range selects 7d.
 func (s Snapshot) Summarize(rangeName string, now time.Time) *Summary {
+	return s.SummarizeWithWordFilter(rangeName, now, nil)
+}
+
+// SummarizeWithWordFilter restricts the hot-word ranking to eligible headwords.
+// A nil filter leaves the collected words unrestricted.
+func (s Snapshot) SummarizeWithWordFilter(rangeName string, now time.Time, eligible func(string) bool) *Summary {
 	if !s.enabled {
 		return nil
 	}
@@ -160,7 +166,7 @@ func (s Snapshot) Summarize(rangeName string, now time.Time) *Summary {
 	}
 	out.HotFilters.CEFR = sortedThresholdCounts(a.cefr, a.cefrBuckets, minimum)
 	out.HotFilters.Tags = sortedThresholdCounts(a.tags, a.tagBuckets, minimum)
-	out.HotWords = sortedHotWords(a.words, a.wordBuckets, minimum)
+	out.HotWords = sortedHotWords(a.words, a.wordBuckets, minimum, eligible)
 	return out
 }
 
@@ -598,10 +604,10 @@ func sortNameCounts(items []NameCount) {
 	})
 }
 
-func sortedHotWords(words map[string]wordCount, buckets map[string]uint64, minimum uint64) []HotWord {
+func sortedHotWords(words map[string]wordCount, buckets map[string]uint64, minimum uint64, eligible func(string) bool) []HotWord {
 	items := make([]HotWord, 0, len(words))
 	for name, hit := range words {
-		if hit.Count < minimum || buckets[name] < 2 {
+		if hit.Count < minimum || buckets[name] < 2 || (eligible != nil && !eligible(name)) {
 			continue
 		}
 		var cefr *string

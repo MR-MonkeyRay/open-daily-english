@@ -1086,7 +1086,7 @@ components:
           type: integer
         daily_pool_word_count:
           type: integer
-          description: Number of words in the core daily sampling pool.
+          description: Number of daily-eligible words, or all words if none are eligible. Hot words are not collected in the fallback case.
         cefr_levels: &statsFilterStats
           type: array
           description: Sorted by count descending, then name ascending; zero-count items are omitted.
@@ -1234,6 +1234,7 @@ components:
         hot_words:
           type: array
           maxItems: 10
+          description: Ranked only among core words in the lexicon snapshot at stats refresh, so a reload may take one refresh interval to affect the list.
           items:
             $ref: '#/components/schemas/StatsHotWord'
 

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +31,7 @@ var POSBitMap = map[string]uint16{
 // CEFR and NGSLTier are the database enum values.
 type WordEntry struct {
 	ID            uint32
+	Headword      string
 	WordLen       uint8
 	Collins       uint8
 	CEFR          string
@@ -100,6 +102,7 @@ type Snapshot struct {
 	// eligible has a real core pool equal to the whole corpus.
 	DailyPoolFallback bool
 	coreWordIDs       []uint32
+	coreHeadwords     []string
 	Quotes            []QuoteEntry
 	AllQuoteIDs       []uint32
 	CEFRStats         []lexicon.TagStat
@@ -168,6 +171,9 @@ func (b *WordIndexBuilder) Add(w WordEntry) {
 	if w.DailyEligible {
 		s.DailyWordIDs = append(s.DailyWordIDs, w.ID)
 		s.coreIndexes = append(s.coreIndexes, uint32(len(s.words)))
+		if w.Headword != "" {
+			s.coreHeadwords = append(s.coreHeadwords, w.Headword)
+		}
 	}
 	s.AllWordIDs = append(s.AllWordIDs, w.ID)
 
@@ -247,6 +253,8 @@ func (b *WordIndexBuilder) Snapshot(
 	if !s.DailyPoolFallback {
 		s.coreWordIDs = append([]uint32(nil), s.DailyWordIDs...)
 		sort.Slice(s.coreWordIDs, func(i, j int) bool { return s.coreWordIDs[i] < s.coreWordIDs[j] })
+		sort.Strings(s.coreHeadwords)
+		s.coreHeadwords = slices.Compact(s.coreHeadwords)
 	}
 	s.CEFRStats = sortedTagStats(b.cefrCounts, true)
 	s.CEFRStatsByCount = sortedTagStats(b.cefrCounts, false)
@@ -280,6 +288,16 @@ func (s *Snapshot) IsCoreWordID(id uint32) bool {
 	}
 	i := sort.Search(len(s.coreWordIDs), func(i int) bool { return s.coreWordIDs[i] >= id })
 	return i < len(s.coreWordIDs) && s.coreWordIDs[i] == id
+}
+
+// IsCoreHeadword reports whether headword belongs to the real daily-eligible
+// core pool. It returns false when the core pool fell back to all words.
+func (s *Snapshot) IsCoreHeadword(headword string) bool {
+	if s == nil || s.DailyPoolFallback {
+		return false
+	}
+	i := sort.SearchStrings(s.coreHeadwords, headword)
+	return i < len(s.coreHeadwords) && s.coreHeadwords[i] == headword
 }
 
 // HasWords reports whether the in-memory index contains any words.

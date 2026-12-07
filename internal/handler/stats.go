@@ -85,7 +85,7 @@ func (a *API) RunStatsRefresher(ctx context.Context) {
 }
 
 func (a *API) refreshStats(ctx context.Context) {
-	view := a.buildStatsView()
+	view := a.buildStatsView(a.mgr.Snapshot())
 	view.generation = 1
 	if prev := a.stats.view.Load(); prev != nil {
 		view.generation = prev.generation + 1
@@ -102,7 +102,7 @@ func (a *API) refreshStats(ctx context.Context) {
 	a.stats.view.Store(view)
 }
 
-func (a *API) buildStatsView() *statsView {
+func (a *API) buildStatsView(lexiconSnapshot *sampler.Snapshot) *statsView {
 	now := a.clk.Now()
 	view := &statsView{usage: statsUsage{
 		GeneratedAt:            now,
@@ -117,8 +117,9 @@ func (a *API) buildStatsView() *statsView {
 	view.usage.Persistence = snap.Persistence()
 	view.usage.Since = snap.Since(now)
 	view.usage.TodayRequests = snap.TodayRequests(now)
+	coreHeadword := lexiconSnapshot.IsCoreHeadword
 	for i, name := range statsRanges {
-		view.summaries[i] = snap.Summarize(name, now)
+		view.summaries[i] = snap.SummarizeWithWordFilter(name, now, coreHeadword)
 	}
 	return view
 }
@@ -174,7 +175,7 @@ func (a *API) encodedStats(key statsRepresentation) (encodedResponse, *sampler.S
 	view := state.view.Load()
 	if view == nil {
 		if state.bootstrap == nil {
-			state.bootstrap = a.buildStatsView()
+			state.bootstrap = a.buildStatsView(snap)
 		}
 		view = state.bootstrap
 	} else {

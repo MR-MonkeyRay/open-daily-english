@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -455,4 +456,73 @@ func TestStatsPreviousComparisonRepresentations(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStatsRefresherFiltersHotWordsBeforeRanking(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clk := statsBubbleClock{}
+		st := newMemStore()
+		p := &swappingStatsSnapshot{}
+		usage := usagestats.New(usagestats.Options{Enabled: true, Clock: clk})
+		const removed = "removed"
+		words := make([]sampler.WordEntry, 0, 12)
+		for i := range 11 {
+			words = append(words, sampler.WordEntry{ID: uint32(i + 1), Headword: fmt.Sprintf("word%02d", i), DailyEligible: true})
+		}
+		old := append(slices.Clone(words), sampler.WordEntry{ID: 12, Headword: removed, DailyEligible: true})
+		p.snap.Store(sampler.NewSnapshot(1, len(old), 0, 0, "", old, nil))
+		record := func() {
+			for _, word := range old {
+				count := 3
+				if word.Headword == removed {
+					count = 8
+				}
+				for range count {
+					usage.Record(usagestats.Event{Endpoint: "dictionary_lookup", Format: "json",
+						Word: &usagestats.WordHit{Headword: word.Headword}})
+				}
+			}
+		}
+		record()
+		time.Sleep(24 * time.Hour)
+		record()
+
+		api := handler.New(st, p, clk, handler.Options{UsageStats: usage, StatsRefreshInterval: time.Minute})
+		mux := api.Routes()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go api.RunStatsRefresher(ctx)
+		synctest.Wait()
+		read := func() []usagestats.HotWord {
+			return statsResult(t, get(mux, statsPath+"?range=90d")).Data.Usage.Summary.HotWords
+		}
+		if items := read(); len(items) != 10 || items[0].Name != removed {
+			t.Fatalf("initial ranking = %v", items)
+		}
+		p.snap.Store(sampler.NewSnapshot(2, len(words), 0, 0, "", words, nil))
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		items := read()
+		if len(items) != 10 {
+			t.Fatalf("ranking after removal = %v", items)
+		}
+		for i, item := range items {
+			if item.Name != words[i].Headword {
+				t.Fatalf("rank %d after removal = %q; want %q", i, item.Name, words[i].Headword)
+			}
+		}
+
+		for i := range words {
+			words[i].DailyEligible = false
+		}
+		p.snap.Store(sampler.NewSnapshot(3, len(words), 0, 0, "", words, nil))
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if items := read(); len(items) != 0 {
+			t.Fatalf("fallback ranking = %v, want empty", items)
+		}
+		if calls := st.storeCalls.Load(); calls != 3 {
+			t.Fatalf("store calls = %d, want 3 background editions reads only", calls)
+		}
+	})
 }

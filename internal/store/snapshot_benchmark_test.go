@@ -97,7 +97,7 @@ func (*largeSnapshotConn) QueryContext(_ context.Context, query string, _ []driv
 type largeSnapshotRows struct{ index int }
 
 func (*largeSnapshotRows) Columns() []string {
-	return []string{"id", "word_len", "collins", "cefr", "ngsl_tier", "pos_mask", "tag_csv", "is_daily_eligible"}
+	return []string{"id", "word", "word_len", "collins", "cefr", "ngsl_tier", "pos_mask", "tag_csv", "is_daily_eligible"}
 }
 
 func (*largeSnapshotRows) Close() error { return nil }
@@ -135,12 +135,16 @@ func (r *largeSnapshotRows) Next(values []driver.Value) error {
 		eligible = 1
 	}
 	values[0] = int64(i + 1)
-	values[1] = int64(2 + i%24)
-	values[2] = int64(mix % 6)
-	values[3] = benchLevels[level]
-	values[4] = benchTiers[tier]
-	values[5] = int64(1 << (i % 9))
-	values[6] = benchTags[tags]
-	values[7] = eligible
+	values[1] = ""
+	if core {
+		values[1] = fmt.Sprintf("core-word-%d", i+1)
+	}
+	values[2] = int64(2 + i%24)
+	values[3] = int64(mix % 6)
+	values[4] = benchLevels[level]
+	values[5] = benchTiers[tier]
+	values[6] = int64(1 << (i % 9))
+	values[7] = benchTags[tags]
+	values[8] = eligible
 	return nil
 }
