@@ -50,15 +50,16 @@ ENV TZ=Asia/Shanghai
 RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -g 1000 -S ode \
     && adduser -u 1000 -S -G ode -H -s /sbin/nologin ode \
-    && mkdir -p /etc/open-daily-english /var/lib/open-daily-english /work/data \
-    && chown 1000:1000 /etc/open-daily-english /var/lib/open-daily-english /work/data
+    && mkdir -m 0755 /etc/open-daily-english \
+    && mkdir -p /var/lib/open-daily-english /work/data \
+    && chown 1000:1000 /var/lib/open-daily-english /work/data
 
 COPY --from=builder --chown=0:0 --chmod=0755 /out/api-server /usr/local/bin/api-server
 COPY --from=builder --chown=0:0 --chmod=0755 /out/ode-etl /usr/local/libexec/open-daily-english/ode-etl
 COPY --chown=0:0 --chmod=0755 build/package/ode-etl /usr/local/bin/ode-etl
 COPY LICENSE /usr/share/licenses/open-daily-english/LICENSE
-COPY --chown=1000:1000 deployments/configs/api.example.yaml /etc/open-daily-english/api.yaml
-COPY --chown=1000:1000 deployments/configs/etl.example.yaml /etc/open-daily-english/etl.example.yaml
+COPY --chown=0:0 --chmod=0644 deployments/configs/api.example.yaml /etc/open-daily-english/api.yaml
+COPY --chown=0:0 --chmod=0644 deployments/configs/etl.example.yaml /etc/open-daily-english/etl.example.yaml
 
 USER 1000:1000
 EXPOSE 10621

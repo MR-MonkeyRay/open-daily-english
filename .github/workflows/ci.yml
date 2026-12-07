@@ -240,7 +240,15 @@ jobs:
             for executable in /usr/local/bin/api-server /usr/local/bin/ode-etl /usr/local/libexec/open-daily-english/ode-etl; do
               test "$(stat -c "%u:%g %a" "$executable")" = "0:0 755"
             done
-            for dir in /etc/open-daily-english /var/lib/open-daily-english /work/data; do
+            config_dir=/etc/open-daily-english
+            test "$(stat -c "%u:%g %a" "$config_dir")" = "0:0 755"
+            test ! -w "$config_dir"
+            for config in "$config_dir/api.yaml" "$config_dir/etl.example.yaml"; do
+              test "$(stat -c "%u:%g %a" "$config")" = "0:0 644"
+              test -r "$config"
+              test ! -w "$config"
+            done
+            for dir in /var/lib/open-daily-english /work/data; do
               test "$(stat -c "%u:%g" "$dir")" = "1000:1000"
               test -w "$dir"
             done
