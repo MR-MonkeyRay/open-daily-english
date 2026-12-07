@@ -855,13 +855,13 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "example_count": 27616,
       "quote_count": 1200,
       "daily_pool_word_count": 8056,
-      "cefr_levels": [{ "name": "B1", "count": 320 }],
-      "pos_list": [{ "name": "n", "count": 650 }],
-      "tags": [{ "name": "cet4", "count": 220 }],
-      "quote_categories": [{ "name": "learning", "count": 120 }],
-      "ngsl_tiers": [{ "name": "NGSL", "count": 300 }, { "name": "unlisted", "count": 700 }],
+      "cefr_levels": [{ "name": "B1", "count": 320 }, { "name": "B2", "count": 280 }],
+      "pos_list": [{ "name": "n", "count": 650 }, { "name": "v", "count": 420 }],
+      "tags": [{ "name": "cet4", "count": 220 }, { "name": "ielts", "count": 180 }],
+      "quote_categories": [{ "name": "wisdom", "count": 180 }, { "name": "learning", "count": 120 }],
+      "ngsl_tiers": [{ "name": "unlisted", "count": 700 }, { "name": "NGSL", "count": 300 }],
       "collins_stars": [{ "name": "0", "count": 850 }, { "name": "3", "count": 150 }],
-      "word_length_buckets": [{ "name": "1-4", "count": 230 }, { "name": "5-8", "count": 510 }]
+      "word_length_buckets": [{ "name": "5-8", "count": 510 }, { "name": "1-4", "count": 230 }]
     },
     "editions": {
       "total": 186,
@@ -871,25 +871,50 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     },
     "usage": {
       "enabled": true,
-      "generated_at": "2026-12-06T10:00:00+08:00",
+      "generated_at": "2026-12-06T10:30:00+08:00",
       "refresh_interval_seconds": 600,
       "persistence": "file",
       "since": "2026-11-20T15:00:00+08:00",
-      "today_requests": 432,
+      "today_requests": 82,
       "summary": {
         "range": "7d",
         "timezone": "Asia/Shanghai",
         "granularity": "day",
         "start": "2026-11-30T00:00:00+08:00",
-        "end": "2026-12-06T10:00:00+08:00",
-        "total_requests": 12840,
-        "previous_total_requests": 11020,
-        "series": [{ "t": "2026-11-30", "count": null }, { "t": "2026-12-01", "count": 0 }],
-        "hour_of_day": [0, 3, 1, 0, 0, 0, 2, 9, 30, 41, 38, 35, 33, 40, 37, 36, 30, 28, 25, 31, 34, 29, 18, 7],
-        "by_endpoint": [{ "name": "random_words", "count": 620 }],
-        "by_format": [{ "name": "json", "count": 1020 }],
-        "hot_filters": { "cefr": [{ "name": "B1", "count": 150 }], "tags": [{ "name": "cet4", "count": 90 }] },
-        "hot_words": [{ "name": "serendipity", "count": 57, "cefr": "C1" }]
+        "end": "2026-12-06T10:30:00+08:00",
+        "total_requests": 1240,
+        "previous_total_requests": 1080,
+        "previous_start": "2026-11-23T00:00:00+08:00",
+        "previous_end": "2026-11-29T10:30:00+08:00",
+        "series": [
+          { "t": "2026-11-30", "count": 160 },
+          { "t": "2026-12-01", "count": 180 },
+          { "t": "2026-12-02", "count": 210 },
+          { "t": "2026-12-03", "count": 190 },
+          { "t": "2026-12-04", "count": 220 },
+          { "t": "2026-12-05", "count": 198 },
+          { "t": "2026-12-06", "count": 82 }
+        ],
+        "hour_of_day": [10, 8, 5, 4, 4, 6, 14, 32, 68, 96, 92, 84, 78, 86, 82, 80, 74, 68, 62, 72, 76, 66, 48, 25],
+        "by_endpoint": [
+          { "name": "random_words", "count": 560 },
+          { "name": "daily", "count": 410 },
+          { "name": "dictionary_lookup", "count": 170 },
+          { "name": "dictionary_search", "count": 100 }
+        ],
+        "by_format": [
+          { "name": "json", "count": 1020 },
+          { "name": "markdown", "count": 140 },
+          { "name": "svg", "count": 80 }
+        ],
+        "hot_filters": {
+          "cefr": [{ "name": "B1", "count": 150 }, { "name": "C1", "count": 85 }],
+          "tags": [{ "name": "cet4", "count": 90 }, { "name": "ielts", "count": 64 }]
+        },
+        "hot_words": [
+          { "name": "serendipity", "count": 57, "cefr": "C1" },
+          { "name": "pragmatic", "count": 28, "cefr": "B1" }
+        ]
       }
     }
   },

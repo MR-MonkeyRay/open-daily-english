@@ -202,7 +202,7 @@ const MESSAGES = {
     'docs.ref.paramCount': '{n} 个参数',
     'docs.ref.searchNote': '仅返回 JSON（按 Accept 协商，不支持 ?format= 与路径后缀）；返回词条不含例句，响应缓存 5 分钟。',
     'docs.ref.deprecatedAlias': '旧别名 /api/v1/words/{word} 已弃用；查询单词 "random" 请务必使用 /api/v1/dictionary/random。',
-    'docs.ref.statsNote': '响应带 Cache-Control: public, max-age=300 与强 ETag（支持 304）；仅接受 range 与 format 参数，请求自身不计入调用统计。',
+    'docs.ref.statsNote': '响应带 Cache-Control: public, max-age=300 与强 ETag（支持 304）；仅接受 range 与 format 参数，请求自身不计入调用统计。summary.previous_total_requests 与 previous_start / previous_end 按当前窗口已过时长对齐上一周期（小时粒度近似）；hot_words 与 hot_filters 的每类列表最多 10 项。',
 
     // Parameter descriptions
     'docs.p.date': '历史日期（YYYY-MM-DD），超前于服务端今日返回 400；缺失刊期自动回退并写入 meta.fallback_from_date。',
@@ -617,7 +617,7 @@ const MESSAGES = {
     'docs.ref.paramCount': '{n} params',
     'docs.ref.searchNote': 'Returns JSON only (negotiated via Accept; ?format= and path extensions are not accepted). Omits example sentences and caches for 5 minutes.',
     'docs.ref.deprecatedAlias': 'Legacy alias /api/v1/words/{word} is deprecated; always use /api/v1/dictionary/random to look up the word "random".',
-    'docs.ref.statsNote': 'Sent with Cache-Control: public, max-age=300 and strong ETag (304). Accepts only range and format; calls to /api/v1/stats are excluded from telemetry.',
+    'docs.ref.statsNote': 'Sent with Cache-Control: public, max-age=300 and strong ETag (304). Accepts only range and format; calls to /api/v1/stats are excluded from telemetry. summary.previous_total_requests with previous_start / previous_end compares the same elapsed span of the previous period (approximate at hourly resolution); hot_words and each hot_filters list hold at most 10 entries.',
 
     // Parameter descriptions
     'docs.p.date': 'Historical date (YYYY-MM-DD). Future dates return 400; missing dates fall back and set meta.fallback_from_date.',

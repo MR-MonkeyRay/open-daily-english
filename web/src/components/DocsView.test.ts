@@ -99,11 +99,83 @@ describe('DocsView.vue', () => {
     expect(statsCode).toContain('"refresh_interval_seconds"');
     expect(statsCode).toContain('"hour_of_day"');
     expect(statsCode).toContain('"hot_words"');
+    expect(statsCode).toContain('"previous_start"');
+    expect(statsCode).toContain('"previous_end"');
+
+    // Verify internal mathematical consistency and sorting invariants of the /api/v1/stats sample.
+    const parsedStats = JSON.parse(statsCode) as {
+      data: {
+        corpus: Record<string, unknown>;
+        usage: {
+          today_requests: number;
+          summary: {
+            range: string;
+            total_requests: number;
+            previous_total_requests: number;
+            previous_start: string;
+            previous_end: string;
+            series: Array<{t: string; count: number | null}>;
+            hour_of_day: number[];
+            by_endpoint: Array<{name: string; count: number}>;
+            by_format: Array<{name: string; count: number}>;
+            hot_filters: {
+              cefr: Array<{name: string; count: number}>;
+              tags: Array<{name: string; count: number}>;
+            };
+            hot_words: Array<{name: string; count: number; cefr: string | null}>;
+          };
+        };
+      };
+    };
+    const {corpus, usage} = parsedStats.data;
+    const {summary} = usage;
+    expect(summary.range).toBe('7d');
+    expect(summary.series).toHaveLength(7);
+    expect(summary.series.every((pt) => pt.count !== null)).toBe(true);
+    expect(summary.series.reduce((acc, pt) => acc + (pt.count ?? 0), 0)).toBe(summary.total_requests);
+    expect(summary.series[summary.series.length - 1]!.count).toBe(usage.today_requests);
+    expect(summary.hour_of_day).toHaveLength(24);
+    expect(summary.hour_of_day.reduce((a, b) => a + b, 0)).toBe(summary.total_requests);
+    expect(summary.by_endpoint.reduce((a, b) => a + b.count, 0)).toBe(summary.total_requests);
+    expect(summary.by_format.reduce((a, b) => a + b.count, 0)).toBe(summary.total_requests);
+    expect(summary.previous_start).toBe('2026-11-23T00:00:00+08:00');
+    expect(summary.previous_end).toBe('2026-11-29T10:30:00+08:00');
+
+    const assertSortedDesc = (items: Array<{name: string; count: number}>) => {
+      for (let i = 1; i < items.length; i += 1) {
+        const prev = items[i - 1]!;
+        const curr = items[i]!;
+        expect(prev.count > curr.count || (prev.count === curr.count && prev.name <= curr.name)).toBe(true);
+      }
+    };
+    for (const key of [
+      'cefr_levels',
+      'pos_list',
+      'tags',
+      'quote_categories',
+      'ngsl_tiers',
+      'collins_stars',
+      'word_length_buckets',
+    ]) {
+      assertSortedDesc(corpus[key] as Array<{name: string; count: number}>);
+    }
+    assertSortedDesc(summary.by_endpoint);
+    assertSortedDesc(summary.by_format);
+    assertSortedDesc(summary.hot_filters.cefr);
+    assertSortedDesc(summary.hot_filters.tags);
+    assertSortedDesc(summary.hot_words);
+    expect(summary.hot_words.every((w) => w.count >= 5)).toBe(true);
+    expect(summary.hot_filters.cefr.every((c) => c.count >= 5)).toBe(true);
+    expect(summary.hot_filters.tags.every((t) => t.count >= 5)).toBe(true);
+
+    expect(statsCard.text()).toContain('previous_start / previous_end');
+    expect(statsCard.text()).toContain('hot_filters');
 
     setLocale('zh-CN');
     await flushPromises();
     expect(statsCard.text()).toContain('公开调用统计');
     expect(statsCard.text()).toContain('Cache-Control: public, max-age=300');
+    expect(statsCard.text()).toContain('previous_start / previous_end');
     expect(quotesCard.find('.common-params-summary').text()).not.toContain('条件请求');
 
     wrapper.unmount();
