@@ -19,9 +19,8 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
 )
 
-// The Python golden generator likewise requires an explicit disposable schema.
-// The repo-wide live suite already uses the implicit database, concurrently,
-// for API tests against the Python seed. Do not reset it implicitly.
+// Publisher tests require an explicit disposable database. The repo-wide
+// API tests use open_daily_english, populated by the Go ETL in CI.
 func liveConn(t *testing.T, role string, mutate bool) *sql.Conn {
 	t.Helper()
 	rawPort := os.Getenv("TEST_MYSQL_PORT")
@@ -533,7 +532,7 @@ func TestLiveMigrationPreflightAndUpgrades(t *testing.T) {
 		liveExec(t, rw, ddl)
 	}
 	if err := Migrate(t.Context(), rw, false); err == nil ||
-		!strings.Contains(err.Error(), "words.word uses collation 'utf8mb4_unicode_ci'; apply scripts/migrations/001_case_sensitive_headwords.sql") {
+		!strings.Contains(err.Error(), "words.word uses collation 'utf8mb4_unicode_ci'; apply internal/etl/publish/sql/migrations/001_case_sensitive_headwords.sql") {
 		t.Fatalf("Migrate with initSchema=false = %v, want first pending migration and collation", err)
 	}
 	if err := Migrate(t.Context(), rw, true); err != nil {

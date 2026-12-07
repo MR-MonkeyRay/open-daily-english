@@ -101,7 +101,7 @@ func Load(path string) (Config, error) {
 	if raw == nil {
 		root = &mapping{}
 	} else if !ok {
-		return Config{}, errors.New("Top-level YAML root must be a mapping") //nolint:staticcheck // Match the Python CLI error.
+		return Config{}, errors.New("Top-level YAML root must be a mapping") //nolint:staticcheck // Preserve established CLI error wording.
 	}
 	if err := root.validate("", rootFields); err != nil {
 		return Config{}, err
@@ -159,11 +159,11 @@ func (m *mapping) validate(prefix string, fields map[string]string) error {
 	}
 	if len(unknown) > 0 {
 		slices.Sort(unknown)
-		return fmt.Errorf("Unknown configuration keys: %s", strings.Join(unknown, ", ")) //nolint:staticcheck // Match the Python CLI error.
+		return fmt.Errorf("Unknown configuration keys: %s", strings.Join(unknown, ", ")) //nolint:staticcheck // Preserve established CLI error wording.
 	}
 	if len(nulls) > 0 {
 		slices.Sort(nulls)
-		return fmt.Errorf("Configuration fields must not be null (%s); comment out unused optional keys instead", strings.Join(nulls, ", ")) //nolint:staticcheck // Match the Python CLI error.
+		return fmt.Errorf("Configuration fields must not be null (%s); comment out unused optional keys instead", strings.Join(nulls, ", ")) //nolint:staticcheck // Preserve established CLI error wording.
 	}
 	for _, key := range m.keys {
 		name := key.(string) // Non-string keys already failed the unknown-key check.
@@ -280,7 +280,7 @@ func loadTLS(raw *mapping, host string) (*tls.Config, error) {
 		// A nil RootCAs uses the system roots during certificate verification.
 		return cfg, nil
 	default:
-		return nil, fmt.Errorf("Invalid database.tls.mode %s: use disabled, skip-verify, or verify-full", pythonRepr(mode)) //nolint:staticcheck // Match the Python CLI error.
+		return nil, fmt.Errorf("Invalid database.tls.mode %s: use disabled, skip-verify, or verify-full", pythonRepr(mode)) //nolint:staticcheck // Preserve established CLI error wording.
 	}
 }
 
@@ -356,7 +356,7 @@ func loadJob(raw *mapping) (JobSettings, error) {
 	}
 	mode := strip(field(raw, "mode", ModeSeed))
 	if !ValidMode(mode) {
-		return JobSettings{}, fmt.Errorf("Unsupported etl.mode %s; expected ['full', 'incremental', 'seed']", pythonRepr(mode)) //nolint:staticcheck // Match the Python CLI error.
+		return JobSettings{}, fmt.Errorf("Unsupported etl.mode %s; expected ['full', 'incremental', 'seed']", pythonRepr(mode)) //nolint:staticcheck // Preserve established CLI error wording.
 	}
 	maxWords, err := jobLimit(raw, "max_upstream_words")
 	if err != nil {

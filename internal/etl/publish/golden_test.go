@@ -249,7 +249,7 @@ func insertGoldenEdition(t *testing.T, ctx context.Context, conn *sql.Conn) {
 	}
 }
 
-// Keep the selected columns and row order aligned with _etl_golden_db.py.
+// Match the columns and row order in the frozen database goldens.
 // IDs are intentionally compared, not replaced with natural keys.
 var goldenDumpQueries = []struct{ name, query string }{
 	{"words", `SELECT id, word, sw, word_len, ipa_uk, ipa_us, cefr, cefr_source,

@@ -1,7 +1,7 @@
 # Open Daily English — api-server 内置 ode-etl 数据同步配置样例
 # 使用方式：启动 api-server 前复制为正式配置文件并按实际环境修改：
 #   cp configs/etl.example.yaml configs/etl.yaml
-# 仅 api-server 容器内的 ode-etl 读取此文件：启动时建表与迁移，后续可用 `docker compose exec api-server ode-etl ...` 手动同步。
+# api-server 启动时调用 Go 版 ode-etl 建表与迁移；后续可用 `docker compose exec api-server ode-etl ...` 手动同步。
 # 注意：请勿将配置值填写为 null；不需要启用的可选配置项请保持注释状态。
 
 database:

@@ -4,47 +4,12 @@
 package publish
 
 import (
-	"bytes"
-	"errors"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
 )
-
-func TestEmbeddedSQLMatchesPython(t *testing.T) {
-	scripts := "../../../scripts"
-	if _, err := os.Stat(filepath.Join(scripts, "schema.sql")); errors.Is(err, fs.ErrNotExist) {
-		t.Skip("Python SQL reference has been removed")
-	} else if err != nil {
-		t.Fatal(err)
-	}
-	paths, err := filepath.Glob(filepath.Join(scripts, "migrations", "*.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range append(paths, filepath.Join(scripts, "schema.sql")) {
-		rel, err := filepath.Rel(scripts, path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := sqlFiles.ReadFile("sql/" + filepath.ToSlash(rel))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(got, want) {
-			t.Errorf("%s differs from scripts/%s", rel, rel)
-		}
-	}
-}
 
 func TestSplitSQL(t *testing.T) {
 	input := " -- heading\r\n\r\nSET @x = 'a;b';; \r\nSELECT\n -- mid-statement comment\n  @x;\nunfinished"

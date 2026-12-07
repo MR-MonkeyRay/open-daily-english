@@ -125,9 +125,7 @@ build_release_packages() {
     cp -a "${REPO_ROOT}/deployments/nginx/nginx.conf" "${stage_dir}/deployments/nginx/"
     cp -a "${REPO_ROOT}/deployments/configs/"*.example.yaml "${stage_dir}/deployments/configs/"
 
-    cp -a "${REPO_ROOT}/scripts/schema.sql" "${REPO_ROOT}/scripts/grants.example.sql" \
-      "${REPO_ROOT}/scripts/migrations" \
-      "${stage_dir}/scripts/"
+    cp -a "${REPO_ROOT}/scripts/grants.example.sql" "${stage_dir}/scripts/"
 
     cp -a "${REPO_ROOT}/api" "${stage_dir}/api"
     cp -a "${REPO_ROOT}/docs" "${stage_dir}/docs"

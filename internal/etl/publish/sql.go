@@ -106,7 +106,7 @@ func (stmt batchSQL) each(rows [][]any, budget packetBudget, run func(string, []
 			if count > 0 {
 				n++ // comma between rows
 			}
-			// As in PyMySQL, a single row can exceed the soft batching
+			// A single row can exceed the soft batching
 			// threshold, but it cannot exceed the server's packet limit.
 			limit := budget.limit
 			if count == 0 {

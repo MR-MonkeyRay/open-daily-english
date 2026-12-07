@@ -79,7 +79,7 @@ func Migrate(ctx context.Context, conn *sql.Conn, initSchema bool) error {
 			if i == 0 {
 				reason = fmt.Sprintf("words.word uses collation '%s'; ", pending)
 			}
-			return fmt.Errorf("%sapply scripts/%s to the selected database before importing with etl.init_schema=false", reason, file)
+			return fmt.Errorf("%sapply internal/etl/publish/sql/%s to the selected database before importing with etl.init_schema=false", reason, file)
 		}
 		slog.Info("Applying migration " + file)
 		if err := applySQLFile(ctx, conn, file); err != nil {

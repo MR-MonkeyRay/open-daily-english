@@ -15,26 +15,19 @@
 
 不要转码或转换换行：部分文件故意保留非法字节和 CRLF。修改原文时同步更新对应压缩文件（gzip 的 mtime 为 0；ZIP 成员使用固定时间，保留路径和顺序）。
 
-## 从 Python 基线重新生成
+## 冻结的黄金文件
 
-在仓库根目录运行（使用 `scripts/requirements.txt` 的依赖）：
+`golden/` 下的 JSON 由已移除的 Python ETL 生成，现作为 Go ETL 回归测试的冻结基准。只有在有意改变 Go 行为时，才直接编辑相应的 JSON，并在同一提交的说明中写明为什么要改变该行为。测试失败时，先判断是 Go 实现有误，还是预期结果确实需要更新。
 
-```sh
-PYTHONPATH=scripts python scripts/tools/gen_etl_golden.py
-PYTHONPATH=scripts python scripts/tools/export_seed_corpus.py
-```
+- `golden/normalize.json` 按函数分组：`input` 是位置参数数组，`output` 是预期结果；分词结果已排序，元组写为数组。
+- `golden/parsers.json` 保留解析器的产出顺序，并记录行数上限、CEFR 映射和 lemma 查表的结果。
+- `golden/config.json` 记录独立的 YAML 输入及对应的配置或错误；错误中的配置路径固定为 `etl.yaml`。
 
-默认不访问网络或数据库。`golden/normalize.json` 按函数分组，每个 `input` 是位置参数数组，`output` 是 Python 返回值；其中分词结果先排序，元组写为数组。`golden/parsers.json` 保留各解析器的产出顺序，也记录行数上限的结果、CEFR 映射和 lemma 查表。`golden/config.json` 记录独立 YAML 输入及解析后的配置或错误信息，错误中的配置路径固定为 `etl.yaml`。`../seed/seed_corpus.json` 保留种子词条、例句和名言的全部字段及原始顺序。
+[`../seed/seed_corpus.json`](../seed/seed_corpus.json) 是种子语料的唯一权威来源，包含按原始顺序排列的种子词条、例句和名言及其全部字段。
 
-### 生成数据库黄金文件
+### 数据库快照
 
-只对**可丢弃的专用库**使用 `--with-db`：每个场景前会删除其中的 ETL 表（包括刊期），然后重建。先在 MySQL/MariaDB 创建空库并给测试写入账号授予该库的 ETL 权限。设置 `TEST_MYSQL_PORT` 和 `TEST_MYSQL_DB`；其余连接变量与 Python 集成测试一致：`TEST_MYSQL_HOST`、`TEST_MYSQL_RW_USER`、`TEST_MYSQL_RW_PASS`。不使用只读账号。
-
-```sh
-PYTHONPATH=scripts python scripts/tools/gen_etl_golden.py --with-db
-```
-
-该命令也重新生成离线黄金文件。数据库输入直接交给 Python 解析器，不下载任何文件：
+下表列出 Go 集成测试对照的场景。运行这些测试时，`TEST_MYSQL_PORT` 和 `TEST_MYSQL_DB` 必须指向**可丢弃的专用库**：测试会删除并重建 ETL 表（包括刊期）。
 
 | 输出 | 场景 |
 | :--- | :--- |

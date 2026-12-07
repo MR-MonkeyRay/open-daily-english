@@ -65,19 +65,6 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Set up Python 3.15
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.15'
-          cache: pip
-          cache-dependency-path: |
-            scripts/requirements.txt
-            scripts/requirements-dev.txt
-
-      - name: Install Python ETL dependencies
-        run: |
-          python -m pip install --require-hashes -r scripts/requirements-dev.txt
-
       - name: Apply deployment grants
         env:
           DB_CONTAINER: ${{ job.services.database.id }}
@@ -113,12 +100,6 @@ jobs:
         run: |
           go test -v -race -coverprofile=coverage.out ./...
           go tool cover -func=coverage.out | tail -n 5
-
-      - name: Run Python ETL tests
-        env:
-          TEST_MYSQL_PORT: '3306'
-        # The Python live tests republish; run them after the API tests see the Go seed.
-        run: PYTHONPATH=scripts pytest -v scripts/tests
 
       - name: Run Go ETL tests on a disposable database
         env:
@@ -168,28 +149,6 @@ jobs:
         with:
           version: v2.15.0
 
-  etl-lint:
-    name: Python ETL Lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.15'
-          cache: pip
-          cache-dependency-path: |
-            scripts/requirements.txt
-            scripts/requirements-dev.txt
-
-      - name: Install Python ETL dependencies
-        run: python -m pip install --require-hashes -r scripts/requirements-dev.txt
-
-      - run: ruff check scripts
-
-      - run: ruff format --check scripts
-
   frontend-ci:
     name: Frontend Lint, Tests & Production Build
     runs-on: ubuntu-latest
@@ -228,19 +187,6 @@ jobs:
           cache: true
 
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.15'
-          cache: pip
-          cache-dependency-path: |
-            scripts/requirements.txt
-            scripts/requirements-dev.txt
-
-      - name: Install Python ETL dependencies
-        run: python -m pip install --require-hashes -r scripts/requirements-dev.txt
-
-      - run: pip-audit --disable-pip --require-hashes -r scripts/requirements.txt
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -422,7 +368,6 @@ jobs:
       - frontend-ci
       - version-check
       - go-lint
-      - etl-lint
       - security
       - compose-smoke
     if: >-

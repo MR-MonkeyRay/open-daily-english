@@ -405,9 +405,8 @@ func goldenCompareDatabase(t *testing.T, cfg config.Config, scenario string) {
 	}
 }
 
-// Keep columns and ordering aligned with scripts/tools/_etl_golden_db.py. IDs
-// are deliberately compared; replacing them with natural keys would miss
-// changes in parser and stream precedence.
+// Match the columns and row order in the frozen database goldens. Comparing
+// IDs as well as natural keys catches changes in parser and stream precedence.
 var goldenQueries = []struct{ name, query string }{
 	{"words", `SELECT id, word, sw, word_len, ipa_uk, ipa_us, cefr, cefr_source,
 		ngsl_tier, collins, oxford_3000, pos_mask, tag_csv, exchange_json,
