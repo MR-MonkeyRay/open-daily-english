@@ -14,13 +14,14 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/net/http/httpproxy"
 )
 
 const (
@@ -292,87 +293,57 @@ func fetchClient(opts FetchOptions) (*http.Client, time.Duration, func()) {
 }
 
 func proxyFromEnvironment(req *http.Request) (*url.URL, error) {
-	proxy, err := http.ProxyFromEnvironment(req)
-	if proxy != nil || err != nil {
-		return proxy, err
-	}
-	return allProxy(req, os.Getenv)
+	return selectProxy(req.URL, os.Getenv)
 }
 
-func allProxy(req *http.Request, getenv func(string) string) (*url.URL, error) {
-	raw := getenv("ALL_PROXY")
-	if raw == "" {
-		raw = getenv("all_proxy")
+func selectProxy(target *url.URL, getenv func(string) string) (*url.URL, error) {
+	firstSet := func(keys ...string) (key, value string) {
+		for _, key := range keys {
+			if value := getenv(key); value != "" {
+				return key, value
+			}
+		}
+		return "", ""
 	}
-	if raw == "" || bypassProxy(req.URL, getenv("NO_PROXY"), getenv("no_proxy")) {
+	var key, raw string
+	switch target.Scheme {
+	case "http":
+		key, raw = firstSet("HTTP_PROXY", "http_proxy")
+	case "https":
+		key, raw = firstSet("HTTPS_PROXY", "https_proxy")
+	default:
+		return nil, nil
+	}
+	if raw == "" {
+		key, raw = firstSet("ALL_PROXY", "all_proxy")
+	}
+	if raw == "" {
+		return nil, nil
+	}
+
+	_, noProxy := firstSet("NO_PROXY", "no_proxy")
+	// Match bypass rules before parsing the selected value. A placeholder
+	// keeps the matcher independent of any malformed or sensitive proxy URL.
+	cfg := httpproxy.Config{
+		HTTPProxy: "http://proxy.invalid", HTTPSProxy: "http://proxy.invalid",
+		NoProxy: noProxy, CGI: getenv("REQUEST_METHOD") != "",
+	}
+	match, err := cfg.ProxyFunc()(target)
+	if err != nil {
+		return nil, fmt.Errorf("refusing to use %s in a CGI environment", key)
+	}
+	if match == nil {
 		return nil, nil
 	}
 	if !strings.Contains(raw, "://") {
 		raw = "http://" + raw
 	}
 	proxy, err := url.Parse(raw)
-	if err != nil {
-		return nil, fmt.Errorf("invalid ALL_PROXY URL: %w", err)
+	if err != nil || proxy.Hostname() == "" {
+		// The underlying parse error may contain the entire proxy URL.
+		return nil, fmt.Errorf("invalid proxy address in %s", key)
 	}
 	return proxy, nil
-}
-
-func bypassProxy(target *url.URL, upper, lower string) bool {
-	hostname := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
-	if hostname == "localhost" || strings.HasSuffix(hostname, ".localhost") {
-		return true
-	}
-	if ip, err := netip.ParseAddr(hostname); err == nil && ip.IsLoopback() {
-		return true
-	}
-	noProxy := upper
-	if noProxy == "" {
-		noProxy = lower
-	}
-	targetPort := target.Port()
-	if targetPort == "" {
-		targetPort = map[string]string{"http": "80", "https": "443"}[target.Scheme]
-	}
-	for entry := range strings.SplitSeq(noProxy, ",") {
-		entry = strings.TrimSpace(strings.ToLower(entry))
-		if entry == "" {
-			continue
-		}
-		if entry == "*" {
-			return true
-		}
-		if prefix, err := netip.ParsePrefix(entry); err == nil {
-			ip, ipErr := netip.ParseAddr(hostname)
-			if ipErr == nil && prefix.Contains(ip) {
-				return true
-			}
-			continue
-		}
-		entryHost, entryPort := splitProxyHostPort(entry)
-		if entryPort != "" && entryPort != targetPort {
-			continue
-		}
-		entryHost = strings.TrimPrefix(strings.TrimSuffix(entryHost, "."), ".")
-		if hostname == entryHost || strings.HasSuffix(hostname, "."+entryHost) {
-			return true
-		}
-	}
-	return false
-}
-
-func splitProxyHostPort(entry string) (string, string) {
-	if strings.HasPrefix(entry, "[") {
-		if host, port, err := net.SplitHostPort(entry); err == nil {
-			return host, port
-		}
-		return strings.Trim(entry, "[]"), ""
-	}
-	if strings.Count(entry, ":") == 1 {
-		if host, port, err := net.SplitHostPort(entry); err == nil {
-			return host, port
-		}
-	}
-	return entry, ""
 }
 
 type timeoutReader struct {

@@ -259,7 +259,7 @@ User-Agent: OpenDailyEnglish-ETL (+https://github.com/MR-MonkeyRay/open-daily-en
 
 ### 4.4 HTTP、流式落盘与失败语义
 
-下载使用 `net/http` 以 `GET` 流式读取，最多跟随 20 次重定向。代理取自 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`，并补充 `ALL_PROXY`。默认 120 秒分别用于建连、TLS 握手、等待响应头和正文读取的无数据间隔，不限制整次下载的总时长。UA 使用配置中去空白后的非空值，否则使用默认请求头。除条件请求命中的 `304` 外，只接受 2xx 响应；ETL 不主动重试或在失败时退回旧缓存。来源：[`source.Fetch`](../internal/etl/source/fetch.go)、[`source.fetchClient`](../internal/etl/source/fetch.go)。
+下载使用 `net/http` 以 `GET` 流式读取，最多跟随 20 次重定向。按请求协议选用 `HTTP_PROXY` 或 `HTTPS_PROXY`，未设置时才使用 `ALL_PROXY`（各变量也支持小写，大写优先）。所有代理使用相同的 `NO_PROXY` / `no_proxy` 规则，包括子域通配符和 CIDR；代理配置错误只报告变量名，不显示值。默认 120 秒分别用于建连、TLS 握手、等待响应头和正文读取的无数据间隔，不限制整次下载的总时长。UA 使用配置中去空白后的非空值，否则使用默认请求头。除条件请求命中的 `304` 外，只接受 2xx 响应；ETL 不主动重试或在失败时退回旧缓存。来源：[`source.Fetch`](../internal/etl/source/fetch.go)、[`source.fetchClient`](../internal/etl/source/fetch.go)。
 
 以 131,072 字节缓冲区流式复制响应体，末块可更短。`net/http` 自动协商 gzip 传输压缩并在计算摘要前解压。临时文件与目标位于同一 `data_dir`，名字形如 `<目标文件名>.<随机串>.part`；写入同时累计 SHA-256 和字节数。写完先 `fsync` 再关闭，记录 `Downloaded`，校验预期摘要，最后用同目录原子改名替换目标。无论读取、写入、校验还是替换是否成功，退出时均尝试删除尚存的 `.part` 文件。来源：[`source.Fetch`](../internal/etl/source/fetch.go)。
 

@@ -290,33 +290,58 @@ func TestFetchAllStartsInManifestOrder(t *testing.T) {
 	}
 }
 
-func TestAllProxyFallbackAndNoProxyBypass(t *testing.T) {
-	values := map[string]string{"ALL_PROXY": "proxy.example:8080"}
-	getenv := func(key string) string { return values[key] }
-	target, _ := url.Parse("https://upstream.example/corpus")
-	proxy, err := allProxy(&http.Request{URL: target}, getenv)
-	if err != nil {
-		t.Fatal(err)
+func TestFetchProxyErrorsDoNotExposeCredentials(t *testing.T) {
+	for _, tc := range []struct{ scheme, key string }{
+		{"https", "HTTPS_PROXY"}, {"https", "https_proxy"},
+		{"http", "HTTP_PROXY"}, {"http", "http_proxy"},
+		{"https", "ALL_PROXY"}, {"https", "all_proxy"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			for _, key := range []string{
+				"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy",
+				"ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD",
+			} {
+				t.Setenv(key, "")
+			}
+			t.Setenv(tc.key, "http://user:s3cret@[bad")
+			src := Source{Name: "corpus", Filename: "corpus.csv", URL: tc.scheme + "://upstream.invalid/corpus"}
+			_, err := Fetch(t.Context(), src, t.TempDir(), FetchOptions{})
+			if err == nil || !strings.Contains(err.Error(), "invalid proxy address in "+tc.key) {
+				t.Fatal("Fetch did not name the invalid proxy variable")
+			}
+			if strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "@[bad") {
+				t.Fatal("Fetch exposed the proxy value")
+			}
+		})
 	}
-	if proxy.String() != "http://proxy.example:8080" {
-		t.Fatalf("proxy = %v", proxy)
-	}
-	values["NO_PROXY"] = ".example"
-	proxy, err = allProxy(&http.Request{URL: target}, getenv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if proxy != nil {
-		t.Fatalf("NO_PROXY did not bypass %v", proxy)
-	}
-	values["NO_PROXY"] = ""
-	localhost, _ := url.Parse("http://127.0.0.1:8080")
-	proxy, err = allProxy(&http.Request{URL: localhost}, getenv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if proxy != nil {
-		t.Fatalf("localhost did not bypass %v", proxy)
+}
+
+func TestProxyNoProxyBypass(t *testing.T) {
+	for _, proxyKey := range []string{"HTTPS_PROXY", "ALL_PROXY"} {
+		for _, tc := range []struct {
+			rule, host string
+			bypass     bool
+		}{
+			{"*.example.org", "sub.example.org", true},
+			{"*.example.org", "example.org", false},
+			{".example.org", "sub.example.org", true},
+			{".example.org", "example.org", false},
+			{"10.0.0.0/8", "10.3.1.2", true},
+			{"10.0.0.0/8", "192.0.2.2", false},
+			{"", "127.0.0.1", true},
+		} {
+			t.Run(proxyKey+"/"+tc.rule+"/"+tc.host, func(t *testing.T) {
+				values := map[string]string{proxyKey: "proxy.example:8080", "NO_PROXY": tc.rule}
+				target := &url.URL{Scheme: "https", Host: tc.host}
+				proxy, err := selectProxy(target, func(key string) string { return values[key] })
+				if err != nil {
+					t.Fatal(err)
+				}
+				if (proxy == nil) != tc.bypass || proxy != nil && proxy.String() != "http://proxy.example:8080" {
+					t.Fatalf("proxy = %v, bypass = %v", proxy, tc.bypass)
+				}
+			})
+		}
 	}
 }
 
