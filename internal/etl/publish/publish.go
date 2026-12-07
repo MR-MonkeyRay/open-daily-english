@@ -133,6 +133,13 @@ func createStaging(ctx context.Context, conn *sql.Conn) error {
 		if err := exec("INSERT INTO " + staging + " SELECT * FROM " + live); err != nil {
 			return err
 		}
+		// Commit each copy at once, without a cancellation check in between:
+		// with autocommit off, a cancellation here would otherwise leave the
+		// whole copy (770k rows for words) for cleanup to ROLLBACK, which can
+		// outlast the cleanup timeout and leave the lock-holding session busy.
+		if _, err := conn.ExecContext(sqlCtx, "COMMIT"); err != nil {
+			return err
+		}
 		if live == "word_example_map" {
 			continue
 		}
