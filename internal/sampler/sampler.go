@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"math/rand/v2"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
@@ -81,25 +82,34 @@ type QuoteFilter struct {
 
 // Snapshot is an immutable read-only index swapped atomically via atomic.Pointer.
 type Snapshot struct {
-	Version       uint64
-	WordCount     int
-	ExampleCount  int
-	QuoteCount    int
-	UpdatedAt     string
-	words         []wordIndexEntry
-	coreIndexes   []uint32
-	cefrNames     []string
-	ngslNames     []string
-	tagIDs        []uint32
-	tagNames      []string
-	AllWordIDs    []uint32
-	DailyWordIDs  []uint32
-	Quotes        []QuoteEntry
-	AllQuoteIDs   []uint32
-	CEFRStats     []lexicon.TagStat
-	POSStats      []lexicon.TagStat
-	TagStats      []lexicon.TagStat
-	QuoteCatStats []lexicon.TagStat
+	Version      uint64
+	WordCount    int
+	ExampleCount int
+	QuoteCount   int
+	UpdatedAt    string
+	words        []wordIndexEntry
+	coreIndexes  []uint32
+	cefrNames    []string
+	ngslNames    []string
+	tagIDs       []uint32
+	tagNames     []string
+	AllWordIDs   []uint32
+	DailyWordIDs []uint32
+	// DailyPoolFallback is true when no word is daily-eligible and core
+	// sampling therefore falls back to all words. A corpus whose words are all
+	// eligible has a real core pool equal to the whole corpus.
+	DailyPoolFallback bool
+	coreWordIDs       []uint32
+	Quotes            []QuoteEntry
+	AllQuoteIDs       []uint32
+	CEFRStats         []lexicon.TagStat
+	CEFRStatsByCount  []lexicon.TagStat
+	POSStats          []lexicon.TagStat
+	TagStats          []lexicon.TagStat
+	QuoteCatStats     []lexicon.TagStat
+	NGSLTierStats     []lexicon.TagStat
+	CollinsStarStats  []lexicon.TagStat
+	WordLengthStats   []lexicon.TagStat
 }
 
 // NewSnapshot constructs an immutable Snapshot and precomputes statistics and ID pools.
@@ -119,13 +129,16 @@ func NewSnapshot(
 
 // WordIndexBuilder builds the word index incrementally so the loader can stream rows.
 type WordIndexBuilder struct {
-	index      *Snapshot
-	cefrCounts map[string]int
-	posCounts  map[string]int
-	tagCounts  map[string]int
-	cefrIDs    map[string]uint8
-	ngslIDs    map[string]uint8
-	tagIDs     map[string]uint32
+	index            *Snapshot
+	cefrCounts       map[string]int
+	posCounts        map[string]int
+	tagCounts        map[string]int
+	ngslCounts       map[string]int
+	collinsCounts    map[string]int
+	wordLengthCounts map[string]int
+	cefrIDs          map[string]uint8
+	ngslIDs          map[string]uint8
+	tagIDs           map[string]uint32
 }
 
 // NewWordIndexBuilder reserves room for the given number of words.
@@ -137,12 +150,15 @@ func NewWordIndexBuilder(capacity int) *WordIndexBuilder {
 			cefrNames:  []string{""},
 			ngslNames:  []string{""},
 		},
-		cefrCounts: make(map[string]int),
-		posCounts:  make(map[string]int),
-		tagCounts:  make(map[string]int),
-		cefrIDs:    map[string]uint8{"": 0},
-		ngslIDs:    map[string]uint8{"": 0},
-		tagIDs:     make(map[string]uint32),
+		cefrCounts:       make(map[string]int),
+		posCounts:        make(map[string]int),
+		tagCounts:        make(map[string]int),
+		ngslCounts:       make(map[string]int),
+		collinsCounts:    make(map[string]int),
+		wordLengthCounts: make(map[string]int),
+		cefrIDs:          map[string]uint8{"": 0},
+		ngslIDs:          map[string]uint8{"": 0},
+		tagIDs:           make(map[string]uint32),
 	}
 }
 
@@ -177,6 +193,24 @@ func (b *WordIndexBuilder) Add(w WordEntry) {
 			b.posCounts[posName]++
 		}
 	}
+	ngslTier := strings.TrimSpace(w.NGSLTier)
+	if ngslTier == "" {
+		ngslTier = "unlisted"
+	}
+	b.ngslCounts[ngslTier]++
+	if w.Collins <= 5 {
+		b.collinsCounts[strconv.Itoa(int(w.Collins))]++
+	}
+	switch {
+	case w.WordLen >= 1 && w.WordLen <= 4:
+		b.wordLengthCounts["1-4"]++
+	case w.WordLen >= 5 && w.WordLen <= 8:
+		b.wordLengthCounts["5-8"]++
+	case w.WordLen >= 9 && w.WordLen <= 12:
+		b.wordLengthCounts["9-12"]++
+	case w.WordLen >= 13:
+		b.wordLengthCounts["13+"]++
+	}
 }
 
 // intern shares the names behind the snapshot's filter codes.
@@ -203,13 +237,24 @@ func (b *WordIndexBuilder) Snapshot(
 	s.ExampleCount = exampleCount
 	s.QuoteCount = quoteCount
 	s.UpdatedAt = updatedAt
+	// Only an empty core pool is a fallback. When every word is eligible the
+	// core pool is the whole corpus, so it shares AllWordIDs but stays real.
+	s.DailyPoolFallback = len(s.DailyWordIDs) == 0 && len(s.AllWordIDs) > 0
 	if len(s.DailyWordIDs) == 0 || len(s.DailyWordIDs) == len(s.AllWordIDs) {
 		s.DailyWordIDs = s.AllWordIDs
 		s.coreIndexes = nil
 	}
+	if !s.DailyPoolFallback {
+		s.coreWordIDs = append([]uint32(nil), s.DailyWordIDs...)
+		sort.Slice(s.coreWordIDs, func(i, j int) bool { return s.coreWordIDs[i] < s.coreWordIDs[j] })
+	}
 	s.CEFRStats = sortedTagStats(b.cefrCounts, true)
+	s.CEFRStatsByCount = sortedTagStats(b.cefrCounts, false)
 	s.POSStats = sortedTagStats(b.posCounts, false)
 	s.TagStats = sortedTagStats(b.tagCounts, false)
+	s.NGSLTierStats = sortedTagStats(b.ngslCounts, false)
+	s.CollinsStarStats = sortedTagStats(b.collinsCounts, false)
+	s.WordLengthStats = sortedTagStats(b.wordLengthCounts, false)
 
 	catCounts := map[string]int{}
 
@@ -225,6 +270,16 @@ func (b *WordIndexBuilder) Snapshot(
 	s.AllQuoteIDs = allQuoteIDs
 	s.QuoteCatStats = sortedTagStats(catCounts, false)
 	return s
+}
+
+// IsCoreWordID reports whether id belongs to the real daily-eligible core pool.
+// It returns false when the core pool fell back to all words.
+func (s *Snapshot) IsCoreWordID(id uint32) bool {
+	if s == nil || s.DailyPoolFallback {
+		return false
+	}
+	i := sort.Search(len(s.coreWordIDs), func(i int) bool { return s.coreWordIDs[i] >= id })
+	return i < len(s.coreWordIDs) && s.coreWordIDs[i] == id
 }
 
 // HasWords reports whether the in-memory index contains any words.
