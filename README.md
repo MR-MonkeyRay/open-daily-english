@@ -24,7 +24,7 @@ Open Daily English 是一个面向自托管场景的只读双语词典、每日�
 - **8 种输出格式协商**：同一接口支持后缀（`.md` / `.svg` / `.yaml` 等）、`?format=` 或 `Accept` 请求头输出 `JSON`、`Plain Text`、`CSV`、`XML`、`YAML`、`Markdown`、`SVG`（明暗双色矢量卡片）与 `JavaScript`（零 `innerHTML` 嵌入组件）。
 - **无锁内存抽样与确定性每日一词**：Go 进程通过 `atomic.Pointer` 持有紧凑词库索引，按 CEFR、词性位掩码、考试/词表标签、难度与词长在微秒级过滤后按主键回表；每日刊期由 `HMAC-SHA256(salt, "daily:" + date)` 结合近 365 天去重策略确定性选出，并写入 `daily_editions` 永久固化。
 - **隐私优先的公开统计**：`GET /api/v1/stats` 仅按小时桶与天桶聚合到达 Go 的 `2xx` `GET` 业务调用，不记录 IP、User-Agent、请求 ID 或搜索词文本；热门查词严格门控于核心候选词池且须跨多个时间桶达到频次阈值，支持 `0600` 原子 JSON 文件落盘、同进度时段环比与后台预计算（请求路径零数据库查询）。
-- **逐条 TASL 开源合规溯源**：每条双语例句与名言均携带 `source`、`attribution`、`license` 字段；内置命令 `ode-etl` 支持 `seed`、`incremental`、`full` 三种模式并通过暂存表 + `RENAME TABLE` 原子发布，零停机刷新线上数据版本。
+- **语料溯源与原子发布**：JSON、YAML 和 XML 保留所返回例句与名言的来源、署名和许可证。`ode-etl` 支持 `seed`、`incremental` 和 `full` 三种模式，通过暂存表与 `RENAME TABLE` 原子发布。导入会增加数据库负载，换表时查询可能短暂等待元数据锁。
 - **生产级安全基线**：两个容器均以非特权 `UID:GID 1000:1000` 运行，数据库拆分只读/单表追加账号 `ode_api_ro` 与导入专用账号 `ode_etl_rw`，Nginx 网关内置 `25 req/s` 单 IP 限流、Gzip 压缩与严格 CSP 头，并屏蔽外部访问 `/metrics`。
 
 ## 架构概览
@@ -127,9 +127,9 @@ docker compose run --rm --no-deps --entrypoint ode-etl api-server --mode increme
 | `incremental` | 导入上游语料，**不清理**本次未写入的条目；仍会复制并重写语料表，不是仅导入差量。 |
 | `full` | 导入上游语料并清理本次未写入的条目，保留已发布刊期引用的数据。配置了 `max_upstream_words` 或 `max_upstream_examples`，或配置的 `kaikki_jsonl_path` 不是现有普通文件时，拒绝运行。 |
 
-输入未变化时跳过发布（输出 `"skipped": true`，数据版本与更新时间不变）；需要重发时加 `--force`。有其他 ETL 持有数据库锁时退出码为 `75`，可待其结束后重试。真实语料在 MariaDB 12.3 上的增量导入实测约 `1 分 30 秒`。建议在低峰期运行 `full`：ETL 与 API 共用容器的内存额度，Go ETL 完整导入时峰值 RSS 约 `250 MB`（不含 API 和数据库）。
+输入未变化时跳过发布（输出 `"skipped": true`，数据版本与更新时间不变）；需要重发时加 `--force`。有其他 ETL 持有数据库锁时退出码为 `75`，可待其结束后重试。真实语料在 MariaDB 12.3 上的增量导入实测约 `1 分 30 秒`。建议在低峰期执行任何上游导入（`incremental` 或 `full`）：两种模式都会复制并重写语料表，增加数据库负载。若在 API 容器中运行，ETL 与 API 共用内存额度；Go ETL 完整导入时峰值 RSS 约 `250 MB`（不含 API 和数据库）。
 
-**写凭据隔离**：常驻 `api-server` 容器默认挂载写账号配置 `etl.yaml`，仅由 `ode-etl` 读取；HTTP 服务仍使用 `ode_api_ro`。初始化后可从 Compose 删除该挂载并重新创建 `api-server`，同步时再临时挂载写配置：
+**进程分离与写凭据**：HTTP 服务使用 `ode_api_ro`，`ode-etl` 使用独立的写账号。默认部署中两者在同一容器内以同一 UID 运行，API 进程也能读取挂载的 `etl.yaml`。若必须隔离写凭据，请从 Compose 的 `api-server` 服务移除 `etl.yaml` 及其密码文件（若单独挂载），并重新创建常驻容器。空库先用一次性容器以 `--mode seed` 初始化；后续同步也只在一次性容器中挂载写配置和所需凭据：
 
 ```bash
 docker compose run --rm --no-deps -v ./configs/etl.yaml:/etc/open-daily-english/etl.yaml:ro \
@@ -243,12 +243,15 @@ Markdown / GitHub Pages 静态嵌入 SVG 词卡：
 
 | 配置键 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `database.*` | `127.0.0.1:3306` / `open_daily_english` | 使用具备建表、迁移与 `RENAME TABLE` 权限的 `ode_etl_rw` 账号；`password` / `password_file` 与 `tls` 规则同 `api.yaml`。 |
+| `database.*` | `127.0.0.1:3306` / `open_daily_english` | 使用具备建表、迁移与 `RENAME TABLE` 权限的 `ode_etl_rw` 账号；密码文件和 TLS 校验见下文。 |
 | `etl.mode` | `"seed"` | `"seed"`（内置精选种子词库）、`"incremental"`（导入上游、不清理旧条目）、`"full"`（全量重建并清理未写入条目，自动保留已发布刊期引用）。可通过命令行 `--mode` 覆盖。 |
 | `etl.data_dir` | `"/work/data"` | 上游语料下载与 ETag 缓存目录（宿主机开发可设为 `"./data/etl"`）。 |
 | `etl.init_schema` / `verify_after_import` | `true` / `true` | 导入前自动应用幂等表结构与 `001`–`006` 迁移（`--migrate-only` 只执行此阶段）；发布后校验版本、非空词库、候选池、刊期外键引用与许可字段（支持 `--verify-only` 单独巡检）。 |
 | `etl.max_upstream_words` / `max_upstream_examples` | 未启用（不截断） | 调试用正整数上限，限制读取的原始词典记录数与原始例句行数；`full` 模式禁止设置。 |
 | `etl.kaikki_jsonl_path` / `manythings_sha256` / `http_user_agent` | 未启用 | 可选离线 Kaikki `.jsonl`/`.jsonl.gz` 路径（仅 `full` 模式生效）、ManyThings 归档 SHA-256 固定值与自定义抓取 `User-Agent`。 |
+
+- **密码文件**：API 与 ETL 均不允许同时设置非空的 `password` 和 `password_file`。两者只去掉末尾的一组 CRLF 或一个 LF，保留其余空白，结果不得为空。ETL 要求文件为有效 UTF-8；API 直接读取原始字节，不校验编码。
+- **TLS**：两者都支持 `disabled`、`skip-verify` 和 `verify-full`。`ca_file` 与 `server_name` 仅可用于 `verify-full`；留空时分别使用系统信任根和数据库主机名。API 的 CA 文件只需含至少一个可解析的标准 `CERTIFICATE` 块，其余无效块可被跳过；ETL 会拒绝畸形 PEM 或无效证书块，即使同一文件含有效证书，也不接受 OpenSSL 专用的 `TRUSTED CERTIFICATE` 块。ETL 在 `skip-verify` 和 `verify-full` 中均显式要求 TLS 1.2 或更高版本；API 仅在 `verify-full` 中显式设定该下限，`skip-verify` 使用驱动及 Go 的默认设置。
 
 手动运行 `ode-etl` 时，`--lock-timeout SECONDS` 指定等锁秒数（非负整数，默认 `0`，即不等待；不适用于只读巡检）。`--verify-only`、`--migrate-only` 与服务启动用的 `--bootstrap` 互斥；`--bootstrap` 的 `--mode` 指定后续上游模式，不改变空库先导入种子词库的行为。
 
@@ -350,7 +353,18 @@ open-daily-english/
 
 ### 上游开源语料致谢（TASL）
 
-所有接口响应均在 `meta.license_notice` 及逐条例句/名言的 `source`、`attribution`、`license` 字段中保留上游署名与许可证信息：
+二次分发语料时，请使用 JSON、YAML 或 XML 获取完整署名：这些格式的业务响应包含 `meta.license_notice`（XML 为 `<meta><license_notice>`），返回的例句和名言均保留 `source`、`attribution`、`license` 字段。
+
+其他格式不含 `meta.license_notice`，只保留以下信息：
+
+| 格式 | 例句与名言的署名和许可信息 |
+| :--- | :--- |
+| Markdown | 显示例句与名言的 `attribution`，不输出 `source` 或 `license`。 |
+| CSV | 仅随机名言导出有 `attribution` 列；每日刊期和历史刊期只有名言文本与作者，词条导出仅含首条例句文本，不含例句的三项溯源字段。 |
+| SVG | 每日词卡显示名言的 `license`；随机名言卡显示首条名言的 `attribution`。词条卡不显示例句的溯源字段。 |
+| 纯文本 / JavaScript | 名言可显示作者，但不输出例句或名言的 `source`、`attribution` 或 `license`；JavaScript 嵌入的是纯文本。 |
+
+上游语料及其许可证：
 
 | 语料 / 项目 | 用途 | 许可证 | 来源与接入方式 |
 | :--- | :--- | :--- | :--- |
@@ -369,4 +383,4 @@ open-daily-english/
 ### 许可证
 
 - **源代码**：本项目仓库内的服务端、前端、Go ETL 与部署配置均以 **[GNU General Public License v3.0 only (`GPL-3.0-only`)](LICENSE)** 授权发布。
-- **词典与语料内容**：API 输出及数据库导入的词条、例句与名言内容分别遵循各自上游开源许可证（见上表及每条记录的 `license` 与 `attribution` 字段），不适用源代码的 GPL-3.0 协议；二次分发语料数据时请保留对应的署名与相同方式共享声明。
+- **词典与语料内容**：API 输出及数据库导入的词条、例句与名言内容分别遵循各自上游开源许可证（见上表及 JSON、YAML、XML 中例句与名言的 `license` 与 `attribution` 字段），不适用源代码的 GPL-3.0 协议；二次分发语料数据时请保留对应的署名与相同方式共享声明。

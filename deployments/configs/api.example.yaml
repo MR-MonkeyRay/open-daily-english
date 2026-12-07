@@ -59,7 +59,7 @@ database:
 #   enabled: true
 #   # 种子导入后的上游同步模式（可选值：seed | incremental | full；默认 full）
 #   mode: "full"
-#   # 镜像中的 ode-etl 入口（以 nice -n 10 运行）与仅由 ETL 子进程读取的写入配置路径
+#   # 镜像中的 ode-etl 入口（以 nice -n 10 运行）与 ETL 子进程使用的写入配置路径（API 与子进程在容器内使用同一 UID）
 #   etl_command: "/usr/local/bin/ode-etl"
 #   etl_config: "/etc/open-daily-english/etl.yaml"
 #   # 等待 ETL 数据库锁的时长（必须 >= 0，按整秒向上取整；默认 10m）
@@ -69,7 +69,7 @@ database:
 lexicon:
   # 每日词卡确定性抽样的哈希盐值（非空字符串；相同日期与盐值生成固定刊期，更换后不影响已落库的刊期，生产环境请替换为随机密钥）
   daily_secret_salt: "open-daily-english-v1"
-  # 后台轮询 dataset_meta.version 检测词库零停机热更新的间隔（最小 100ms，示例：30s、60s、5m）
+  # 后台轮询 dataset_meta.version 检测词库版本并热重载的间隔（最小 100ms，示例：30s、60s、5m）
   reload_poll_interval: 60s
 
 stats:
