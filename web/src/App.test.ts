@@ -1841,5 +1841,263 @@ describe('App.vue integration', () => {
 
       wrapper.unmount();
     });
+
+    it('reverts URL range and selector when a stats range switch fails and restores URL on retry', async () => {
+      let fail30d = true;
+      overrideFetch((url) => {
+        if (url === '/api/v1/stats?range=30d' && fail30d) {
+          fail30d = false;
+          return new Response(JSON.stringify({detail: 'upstream busy'}), {
+            status: 503,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        return undefined;
+      });
+      window.history.replaceState(null, '', '/?view=stats');
+      const wrapper = mount(App);
+      await settle();
+
+      const select = wrapper.find('select.stats-range-control');
+      await select.setValue('30d');
+      await settle();
+
+      // Failed switch reverts URL range, selector, and keeps 7d labels/data.
+      expect(window.location.search).toBe('?view=stats');
+      expect((select.element as HTMLSelectElement).value).toBe('7d');
+      expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 7 天');
+      expect(wrapper.find('.alert-banner').text()).toContain('近 30 天');
+
+      // Retry recovers 30d and updates URL.
+      await wrapper.find('.alert-banner .alert-retry').trigger('click');
+      await settle();
+      expect(window.location.search).toBe('?view=stats&range=30d');
+      expect((select.element as HTMLSelectElement).value).toBe('30d');
+      expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 30 天');
+      expect(wrapper.find('.stats-kpi-value').text()).toBe('42,000');
+
+      wrapper.unmount();
+    });
+  });
+
+  describe('browser history and per-view data loading', () => {
+    it('uses pushState for view switches/cross-view jumps and replaceState for in-view syncs, and restores state on popstate', async () => {
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      const replaceSpy = vi.spyOn(window.history, 'replaceState');
+      try {
+        window.history.replaceState(null, '', '/');
+        pushSpy.mockClear();
+        replaceSpy.mockClear();
+
+        const wrapper = mount(App);
+        await settle();
+
+        // 1. Date step inside Today uses replaceState (not pushState).
+        await wrapper.findAll('.edition-step-btn')[0]!.trigger('click');
+        await flushPromises();
+        expect(window.location.search).toBe('?date=2026-11-28');
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(replaceSpy).toHaveBeenCalled();
+
+        // Reset back to today uses replaceState.
+        replaceSpy.mockClear();
+        await wrapper.find('.edition-today-pill').trigger('click');
+        await flushPromises();
+        expect(window.location.search).toBe('');
+        expect(pushSpy).not.toHaveBeenCalled();
+
+        // 2. Top-nav view switch to Stats uses pushState.
+        pushSpy.mockClear();
+        replaceSpy.mockClear();
+        await switchView(wrapper, '统计');
+        expect(window.location.search).toBe('?view=stats');
+        expect(pushSpy).toHaveBeenCalledTimes(1);
+
+        // 3. Range switch inside Stats uses replaceState (not pushState).
+        pushSpy.mockClear();
+        replaceSpy.mockClear();
+        await wrapper.find('select.stats-range-control').setValue('30d');
+        await settle();
+        expect(window.location.search).toBe('?view=stats&range=30d');
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(replaceSpy).toHaveBeenCalledTimes(1);
+
+        // 4. Cross-view hot-word jump uses pushState.
+        pushSpy.mockClear();
+        const hotWordBtn = wrapper
+          .find('#stats-popular')
+          .findAll('button.ranked-row-btn')
+          .find((b) => b.text().includes('serendipity'))!;
+        await hotWordBtn.trigger('click');
+        await settle();
+        expect(window.location.search).toBe('?view=explore');
+        expect(pushSpy).toHaveBeenCalledTimes(1);
+
+        // 5. Browser Back (popstate) restores Stats view and 30d range without pushing new history.
+        pushSpy.mockClear();
+        window.history.replaceState(null, '', '/?view=stats&range=30d');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(wrapper.find('.stats-stage').exists()).toBe(true);
+        expect((wrapper.find('select.stats-range-control').element as HTMLSelectElement).value).toBe('30d');
+        expect(wrapper.find('.stats-kpi-value').text()).toBe('42,000');
+
+        // 6. Cross-view edition click from Stats pushes Today with ?date=2026-11-28.
+        pushSpy.mockClear();
+        const editionBtn = wrapper
+          .findAll('button.stats-edition-card')
+          .find((b) => b.text().includes('2026-11-28'))!;
+        await editionBtn.trigger('click');
+        await settle();
+        expect(window.location.search).toBe('?date=2026-11-28');
+        expect(pushSpy).toHaveBeenCalledTimes(1);
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+
+        // 7. Browser Back to Stats, then Forward to Today 2026-11-28, then Back to Today (root).
+        pushSpy.mockClear();
+        window.history.replaceState(null, '', '/?view=stats&range=30d');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(wrapper.find('.stats-stage').exists()).toBe(true);
+
+        window.history.replaceState(null, '', '/?date=2026-11-28');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(wrapper.find('.edition-bar').exists()).toBe(true);
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+
+        window.history.replaceState(null, '', '/');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+        expect(pushSpy).not.toHaveBeenCalled();
+
+        // 8. Invalid range on popstate falls back to 7d and cleans URL via replaceState.
+        pushSpy.mockClear();
+        replaceSpy.mockClear();
+        window.history.replaceState(null, '', '/?view=stats&range=bogus');
+        replaceSpy.mockClear();
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(replaceSpy).toHaveBeenCalled();
+        expect(window.location.search).toBe('?view=stats');
+        expect((wrapper.find('select.stats-range-control').element as HTMLSelectElement).value).toBe('7d');
+
+        // 9. Cross-view filter click from Stats pushes Explore.
+        pushSpy.mockClear();
+        const cefrBtn = wrapper
+          .find('#stats-corpus')
+          .findAll('button.segbar-segment')
+          .find((b) => b.attributes('data-tone') === 'cefr-b1')!;
+        await cefrBtn.trigger('click');
+        await settle();
+        expect(pushSpy).toHaveBeenCalledTimes(1);
+        expect(new URLSearchParams(window.location.search).get('view')).toBe('explore');
+
+        wrapper.unmount();
+
+        // 10. Initial /stats normalization uses replaceState, not pushState.
+        pushSpy.mockClear();
+        replaceSpy.mockClear();
+        window.history.replaceState(null, '', '/stats?range=bogus');
+        replaceSpy.mockClear();
+        const wNorm = mount(App);
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(replaceSpy).toHaveBeenCalled();
+        expect(window.location.pathname).toBe('/');
+        expect(window.location.search).toBe('?view=stats');
+        wNorm.unmount();
+      } finally {
+        pushSpy.mockRestore();
+        replaceSpy.mockRestore();
+      }
+    });
+
+    it('loads each view data lazily on first activation without prefetching other views on stats/docs direct open', async () => {
+      // 1. Direct open at /?view=stats: only /api/v1/meta and /api/v1/stats are fetched.
+      window.history.replaceState(null, '', '/?view=stats');
+      const wStats = mount(App);
+      await settle();
+
+      const statsUrls = fetchedUrls();
+      expect(statsUrls).toContain('/api/v1/meta');
+      expect(statsUrls).toContain('/api/v1/stats?range=7d');
+      expect(statsUrls.some((u) => u.startsWith('/api/v1/daily'))).toBe(false);
+      expect(statsUrls.some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
+      expect(statsUrls.some((u) => u.startsWith('/api/v1/quotes/random'))).toBe(false);
+
+      // Switching to Today loads daily + history once, and countdown/rollover still works.
+      let dailyCalls = 0;
+      overrideFetch((url) => {
+        if (url === '/api/v1/daily') {
+          dailyCalls += 1;
+          return jsonResponse({
+            ...MOCK_DAILY,
+            data: {
+              ...MOCK_DAILY.data,
+              word: {...MOCK_DAILY.data.word, word: dailyCalls === 1 ? 'serendipity' : 'ephemeral'},
+            },
+            meta: {...MOCK_DAILY.meta, next_rollover_in_sec: dailyCalls === 1 ? 2 : 86400},
+          });
+        }
+        return undefined;
+      });
+
+      await switchView(wStats, '今日');
+      expect(fetchedUrls()).toContain('/api/v1/daily');
+      expect(fetchedUrls()).toContain('/api/v1/daily/history?days=5');
+      expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
+      expect(wStats.find('.headword').text()).toBe('serendipity');
+      expect(wStats.find('.edition-rollover').text()).toContain('00:00:02');
+
+      // Leaving Today and returning does NOT re-fetch daily or history.
+      const beforeReturnDaily = fetchedUrls().filter((u) => u === '/api/v1/daily').length;
+      const beforeReturnHistory = fetchedUrls().filter((u) => u.startsWith('/api/v1/daily/history')).length;
+      await switchView(wStats, '文档');
+      await switchView(wStats, '今日');
+      expect(fetchedUrls().filter((u) => u === '/api/v1/daily')).toHaveLength(beforeReturnDaily);
+      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily/history'))).toHaveLength(beforeReturnHistory);
+
+      // Midnight rollover works after late switch to Today.
+      await vi.advanceTimersByTimeAsync(2500);
+      await flushPromises();
+      expect(wStats.find('.headword').text()).toBe('ephemeral');
+
+      // Switching to Explore triggers random words + random quote once.
+      await switchView(wStats, '词库');
+      const randomWordCalls = fetchedUrls().filter((u) => u.startsWith('/api/v1/words/random')).length;
+      const randomQuoteCalls = fetchedUrls().filter((u) => u.startsWith('/api/v1/quotes/random')).length;
+      expect(randomWordCalls).toBe(1);
+      expect(randomQuoteCalls).toBe(1);
+
+      // Leaving Explore and returning does NOT re-fetch random words or quote.
+      await switchView(wStats, '统计');
+      await switchView(wStats, '词库');
+      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/words/random'))).toHaveLength(1);
+      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/quotes/random'))).toHaveLength(1);
+      wStats.unmount();
+
+      // 2. Direct open at /?view=docs: only /api/v1/meta is fetched.
+      vi.mocked(fetch).mockClear();
+      window.history.replaceState(null, '', '/?view=docs');
+      const wDocs = mount(App);
+      await settle();
+      expect(fetchedUrls()).toEqual(['/api/v1/meta']);
+      wDocs.unmount();
+
+      // 3. Direct open at /stats: only /api/v1/meta and /api/v1/stats.
+      vi.mocked(fetch).mockClear();
+      clearStatsCache();
+      window.history.replaceState(null, '', '/stats');
+      const wStatsPath = mount(App);
+      await settle();
+      expect(fetchedUrls().some((u) => u.startsWith('/api/v1/daily'))).toBe(false);
+      expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
+      expect(fetchedUrls().some((u) => u.startsWith('/api/v1/quotes/random'))).toBe(false);
+      wStatsPath.unmount();
+    });
   });
 });

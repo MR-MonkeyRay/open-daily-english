@@ -894,6 +894,8 @@ let searchSuggestSeq = 0;
 let searchSuggestAbort: AbortController | null = null;
 let searchDebounceTimer: number | null = null;
 let pendingSearchFocus = false;
+let todayInitialized = false;
+let exploreInitialized = false;
 
 const nextThemeLabel = computed<string>(() =>
   translateThemeLabel(theme.effectiveTheme.value === 'dark' ? 'light' : 'dark'),
@@ -1062,46 +1064,55 @@ function addDaysIso(isoDate: string, delta: number): string {
   return `${yy}-${mm}-${dd}`;
 }
 
-function replaceQueryParam(name: string, value: string | null): void {
-  if (typeof window === 'undefined' || !window.history?.replaceState) {
+function updateHistoryParams(
+  updates: Record<string, string | null>,
+  mode: 'push' | 'replace',
+): void {
+  if (typeof window === 'undefined' || !window.history) {
     return;
   }
   const url = new URL(window.location.href);
-  if (value) {
-    url.searchParams.set(name, value);
-  } else {
-    url.searchParams.delete(name);
+  for (const [name, value] of Object.entries(updates)) {
+    if (value) {
+      url.searchParams.set(name, value);
+    } else {
+      url.searchParams.delete(name);
+    }
   }
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
   const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  if (nextUrl !== currentUrl) {
+  if (nextUrl === currentUrl) {
+    return;
+  }
+  if (mode === 'push' && typeof window.history.pushState === 'function') {
+    window.history.pushState(null, '', nextUrl);
+  } else if (typeof window.history.replaceState === 'function') {
     window.history.replaceState(window.history.state, '', nextUrl);
   }
 }
 
-function syncViewQueryParam(view: ActiveView): void {
-  replaceQueryParam('view', view === 'today' ? null : view);
-}
-
 function syncDateQueryParam(dateStr: string | null): void {
-  replaceQueryParam('date', dateStr);
+  updateHistoryParams({date: dateStr}, 'replace');
 }
 
 function syncStatsRangeQueryParam(range: StatsRange | null): void {
-  replaceQueryParam('range', range && range !== DEFAULT_STATS_RANGE ? range : null);
+  updateHistoryParams(
+    {range: range && range !== DEFAULT_STATS_RANGE ? range : null},
+    'replace',
+  );
 }
 
-function normalizeInitialStatsUrl(): void {
+function normalizeStatsUrl(route: InitialRouteState): void {
   if (typeof window === 'undefined' || !window.history?.replaceState) {
     return;
   }
-  if (initialRoute.fromStatsPathname) {
+  if (route.fromStatsPathname) {
     const url = new URL(window.location.href);
     url.pathname = '/';
     const normalized = new URLSearchParams();
     normalized.set('view', 'stats');
     for (const [key, value] of url.searchParams.entries()) {
-      if (key === 'view' || (key === 'range' && initialRoute.hadInvalidRange)) {
+      if (key === 'view' || (key === 'range' && route.hadInvalidRange)) {
         continue;
       }
       normalized.append(key, value);
@@ -1114,9 +1125,40 @@ function normalizeInitialStatsUrl(): void {
     }
     return;
   }
-  if (initialRoute.hadInvalidRange) {
-    replaceQueryParam('range', null);
+  if (route.hadInvalidRange) {
+    updateHistoryParams({range: null}, 'replace');
   }
+}
+
+function ensureTodayLoaded(
+  options: {skipEdition?: boolean; dateParam?: string; fromInitialUrl?: boolean} = {},
+): void {
+  if (todayInitialized) {
+    return;
+  }
+  todayInitialized = true;
+  const tasks: Array<Promise<void>> = [loadDailyHistory()];
+  if (!options.skipEdition) {
+    const date = options.dateParam ?? selectedDate.value;
+    tasks.unshift(
+      loadDailyEdition(date, {
+        fromInitialUrl: options.fromInitialUrl ?? date.length > 0,
+      }),
+    );
+  }
+  void Promise.all(tasks);
+}
+
+function ensureExploreLoaded(options: {skipWords?: boolean} = {}): void {
+  if (exploreInitialized) {
+    return;
+  }
+  exploreInitialized = true;
+  const tasks: Array<Promise<void>> = [loadRandomQuote()];
+  if (!options.skipWords) {
+    tasks.unshift(prefetch.resetWithFilters(filters));
+  }
+  void Promise.all(tasks);
 }
 
 function onViewAfterLeave(): void {
@@ -1126,7 +1168,14 @@ function onViewAfterLeave(): void {
   }
 }
 
-function setView(view: ActiveView): void {
+interface SetViewOptions {
+  historyMode?: 'push' | 'replace' | 'none';
+  dateParam?: string | null;
+  skipTodayEdition?: boolean;
+  skipExploreWords?: boolean;
+}
+
+function setView(view: ActiveView, options: SetViewOptions = {}): void {
   closeDateMenu();
   if (view !== 'explore') {
     pendingSearchFocus = false;
@@ -1134,12 +1183,75 @@ function setView(view: ActiveView): void {
     closeSuggestions();
   }
   activeView.value = view;
-  syncViewQueryParam(view);
-  if (view === 'stats') {
-    syncStatsRangeQueryParam(statsRange.value);
-  } else {
-    syncStatsRangeQueryParam(null);
+
+  const historyMode = options.historyMode ?? 'push';
+  if (historyMode !== 'none') {
+    const updates: Record<string, string | null> = {
+      view: view === 'today' ? null : view,
+      range:
+        view === 'stats' && statsRange.value !== DEFAULT_STATS_RANGE
+          ? statsRange.value
+          : null,
+    };
+    if ('dateParam' in options) {
+      updates.date = options.dateParam ?? null;
+    }
+    updateHistoryParams(updates, historyMode);
   }
+
+  if (view === 'today') {
+    ensureTodayLoaded({skipEdition: options.skipTodayEdition});
+  } else if (view === 'explore') {
+    ensureExploreLoaded({skipWords: options.skipExploreWords});
+  }
+}
+
+function handlePopState(): void {
+  const route = readInitialRouteFromUrl();
+  const dateInfo = readInitialDateFromUrl();
+
+  if (dateInfo.hadInvalid) {
+    syncDateQueryParam(null);
+  }
+  normalizeStatsUrl(route);
+
+  statsRange.value = route.statsRange;
+
+  if (route.view === 'today') {
+    const targetDate = dateInfo.date;
+    if (!todayInitialized) {
+      selectedDate.value = targetDate;
+      setView('today', {historyMode: 'none', skipTodayEdition: true});
+      void loadDailyEdition(targetDate, {fromInitialUrl: targetDate.length > 0});
+    } else {
+      setView('today', {historyMode: 'none'});
+      const targetIsToday =
+        !targetDate ||
+        (Boolean(maxSelectableDate.value) && targetDate === maxSelectableDate.value);
+      const currentIsToday =
+        !isViewingHistoryDate.value &&
+        dailyEdition.value !== null &&
+        !dailyError.value;
+      if (targetIsToday) {
+        if (!currentIsToday) {
+          dailyTransitionName.value = 'card-fade';
+          selectedDate.value = maxSelectableDate.value;
+          void loadDailyEdition('');
+        }
+      } else if (
+        selectedDate.value !== targetDate ||
+        dailyError.value !== null ||
+        dailyEdition.value === null
+      ) {
+        dailyTransitionName.value = 'card-fade';
+        selectedDate.value = targetDate;
+        void loadDailyEdition(targetDate, {fromInitialUrl: true});
+      }
+    }
+    return;
+  }
+
+  setView(route.view, {historyMode: 'none'});
 }
 
 function onStatsRangeChange(nextRange: StatsRange): void {
@@ -1163,8 +1275,13 @@ function onStatsOpenEdition(dateStr: string): void {
   if (!isValidIsoDate(dateStr)) {
     return;
   }
-  setView('today');
-  if (maxSelectableDate.value && dateStr === maxSelectableDate.value) {
+  const isToday = Boolean(maxSelectableDate.value && dateStr === maxSelectableDate.value);
+  setView('today', {
+    historyMode: 'push',
+    dateParam: isToday ? null : dateStr,
+    skipTodayEdition: true,
+  });
+  if (isToday) {
     resetToToday();
   } else {
     selectHistoryDate(dateStr);
@@ -1172,11 +1289,11 @@ function onStatsOpenEdition(dateStr: string): void {
 }
 
 function onStatsExploreFilter(filter: {cefr?: string; tag?: string}): void {
-  setView('explore');
   filters.cefr = filter.cefr ?? '';
   filters.pos = '';
   filters.tag = filter.tag ?? '';
   filters.ipaVariant = 'both';
+  setView('explore', {skipExploreWords: true});
   void applyRandomFilters();
 }
 
@@ -1929,16 +2046,19 @@ onMounted(() => {
   if (initialDate.hadInvalid) {
     syncDateQueryParam(null);
   }
-  normalizeInitialStatsUrl();
-  void Promise.all([
-    loadServiceMeta(),
-    loadDailyEdition(initialDate.date, {fromInitialUrl: initialDate.date.length > 0}),
-    loadDailyHistory(),
-    prefetch.resetWithFilters(filters),
-    loadRandomQuote(),
-  ]);
+  normalizeStatsUrl(initialRoute);
+  void loadServiceMeta();
+  if (activeView.value === 'today') {
+    ensureTodayLoaded({
+      dateParam: initialDate.date,
+      fromInitialUrl: initialDate.date.length > 0,
+    });
+  } else if (activeView.value === 'explore') {
+    ensureExploreLoaded();
+  }
 
   countdownTimer = window.setInterval(syncRolloverCountdown, 1000);
+  window.addEventListener('popstate', handlePopState);
   document.addEventListener('visibilitychange', handleVisibilityChange);
   document.addEventListener('pointerdown', handleOutsidePointerDown);
   window.addEventListener('keydown', handleGlobalKeydown);
@@ -1951,6 +2071,7 @@ onUnmounted(() => {
     window.clearInterval(countdownTimer);
     countdownTimer = null;
   }
+  window.removeEventListener('popstate', handlePopState);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   document.removeEventListener('pointerdown', handleOutsidePointerDown);
   window.removeEventListener('keydown', handleGlobalKeydown);
