@@ -117,7 +117,7 @@ func (r Runner) Run(ctx context.Context, cfg config.Config, opts Options) (any, 
 		return nil, err
 	}
 	defer func() { _ = db.Close() }()
-	conn, err := db.Conn(ctx)
+	conn, err := publish.Connect(ctx, db)
 	if err != nil {
 		return nil, err
 	}

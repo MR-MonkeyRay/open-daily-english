@@ -19,7 +19,10 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-const cleanupTimeout = 30 * time.Second
+const (
+	cleanupTimeout         = 30 * time.Second
+	connectionSetupTimeout = 30 * time.Second
+)
 
 // ErrLocked means another ETL run owns the database's advisory lock.
 var ErrLocked = errors.New("another ETL run holds the lock")
@@ -42,6 +45,26 @@ func Open(settings config.DatabaseSettings) (*sql.DB, error) {
 		return nil, err
 	}
 	return sql.OpenDB(connector), nil
+}
+
+// Connect acquires the dedicated session and bounds all connection setup,
+// including the server greeting, TLS, authentication and session statements.
+func Connect(ctx context.Context, db *sql.DB) (*sql.Conn, error) {
+	return connect(ctx, db, connectionSetupTimeout)
+}
+
+func connect(ctx context.Context, db *sql.DB, timeout time.Duration) (*sql.Conn, error) {
+	setup, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	conn, err := db.Conn(setup)
+	if err != nil {
+		return nil, fmt.Errorf("connect to MySQL: %w", err)
+	}
+	if _, err := conn.ExecContext(setup, "SET SESSION lock_wait_timeout = 30"); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("configure MySQL session: %w", err)
+	}
+	return conn, nil
 }
 
 // Lock acquires the ETL lock on conn. Defer the returned release function
@@ -75,9 +98,6 @@ func Lock(ctx context.Context, conn *sql.Conn, timeoutSeconds int) (func() error
 		}
 		return nil
 	})
-	if _, err := conn.ExecContext(context.WithoutCancel(ctx), "SET SESSION lock_wait_timeout = 30"); err != nil {
-		return nil, errors.Join(err, release())
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, errors.Join(err, release())
 	}

@@ -521,9 +521,9 @@ license     = "CC-BY-2.0-FR"
 
 ### 7.1 连接和会话级互斥锁
 
-[`publish.Open`](../internal/etl/publish/connection.go) 通过 Go MySQL 驱动建立 TCP 连接，建连超时 10 秒，使用 `utf8mb4` 和 `autocommit=0`，按第 2.3 节设置 TLS。整个运行使用同一条专用 `*sql.Conn`，包括加锁、迁移、发布和校验。
+[`publish.Open`](../internal/etl/publish/connection.go) 通过 Go MySQL 驱动建立 TCP 连接，TCP 拨号超时 10 秒；取得专用连接（含 MySQL 握手、TLS、认证）和会话设置共用 30 秒截止时间，使用 `utf8mb4` 和 `autocommit=0`，按第 2.3 节设置 TLS。整个运行使用同一条专用 `*sql.Conn`，包括加锁、迁移、发布和校验。
 
-写入命令由 [`publish.Lock`](../internal/etl/publish/connection.go) 在这条连接上取锁，因为 MySQL advisory lock 属于会话而不是事务。锁名为 `CONCAT('ode_etl:', DATABASE())`；`GET_LOCK(..., timeout)` 返回 `0` 时报告 `another ETL run holds the lock`；返回值不是 `0` 或 `1`（包括 `NULL`）时报 `could not acquire the ETL database lock`。成功后把会话的 `lock_wait_timeout` 设为 `30` 秒。退出时用独立超时上下文执行同名 `RELEASE_LOCK`；释放失败只记日志并关闭连接，不掩盖原始结果。
+写入命令由 [`publish.Lock`](../internal/etl/publish/connection.go) 在这条连接上取锁，因为 MySQL advisory lock 属于会话而不是事务。锁名为 `CONCAT('ode_etl:', DATABASE())`；`GET_LOCK(..., timeout)` 返回 `0` 时报告 `another ETL run holds the lock`；返回值不是 `0` 或 `1`（包括 `NULL`）时报 `could not acquire the ETL database lock`。建连时预先把会话的 `lock_wait_timeout` 设为 `30` 秒；连接设置的截止时间不限制之后的 `GET_LOCK` 等待。退出时用独立超时上下文执行同名 `RELEASE_LOCK`；释放失败只记日志并关闭连接，不掩盖原始结果。
 
 驱动启用 `InterpolateParams`，通过客户端参数插值执行多行 `INSERT`，不受预处理语句 65,535 个占位符限制。[`publish.batchSQL.each`](../internal/etl/publish/sql.go) 按服务器 `max_allowed_packet`（减 5 字节协议余量）和 1,024,000 字节的软上限分块，保持输入顺序和事务边界。单行可超过软上限，但超过包限制时报错；估算考虑当前会话的 `NO_BACKSLASH_ESCAPES`。
 
