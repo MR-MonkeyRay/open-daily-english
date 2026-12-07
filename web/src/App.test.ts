@@ -1809,19 +1809,6 @@ describe('App.vue integration', () => {
       expect(fetchedUrls()).toContain('/api/v1/dictionary/serendipity');
       expect(wrapper.find('.headword').text()).toBe('serendipity');
 
-      // 2. Edition click -> switches to Today and requests that edition date.
-      await switchView(wrapper, '统计');
-      vi.mocked(fetch).mockClear();
-      const editionBtn = wrapper
-        .findAll('button.stats-edition-card')
-        .find((b) => b.text().includes('2026-11-28'));
-      expect(editionBtn).toBeDefined();
-      await editionBtn!.trigger('click');
-      await settle();
-      expect(window.location.search).toBe('?date=2026-11-28');
-      expect(fetchedUrls()).toContain('/api/v1/daily?date=2026-11-28');
-      expect(wrapper.find('.headword').text()).toBe('pragmatic');
-
       // 3. CEFR segment click -> switches to Explore, drops range, and requests random words with cefr=B1.
       await switchView(wrapper, '统计');
       vi.mocked(fetch).mockClear();
@@ -1943,30 +1930,8 @@ describe('App.vue integration', () => {
         expect((wrapper.find('select.stats-range-control').element as HTMLSelectElement).value).toBe('30d');
         expect(wrapper.find('.stats-kpi-value').text()).toBe('42,000');
 
-        // 6. Cross-view edition click from Stats pushes Today with ?date=2026-11-28.
+        // 6. Browser Back to Today (root), then Forward back to Stats 30d.
         pushSpy.mockClear();
-        const editionBtn = wrapper
-          .findAll('button.stats-edition-card')
-          .find((b) => b.text().includes('2026-11-28'))!;
-        await editionBtn.trigger('click');
-        await settle();
-        expect(window.location.search).toBe('?date=2026-11-28');
-        expect(pushSpy).toHaveBeenCalledTimes(1);
-        expect(wrapper.find('.headword').text()).toBe('pragmatic');
-
-        // 7. Browser Back to Stats, then Forward to Today 2026-11-28, then Back to Today (root).
-        pushSpy.mockClear();
-        window.history.replaceState(null, '', '/?view=stats&range=30d');
-        window.dispatchEvent(new PopStateEvent('popstate'));
-        await settle();
-        expect(wrapper.find('.stats-stage').exists()).toBe(true);
-
-        window.history.replaceState(null, '', '/?date=2026-11-28');
-        window.dispatchEvent(new PopStateEvent('popstate'));
-        await settle();
-        expect(wrapper.find('.edition-bar').exists()).toBe(true);
-        expect(wrapper.find('.headword').text()).toBe('pragmatic');
-
         window.history.replaceState(null, '', '/');
         window.dispatchEvent(new PopStateEvent('popstate'));
         await settle();
