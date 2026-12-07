@@ -128,16 +128,18 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			return errors.New("no published dataset is ready and the ETL lock is busy; wait for the running import, then restart the API")
 		}
 	}
-	// Stop the reloader whenever run returns, not only when the caller cancels;
-	// this deferred cancel runs before the database is closed.
+	// Inherit the signal context so the ETL child gets SIGINT as soon as
+	// shutdown begins, while HTTP requests drain. Also stop workers on
+	// other exits before closing the database.
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	var upstreamDone <-chan struct{}
 	defer func() {
 		stopWorkers()
 		if upstreamDone != nil {
+			// Outlast CommandExecutor's 15s cleanup window.
 			select {
 			case <-upstreamDone:
-			case <-time.After(6 * time.Second):
+			case <-time.After(16 * time.Second):
 				slog.Warn("Timed out waiting for background upstream import to stop")
 			}
 		}

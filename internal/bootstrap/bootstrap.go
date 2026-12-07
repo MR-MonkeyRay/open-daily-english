@@ -63,7 +63,7 @@ func (e CommandExecutor) Run(ctx context.Context, cfg config.BootstrapConfig, bo
 	}
 	cmd.WaitDelay = e.WaitDelay
 	if cmd.WaitDelay == 0 {
-		cmd.WaitDelay = 5 * time.Second
+		cmd.WaitDelay = 15 * time.Second
 	}
 	cmd.Stderr = e.Stderr
 	var stdout bytes.Buffer

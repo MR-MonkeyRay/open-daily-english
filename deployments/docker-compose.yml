@@ -33,8 +33,8 @@ services:
     user: "1000:1000"
     # 重启策略（可选值：unless-stopped | always | on-failure | "no"）
     restart: unless-stopped
-    # HTTP 排空 8s + 最终统计刷盘 3s，并为后台 ETL 中断清理预留时间
-    stop_grace_period: 20s
+    # HTTP 排空（默认 8s）与 ETL 中断清理同时进行，排空后另有最多 3s 的统计刷盘
+    stop_grace_period: 30s
     network_mode: host
     volumes:
       - ./configs/api.yaml:/etc/open-daily-english/api.yaml:ro

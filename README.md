@@ -138,6 +138,8 @@ docker compose run --rm --no-deps -v ./configs/etl.yaml:/etc/open-daily-english/
 
 若只需禁止启动时运行 ETL，可改设 `bootstrap.enabled: false`；此设置不会移除容器中的写配置。
 
+停机时，API 在排空 HTTP 请求的同时向后台 ETL 发送 `SIGINT`，最多给子进程 `15s` 清理暂存表并释放数据库锁。Compose 为 API 容器预留 `30s` 停机宽限期。手动运行的 Linux 容器若未配置停机超时，`docker stop` 默认只等 `10s`；请使用 `docker stop -t 30 <容器名>`。
+
 ### 从 v0.1.6 或更早版本升级
 
 更新 `deployments/docker-compose.yml` 与 `nginx/nginx.conf`，按快速开始准备配置文件和数据目录（可对照新模板补充 `stats`），然后在 `deployments/` 下执行：
@@ -221,7 +223,7 @@ Markdown / GitHub Pages 静态嵌入 SVG 词卡：
 | `server.host` / `server.port` | `"0.0.0.0"` / `10621`（样例绑 `"127.0.0.1"`） | 监听地址与端口（`1–65535`）；配合本机 Nginx 反代时请绑定 `127.0.0.1`，若改为 `0.0.0.0` 直连暴露则须开启 `security.rate_limit`。 |
 | `server.timezone` | `""`（沿用进程时区，容器默认 `TZ=Asia/Shanghai`） | 显式设置时须为有效 IANA 时区名；决定每日刊期零点切日、`today`/`week`/`month`/`year` 统计边界与未来日期校验。 |
 | `server.read_header_timeout` / `read_timeout` / `write_timeout` | `5s` / `10s` / `15s` | 三个请求读写超时均须为正时长（`> 0`）。 |
-| `server.idle_timeout` / `shutdown_timeout` | `60s` / `8s` | 空闲长连接超时与优雅停机排空上限；HTTP 排空结束后进程还会执行最长 `3s` 的统计最终刷盘；Compose 的 `stop_grace_period: 20s` 也为 ETL 中断清理预留时间。 |
+| `server.idle_timeout` / `shutdown_timeout` | `60s` / `8s` | 空闲长连接超时与优雅停机排空上限；HTTP 排空结束后进程还会执行最长 `3s` 的统计最终刷盘。 |
 | `database.*` | `127.0.0.1:3306` / `open_daily_english` | 使用 `ode_api_ro` 账号；支持 `password` 或 `password_file`（互斥）及 `tls.mode`（`disabled` \| `skip-verify` \| `verify-full`），连接池默认 `max_open_conns: 30`、`max_idle_conns: 10`、`conn_max_lifetime: 15m`、建连/读/写超时各 `5s`。 |
 | `bootstrap.enabled` | `true` | 启动时调用 `ode-etl` 建表、迁移，数据版本为 0 时导入种子词库；写配置缺失或不是普通文件时跳过。 |
 | `bootstrap.mode` | `"full"` | 首次启动种子就绪后执行的模式，取值 `seed`、`incremental` 或 `full`；`seed` 不启动后台导入。 |
