@@ -738,7 +738,7 @@ components:
           const: about:blank
         title:
           type: string
-          description: 简短、稳定的错误摘要。
+          description: Short, stable human-readable summary of the problem type.
         status:
           type: integer
         detail:
