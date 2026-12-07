@@ -7,8 +7,9 @@
 
 set -euo pipefail
 
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-readonly REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+readonly SCRIPT_DIR REPO_ROOT
 readonly MODULE_PATH="github.com/MR-MonkeyRay/open-daily-english"
 readonly DEFAULT_REGISTRY="ghcr.io/mr-monkeyray/open-daily-english"
 
@@ -53,12 +54,13 @@ resolve_commit() {
 }
 
 #######################################
-# Compiles the Go api-server binary with injected version metadata.
+# Compiles Go commands into the output directory with shared version metadata.
 #######################################
-build_api_binary() {
-  local target_os="${1:-$(go env GOOS)}"
-  local target_arch="${2:-$(go env GOARCH)}"
-  local out_path="${3:-${REPO_ROOT}/bin/api-server}"
+build_go_binaries() {
+  local target_os="$1"
+  local target_arch="$2"
+  local out_dir="$3"
+  shift 3
   local ver
   local commit
   local build_time
@@ -67,17 +69,17 @@ build_api_binary() {
   commit="$(resolve_commit)"
   build_time="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 
-  mkdir -p "$(dirname "${out_path}")"
   local ldflags="-s -w"
   ldflags+=" -X ${MODULE_PATH}/internal/version.version=${ver}"
   ldflags+=" -X ${MODULE_PATH}/internal/version.gitCommit=${commit}"
   ldflags+=" -X ${MODULE_PATH}/internal/version.buildTime=${build_time}"
 
-  echo "[build] Compiling api-server (${target_os}/${target_arch}, version=${ver}, commit=${commit})..."
+  mkdir -p "${out_dir}"
+  echo "[build] Compiling $* (${target_os}/${target_arch}, version=${ver}, commit=${commit})..."
   (
     cd "${REPO_ROOT}"
     CGO_ENABLED=0 GOOS="${target_os}" GOARCH="${target_arch}" \
-      go build -trimpath -ldflags="${ldflags}" -o "${out_path}" ./cmd/api-server
+      go build -trimpath -ldflags="${ldflags}" -o "${out_dir}/" "$@"
   )
 }
 
@@ -117,18 +119,15 @@ build_release_packages() {
     mkdir -p "${stage_dir}/bin" "${stage_dir}/deployments/configs" \
       "${stage_dir}/deployments/nginx" "${stage_dir}/scripts"
 
-    build_api_binary "linux" "${arch}" "${stage_dir}/bin/api-server"
+    build_go_binaries linux "${arch}" "${stage_dir}/bin" ./cmd/api-server ./cmd/ode-etl
 
     cp -a "${REPO_ROOT}/deployments/docker-compose.yml" "${stage_dir}/deployments/"
     cp -a "${REPO_ROOT}/deployments/nginx/nginx.conf" "${stage_dir}/deployments/nginx/"
     cp -a "${REPO_ROOT}/deployments/configs/"*.example.yaml "${stage_dir}/deployments/configs/"
 
-    cp -a "${REPO_ROOT}/scripts/ode_etl" "${stage_dir}/scripts/ode_etl"
-    cp -a "${REPO_ROOT}/scripts/run_etl.py" "${REPO_ROOT}/scripts/schema.sql" \
-      "${REPO_ROOT}/scripts/grants.example.sql" "${REPO_ROOT}/scripts/requirements.txt" \
+    cp -a "${REPO_ROOT}/scripts/schema.sql" "${REPO_ROOT}/scripts/grants.example.sql" \
       "${REPO_ROOT}/scripts/migrations" \
       "${stage_dir}/scripts/"
-    rm -rf "${stage_dir}/scripts/ode_etl/__pycache__"
 
     cp -a "${REPO_ROOT}/api" "${stage_dir}/api"
     cp -a "${REPO_ROOT}/docs" "${stage_dir}/docs"
@@ -205,7 +204,10 @@ main() {
   local cmd="${1:-all}"
   case "${cmd}" in
     api)
-      build_api_binary
+      build_go_binaries "$(go env GOOS)" "$(go env GOARCH)" "${REPO_ROOT}/bin" ./cmd/api-server
+      ;;
+    etl)
+      build_go_binaries "$(go env GOOS)" "$(go env GOARCH)" "${REPO_ROOT}/bin" ./cmd/ode-etl
       ;;
     web)
       build_web_assets
@@ -217,11 +219,11 @@ main() {
       build_container_images
       ;;
     all)
-      build_api_binary
+      build_go_binaries "$(go env GOOS)" "$(go env GOARCH)" "${REPO_ROOT}/bin" ./cmd/api-server ./cmd/ode-etl
       build_web_assets
       ;;
     *)
-      err "Unknown subcommand '${cmd}'. Expected: all | api | web | package | images"
+      err "Unknown subcommand '${cmd}'. Expected: all | api | etl | web | package | images"
       return 1
       ;;
   esac

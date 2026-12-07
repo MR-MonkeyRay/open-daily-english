@@ -83,15 +83,16 @@ jobs:
           DB_CONTAINER: ${{ job.services.database.id }}
           DB_CLIENT: ${{ matrix.client }}
         run: |
-          sed -e 's/CHANGE_ME_STRONG_ETL_PASSWORD/etl_pass_test/g' \
-              -e 's/CHANGE_ME_STRONG_API_PASSWORD/api_pass_test/g' scripts/grants.example.sql |
-            docker exec -i "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec "$1" -uroot' sh "$DB_CLIENT"
+          for db in open_daily_english ode_go_test; do
+            sed -e "s/open_daily_english/$db/g" \
+                -e 's/CHANGE_ME_STRONG_ETL_PASSWORD/etl_pass_test/g' \
+                -e 's/CHANGE_ME_STRONG_API_PASSWORD/api_pass_test/g' scripts/grants.example.sql |
+              docker exec -i "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec "$1" -uroot' sh "$DB_CLIENT"
+          done
 
-      - name: Seed database and run Python ETL tests
-        env:
-          TEST_MYSQL_PORT: '3306'
+      - name: Seed database with Go ETL
         run: |
-          PYTHONPATH=scripts python scripts/run_etl.py --config <(cat <<'YAML'
+          go run ./cmd/ode-etl --config <(cat <<'YAML'
           database:
             host: "127.0.0.1"
             port: 3306
@@ -105,7 +106,6 @@ jobs:
             verify_after_import: true
           YAML
           )
-          PYTHONPATH=scripts pytest -v scripts/tests
 
       - name: Run Go unit and live database integration tests
         env:
@@ -114,10 +114,25 @@ jobs:
           go test -v -race -coverprofile=coverage.out ./...
           go tool cover -func=coverage.out | tail -n 5
 
-      - name: Build Go api-server binary
+      - name: Run Python ETL tests
+        env:
+          TEST_MYSQL_PORT: '3306'
+        # The Python live tests republish; run them after the API tests see the Go seed.
+        run: PYTHONPATH=scripts pytest -v scripts/tests
+
+      - name: Run Go ETL tests on a disposable database
+        env:
+          TEST_MYSQL_PORT: '3306'
+          TEST_MYSQL_DB: ode_go_test
+        # Live ETL packages reset tables in this shared schema; run serially.
+        run: go test -p 1 -count=1 ./internal/etl/... ./cmd/ode-etl/...
+
+      - name: Build Go binaries
         run: |
           ./build/build.sh api
+          ./build/build.sh etl
           ./bin/api-server --version
+          ./bin/ode-etl --version
 
   version-check:
     name: Release Version Consistency
@@ -276,25 +291,18 @@ jobs:
       - name: Verify embedded ETL image ownership and permissions
         run: |
           docker run --rm --entrypoint sh "ghcr.io/mr-monkeyray/open-daily-english/api-server:$ODE_VERSION" -eu -c '
-            for executable in /usr/local/bin/api-server /usr/local/bin/ode-etl; do
+            for executable in /usr/local/bin/api-server /usr/local/bin/ode-etl /usr/local/libexec/open-daily-english/ode-etl; do
               test "$(stat -c "%u:%g %a" "$executable")" = "0:0 755"
             done
             for dir in /etc/open-daily-english /var/lib/open-daily-english /work/data; do
               test "$(stat -c "%u:%g" "$dir")" = "1000:1000"
               test -w "$dir"
             done
-            tree=/opt/open-daily-english
-            test -d "$tree/etl/ode_etl"
-            invalid="$(find "$tree" \( ! -uid 0 -o ! -gid 0 -o -type d ! -perm 0755 -o -type f ! -perm 0644 \) -print)"
-            if [ -n "$invalid" ]; then
-              printf "Unexpected ETL ownership or permissions:\n%s\n" "$invalid" >&2
-              exit 1
-            fi
-            test ! -e "$tree/etl/requirements.txt"
-            test ! -e /tmp/etl-requirements.txt
+            test ! -e /opt/open-daily-english
+            ! command -v python3
           '
 
-      - name: Verify api-server binary architecture for each image platform
+      - name: Verify both Go binary architectures for each image platform
         working-directory: .
         run: |
           set -euo pipefail
@@ -306,14 +314,16 @@ jobs:
             docker buildx build --platform "linux/${arch}" --target builder --load \
               -f build/package/Dockerfile.api -t "${tag}" .
             cid="$(docker create "${tag}")"
-            docker cp "${cid}:/out/api-server" "${RUNNER_TEMP}/api-server-${arch}"
+            docker cp "${cid}:/out" "${RUNNER_TEMP}/ode-binaries-${arch}"
             docker rm "${cid}" >/dev/null
-            info="$(file -b "${RUNNER_TEMP}/api-server-${arch}")"
-            echo "linux/${arch}: ${info}"
-            if [[ "${info}" != *"${expected[${arch}]}"* ]]; then
-              echo "::error::linux/${arch} image would ship a binary built for another architecture: ${info}"
-              exit 1
-            fi
+            for binary in api-server ode-etl; do
+              info="$(file -b "${RUNNER_TEMP}/ode-binaries-${arch}/${binary}")"
+              echo "linux/${arch} ${binary}: ${info}"
+              if [[ "${info}" != *"${expected[${arch}]}"* ]]; then
+                echo "::error::linux/${arch} image would ship ${binary} built for another architecture: ${info}"
+                exit 1
+              fi
+            done
           done
 
       - name: Apply deployment grants
@@ -378,18 +388,20 @@ jobs:
       - name: Verify embedded ETL and unchanged-input skip
         run: |
           set -euo pipefail
-          docker compose exec -T api-server ode-etl --verify-only
+          verify_json="$(docker compose exec -T api-server ode-etl --verify-only)"
           before_version="$(curl -fsS http://127.0.0.1:10620/api/v1/meta | python3 -c 'import json, sys; print(json.load(sys.stdin)["data"]["dataset_version"])')"
           first_json="$(docker compose exec -T api-server ode-etl --mode seed)"
           second_json="$(docker compose exec -T api-server ode-etl --mode seed)"
-          BEFORE_VERSION="${before_version}" FIRST_JSON="${first_json}" SECOND_JSON="${second_json}" python3 - <<'PY'
+          BEFORE_VERSION="${before_version}" VERIFY_JSON="${verify_json}" FIRST_JSON="${first_json}" SECOND_JSON="${second_json}" python3 - <<'PY'
           import json
           import os
 
           before = int(os.environ["BEFORE_VERSION"])
+          verified = json.loads(os.environ["VERIFY_JSON"])
           first = json.loads(os.environ["FIRST_JSON"])
           second = json.loads(os.environ["SECOND_JSON"])
           first_version = first["dataset_version"]
+          assert verified["status"] == "OK" and verified["dataset_version"] == before, verified
           assert first_version > before, (before, first)
           assert second.get("skipped") is True, second
           assert second["dataset_version"] == first_version, (first, second)
