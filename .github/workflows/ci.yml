@@ -106,7 +106,7 @@ jobs:
           TEST_MYSQL_PORT: '3306'
           TEST_MYSQL_DB: ode_go_test
         # Live ETL packages reset tables in this shared schema; run serially.
-        run: go test -p 1 -count=1 ./internal/etl/... ./cmd/ode-etl/...
+        run: go test -race -p 1 -count=1 ./internal/etl/... ./cmd/ode-etl/...
 
       - name: Build Go binaries
         run: |
