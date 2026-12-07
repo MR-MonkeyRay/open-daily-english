@@ -18,131 +18,115 @@
       </button>
     </div>
 
-    <!-- Loaded dashboard -->
-    <div v-else-if="payload" class="docs-layout stats-layout">
-      <aside class="docs-toc" :aria-label="t('stats.tocAria')">
-        <p class="toc-heading">{{ t('stats.tocAria') }}</p>
-        <nav
-          ref="tocNavRef"
-          class="toc-nav stats-toc-nav"
-          :class="{
-            'can-scroll-left': tocCanScrollLeft,
-            'can-scroll-right': tocCanScrollRight,
-          }"
-          @scroll.passive="updateTocScrollHints"
-        >
+    <!-- Loaded Multi-Chart Telemetry Bento & Open Corpus Atlas -->
+    <div v-else-if="payload" class="stats-workspace">
+      <!-- Compact Editorial Masthead -->
+      <header class="stats-masthead">
+        <h2 class="stats-page-title">{{ t('stats.title') }}</h2>
+        <p class="stats-freshness tabular-nums">
+          {{ updatedAtText }}
+        </p>
+      </header>
+
+      <!-- Sticky Command Bar: Quick Zone Jumps + Hybrid Preset/12-Range Control -->
+      <div class="stats-command-bar">
+        <nav class="stats-zone-nav" :aria-label="t('stats.tocAria')">
           <a
-            v-for="(item, idx) in TOC_ITEMS"
-            :key="item.id"
-            :href="`#${item.id}`"
-            class="toc-link"
-            :class="{'toc-link-active': activeSection === item.id}"
-            :aria-current="activeSection === item.id ? 'location' : undefined"
-            @click.prevent="scrollToSection(item.id)"
+            v-for="zone in ZONE_NAV_ITEMS"
+            :key="zone.id"
+            :href="`#${zone.id}`"
+            class="stats-zone-pill"
+            :class="{'is-active': activeZone === zone.id}"
+            :aria-current="activeZone === zone.id ? 'location' : undefined"
+            @click.prevent="scrollToSection(zone.id)"
           >
-            <span class="toc-index tabular-nums" aria-hidden="true">
-              {{ String(idx + 1).padStart(2, '0') }}
-            </span>
-            <span>{{ t(item.labelKey) }}</span>
+            <span>{{ t(zone.labelKey) }}</span>
           </a>
         </nav>
-        <div class="toc-footer">
-          <a
-            class="toc-spec-link"
-            href="/api/v1/stats"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <AppIcon name="code" :size="13" />
-            <span>/api/v1/stats</span>
-            <AppIcon name="external" :size="11" />
-          </a>
-        </div>
-      </aside>
 
+        <RangeSelect
+          :model-value="stats.range.value"
+          @update:model-value="onRangeChange"
+        />
+      </div>
+
+      <!-- Inline alert when a range switch fails while older data remains visible -->
+      <div v-if="stats.error.value" class="alert-banner" role="alert">
+        <AppIcon name="alert" :size="15" />
+        <span>{{ switchErrorText }}</span>
+        <button type="button" class="btn-link alert-retry" @click="onRetry">
+          {{ t('stats.retry') }}
+        </button>
+      </div>
+
+      <!-- Persistence notices (degraded warning or memory-only note) -->
       <div
-        class="docs-main stats-main"
+        v-if="payload.usage.persistence === 'degraded'"
+        class="notice-banner stats-degraded-notice"
+        role="status"
+      >
+        <AppIcon name="info" :size="15" />
+        <span>{{ t('stats.notice.degraded') }}</span>
+      </div>
+      <div
+        v-else-if="payload.usage.enabled && payload.usage.persistence === 'memory'"
+        class="notice-banner stats-memory-notice"
+        role="status"
+      >
+        <AppIcon name="info" :size="15" />
+        <span>{{ t('stats.notice.memory') }}</span>
+      </div>
+
+      <!-- =================================================================
+           ZONE A: Dynamic Telemetry & Cross-Filtered Trending Discovery
+           ================================================================= -->
+      <div
+        id="stats-zone-usage"
+        ref="usageZoneRef"
+        class="stats-zone-dynamic"
         :class="{'is-updating': isUpdating}"
         :aria-busy="isUpdating"
       >
-        <!-- Inline alert when a range switch fails while older data remains visible -->
-        <div v-if="stats.error.value" class="alert-banner" role="alert">
-          <AppIcon name="alert" :size="15" />
-          <span>{{ switchErrorText }}</span>
-          <button type="button" class="btn-link alert-retry" @click="onRetry">
-            {{ t('stats.retry') }}
-          </button>
-        </div>
+        <div class="stats-zone-progress" aria-hidden="true" />
 
-        <!-- Subtle persistence notices -->
-        <div
-          v-if="payload.usage.persistence === 'degraded'"
-          class="notice-banner stats-degraded-notice"
-          role="status"
-        >
-          <AppIcon name="info" :size="15" />
-          <span>{{ t('stats.notice.degraded') }}</span>
-        </div>
-        <div
-          v-else-if="payload.usage.enabled && payload.usage.persistence === 'memory'"
-          class="notice-banner stats-memory-notice"
-          role="status"
-        >
-          <AppIcon name="info" :size="15" />
-          <span>{{ t('stats.notice.memory') }}</span>
-        </div>
-
-        <!-- 01 Overview -->
+        <!-- Entity 1: Multi-Geometry Telemetry Folio -->
         <section
           id="stats-overview"
-          ref="overviewSectionRef"
-          class="doc-section"
-          aria-labelledby="stats-overview-title"
+          class="stats-pulse-folio"
+          :aria-label="t('stats.section.overview')"
         >
-          <div class="docs-hero-card stats-hero-card">
-            <div class="stats-hero-top">
-              <div class="stats-hero-copy">
-                <span class="stats-eyebrow">
-                  <AppIcon name="chart-column" :size="13" />
-                  <span>{{ t('stats.eyebrow') }}</span>
-                </span>
-                <h2 id="stats-overview-title" class="doc-section-title doc-hero-title">
-                  {{ t('stats.title') }}
-                </h2>
-                <p class="doc-lead">{{ t('stats.subtitle') }}</p>
-              </div>
-              <RangeSelect
-                :model-value="stats.range.value"
-                :disabled="isUpdating"
-                @update:model-value="onRangeChange"
-              />
-            </div>
-            <p class="stats-freshness tabular-nums">
-              <AppIcon name="clock" :size="13" class="stats-freshness-icon" />
-              <span class="stats-freshness-text">
-                <span class="stats-freshness-part">
-                  <span>{{ freshnessAsOf }}</span>
-                  <span class="stats-freshness-sep" aria-hidden="true">·</span>
-                </span>
-                <span class="stats-freshness-part">{{ freshnessInterval }}</span>
-              </span>
-            </p>
-          </div>
-
-          <div class="stats-kpi-grid">
-            <!-- KPI 1: Requests in selected range -->
-            <article class="stats-kpi-card">
+          <!-- Row A1: 4-Card Micro-Visualization KPI Ribbon -->
+          <div class="stats-kpi-ribbon">
+            <!-- KPI 1: Period Requests + Monotone Area Sparkline -->
+            <article class="stats-kpi-card is-dynamic">
               <div class="stats-kpi-head">
                 <span class="stats-kpi-label">{{ t('stats.kpi.periodRequests') }}</span>
                 <span class="stats-kpi-range-tag">{{ activeRangeLabel }}</span>
               </div>
-              <p class="stats-kpi-value tabular-nums">
-                {{
-                  usageSummary
-                    ? formatInteger(usageSummary.total_requests, locale)
-                    : '—'
-                }}
-              </p>
+              <div class="stats-kpi-body-row">
+                <p class="stats-kpi-value tabular-nums">
+                  {{
+                    usageSummary
+                      ? formatInteger(usageSummary.total_requests, locale)
+                      : '—'
+                  }}
+                </p>
+                <svg
+                  v-if="kpiSparkline"
+                  class="kpi-micro-sparkline"
+                  viewBox="0 0 92 28"
+                  aria-hidden="true"
+                >
+                  <path class="kpi-spark-area" :d="kpiSparkline.areaPath" />
+                  <path class="kpi-spark-line" :d="kpiSparkline.linePath" />
+                  <circle
+                    class="kpi-spark-dot"
+                    :cx="kpiSparkline.lastX"
+                    :cy="kpiSparkline.lastY"
+                    r="2.4"
+                  />
+                </svg>
+              </div>
               <div class="stats-kpi-foot">
                 <template v-if="periodDeltaText">
                   <span
@@ -171,32 +155,67 @@
                 <p v-else-if="!hasUsageSummary" class="stats-kpi-sub">
                   {{ payload.usage.enabled ? t('stats.collectingTitle') : t('stats.disabledTitle') }}
                 </p>
+                <p v-else class="stats-kpi-sub">{{ t('stats.kpi.noBaseline') }}</p>
               </div>
             </article>
 
-            <!-- KPI 2: Today's requests -->
-            <article class="stats-kpi-card">
+            <!-- KPI 2: Today's Requests + 24-Slot Circadian Micro-Barcode -->
+            <article class="stats-kpi-card is-dynamic">
               <div class="stats-kpi-head">
                 <span class="stats-kpi-label">{{ t('stats.kpi.todayRequests') }}</span>
               </div>
-              <p class="stats-kpi-value tabular-nums">
-                {{
-                  payload.usage.enabled
-                    ? formatInteger(payload.usage.today_requests, locale)
-                    : '—'
-                }}
-              </p>
-              <p class="stats-kpi-sub">{{ t('stats.kpi.todaySub') }}</p>
+              <div class="stats-kpi-body-row">
+                <p class="stats-kpi-value tabular-nums">
+                  {{
+                    payload.usage.enabled
+                      ? formatInteger(payload.usage.today_requests, locale)
+                      : '—'
+                  }}
+                </p>
+                <svg
+                  v-if="kpiHourBarcode.length > 0"
+                  class="kpi-micro-barcode"
+                  viewBox="0 0 72 24"
+                  aria-hidden="true"
+                >
+                  <rect
+                    v-for="bar in kpiHourBarcode"
+                    :key="bar.hour"
+                    :x="bar.x"
+                    :y="bar.y"
+                    width="2"
+                    :height="bar.h"
+                    rx="1"
+                    :class="{
+                      'is-peak': bar.isPeak,
+                      'is-current': bar.isCurrent,
+                    }"
+                  />
+                </svg>
+              </div>
             </article>
 
-            <!-- KPI 3: Dictionary entries + core pool -->
+            <!-- KPI 3: Dictionary Entries + Concentric Extraction Ring Gauge -->
             <article class="stats-kpi-card">
               <div class="stats-kpi-head">
                 <span class="stats-kpi-label">{{ t('stats.kpi.wordCount') }}</span>
               </div>
-              <p class="stats-kpi-value tabular-nums">
-                {{ formatInteger(payload.corpus.word_count, locale) }}
-              </p>
+              <div class="stats-kpi-body-row">
+                <p class="stats-kpi-value tabular-nums">
+                  {{ formatInteger(payload.corpus.word_count, locale) }}
+                </p>
+                <svg class="kpi-micro-ring" viewBox="0 0 36 36" aria-hidden="true">
+                  <circle class="kpi-ring-track" cx="18" cy="18" r="14" pathLength="100" />
+                  <circle
+                    class="kpi-ring-arc"
+                    cx="18"
+                    cy="18"
+                    r="14"
+                    pathLength="100"
+                    :stroke-dasharray="`${corePoolRingDash} 100`"
+                  />
+                </svg>
+              </div>
               <p class="stats-kpi-sub tabular-nums">
                 {{
                   t('stats.kpi.corePoolSub', {
@@ -206,138 +225,121 @@
               </p>
             </article>
 
-            <!-- KPI 4: Daily editions published + examples -->
+            <!-- KPI 4: Bilingual Examples & Quotes -->
             <article class="stats-kpi-card">
               <div class="stats-kpi-head">
-                <span class="stats-kpi-label">{{ t('stats.kpi.editionsTotal') }}</span>
+                <span class="stats-kpi-label">{{ t('stats.kpi.exampleCount') }}</span>
               </div>
               <p class="stats-kpi-value tabular-nums">
-                {{
-                  payload.editions !== null
-                    ? formatInteger(payload.editions.total, locale)
-                    : '—'
-                }}
+                {{ formatInteger(payload.corpus.example_count, locale) }}
               </p>
+              <div class="kpi-ratio-pill" aria-hidden="true">
+                <span class="kpi-ratio-seg is-examples" :style="{flexGrow: exampleRatioFlex}" />
+                <span class="kpi-ratio-seg is-quotes" :style="{flexGrow: quoteRatioFlex}" />
+              </div>
               <p class="stats-kpi-sub tabular-nums">
                 {{
-                  t('stats.kpi.examplesSub', {
-                    count: formatInteger(payload.corpus.example_count, locale),
+                  t('stats.kpi.quotesSub', {
+                    count: formatInteger(payload.corpus.quote_count, locale),
                   })
                 }}
               </p>
             </article>
           </div>
+
+          <!-- Row A2 + Row A3 + Row A4Left: Orthogonal Multi-Chart Telemetry Grid -->
+          <div id="stats-traffic" class="stats-pulse-body">
+            <div
+              v-if="!hasUsageSummary || !usageSummary"
+              class="empty-state-card stats-unavailable-card"
+              role="status"
+            >
+              <span class="empty-state-medallion" aria-hidden="true">
+                <AppIcon name="activity" :size="20" class="empty-state-icon" />
+              </span>
+              <p class="stats-unavailable-title">{{ usageUnavailableTitle }}</p>
+              <p class="empty-state-text">{{ usageUnavailableBody }}</p>
+            </div>
+
+            <template v-else>
+              <!-- Full-Width 12-Col Hero Trend Canvas (Area ⇄ Columns + Moving Avg + Table) -->
+              <div class="stats-trend-hero">
+                <div class="stats-panel-head">
+                  <h3 class="stats-panel-title">{{ t('stats.chart.trendTitle') }}</h3>
+                </div>
+                <TrendChart
+                  :series="usageSummary.series"
+                  :granularity="usageSummary.granularity"
+                  :timezone="usageSummary.timezone"
+                />
+              </div>
+
+              <!-- 3-Way Orthogonal Telemetry Triad: Circadian Matrix + Format Donut + Endpoint Vertical Columns -->
+              <div class="stats-telemetry-triad">
+                <!-- Left (7 cols): 4×6 Circadian Quadrant Heatmap Matrix ⇄ 24h Bars -->
+                <article class="stats-bento-cell is-span-7">
+                  <div class="stats-panel-head">
+                    <h3 class="stats-panel-title">{{ t('stats.chart.hourTitle') }}</h3>
+                  </div>
+                  <HourOfDayChart
+                    :hours="usageSummary.hour_of_day"
+                    :in-progress-hour="hourChartInProgressHour"
+                  />
+                </article>
+
+                <!-- Right (5 cols): Content Negotiation Center-Readout Ring + 2×4 Protocol Chips -->
+                <article class="stats-bento-cell is-span-5">
+                  <div class="stats-panel-head">
+                    <h3 class="stats-panel-title">{{ t('stats.panel.byFormat') }}</h3>
+                    <button
+                      type="button"
+                      class="icon-btn stats-table-toggle"
+                      :class="{'is-active': formatDonutRef?.showTable}"
+                      :aria-label="t('stats.chart.tableToggle')"
+                      :title="t('stats.chart.tableToggle')"
+                      @click="formatDonutRef?.toggleTable()"
+                    >
+                      <AppIcon :name="formatDonutRef?.showTable ? 'chart-pie' : 'table'" :size="13" />
+                    </button>
+                  </div>
+                  <InteractiveDonutChart
+                    ref="formatDonutRef"
+                    :items="formatDonutItems"
+                    :aria-label="t('stats.panel.byFormat')"
+                    :empty-text="t('stats.emptyUsage')"
+                    :max-slices="5"
+                    :mono-labels="true"
+                    :hide-toolbar="true"
+                  />
+                </article>
+
+                <!-- Full 12-Col Architectural Endpoint Domain Chart (3 Domains + Vertical Columns + Funnel Ratios) -->
+                <article class="stats-bento-cell is-span-12 stats-endpoint-cell">
+                  <div class="stats-panel-head">
+                    <h3 class="stats-panel-title">{{ t('stats.panel.byEndpoint') }}</h3>
+                  </div>
+                  <EndpointDomainChart
+                    :items="endpointDomainItems"
+                    :aria-label="t('stats.panel.byEndpoint')"
+                    :empty-text="t('stats.emptyUsage')"
+                  />
+                </article>
+              </div>
+            </template>
+          </div>
         </section>
 
-        <!-- 02 Traffic -->
-        <section
-          id="stats-traffic"
-          ref="trafficSectionRef"
-          class="doc-section"
-          aria-labelledby="stats-traffic-title"
-        >
-          <div class="doc-section-head">
-            <div>
-              <div class="stats-section-title-row">
-                <h2 id="stats-traffic-title" class="doc-section-title">
-                  {{ t('stats.section.traffic') }}
-                </h2>
-                <span class="stats-range-badge">{{ activeRangeLabel }}</span>
-              </div>
-              <p class="doc-lead">{{ t('stats.section.trafficHint') }}</p>
-            </div>
-          </div>
-
-          <div
-            v-if="!hasUsageSummary || !usageSummary"
-            class="empty-state-card stats-unavailable-card"
-            role="status"
-          >
-            <span class="empty-state-medallion" aria-hidden="true">
-              <AppIcon name="activity" :size="20" class="empty-state-icon" />
-            </span>
-            <p class="stats-unavailable-title">{{ usageUnavailableTitle }}</p>
-            <p class="empty-state-text">{{ usageUnavailableBody }}</p>
-          </div>
-
-          <template v-else>
-            <article class="stats-panel">
-              <div class="stats-panel-head">
-                <h3 class="stats-panel-title">{{ t('stats.chart.trendTitle') }}</h3>
-                <span class="stats-panel-sub">
-                  {{
-                    usageSummary.granularity === 'hour'
-                      ? t('stats.chart.trendGranularityHour')
-                      : t('stats.chart.trendGranularityDay')
-                  }}
-                </span>
-              </div>
-              <TrendChart
-                :series="usageSummary.series"
-                :granularity="usageSummary.granularity"
-                :timezone="usageSummary.timezone"
-              />
-            </article>
-
-            <article class="stats-panel">
-              <div class="stats-panel-head">
-                <h3 class="stats-panel-title">{{ t('stats.chart.hourTitle') }}</h3>
-                <span class="stats-panel-sub">{{ t('stats.chart.hourSubtitle') }}</span>
-              </div>
-              <HourOfDayChart
-                :hours="usageSummary.hour_of_day"
-                :in-progress-hour="hourChartInProgressHour"
-              />
-            </article>
-
-            <div class="stats-two-col">
-              <article class="stats-panel">
-                <div class="stats-panel-head">
-                  <h3 class="stats-panel-title">{{ t('stats.panel.byEndpoint') }}</h3>
-                </div>
-                <RankedBarList
-                  :items="endpointItems"
-                  :show-percent="true"
-                  :total="usageSummary.total_requests"
-                  :aria-label="t('stats.panel.byEndpoint')"
-                  :empty-text="t('stats.emptyUsage')"
-                  tone="accent"
-                />
-              </article>
-
-              <article class="stats-panel">
-                <div class="stats-panel-head">
-                  <h3 class="stats-panel-title">{{ t('stats.panel.byFormat') }}</h3>
-                </div>
-                <RankedBarList
-                  :items="formatItems"
-                  :show-percent="true"
-                  :total="usageSummary.total_requests"
-                  :aria-label="t('stats.panel.byFormat')"
-                  :empty-text="t('stats.emptyUsage')"
-                  tone="tech"
-                />
-              </article>
-            </div>
-          </template>
-        </section>
-
-        <!-- 03 Popular -->
+        <!-- Entity 2: Cross-Filtered Trending Discovery Pod (CEFR Hex Radar + Heat Cloud + Specimen Matrix) -->
         <section
           id="stats-popular"
-          ref="popularSectionRef"
-          class="doc-section"
+          class="stats-section"
           aria-labelledby="stats-popular-title"
         >
-          <div class="doc-section-head">
-            <div>
-              <div class="stats-section-title-row">
-                <h2 id="stats-popular-title" class="doc-section-title">
-                  {{ t('stats.section.popular') }}
-                </h2>
-                <span class="stats-range-badge">{{ activeRangeLabel }}</span>
-              </div>
-              <p class="doc-lead">{{ t('stats.section.popularHint') }}</p>
+          <div class="stats-section-header">
+            <div class="stats-section-title-group">
+              <h2 id="stats-popular-title" class="stats-section-heading">
+                {{ t('stats.section.popular') }}
+              </h2>
             </div>
           </div>
 
@@ -353,273 +355,337 @@
             <p class="empty-state-text">{{ usageUnavailableBody }}</p>
           </div>
 
-          <div v-else class="stats-popular-grid">
-            <article class="stats-panel">
+          <div v-else class="stats-popular-bento">
+            <!-- Focal Specimen Board (Top 1-3 Serif Podium + 4-10 Index Slips with 5-Dot Intensity Meter) -->
+            <article class="stats-specimen-board">
               <div class="stats-panel-head">
                 <h3 class="stats-panel-title">{{ t('stats.panel.hotWords') }}</h3>
+                <div v-if="selectedRadarCefr" class="specimen-filter-status tabular-nums">
+                  <span class="specimen-filter-count">
+                    {{ t('stats.radar.matchedWords', {n: matchedHotWordCount}) }}
+                  </span>
+                  <button
+                    type="button"
+                    class="specimen-filter-reset"
+                    @click="selectedRadarCefr = null"
+                  >
+                    <span>{{ t('stats.radar.clearFilter', {cefr: selectedRadarCefr}) }}</span>
+                    <AppIcon name="x" :size="11" />
+                  </button>
+                </div>
               </div>
-              <RankedBarList
-                :items="hotWordItems"
-                :headword="true"
-                :interactive="true"
-                :aria-label="t('stats.panel.hotWords')"
-                :empty-text="t('stats.emptyPopular')"
-                tone="literary"
-                @select="(word) => emit('lookup-word', word)"
-              />
+
+              <div
+                v-if="hotWordItems.length === 0"
+                class="stats-specimen-empty"
+                role="status"
+              >
+                <p class="stats-empty-note">{{ t('stats.emptyPopular') }}</p>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  @click="emit('explore-filter', {})"
+                >
+                  <AppIcon name="compass" :size="14" />
+                  <span>{{ t('stats.action.exploreWords') }}</span>
+                </button>
+              </div>
+
+              <template v-else>
+                <ol class="specimen-podium" :aria-label="t('stats.panel.hotWords')">
+                  <li
+                    v-for="(item, idx) in podiumHotWords"
+                    :key="item.name"
+                    class="specimen-podium-slot"
+                  >
+                    <button
+                      type="button"
+                      class="specimen-podium-card ranked-row-btn"
+                      :class="{
+                        'is-matched': isHotWordMatched(item.cefr),
+                        'is-dimmed': selectedRadarCefr !== null && !isHotWordMatched(item.cefr),
+                      }"
+                      :title="item.hint"
+                      @click="emit('lookup-word', item.name)"
+                    >
+                      <span class="specimen-podium-top">
+                        <span class="specimen-rank-seal tabular-nums">
+                          {{ String(idx + 1).padStart(2, '0') }}
+                        </span>
+                        <span
+                          v-if="item.cefr"
+                          class="meta-badge meta-badge-cefr ranked-cefr"
+                          :data-cefr="item.cefr"
+                        >
+                          {{ item.cefr }}
+                        </span>
+                      </span>
+                      <span class="specimen-headword">{{ item.name }}</span>
+                      <span class="specimen-card-foot">
+                        <span class="specimen-count tabular-nums">
+                          {{
+                            t('stats.action.lookupCount', {
+                              count: formatInteger(item.count, locale),
+                            })
+                          }}
+                        </span>
+                        <span class="specimen-dots" aria-hidden="true">
+                          <span
+                            v-for="d in 5"
+                            :key="d"
+                            class="specimen-dot"
+                            :class="{'is-lit': d <= item.intensityDots}"
+                          />
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                </ol>
+
+                <ol
+                  v-if="registerHotWords.length > 0"
+                  class="specimen-register"
+                  :style="{'--register-rows': Math.ceil(registerHotWords.length / 2)}"
+                  :start="4"
+                >
+                  <li
+                    v-for="(item, idx) in registerHotWords"
+                    :key="item.name"
+                    class="specimen-register-slot"
+                  >
+                    <button
+                      type="button"
+                      class="specimen-register-row ranked-row-btn"
+                      :class="{
+                        'is-matched': isHotWordMatched(item.cefr),
+                        'is-dimmed': selectedRadarCefr !== null && !isHotWordMatched(item.cefr),
+                      }"
+                      :title="item.hint"
+                      @click="emit('lookup-word', item.name)"
+                    >
+                      <span class="specimen-register-rank tabular-nums">
+                        {{ String(idx + 4).padStart(2, '0') }}
+                      </span>
+                      <span class="specimen-register-word">{{ item.name }}</span>
+                      <span
+                        v-if="item.cefr"
+                        class="meta-badge meta-badge-cefr ranked-cefr"
+                        :data-cefr="item.cefr"
+                      >
+                        {{ item.cefr }}
+                      </span>
+
+                      <span class="specimen-register-count tabular-nums">
+                        {{ formatInteger(item.count, locale) }}
+                      </span>
+                    </button>
+                  </li>
+                </ol>
+              </template>
             </article>
 
-            <div class="stats-popular-filters">
-              <article class="stats-panel">
-                <div class="stats-panel-head">
-                  <h3 class="stats-panel-title">{{ t('stats.panel.hotCefr') }}</h3>
-                </div>
-                <RankedBarList
-                  :items="hotCefrItems"
-                  :interactive="true"
-                  :aria-label="t('stats.panel.hotCefr')"
-                  :empty-text="t('stats.emptyPopular')"
-                  tone="accent"
-                  @select="(cefr) => emit('explore-filter', {cefr})"
-                />
-              </article>
+            <!-- Companion Pod: 6-Axis CEFR Proficiency Radar + Weighted Heat Tag Capsules -->
+            <article class="stats-panel stats-filter-companion">
+              <div class="stats-panel-head">
+                <h3 class="stats-panel-title">{{ t('stats.panel.hotFilters') }}</h3>
+              </div>
 
-              <article class="stats-panel">
-                <div class="stats-panel-head">
-                  <h3 class="stats-panel-title">{{ t('stats.panel.hotTags') }}</h3>
+              <p
+                v-if="hotCefrRadarItems.length === 0 && hotTagCapsules.length === 0"
+                class="stats-empty-note"
+                role="status"
+              >
+                {{ t('stats.emptyPopular') }}
+              </p>
+
+              <div v-else class="stats-filter-groups">
+                <div v-if="hotCefrRadarItems.length > 0" class="stats-filter-group">
+                  <span class="stats-filter-group-label">{{ t('stats.panel.hotCefr') }}</span>
+                  <CefrRadarChart
+                    v-model:selected-cefr="selectedRadarCefr"
+                    :items="hotCefrRadarItems"
+                    :aria-label="t('stats.panel.hotCefr')"
+                    @explore="(cefr) => emit('explore-filter', {cefr})"
+                  />
                 </div>
-                <RankedBarList
-                  :items="hotTagItems"
-                  :interactive="true"
-                  :aria-label="t('stats.panel.hotTags')"
-                  :empty-text="t('stats.emptyPopular')"
-                  tone="tech"
-                  @select="(tag) => emit('explore-filter', {tag})"
-                />
-              </article>
-            </div>
+
+                <div v-if="hotTagCapsules.length > 0" class="stats-filter-group">
+                  <span class="stats-filter-group-label">{{ t('stats.panel.hotTags') }}</span>
+                  <div class="hot-tag-cloud" role="group" :aria-label="t('stats.panel.hotTags')">
+                    <button
+                      v-for="tag in hotTagCapsules"
+                      :key="tag.name"
+                      type="button"
+                      class="hot-tag-capsule tabular-nums"
+                      :data-heat="tag.heatTier"
+                      :title="tag.hint"
+                      @click="emit('explore-filter', {tag: tag.name})"
+                    >
+                      <span class="hot-tag-name">{{ tag.label }}</span>
+                      <span class="hot-tag-count">{{ tag.formattedCount }}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </article>
           </div>
         </section>
+      </div>
 
-        <!-- 04 Corpus -->
-        <section
-          id="stats-corpus"
-          ref="corpusSectionRef"
-          class="doc-section"
-          aria-labelledby="stats-corpus-title"
-        >
-          <div class="doc-section-head">
-            <div>
-              <h2 id="stats-corpus-title" class="doc-section-title">
-                {{ t('stats.section.corpus') }}
-              </h2>
-              <p class="doc-lead">{{ corpusLeadText }}</p>
-            </div>
-          </div>
+      <!-- =================================================================
+           ZONE B: Static Corpus Atlas (3 Asymmetric Bands · 6 Distinct Charts)
+           ================================================================= -->
+      <section
+        id="stats-corpus"
+        ref="corpusZoneRef"
+        class="stats-section stats-corpus-section"
+        aria-labelledby="stats-corpus-title"
+      >
+        <div class="stats-archival-divider" aria-hidden="true" />
 
-          <article class="stats-panel">
-            <div class="stats-panel-head">
+        <div class="stats-section-header">
+          <h2 id="stats-corpus-title" class="stats-section-heading">
+            {{ t('stats.section.corpus') }}
+          </h2>
+        </div>
+
+        <!-- Band B1 (6 + 6 cols): CEFR Bell-Curve Ridge vs Dual-Track Academic Skyline -->
+        <div class="stats-atlas-band is-two-col">
+          <article class="stats-atlas-card">
+            <div class="stats-atlas-head">
               <h3 class="stats-panel-title">{{ t('stats.panel.cefrDist') }}</h3>
             </div>
-            <SegmentedBar
-              :items="corpusCefrItems"
-              palette="cefr"
-              :interactive="true"
+            <CefrDistributionChart
+              :items="payload.corpus.cefr_levels"
               :aria-label="t('stats.panel.cefrDist')"
               @select="(cefr) => emit('explore-filter', {cefr})"
             />
           </article>
 
-          <div class="stats-corpus-grid">
-            <div class="stats-corpus-col">
-              <article class="stats-panel">
-                <div class="stats-panel-head">
-                  <h3 class="stats-panel-title">{{ t('stats.panel.tagsDist') }}</h3>
-                </div>
-                <RankedBarList
-                  :items="corpusTagItems"
-                  :interactive="true"
-                  :show-percent="true"
-                  :total="payload.corpus.word_count"
-                  :aria-label="t('stats.panel.tagsDist')"
-                  tone="accent"
-                  @select="(tag) => emit('explore-filter', {tag})"
-                />
-              </article>
-
-              <article class="stats-panel">
-                <div class="stats-panel-head">
-                  <h3 class="stats-panel-title">{{ t('stats.panel.quoteCategories') }}</h3>
-                  <span class="stats-panel-sub tabular-nums">
-                    {{
-                      t('stats.corpus.quotesTotal', {
-                        count: formatInteger(payload.corpus.quote_count, locale),
-                      })
-                    }}
-                  </span>
-                </div>
-                <SegmentedBar
-                  :items="corpusQuoteCategoryItems"
-                  palette="categorical"
-                  :interactive="false"
-                  :aria-label="t('stats.panel.quoteCategories')"
-                />
-              </article>
+          <article class="stats-atlas-card">
+            <div class="stats-atlas-head">
+              <h3 class="stats-panel-title">{{ t('stats.panel.tagsDist') }}</h3>
             </div>
+            <ExamSkylineChart
+              :items="payload.corpus.tags"
+              @select="(tag) => emit('explore-filter', {tag})"
+            />
+          </article>
+        </div>
 
-            <div class="stats-corpus-col">
-              <article class="stats-panel">
-                <div class="stats-panel-head">
-                  <h3 class="stats-panel-title">{{ t('stats.panel.posDist') }}</h3>
-                </div>
-                <RankedBarList
-                  :items="corpusPosItems"
-                  :show-percent="true"
-                  :aria-label="t('stats.panel.posDist')"
-                  tone="tech"
-                />
-              </article>
-
-              <article class="stats-panel">
-                <div class="stats-panel-head">
-                  <h3 class="stats-panel-title">{{ t('stats.panel.ngslTiers') }}</h3>
-                </div>
-                <SegmentedBar
-                  :items="corpusNgslItems"
-                  palette="categorical"
-                  :interactive="false"
-                  :aria-label="t('stats.panel.ngslTiers')"
-                />
-              </article>
-
-              <article class="stats-panel">
-                <div class="stats-panel-head">
-                  <h3 class="stats-panel-title">{{ t('stats.panel.wordLength') }}</h3>
-                </div>
-                <SegmentedBar
-                  :items="corpusLengthItems"
-                  palette="categorical"
-                  :interactive="false"
-                  :aria-label="t('stats.panel.wordLength')"
-                />
-              </article>
-
-              <article class="stats-panel">
-                <div class="stats-panel-head">
-                  <h3 class="stats-panel-title">{{ t('stats.panel.collinsStars') }}</h3>
-                </div>
-                <SegmentedBar
-                  :items="corpusCollinsItems"
-                  palette="categorical"
-                  :interactive="false"
-                  :aria-label="t('stats.panel.collinsStars')"
-                />
-              </article>
+        <!-- Band B2 (4 + 4 + 4 cols): Squarified POS Treemap + 10×10 NGSL Waffle + Brass Star Lollipop -->
+        <div class="stats-atlas-band is-three-col">
+          <article class="stats-atlas-card">
+            <div class="stats-atlas-head">
+              <h3 class="stats-panel-title">{{ t('stats.panel.posDist') }}</h3>
             </div>
-          </div>
-        </section>
-
-        <!-- 05 Almanac & Methodology -->
-        <section
-          id="stats-almanac"
-          ref="almanacSectionRef"
-          class="doc-section"
-          aria-labelledby="stats-almanac-title"
-        >
-          <div class="doc-section-head">
-            <div>
-              <h2 id="stats-almanac-title" class="doc-section-title">
-                {{ t('stats.section.methodology') }}
-              </h2>
-            </div>
-          </div>
-
-          <article class="stats-panel">
-            <div class="stats-panel-head">
-              <h3 class="stats-panel-title">{{ t('stats.panel.recentEditions') }}</h3>
-              <span v-if="editionsSummaryText" class="stats-panel-sub tabular-nums">
-                {{ editionsSummaryText }}
-              </span>
-            </div>
-
-            <p
-              v-if="payload.editions === null"
-              class="stats-empty-note"
-              role="status"
-            >
-              {{ t('stats.emptyEditions') }}
-            </p>
-            <p
-              v-else-if="payload.editions.recent.length === 0"
-              class="stats-empty-note"
-              role="status"
-            >
-              {{ t('stats.editions.summaryZero') }}
-            </p>
-            <ol v-else class="stats-edition-strip">
-              <li
-                v-for="item in payload.editions.recent"
-                :key="item.date"
-                class="stats-edition-item"
-              >
-                <button
-                  type="button"
-                  class="stats-edition-card"
-                  :aria-label="editionCardAriaLabel(item)"
-                  @click="emit('open-edition', item.date)"
-                >
-                  <span class="stats-edition-top">
-                    <span class="stats-edition-date tabular-nums">{{ item.date }}</span>
-                    <span
-                      v-if="item.cefr"
-                      class="meta-badge meta-badge-cefr stats-edition-cefr"
-                      :data-cefr="item.cefr"
-                    >
-                      {{ item.cefr }}
-                    </span>
-                  </span>
-                  <span class="stats-edition-word">{{ item.word }}</span>
-                </button>
-              </li>
-            </ol>
+            <PosTreemapChart
+              :items="payload.corpus.pos_list"
+              :aria-label="t('stats.panel.posDist')"
+            />
           </article>
 
-          <aside class="bookplate stats-methodology" :aria-label="t('stats.method.title')">
-            <div class="bookplate-frame">
-              <div class="stats-methodology-head">
-                <h3 class="stats-methodology-title">
-                  <AppIcon name="info" :size="15" />
-                  <span>{{ t('stats.method.title') }}</span>
-                </h3>
-                <span v-if="formattedSince" class="stats-methodology-since tabular-nums">
-                  {{ t('stats.since', {time: formattedSince}) }}
-                </span>
-              </div>
-
-              <ul class="stats-methodology-list">
-                <li>{{ t('stats.method.counting') }}</li>
-                <li>{{ t('stats.method.caching') }}</li>
-                <li>{{ t('stats.method.privacy') }}</li>
-                <li>{{ t('stats.method.thresholds') }}</li>
-                <li>{{ t('stats.method.comparison') }}</li>
-                <li>{{ t('stats.method.approx', {interval: refreshIntervalText}) }}</li>
-              </ul>
-
-              <div class="stats-methodology-foot">
-                <a
-                  class="stats-api-link"
-                  href="/api/v1/stats"
-                  target="_blank"
-                  rel="noopener noreferrer"
+          <article class="stats-atlas-card stats-atlas-card-overflow">
+            <div class="stats-panel-head">
+              <div
+                ref="ngslHelpRef"
+                class="stats-title-with-help"
+                @mouseenter="ngslHelpOpen = true"
+                @mouseleave="ngslHelpOpen = false"
+                @keydown.esc="ngslHelpOpen = false"
+              >
+                <h3 class="stats-panel-title">{{ t('stats.panel.ngslTiers') }}</h3>
+                <button
+                  type="button"
+                  class="stats-help-btn"
+                  :aria-expanded="ngslHelpOpen"
+                  :aria-label="t('stats.ngsl.helpAria')"
+                  @click="ngslHelpOpen = !ngslHelpOpen"
+                  @focus="ngslHelpOpen = true"
                 >
-                  <span>{{ t('stats.method.apiLink') }}</span>
-                  <AppIcon name="external" :size="13" />
-                </a>
+                  ?
+                </button>
+                <Transition name="range-popover">
+                  <div
+                    v-if="ngslHelpOpen"
+                    class="stats-help-popover"
+                    role="tooltip"
+                  >
+                    <dl class="stats-help-list">
+                      <div class="stats-help-item">
+                        <dt>NGSL</dt>
+                        <dd>{{ t('stats.ngsl.helpNgsl') }}</dd>
+                      </div>
+                      <div class="stats-help-item">
+                        <dt>BSL</dt>
+                        <dd>{{ t('stats.ngsl.helpBsl') }}</dd>
+                      </div>
+                      <div class="stats-help-item">
+                        <dt>TSL</dt>
+                        <dd>{{ t('stats.ngsl.helpTsl') }}</dd>
+                      </div>
+                      <div class="stats-help-item">
+                        <dt>NAWL</dt>
+                        <dd>{{ t('stats.ngsl.helpNawl') }}</dd>
+                      </div>
+                    </dl>
+                  </div>
+                </Transition>
               </div>
             </div>
-          </aside>
-        </section>
-      </div>
+            <NgslWaffleChart
+              :items="payload.corpus.ngsl_tiers"
+              :aria-label="t('stats.panel.ngslTiers')"
+            />
+          </article>
+
+          <article class="stats-atlas-card">
+            <div class="stats-atlas-head">
+              <h3 class="stats-panel-title">{{ t('stats.panel.collinsStars') }}</h3>
+            </div>
+            <CollinsLollipopChart
+              :items="payload.corpus.collins_stars"
+              :aria-label="t('stats.panel.collinsStars')"
+            />
+          </article>
+        </div>
+
+        <!-- Band B3 (7 + 5 cols): Word-Length Ruler Spectrum + Quote Categories Center-Readout Ring -->
+        <div class="stats-atlas-band is-asymmetric-7-5">
+          <article class="stats-atlas-card">
+            <div class="stats-atlas-head">
+              <h3 class="stats-panel-title">{{ t('stats.panel.wordLength') }}</h3>
+            </div>
+            <WordLengthRulerChart
+              :items="payload.corpus.word_length_buckets"
+              :aria-label="t('stats.panel.wordLength')"
+            />
+          </article>
+
+          <article class="stats-atlas-card">
+            <div class="stats-panel-head">
+              <h3 class="stats-panel-title">{{ t('stats.panel.quoteCategories') }}</h3>
+              <button
+                type="button"
+                class="icon-btn stats-table-toggle"
+                :class="{'is-active': quoteDonutRef?.showTable}"
+                :aria-label="t('stats.chart.tableToggle')"
+                :title="t('stats.chart.tableToggle')"
+                @click="quoteDonutRef?.toggleTable()"
+              >
+                <AppIcon :name="quoteDonutRef?.showTable ? 'chart-pie' : 'table'" :size="13" />
+              </button>
+            </div>
+            <InteractiveDonutChart
+              ref="quoteDonutRef"
+              :items="quoteDonutItems"
+              :aria-label="t('stats.panel.quoteCategories')"
+              :max-slices="5"
+              :hide-toolbar="true"
+            />
+          </article>
+        </div>
+      </section>
     </div>
   </section>
 </template>
@@ -627,32 +693,42 @@
 <script setup lang="ts">
 import '../styles/stats.css';
 
-import {useIntersectionObserver} from '@vueuse/core';
-import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
+import {onClickOutside, useIntersectionObserver} from '@vueuse/core';
+import {computed, ref, watch} from 'vue';
 import {
   computePercentChange,
   extractLocalHour,
   formatComparisonWindow,
   formatInteger,
   formatPercentChange,
-  formatTimestamp,
+  formatUpdatedYmdHm,
 } from '../composables/format';
 import {useI18n, type MessageKey} from '../composables/i18n';
 import {useStats} from '../composables/stats';
+import {
+  computeSparklineGeometry,
+  type SparklineGeometry,
+} from '../composables/stats_charts';
 import {
   DEFAULT_STATS_RANGE,
   type StatsEndpointName,
   type StatsFormatName,
   type StatsRange,
-  type StatsRecentEdition,
 } from '../types';
 import AppIcon from './AppIcon.vue';
+import CefrDistributionChart from './stats/CefrDistributionChart.vue';
+import CefrRadarChart, {type CefrRadarItem} from './stats/CefrRadarChart.vue';
+import CollinsLollipopChart from './stats/CollinsLollipopChart.vue';
+import EndpointDomainChart, {type EndpointDatum} from './stats/EndpointDomainChart.vue';
+import ExamSkylineChart from './stats/ExamSkylineChart.vue';
 import HourOfDayChart from './stats/HourOfDayChart.vue';
+import InteractiveDonutChart, {type DonutChartDatum} from './stats/InteractiveDonutChart.vue';
+import NgslWaffleChart from './stats/NgslWaffleChart.vue';
+import PosTreemapChart from './stats/PosTreemapChart.vue';
 import RangeSelect from './stats/RangeSelect.vue';
-import RankedBarList, {type RankedBarItem} from './stats/RankedBarList.vue';
-import SegmentedBar, {type SegmentedBarItem} from './stats/SegmentedBar.vue';
 import StatsSkeleton from './stats/StatsSkeleton.vue';
 import TrendChart from './stats/TrendChart.vue';
+import WordLengthRulerChart from './stats/WordLengthRulerChart.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -671,12 +747,9 @@ const emit = defineEmits<{
   'explore-filter': [filter: {cefr?: string; tag?: string}];
 }>();
 
-const TOC_ITEMS: ReadonlyArray<{id: string; labelKey: MessageKey}> = [
-  {id: 'stats-overview', labelKey: 'stats.toc.overview'},
-  {id: 'stats-traffic', labelKey: 'stats.toc.traffic'},
-  {id: 'stats-popular', labelKey: 'stats.toc.popular'},
-  {id: 'stats-corpus', labelKey: 'stats.toc.corpus'},
-  {id: 'stats-almanac', labelKey: 'stats.toc.almanac'},
+const ZONE_NAV_ITEMS: ReadonlyArray<{id: string; labelKey: MessageKey}> = [
+  {id: 'stats-zone-usage', labelKey: 'stats.zone.telemetry'},
+  {id: 'stats-corpus', labelKey: 'stats.zone.corpus'},
 ];
 
 const RANGE_LABEL_KEYS: Record<StatsRange, MessageKey> = {
@@ -715,59 +788,70 @@ const FORMAT_LABEL_KEYS: Record<StatsFormatName, MessageKey> = {
   js: 'stats.format.js',
 };
 
-const CEFR_ORDER: Readonly<Record<string, number>> = {
-  A1: 0,
-  A2: 1,
-  B1: 2,
-  B2: 3,
-  C1: 4,
-  C2: 5,
+const CEFR_DESC_KEYS: Readonly<Record<string, MessageKey>> = {
+  A1: 'explore.cefrA1',
+  A2: 'explore.cefrA2',
+  B1: 'explore.cefrB1',
+  B2: 'explore.cefrB2',
+  C1: 'explore.cefrC1',
+  C2: 'explore.cefrC2',
 };
 
-const LENGTH_BUCKET_ORDER: Readonly<Record<string, number>> = {
-  '1-4': 0,
-  '5-8': 1,
-  '9-12': 2,
-  '13+': 3,
+const TAG_FULL_LABEL_KEYS: Readonly<Record<string, MessageKey>> = {
+  zk: 'stats.tagFull.zk',
+  gk: 'stats.tagFull.gk',
+  cet4: 'stats.tagFull.cet4',
+  cet6: 'stats.tagFull.cet6',
+  ky: 'stats.tagFull.ky',
+  ielts: 'stats.tagFull.ielts',
+  toefl: 'stats.tagFull.toefl',
+  gre: 'stats.tagFull.gre',
+  oxford: 'stats.tagFull.oxford',
+};
+
+const QUOTE_CAT_KEYS: Readonly<Record<string, MessageKey>> = {
+  wisdom: 'stats.quoteCat.wisdom',
+  learning: 'stats.quoteCat.learning',
+  perseverance: 'stats.quoteCat.perseverance',
+  literature: 'stats.quoteCat.literature',
+  curiosity: 'stats.quoteCat.curiosity',
+  life: 'stats.quoteCat.life',
+  time: 'stats.quoteCat.time',
+  courage: 'stats.quoteCat.courage',
 };
 
 const {locale, t} = useI18n();
 const stats = useStats(props.initialRange);
 
-const activeSection = ref<string>('stats-overview');
-const tocNavRef = ref<HTMLElement | null>(null);
-const tocCanScrollLeft = ref<boolean>(false);
-const tocCanScrollRight = ref<boolean>(false);
-const overviewSectionRef = ref<HTMLElement | null>(null);
-const trafficSectionRef = ref<HTMLElement | null>(null);
-const popularSectionRef = ref<HTMLElement | null>(null);
-const corpusSectionRef = ref<HTMLElement | null>(null);
-const almanacSectionRef = ref<HTMLElement | null>(null);
-let wasAtPageBottom = false;
+const activeZone = ref<string>('stats-zone-usage');
+const formatDonutRef = ref<InstanceType<typeof InteractiveDonutChart> | null>(null);
+const quoteDonutRef = ref<InstanceType<typeof InteractiveDonutChart> | null>(null);
+const selectedRadarCefr = ref<string | null>(null);
+const usageZoneRef = ref<HTMLElement | null>(null);
+const ngslHelpRef = ref<HTMLElement | null>(null);
+const ngslHelpOpen = ref<boolean>(false);
+onClickOutside(ngslHelpRef, () => {
+  ngslHelpOpen.value = false;
+});
+const corpusZoneRef = ref<HTMLElement | null>(null);
 
-const sectionTargets = computed<HTMLElement[]>(() =>
+const zoneTargets = computed<HTMLElement[]>(() =>
   [
-    overviewSectionRef.value,
-    trafficSectionRef.value,
-    popularSectionRef.value,
-    corpusSectionRef.value,
-    almanacSectionRef.value,
+    usageZoneRef.value,
+    corpusZoneRef.value,
   ].filter((el): el is HTMLElement => el !== null),
 );
 
 useIntersectionObserver(
-  sectionTargets,
+  zoneTargets,
   (entries) => {
-    if (wasAtPageBottom) {
-      return;
-    }
     for (const entry of entries) {
       if (entry.isIntersecting && entry.target.id) {
-        activeSection.value = entry.target.id;
+        activeZone.value = entry.target.id;
       }
     }
   },
-  {rootMargin: '-20% 0px -65% 0px'},
+  {rootMargin: '-18% 0px -62% 0px'},
 );
 
 watch(
@@ -800,6 +884,52 @@ const activeRangeLabel = computed<string>(() =>
   t(RANGE_LABEL_KEYS[displayedRange.value]),
 );
 
+// KPI Micro-Visualizations
+const kpiSparkline = computed<SparklineGeometry | null>(() => {
+  const pts = (usageSummary.value?.series ?? [])
+    .map((pt) => pt.count)
+    .filter((v): v is number => v !== null && Number.isFinite(v));
+  return pts.length >= 2 ? computeSparklineGeometry(pts, 92, 28, 3) : null;
+});
+
+const kpiHourBarcode = computed(() => {
+  const hours = usageSummary.value?.hour_of_day;
+  if (!hours || hours.length === 0) {
+    return [];
+  }
+  const clean = Array.from({length: 24}, (_, h) => Math.max(0, hours[h] ?? 0));
+  const max = clean.reduce((m, v) => (v > m ? v : m), 0);
+  const curHour = hourChartInProgressHour.value;
+  return clean.map((val, hour) => {
+    const h = max > 0 ? Math.max(3, Math.round((val / max) * 20)) : 3;
+    return {
+      hour,
+      x: hour * 3,
+      y: 22 - h,
+      h,
+      isPeak: max > 0 && val === max,
+      isCurrent: curHour === hour,
+    };
+  });
+});
+
+const corePoolRingDash = computed<number>(() => {
+  const total = payload.value?.corpus.word_count ?? 0;
+  const pool = payload.value?.corpus.daily_pool_word_count ?? 0;
+  if (total <= 0 || pool <= 0) {
+    return 0;
+  }
+  const pct = (pool / total) * 100;
+  return Number(Math.min(100, Math.max(4, pct)).toFixed(1));
+});
+
+const exampleRatioFlex = computed<number>(() =>
+  Math.max(1, payload.value?.corpus.example_count ?? 1),
+);
+const quoteRatioFlex = computed<number>(() =>
+  Math.max(1, Math.round((payload.value?.corpus.quote_count ?? 1) * 3.5)),
+);
+
 const switchErrorText = computed<string>(() => {
   if (!stats.error.value) {
     return '';
@@ -830,45 +960,16 @@ const hourChartInProgressHour = computed<number | null>(() => {
   return extractLocalHour(summary.end, effectiveTimezone.value);
 });
 
-const refreshIntervalSeconds = computed<number>(() => {
-  const raw = payload.value?.usage.refresh_interval_seconds;
-  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : 300;
-});
-
-const freshnessAsOf = computed<string>(() => {
+const updatedAtText = computed<string>(() => {
   const data = payload.value;
   if (!data) {
     return '';
   }
-  const time = formatTimestamp(
+  const time = formatUpdatedYmdHm(
     data.usage.generated_at,
-    locale.value,
     effectiveTimezone.value,
   );
-  return t('stats.freshnessAsOf', {
-    time,
-    tz: effectiveTimezone.value,
-  });
-});
-
-const freshnessInterval = computed<string>(() => {
-  const seconds = refreshIntervalSeconds.value;
-  if (seconds >= 60) {
-    return t('stats.freshnessIntervalMinutes', {
-      minutes: Math.max(1, Math.round(seconds / 60)),
-    });
-  }
-  return t('stats.freshnessIntervalSeconds', {seconds});
-});
-
-const refreshIntervalText = computed<string>(() => {
-  const seconds = refreshIntervalSeconds.value;
-  if (seconds >= 60) {
-    return t('stats.method.intervalMinutes', {
-      n: Math.max(1, Math.round(seconds / 60)),
-    });
-  }
-  return t('stats.method.intervalSeconds', {n: seconds});
+  return t('stats.updatedAt', {time});
 });
 
 const periodDeltaRaw = computed<number | null>(() => {
@@ -947,181 +1048,124 @@ function translateFormat(name: string): string {
   return key ? t(key) : name.toUpperCase();
 }
 
-const endpointItems = computed<RankedBarItem[]>(() =>
+const endpointDomainItems = computed<EndpointDatum[]>(() =>
   (usageSummary.value?.by_endpoint ?? []).map((item) => ({
     name: item.name,
     label: translateEndpoint(item.name),
     count: item.count,
-    hint: item.name,
   })),
 );
 
-const formatItems = computed<RankedBarItem[]>(() =>
+const formatDonutItems = computed<DonutChartDatum[]>(() =>
   (usageSummary.value?.by_format ?? []).map((item) => ({
-    name: item.name,
+    id: item.name,
     label: translateFormat(item.name),
     count: item.count,
   })),
 );
 
-const hotWordItems = computed<RankedBarItem[]>(() =>
-  (usageSummary.value?.hot_words ?? []).map((item) => ({
+interface EnrichedHotWord {
+  name: string;
+  count: number;
+  cefr: string | null;
+  hint: string;
+  intensityDots: number;
+}
+
+const hotWordItems = computed<EnrichedHotWord[]>(() => {
+  const raw = usageSummary.value?.hot_words ?? [];
+  const max = raw.reduce((m, item) => (item.count > m ? item.count : m), 0);
+  return raw.map((item) => ({
     name: item.name,
     count: item.count,
     cefr: item.cefr,
     hint: t('stats.action.lookupWord', {word: item.name}),
-  })),
-);
-
-const hotCefrItems = computed<RankedBarItem[]>(() =>
-  (usageSummary.value?.hot_filters.cefr ?? []).map((item) => ({
-    name: item.name,
-    label: `CEFR ${item.name}`,
-    count: item.count,
-    cefr: item.name,
-    hint: t('stats.action.filterBy', {label: `CEFR ${item.name}`}),
-  })),
-);
-
-const hotTagItems = computed<RankedBarItem[]>(() =>
-  (usageSummary.value?.hot_filters.tags ?? []).map((item) => ({
-    name: item.name,
-    label: item.name.toUpperCase(),
-    count: item.count,
-    hint: t('stats.action.filterBy', {label: item.name}),
-  })),
-);
-
-const formattedCorpusUpdatedAt = computed<string>(() => {
-  const updated = payload.value?.corpus.updated_at?.trim();
-  if (!updated) {
-    return '';
-  }
-  return formatTimestamp(updated, locale.value, effectiveTimezone.value);
+    intensityDots:
+      max > 0 ? Math.max(1, Math.min(5, Math.round((item.count / max) * 5))) : 1,
+  }));
 });
 
-const corpusLeadText = computed<string>(() => {
-  const version = payload.value?.corpus.dataset_version;
-  if (version === undefined) {
-    return '';
+const podiumHotWords = computed<EnrichedHotWord[]>(() =>
+  hotWordItems.value.slice(0, 3),
+);
+
+const registerHotWords = computed<EnrichedHotWord[]>(() =>
+  hotWordItems.value.slice(3, 10),
+);
+
+function isHotWordMatched(cefr: string | null): boolean {
+  if (!selectedRadarCefr.value) {
+    return false;
   }
-  return formattedCorpusUpdatedAt.value
-    ? t('stats.section.corpusHint', {
-        version,
-        updatedAt: formattedCorpusUpdatedAt.value,
-      })
-    : t('stats.section.corpusHintNoDate', {version});
+  return (cefr ?? '').trim().toUpperCase() === selectedRadarCefr.value;
+}
+
+const matchedHotWordCount = computed<number>(() => {
+  if (!selectedRadarCefr.value) {
+    return 0;
+  }
+  return hotWordItems.value.filter((item) => isHotWordMatched(item.cefr)).length;
 });
 
-const corpusCefrItems = computed<SegmentedBarItem[]>(() =>
-  [...(payload.value?.corpus.cefr_levels ?? [])]
-    .sort((a, b) => {
-      const oa = CEFR_ORDER[a.name.toUpperCase()] ?? 99;
-      const ob = CEFR_ORDER[b.name.toUpperCase()] ?? 99;
-      return oa - ob || a.name.localeCompare(b.name);
-    })
-    .map((item) => ({name: item.name, count: item.count})),
+const hotCefrRadarItems = computed<CefrRadarItem[]>(() =>
+  (usageSummary.value?.hot_filters.cefr ?? [])
+    .filter((item) => item.count > 0)
+    .map((item) => {
+      const upper = item.name.trim().toUpperCase();
+      const descKey = CEFR_DESC_KEYS[upper];
+      return {
+        id: upper,
+        fullLabel: descKey ? t(descKey) : `CEFR ${upper}`,
+        count: item.count,
+      };
+    }),
 );
 
-const corpusTagItems = computed<RankedBarItem[]>(() =>
-  (payload.value?.corpus.tags ?? []).map((item) => ({
-    name: item.name,
-    label: item.name.toUpperCase(),
-    count: item.count,
-    hint: t('stats.action.filterBy', {label: item.name}),
-  })),
-);
-
-const corpusPosItems = computed<RankedBarItem[]>(() =>
-  (payload.value?.corpus.pos_list ?? []).map((item) => ({
-    name: item.name,
-    label: `${item.name}.`,
-    count: item.count,
-  })),
-);
-
-const corpusNgslItems = computed<SegmentedBarItem[]>(() =>
-  (payload.value?.corpus.ngsl_tiers ?? []).map((item) => ({
-    name: item.name,
-    label:
-      item.name.toLowerCase() === 'unlisted'
-        ? t('stats.ngsl.unlisted')
-        : item.name,
-    count: item.count,
-  })),
-);
-
-const corpusLengthItems = computed<SegmentedBarItem[]>(() =>
-  [...(payload.value?.corpus.word_length_buckets ?? [])]
-    .sort((a, b) => {
-      const oa = LENGTH_BUCKET_ORDER[a.name] ?? 99;
-      const ob = LENGTH_BUCKET_ORDER[b.name] ?? 99;
-      return oa - ob || a.name.localeCompare(b.name);
-    })
-    .map((item) => ({name: item.name, count: item.count})),
-);
-
-const corpusCollinsItems = computed<SegmentedBarItem[]>(() =>
-  [...(payload.value?.corpus.collins_stars ?? [])]
-    .sort((a, b) => Number(b.name) - Number(a.name))
-    .map((item) => ({
+const hotTagCapsules = computed(() => {
+  const list = [...(usageSummary.value?.hot_filters.tags ?? [])]
+    .filter((item) => item.count > 0)
+    .sort((a, b) => b.count - a.count);
+  const max = list.reduce((m, item) => (item.count > m ? item.count : m), 0);
+  return list.map((item) => {
+    const key = item.name.trim().toLowerCase();
+    const labelKey = TAG_FULL_LABEL_KEYS[key];
+    const ratio = max > 0 ? item.count / max : 0;
+    const heatTier: 1 | 2 | 3 = ratio >= 0.72 ? 3 : ratio >= 0.38 ? 2 : 1;
+    return {
       name: item.name,
-      label:
-        item.name === '0'
-          ? t('stats.collins.unrated')
-          : t('stats.collins.star', {n: item.name}),
+      label: labelKey ? t(labelKey) : item.name.toUpperCase(),
+      count: item.count,
+      heatTier,
+      formattedCount: formatInteger(item.count, locale.value),
+      hint: t('stats.action.filterBy', {label: item.name.toUpperCase()}),
+    };
+  });
+});
+
+function translateQuoteCategory(raw: string): string {
+  const key = QUOTE_CAT_KEYS[raw.trim().toLowerCase()];
+  if (key) {
+    return t(key);
+  }
+  return raw
+    .trim()
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+const quoteDonutItems = computed<DonutChartDatum[]>(() =>
+  [...(payload.value?.corpus.quote_categories ?? [])]
+    .filter((item) => item.count > 0)
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    .map((item) => ({
+      id: item.name,
+      label: translateQuoteCategory(item.name),
       count: item.count,
     })),
 );
 
-const corpusQuoteCategoryItems = computed<SegmentedBarItem[]>(() =>
-  (payload.value?.corpus.quote_categories ?? []).map((item) => ({
-    name: item.name,
-    count: item.count,
-  })),
-);
-
-const editionsSummaryText = computed<string>(() => {
-  const editions = payload.value?.editions;
-  if (!editions) {
-    return '';
-  }
-  if (editions.total === 0) {
-    return t('stats.editions.summaryZero');
-  }
-  if (editions.first_date && editions.latest_date) {
-    return t('stats.editions.summary', {
-      total: formatInteger(editions.total, locale.value),
-      first: editions.first_date,
-      latest: editions.latest_date,
-    });
-  }
-  return formatInteger(editions.total, locale.value);
-});
-
-const formattedSince = computed<string>(() => {
-  const since = payload.value?.usage.since;
-  if (!since) {
-    return '';
-  }
-  return formatTimestamp(since, locale.value, effectiveTimezone.value);
-});
-
-function editionCardAriaLabel(item: StatsRecentEdition): string {
-  if (item.cefr) {
-    return t('stats.action.openEditionWithCefr', {
-      date: item.date,
-      word: item.word,
-      cefr: item.cefr,
-    });
-  }
-  return t('stats.action.openEdition', {
-    date: item.date,
-    word: item.word,
-  });
-}
-
 async function switchRange(next: StatsRange, emitInitial: boolean): Promise<void> {
+  selectedRadarCefr.value = null;
   if (emitInitial) {
     emit('range-change', next);
   }
@@ -1146,65 +1190,6 @@ async function onRetry(): Promise<void> {
   }
 }
 
-function updateTocScrollHints(): void {
-  const nav = tocNavRef.value;
-  if (!nav) {
-    tocCanScrollLeft.value = false;
-    tocCanScrollRight.value = false;
-    return;
-  }
-  const maxScroll = nav.scrollWidth - nav.clientWidth;
-  if (maxScroll <= 1) {
-    tocCanScrollLeft.value = false;
-    tocCanScrollRight.value = false;
-    return;
-  }
-  tocCanScrollLeft.value = nav.scrollLeft > 2;
-  tocCanScrollRight.value = nav.scrollLeft < maxScroll - 2;
-}
-
-function scrollActiveTocPillIntoView(sectionId: string): void {
-  const nav = tocNavRef.value;
-  if (!nav || nav.scrollWidth <= nav.clientWidth + 1) {
-    return;
-  }
-  const activeLink = nav.querySelector<HTMLElement>(`a[href="#${sectionId}"]`);
-  if (!activeLink) {
-    return;
-  }
-  const padding = 28;
-  const linkLeft = activeLink.offsetLeft;
-  const linkRight = linkLeft + activeLink.offsetWidth;
-  let nextLeft = nav.scrollLeft;
-  if (linkLeft < nav.scrollLeft + padding) {
-    nextLeft = Math.max(0, linkLeft - padding);
-  } else if (linkRight > nav.scrollLeft + nav.clientWidth - padding) {
-    nextLeft = Math.min(
-      nav.scrollWidth - nav.clientWidth,
-      linkRight - nav.clientWidth + padding,
-    );
-  } else {
-    return;
-  }
-  if (typeof nav.scrollTo === 'function') {
-    nav.scrollTo({
-      left: nextLeft,
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-    });
-  } else {
-    nav.scrollLeft = nextLeft;
-  }
-  updateTocScrollHints();
-}
-
-watch(activeSection, (sectionId) => {
-  scrollActiveTocPillIntoView(sectionId);
-});
-
-watch([payload, locale], () => {
-  void nextTick(updateTocScrollHints);
-});
-
 function prefersReducedMotion(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -1214,7 +1199,7 @@ function prefersReducedMotion(): boolean {
 }
 
 function scrollToSection(id: string): void {
-  activeSection.value = id;
+  activeZone.value = id;
   const el = document.getElementById(id);
   if (el && typeof el.scrollIntoView === 'function') {
     el.scrollIntoView({
@@ -1223,48 +1208,4 @@ function scrollToSection(id: string): void {
     });
   }
 }
-
-function onWindowScroll(): void {
-  const lastItem = TOC_ITEMS[TOC_ITEMS.length - 1];
-  if (!lastItem) {
-    return;
-  }
-  const docEl = document.documentElement;
-  const scrollTop = window.scrollY ?? docEl.scrollTop;
-  const viewportHeight = window.innerHeight || docEl.clientHeight;
-  const scrollHeight = docEl.scrollHeight;
-  const atBottom =
-    scrollTop > 0 &&
-    scrollHeight > viewportHeight &&
-    scrollTop + viewportHeight >= scrollHeight - 24;
-
-  if (atBottom) {
-    wasAtPageBottom = true;
-    activeSection.value = lastItem.id;
-    return;
-  }
-  if (wasAtPageBottom) {
-    wasAtPageBottom = false;
-    const threshold = viewportHeight * 0.35;
-    let current = TOC_ITEMS[0]?.id ?? 'stats-overview';
-    for (const item of TOC_ITEMS) {
-      const el = document.getElementById(item.id);
-      if (el && el.getBoundingClientRect().top <= threshold) {
-        current = item.id;
-      }
-    }
-    activeSection.value = current;
-  }
-}
-
-onMounted(() => {
-  window.addEventListener('scroll', onWindowScroll, {passive: true});
-  window.addEventListener('resize', updateTocScrollHints, {passive: true});
-  void nextTick(updateTocScrollHints);
-});
-
-onUnmounted(() => {
-  window.removeEventListener('scroll', onWindowScroll);
-  window.removeEventListener('resize', updateTocScrollHints);
-});
 </script>

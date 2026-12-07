@@ -35,6 +35,13 @@ export interface ChartThemeTokens {
   borderHairline: string;
   borderSubtle: string;
   borderStrong: string;
+  chartTrack: string;
+  chartGrid: string;
+  chartCrosshair: string;
+  chartBarBase: string;
+  chartBarInProgress: string;
+  chartSeriesBrass: string;
+  chartSeriesSlate: string;
   fontSans: string;
   fontMono: string;
   fontSerif: string;
@@ -64,6 +71,13 @@ const LIGHT_FALLBACK: ChartThemeTokens = {
   borderHairline: '#d6ddd8',
   borderSubtle: '#e3e8e4',
   borderStrong: '#b6c2bb',
+  chartTrack: '#eef2ed',
+  chartGrid: 'rgba(23, 32, 29, 0.08)',
+  chartCrosshair: 'rgba(27, 94, 84, 0.34)',
+  chartBarBase: '#5d8d83',
+  chartBarInProgress: 'rgba(27, 94, 84, 0.14)',
+  chartSeriesBrass: '#8a5a19',
+  chartSeriesSlate: '#52625c',
   fontSans: 'Inter, -apple-system, BlinkMacSystemFont, sans-serif',
   fontMono: 'JetBrains Mono, ui-monospace, monospace',
   fontSerif: 'Instrument Serif, Georgia, serif',
@@ -84,6 +98,13 @@ const DARK_FALLBACK: ChartThemeTokens = {
   borderHairline: '#2b3532',
   borderSubtle: '#222a28',
   borderStrong: '#404e4a',
+  chartTrack: '#212826',
+  chartGrid: 'rgba(236, 240, 237, 0.09)',
+  chartCrosshair: 'rgba(91, 181, 162, 0.42)',
+  chartBarBase: '#3c7c6f',
+  chartBarInProgress: 'rgba(91, 181, 162, 0.18)',
+  chartSeriesBrass: '#dfb46b',
+  chartSeriesSlate: '#869690',
   fontSans: 'Inter, -apple-system, BlinkMacSystemFont, sans-serif',
   fontMono: 'JetBrains Mono, ui-monospace, monospace',
   fontSerif: 'Instrument Serif, Georgia, serif',
@@ -100,16 +121,16 @@ export function colorWithAlpha(color: string, alpha: number): string {
 
   const shortMatch = HEX_SHORT_RE.exec(trimmed);
   if (shortMatch) {
-    const hex = shortMatch[1];
-    const r = Number.parseInt(hex[0] + hex[0], 16);
-    const g = Number.parseInt(hex[1] + hex[1], 16);
-    const b = Number.parseInt(hex[2] + hex[2], 16);
+    const hex = shortMatch[1]!;
+    const r = Number.parseInt(hex[0]! + hex[0]!, 16);
+    const g = Number.parseInt(hex[1]! + hex[1]!, 16);
+    const b = Number.parseInt(hex[2]! + hex[2]!, 16);
     return `rgba(${r}, ${g}, ${b}, ${clamped})`;
   }
 
   const longMatch = HEX_LONG_RE.exec(trimmed);
   if (longMatch) {
-    const hex = longMatch[1];
+    const hex = longMatch[1]!;
     const r = Number.parseInt(hex.slice(0, 2), 16);
     const g = Number.parseInt(hex.slice(2, 4), 16);
     const b = Number.parseInt(hex.slice(4, 6), 16);
@@ -167,6 +188,13 @@ function readTokensFromRoot(fallbackDark: boolean, preferDomAttr: boolean): Char
     borderHairline: cssVar('--border-hairline', fallback.borderHairline),
     borderSubtle: cssVar('--border-subtle', fallback.borderSubtle),
     borderStrong: cssVar('--border-strong', fallback.borderStrong),
+    chartTrack: cssVar('--chart-track', fallback.chartTrack),
+    chartGrid: cssVar('--chart-grid', fallback.chartGrid),
+    chartCrosshair: cssVar('--chart-crosshair', fallback.chartCrosshair),
+    chartBarBase: cssVar('--chart-bar-base', fallback.chartBarBase),
+    chartBarInProgress: cssVar('--chart-bar-in-progress', fallback.chartBarInProgress),
+    chartSeriesBrass: cssVar('--chart-series-brass', fallback.chartSeriesBrass),
+    chartSeriesSlate: cssVar('--chart-series-slate', fallback.chartSeriesSlate),
     fontSans: cssVar('--font-sans', fallback.fontSans),
     fontMono: cssVar('--font-mono', fallback.fontMono),
     fontSerif: cssVar('--font-serif', fallback.fontSerif),
@@ -197,7 +225,7 @@ export function useChartTheme(
     () => preferredMotion.value === 'reduce',
   );
   const animation = computed<false | {duration: number}>(() =>
-    reducedMotion.value ? false : {duration: 220},
+    reducedMotion.value ? false : {duration: 200},
   );
 
   async function refresh(): Promise<void> {

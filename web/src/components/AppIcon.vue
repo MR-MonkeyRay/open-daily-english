@@ -36,7 +36,9 @@ import {
   BookOpen,
   Braces,
   Calendar,
+  ChartArea,
   ChartColumn,
+  ChartPie,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -48,8 +50,10 @@ import {
   ExternalLink,
   FileCode2,
   Flame,
+  Hexagon,
   Info,
   Layers,
+  LayoutGrid,
   Moon,
   RefreshCw,
   Scale,
@@ -58,6 +62,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Sun,
   Table2,
   TrendingUp,
@@ -94,6 +99,11 @@ export type IconName =
   | 'scale'
   | 'sparkles'
   | 'chart-column'
+  | 'chart-area'
+  | 'chart-pie'
+  | 'layout-grid'
+  | 'hexagon'
+  | 'star'
   | 'trending-up'
   | 'flame'
   | 'database'
@@ -131,6 +141,11 @@ const ICON_MAP: Record<Exclude<IconName, 'github'>, Component> = {
   scale: Scale,
   sparkles: Sparkles,
   'chart-column': ChartColumn,
+  'chart-area': ChartArea,
+  'chart-pie': ChartPie,
+  'layout-grid': LayoutGrid,
+  hexagon: Hexagon,
+  star: Star,
   'trending-up': TrendingUp,
   flame: Flame,
   database: Database,

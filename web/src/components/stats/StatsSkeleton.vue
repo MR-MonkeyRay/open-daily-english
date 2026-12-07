@@ -5,22 +5,37 @@
     aria-busy="true"
     :aria-label="accessibleLabel"
   >
-    <div class="stats-skeleton-kpis">
-      <div v-for="n in 4" :key="n" class="stats-skeleton-card">
-        <div class="skeleton-line skeleton-w-45" />
-        <div class="skeleton-line stats-skeleton-figure" />
-        <div class="skeleton-line skeleton-w-70" />
-      </div>
+    <div class="stats-skeleton-masthead">
+      <div class="skeleton-line skeleton-w-45 stats-skeleton-heading" />
+      <div class="skeleton-line skeleton-pill" />
     </div>
 
-    <div class="stats-skeleton-card stats-skeleton-chart">
-      <div class="stats-skeleton-chart-head">
-        <div class="skeleton-line stats-skeleton-heading" />
-        <div class="skeleton-line skeleton-pill" />
+    <div class="stats-skeleton-folio">
+      <div class="stats-skeleton-kpis">
+        <div v-for="n in 4" :key="n" class="stats-skeleton-card">
+          <div class="skeleton-line skeleton-w-45" />
+          <div class="skeleton-line stats-skeleton-figure" />
+          <div class="skeleton-line skeleton-w-70" />
+        </div>
       </div>
+
       <div class="skeleton-divider" />
-      <div class="stats-skeleton-chart-body">
-        <div class="skeleton-line stats-skeleton-canvas" />
+
+      <div class="stats-skeleton-chart">
+        <div class="stats-skeleton-chart-col">
+          <div class="stats-skeleton-chart-head">
+            <div class="skeleton-line stats-skeleton-heading" />
+            <div class="skeleton-line skeleton-pill" />
+          </div>
+          <div class="skeleton-line stats-skeleton-canvas" />
+        </div>
+        <div class="stats-skeleton-chart-col">
+          <div class="stats-skeleton-chart-head">
+            <div class="skeleton-line skeleton-w-45" />
+            <div class="skeleton-line skeleton-pill" />
+          </div>
+          <div class="skeleton-line stats-skeleton-canvas" />
+        </div>
       </div>
     </div>
 

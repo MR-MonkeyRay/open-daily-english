@@ -512,3 +512,20 @@ export function formatHourLabel(hour: number): string {
   const normalized = ((Math.trunc(hour) % 24) + 24) % 24;
   return `${String(normalized).padStart(2, '0')}:00`;
 }
+
+/**
+ * Formats an RFC 3339 timestamp strictly as `YYYY/MM/DD HH:mm` in `timeZone`.
+ */
+export function formatUpdatedYmdHm(
+  iso: string | null | undefined,
+  timeZone?: string,
+): string {
+  if (!iso || !iso.trim()) {
+    return '';
+  }
+  const parts = extractHourPointParts(iso.trim(), timeZone);
+  if (!parts || !parts.year) {
+    return iso.trim();
+  }
+  return `${parts.year}/${parts.month}/${parts.day} ${parts.hour}:${parts.minute}`;
+}
