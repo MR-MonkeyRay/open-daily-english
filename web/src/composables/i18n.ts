@@ -232,13 +232,11 @@ const MESSAGES = {
     'docs.p.formatHistory': '支持 json、csv、xml、yaml（yml）、markdown（md）。',
     'docs.p.formatCalendar': '支持 json、csv、yaml（yml）。',
     'docs.p.formatDict': '支持 json、text（txt/plain）、markdown（md）、xml、yaml（yml）、svg。',
-    'docs.p.include': '逗号分隔投影字段（ipa, senses, zh, en, examples, exchange, tags）；省略返回全部字段，不影响 id/word/cefr。',
+    'docs.p.include': '逗号分隔投影字段（ipa, senses, zh, en, examples, exchange, tags）；省略返回全部字段，始终保留 id、word 与分级属性。',
     'docs.p.examples': '是否返回双语例句（最多 3 条）；显式传值优先于 include 投影。',
     'docs.p.ipaVariant': '音标变体筛选：both（英美双音标）、us（美式）、uk（英式）。',
     'docs.p.theme': 'SVG 词卡主题（仅 dark 启用暗色，其余值均为浅色）。',
     'docs.p.select': 'JS 输出格式的挂载容器 CSS 选择器。',
-
-    // Content Negotiation & Formats
 
     // Rate Limiting & Caching
     'docs.limits.title': '速率限制',
@@ -252,7 +250,7 @@ const MESSAGES = {
 
     // Error Handling
     'docs.errors.title': '错误处理与状态码',
-    'docs.errors.lead': '所有错误响应均遵循 RFC 9457 Problem Details（application/problem+json）。',
+    'docs.errors.lead': '所有已注册 API 端点与网关限流错误响应均遵循 RFC 9457 Problem Details（application/problem+json）。',
     'docs.errors.sampleLabel': 'RFC 9457 错误响应样例 (400)',
     'docs.errors.colCode': '状态码',
     'docs.errors.colTitle': '典型 title',
@@ -398,7 +396,7 @@ const MESSAGES = {
 
     'stats.method.title': '口径与隐私说明',
     'stats.method.counting': '仅统计实际到达 API 服务端的 2xx GET 业务请求（不含 HEAD、错误响应、健康探针、/metrics、/api/v1/meta 与 /api/v1/stats 自身）。',
-    'stats.method.caching': '浏览器本地缓存、CDN 或 304 条件命中均不会到达服务端，因此不计入调用次数。',
+    'stats.method.caching': '浏览器本地或 CDN 缓存命中不会到达 API 服务端，服务端返回的 304 Not Modified 条件响应亦不计入调用次数。',
     'stats.method.privacy': '仅记录匿名聚合计数，不存储任何 IP 地址、User-Agent 或搜索文本。',
     'stats.method.thresholds': '热门查词与热门筛选须在多个时间桶内重复活跃才会上榜（小时窗口 ≥ 2 个时段且 ≥ 3 次；日窗口 ≥ 2 天且 ≥ 5 次），每榜最多 10 项。',
     'stats.method.comparison': '环比按当前窗口已过时长对齐上一周期同一进度（今天对比昨天同时刻、本周对比上周同星期同时刻、滚动窗口对比前一个等长窗口），按小时粒度近似计算。',
@@ -648,13 +646,11 @@ const MESSAGES = {
     'docs.p.formatHistory': 'Accepted: json, csv, xml, yaml (yml), markdown (md).',
     'docs.p.formatCalendar': 'Accepted: json, csv, yaml (yml).',
     'docs.p.formatDict': 'Accepted: json, text (txt/plain), markdown (md), xml, yaml (yml), svg.',
-    'docs.p.include': 'Comma-separated projection fields (ipa, senses, zh, en, examples, exchange, tags); omit for all. Always keeps id, word, cefr.',
+    'docs.p.include': 'Comma-separated projection fields (ipa, senses, zh, en, examples, exchange, tags); omit for all. Always keeps id, word, and grading fields.',
     'docs.p.examples': 'Include up to 3 bilingual examples. Explicit value overrides include projection.',
     'docs.p.ipaVariant': 'IPA filter: both (UK & US), us, or uk.',
     'docs.p.theme': 'SVG card theme (dark enables dark palette; any other value uses light).',
     'docs.p.select': 'CSS selector for the JavaScript output target element.',
-
-    // Content Negotiation & Formats
 
     // Rate Limiting & Caching
     'docs.limits.title': 'Rate Limiting',
@@ -668,7 +664,7 @@ const MESSAGES = {
 
     // Error Handling
     'docs.errors.title': 'Errors & Status Codes',
-    'docs.errors.lead': 'All error responses follow RFC 9457 Problem Details (application/problem+json).',
+    'docs.errors.lead': 'All registered API endpoint and gateway rate-limit errors follow RFC 9457 Problem Details (application/problem+json).',
     'docs.errors.sampleLabel': 'RFC 9457 Error Example (400)',
     'docs.errors.colCode': 'Status',
     'docs.errors.colTitle': 'Typical title',
@@ -814,7 +810,7 @@ const MESSAGES = {
 
     'stats.method.title': 'Methodology & Privacy',
     'stats.method.counting': 'Only successful (2xx) GET calls that reach the API server are counted (excludes HEAD, errors, probes, /metrics, /api/v1/meta, and /api/v1/stats itself).',
-    'stats.method.caching': 'Browser caches, CDN hits, and 304 conditional responses never reach the API server and are not counted.',
+    'stats.method.caching': 'Browser and CDN cache hits never reach the API server, and 304 Not Modified conditional responses are excluded from request counts.',
     'stats.method.privacy': 'Only anonymous aggregate counters are kept—no IP addresses, user agents, or search query text are stored.',
     'stats.method.thresholds': 'Popular lists require repeated activity across multiple time buckets (≥ 2 hours and ≥ 3 hits for hourly windows; ≥ 2 days and ≥ 5 hits for daily windows), with at most 10 entries per list.',
     'stats.method.comparison': 'Period-over-period change compares the same elapsed span of the previous period (today vs. yesterday up to the same time, this week vs. last week up to the same weekday and time, rolling ranges vs. the preceding window of equal length), approximated at hourly resolution.',

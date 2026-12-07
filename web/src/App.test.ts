@@ -72,7 +72,7 @@ const MOCK_DAILY = {
 
 const MOCK_META = {
   data: {
-    version: 'v0.1.3',
+    version: 'v0.1.6',
     dataset_version: 20,
     word_count: 36,
     example_count: 23,
@@ -242,7 +242,7 @@ function makeMockStats(range: StatsRange = '7d') {
 const DEFAULT_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
   vary: 'Accept',
-  'x-service-version': 'v0.1.3',
+  'x-service-version': 'v0.1.6',
   'x-dataset-version': '20',
   'x-server-timezone': 'Asia/Shanghai',
 };
@@ -484,7 +484,7 @@ describe('App.vue integration', () => {
 
     // Minimalist footer shows ONLY version and GitHub link
     const footer = wrapper.find('.site-footer');
-    expect(footer.find('.footer-version').text()).toBe('v0.1.3');
+    expect(footer.find('.footer-version').text()).toBe('v0.1.6');
     const footerLinks = footer.findAll('a');
     expect(footerLinks).toHaveLength(2);
     expect(footerLinks[0]!.text()).toContain('open-daily-english');

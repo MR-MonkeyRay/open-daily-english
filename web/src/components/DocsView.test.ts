@@ -68,7 +68,7 @@ describe('DocsView.vue', () => {
     const metaText = metaCode.text();
     expect(metaText).toContain('"formats"');
     expect(metaText).not.toContain('"supported_formats"');
-    expect(metaText).toContain('"version": "v0.1.4"');
+    expect(metaText).toContain('"version": "v0.1.6"');
     expect(metaText).toContain('"service": "open-daily-english"');
     expect(metaText).toContain('"cefr_levels"');
     expect(metaText).toContain('"attributions"');
@@ -159,6 +159,11 @@ describe('DocsView.vue', () => {
     ]) {
       assertSortedDesc(corpus[key] as Array<{name: string; count: number}>);
     }
+    const sumCounts = (items: Array<{count: number}>) => items.reduce((a, b) => a + b.count, 0);
+    expect(sumCounts(corpus['ngsl_tiers'] as Array<{count: number}>)).toBe(corpus['word_count']);
+    expect(sumCounts(corpus['collins_stars'] as Array<{count: number}>)).toBe(corpus['word_count']);
+    expect(sumCounts(corpus['word_length_buckets'] as Array<{count: number}>)).toBe(corpus['word_count']);
+    expect(sumCounts(corpus['quote_categories'] as Array<{count: number}>)).toBe(corpus['quote_count']);
     assertSortedDesc(summary.by_endpoint);
     assertSortedDesc(summary.by_format);
     assertSortedDesc(summary.hot_filters.cefr);
