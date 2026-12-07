@@ -299,6 +299,101 @@ function extractHourPointParts(
 }
 
 /**
+ * Extracts the server-local hour (`0..23`) of an RFC 3339 timestamp, or `null`
+ * if the timestamp cannot be parsed.
+ */
+export function extractLocalHour(
+  iso: string | null | undefined,
+  timeZone?: string,
+): number | null {
+  if (!iso || !iso.trim()) {
+    return null;
+  }
+  const parts = extractHourPointParts(iso.trim(), timeZone);
+  if (!parts) {
+    return null;
+  }
+  const hour = Number.parseInt(parts.hour, 10);
+  return Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : null;
+}
+
+function formatComparisonEndpoint(
+  dt: Date,
+  parts: ResolvedDateParts,
+  locale: Locale,
+  includeYear: boolean,
+  timeZone?: string,
+): string {
+  const time = `${parts.hour}:${parts.minute}`;
+  if (locale === 'zh-CN') {
+    const datePart = includeYear
+      ? `${parts.year}/${parts.month}/${parts.day}`
+      : `${parts.month}/${parts.day}`;
+    return `${datePart} ${time}`;
+  }
+  let monthShort = parts.month;
+  try {
+    monthShort = new Intl.DateTimeFormat(
+      'en',
+      timeZone ? {month: 'short', timeZone} : {month: 'short'},
+    ).format(dt);
+  } catch {
+    try {
+      monthShort = new Intl.DateTimeFormat('en', {month: 'short'}).format(dt);
+    } catch {
+      monthShort = parts.month;
+    }
+  }
+  const dayNum = Number.parseInt(parts.day, 10);
+  const dayStr = Number.isFinite(dayNum) ? String(dayNum) : parts.day;
+  return includeYear
+    ? `${monthShort} ${dayStr}, ${parts.year} ${time}`
+    : `${monthShort} ${dayStr} ${time}`;
+}
+
+/**
+ * Formats a previous-period comparison window `[startIso, endIso]` in the
+ * server timezone (e.g. `11/23 00:00 – 11/29 10:38` / `Nov 23 00:00 – Nov 29 10:38`).
+ * Returns `''` when either instant is missing or invalid.
+ */
+export function formatComparisonWindow(
+  startIso: string | null | undefined,
+  endIso: string | null | undefined,
+  locale: Locale,
+  timeZone?: string,
+  referenceIso?: string | null,
+): string {
+  const startTrim = startIso?.trim() ?? '';
+  const endTrim = endIso?.trim() ?? '';
+  if (!startTrim || !endTrim) {
+    return '';
+  }
+  const startDt = new Date(startTrim);
+  const endDt = new Date(endTrim);
+  if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime())) {
+    return '';
+  }
+  const startParts = extractDateParts(startDt, timeZone);
+  const endParts = extractDateParts(endDt, timeZone);
+  if (!startParts || !endParts) {
+    return '';
+  }
+  let includeYear = startParts.year !== endParts.year;
+  if (!includeYear && referenceIso?.trim()) {
+    const refDt = new Date(referenceIso.trim());
+    if (!Number.isNaN(refDt.getTime())) {
+      const refParts = extractDateParts(refDt, timeZone);
+      if (refParts && (refParts.year !== startParts.year || refParts.year !== endParts.year)) {
+        includeYear = true;
+      }
+    }
+  }
+  const startStr = formatComparisonEndpoint(startDt, startParts, locale, includeYear, timeZone);
+  const endStr = formatComparisonEndpoint(endDt, endParts, locale, includeYear, timeZone);
+  return `${startStr} \u2013 ${endStr}`;
+}
+
+/**
  * Formats a `StatsSeriesPoint.t` string into a concise chart x-axis label:
  * `HH:MM` (e.g. `09:00` or `02:30` for 30-minute offsets) for `'hour'`
  * granularity, `MM-DD` for `'day'` granularity.

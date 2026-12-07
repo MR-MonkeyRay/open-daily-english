@@ -34,17 +34,39 @@ interface FixtureOverrides {
   range?: StatsRange;
   totalRequests?: number;
   previousTotal?: number | null;
+  previousStart?: string | null;
+  previousEnd?: string | null;
+  omitPreviousBounds?: boolean;
   enabled?: boolean;
   nullSummary?: boolean;
   persistence?: 'file' | 'memory' | 'degraded';
   since?: string | null;
   nullEditions?: boolean;
   refreshInterval?: number;
+  corpusUpdatedAt?: string;
 }
 
 function makeStatsEnvelope(overrides: FixtureOverrides = {}): ApiEnvelope<StatsPayload> {
   const range = overrides.range ?? '7d';
   const enabled = overrides.enabled ?? true;
+  const previousTotal =
+    overrides.previousTotal !== undefined ? overrides.previousTotal : 11020;
+  const previousBounds = overrides.omitPreviousBounds
+    ? {}
+    : {
+        previous_start:
+          overrides.previousStart !== undefined
+            ? overrides.previousStart
+            : previousTotal === null
+              ? null
+              : '2026-11-23T00:00:00+08:00',
+        previous_end:
+          overrides.previousEnd !== undefined
+            ? overrides.previousEnd
+            : previousTotal === null
+              ? null
+              : '2026-11-29T10:38:00+08:00',
+      };
   const summary =
     !enabled || overrides.nullSummary
       ? null
@@ -53,10 +75,10 @@ function makeStatsEnvelope(overrides: FixtureOverrides = {}): ApiEnvelope<StatsP
           timezone: 'Asia/Shanghai',
           granularity: (range === '24h' || range === '3d' || range === 'today' ? 'hour' : 'day') as 'hour' | 'day',
           start: '2026-11-30T00:00:00+08:00',
-          end: '2026-12-06T10:00:00+08:00',
+          end: '2026-12-06T10:38:00+08:00',
           total_requests: overrides.totalRequests ?? 12840,
-          previous_total_requests:
-            overrides.previousTotal !== undefined ? overrides.previousTotal : 11020,
+          previous_total_requests: previousTotal,
+          ...previousBounds,
           series: [
             {t: '2026-11-30', count: null},
             {t: '2026-12-01', count: 0},
@@ -88,7 +110,10 @@ function makeStatsEnvelope(overrides: FixtureOverrides = {}): ApiEnvelope<StatsP
     data: {
       corpus: {
         dataset_version: 42,
-        updated_at: '2026-12-04T09:00:00Z',
+        updated_at:
+          overrides.corpusUpdatedAt !== undefined
+            ? overrides.corpusUpdatedAt
+            : '2026-12-04T09:00:00Z',
         word_count: 770609,
         example_count: 27616,
         quote_count: 1200,
@@ -130,7 +155,7 @@ function makeStatsEnvelope(overrides: FixtureOverrides = {}): ApiEnvelope<StatsP
             latest_date: '2026-12-06',
             recent: [
               {date: '2026-12-06', word: 'serendipity', cefr: 'C1'},
-              {date: '2026-12-05', word: 'pragmatic', cefr: 'B1'},
+              {date: '2026-12-05', word: 'pragmatic', cefr: null},
             ],
           },
       usage: {
@@ -189,11 +214,15 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('.stats-freshness').text()).toContain('Asia/Shanghai');
     expect(wrapper.find('.stats-freshness').text()).toContain('10 分钟');
 
-    // 4 KPI tiles + positive delta
+    // 4 KPI tiles + positive delta with comparison window tooltip & accessible description
     const kpis = wrapper.findAll('.stats-kpi-card');
     expect(kpis).toHaveLength(4);
     expect(kpis[0]!.text()).toContain('12,840');
-    expect(kpis[0]!.find('.stats-kpi-delta.is-up').text()).toContain('+16.5%');
+    const deltaPill = kpis[0]!.find('.stats-kpi-delta.is-up');
+    expect(deltaPill.text()).toContain('+16.5%');
+    expect(deltaPill.attributes('title')).toBe('对比 11/23 00:00 \u2013 11/29 10:38');
+    expect(deltaPill.attributes('aria-describedby')).toBe('stats-kpi-delta-desc');
+    expect(wrapper.find('#stats-kpi-delta-desc').text()).toBe('对比 11/23 00:00 \u2013 11/29 10:38');
     expect(kpis[1]!.text()).toContain('432');
     expect(kpis[2]!.text()).toContain('770,609');
     expect(kpis[2]!.text()).toContain('8,056');
@@ -208,11 +237,16 @@ describe('StatsView.vue', () => {
     expect(traffic.findComponent({name: 'LineChartStub'}).exists()).toBe(true);
     expect(traffic.findComponent({name: 'BarChartStub'}).exists()).toBe(true);
 
-    // 03 Popular, 04 Corpus, 05 Almanac & Methodology
+    // 03 Popular, 04 Corpus, 05 Almanac & Methodology (including edition card aria-labels)
     expect(wrapper.find('#stats-popular').text()).toContain('serendipity');
     expect(wrapper.find('#stats-corpus').text()).toContain('v42');
     expect(wrapper.find('#stats-almanac').text()).toContain('2026-06-04');
     expect(wrapper.find('#stats-almanac').text()).toContain('显示为 0');
+    expect(wrapper.find('#stats-almanac').text()).toContain('环比按当前窗口已过时长对齐');
+    expect(wrapper.find('#stats-almanac').text()).toContain('每榜最多 10 项');
+    const editionCards = wrapper.findAll('button.stats-edition-card');
+    expect(editionCards[0]!.attributes('aria-label')).toBe('查看 2026-12-06 刊期：serendipity（C1）');
+    expect(editionCards[1]!.attributes('aria-label')).toBe('查看 2026-12-05 刊期：pragmatic');
     expect(wrapper.find('a.stats-api-link').attributes('href')).toBe('/api/v1/stats');
     expect(wrapper.find('a.stats-api-link').attributes('target')).toBe('_blank');
 
@@ -220,10 +254,32 @@ describe('StatsView.vue', () => {
     setLocale('en');
     await flushPromises();
     expect(wrapper.find('.stats-freshness').text()).toContain('refreshes every ~10 min');
+    expect(kpis[0]!.find('.stats-kpi-label').text()).toBe('Requests');
+    expect(deltaPill.text()).toContain('vs prev. period');
+    expect(deltaPill.attributes('title')).toBe('vs Nov 23 00:00 \u2013 Nov 29 10:38');
+    expect(wrapper.find('#stats-kpi-delta-desc').text()).toBe('vs Nov 23 00:00 \u2013 Nov 29 10:38');
     expect(wrapper.find('#stats-traffic .stats-range-badge').text()).toBe('Last 7 days');
     expect(wrapper.find('#stats-traffic').text()).toContain('Random words');
     expect(wrapper.find('#stats-almanac').text()).toContain('appear as 0');
+    expect(wrapper.find('#stats-almanac').text()).toContain('same elapsed span of the previous period');
+    expect(editionCards[0]!.attributes('aria-label')).toBe('Open the 2026-12-06 edition: serendipity (C1)');
+    expect(editionCards[1]!.attributes('aria-label')).toBe('Open the 2026-12-05 edition: pragmatic');
 
+    wrapper.unmount();
+  });
+
+  it('renders KPI delta cleanly when an older API omits previous_start and previous_end', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResp(makeStatsEnvelope({omitPreviousBounds: true}))),
+    );
+    const wrapper = mount(StatsView);
+    await flushPromises();
+    const pill = wrapper.find('.stats-kpi-delta');
+    expect(pill.exists()).toBe(true);
+    expect(pill.attributes('title')).toBeUndefined();
+    expect(pill.attributes('aria-describedby')).toBeUndefined();
+    expect(wrapper.find('#stats-kpi-delta-desc').exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -273,13 +329,18 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('.stats-main').classes()).toContain('is-updating');
     expect(wrapper.find('.stats-main').attributes('aria-busy')).toBe('true');
     expect(select.attributes('disabled')).toBeDefined();
-    // Old 7d data stays visible until 30d resolves.
+    // Old 7d data AND its range badges stay labeled as 7d until 30d resolves.
     expect(wrapper.find('.stats-kpi-value').text()).toBe('700');
+    expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 7 天');
+    expect(wrapper.find('#stats-traffic .stats-range-badge').text()).toBe('近 7 天');
+    expect(wrapper.find('#stats-popular .stats-range-badge').text()).toBe('近 7 天');
 
     resolve30d!(jsonResp(makeStatsEnvelope({range: '30d', totalRequests: 3000})));
     await flushPromises();
     expect(wrapper.find('.stats-main').classes()).not.toContain('is-updating');
     expect(wrapper.find('.stats-kpi-value').text()).toBe('3,000');
+    expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 30 天');
+    expect(wrapper.find('#stats-traffic .stats-range-badge').text()).toBe('近 30 天');
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     // Switching back to cached 7d emits range-change and makes zero extra network calls.
@@ -311,19 +372,156 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('.empty-state-card[role="alert"]').exists()).toBe(false);
     expect(wrapper.find('.stats-kpi-value').text()).toBe('1,200');
 
-    // 2. Range switch failure -> alert banner shown while old 7d data remains visible.
-    await wrapper.find('select.stats-range-control').setValue('30d');
+    // 2. Range switch failure -> alert banner names failed range, old 7d labels/data stay,
+    // selector reverts to 7d, and range-change emits revert so App.vue restores URL.
+    const select = wrapper.find('select.stats-range-control');
+    await select.setValue('30d');
     await flushPromises();
     const banner = wrapper.find('.alert-banner[role="alert"]');
     expect(banner.exists()).toBe(true);
+    expect(banner.text()).toContain('近 30 天');
     expect(banner.text()).toContain('无法连接至后端 API 服务');
     expect(wrapper.find('.stats-kpi-value').text()).toBe('1,200');
+    expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 7 天');
+    expect(wrapper.find('#stats-traffic .stats-range-badge').text()).toBe('近 7 天');
+    expect(wrapper.find('#stats-popular .stats-range-badge').text()).toBe('近 7 天');
+    expect((select.element as HTMLSelectElement).value).toBe('7d');
+    expect(wrapper.emitted('range-change')).toEqual([['30d'], ['7d']]);
 
-    // Retry recovers 30d and clears banner.
+    // Retry recovers 30d, updates labels & selector, emits 30d, and clears banner.
     await banner.find('button').trigger('click');
     await flushPromises();
     expect(wrapper.find('.alert-banner').exists()).toBe(false);
     expect(wrapper.find('.stats-kpi-value').text()).toBe('4,500');
+    expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 30 天');
+    expect(wrapper.find('#stats-traffic .stats-range-badge').text()).toBe('近 30 天');
+    expect((select.element as HTMLSelectElement).value).toBe('30d');
+    expect(wrapper.emitted('range-change')).toEqual([['30d'], ['7d'], ['30d']]);
+
+    wrapper.unmount();
+  });
+
+  it('renders memory persistence notice and omits corpus updated-at fragment when empty', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResp(
+          makeStatsEnvelope({
+            persistence: 'memory',
+            corpusUpdatedAt: '',
+          }),
+        ),
+      ),
+    );
+    const wrapper = mount(StatsView);
+    await flushPromises();
+
+    // Gentle memory persistence notice shown; degraded notice hidden.
+    expect(wrapper.find('.stats-degraded-notice').exists()).toBe(false);
+    expect(wrapper.find('.stats-memory-notice').text()).toContain('统计目前仅保存在内存中');
+
+    // Empty corpus.updated_at omits "（更新于 …）" cleanly.
+    const corpusLead = wrapper.find('#stats-corpus .doc-lead').text();
+    expect(corpusLead).toContain('v42');
+    expect(corpusLead).not.toContain('更新于');
+    expect(corpusLead).not.toContain('（）');
+
+    setLocale('en');
+    await flushPromises();
+    expect(wrapper.find('.stats-memory-notice').text()).toContain('kept in memory only');
+    const enLead = wrapper.find('#stats-corpus .doc-lead').text();
+    expect(enLead).toContain('v42');
+    expect(enLead).not.toContain('updated');
+    expect(enLead).not.toContain('()');
+
+    wrapper.unmount();
+
+    // File persistence renders neither notice.
+    clearStatsCache();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResp(makeStatsEnvelope({persistence: 'file'}))),
+    );
+    const fileWrapper = mount(StatsView);
+    await flushPromises();
+    expect(fileWrapper.find('.stats-degraded-notice').exists()).toBe(false);
+    expect(fileWrapper.find('.stats-memory-notice').exists()).toBe(false);
+    fileWrapper.unmount();
+  });
+
+  it('updates mobile TOC scroll fade classes based on horizontal scroll overflow', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResp(makeStatsEnvelope())),
+    );
+    const wrapper = mount(StatsView);
+    await flushPromises();
+
+    const nav = wrapper.find('nav.stats-toc-nav');
+    const navEl = nav.element as HTMLElement;
+    let scrollLeftVal = 0;
+    Object.defineProperty(navEl, 'scrollWidth', {configurable: true, value: 600});
+    Object.defineProperty(navEl, 'clientWidth', {configurable: true, value: 320});
+    Object.defineProperty(navEl, 'scrollLeft', {
+      configurable: true,
+      get: () => scrollLeftVal,
+      set: (v: number) => {
+        scrollLeftVal = v;
+      },
+    });
+
+    await nav.trigger('scroll');
+    expect(nav.classes()).not.toContain('can-scroll-left');
+    expect(nav.classes()).toContain('can-scroll-right');
+
+    scrollLeftVal = 120;
+    await nav.trigger('scroll');
+    expect(nav.classes()).toContain('can-scroll-left');
+    expect(nav.classes()).toContain('can-scroll-right');
+
+    scrollLeftVal = 280;
+    await nav.trigger('scroll');
+    expect(nav.classes()).toContain('can-scroll-left');
+    expect(nav.classes()).not.toContain('can-scroll-right');
+
+    // Selecting an off-screen pill scrolls the TOC bar horizontally and respects prefers-reduced-motion.
+    scrollLeftVal = 0;
+    const scrollToSpy = vi.fn(({left}: {left?: number; behavior?: ScrollBehavior}) => {
+      if (typeof left === 'number') {
+        scrollLeftVal = left;
+      }
+    });
+    Object.defineProperty(navEl, 'scrollTo', {configurable: true, value: scrollToSpy});
+    const links = wrapper.findAll('.toc-link');
+    const corpusLinkEl = links[3]!.element as HTMLElement;
+    Object.defineProperty(corpusLinkEl, 'offsetLeft', {configurable: true, value: 420});
+    Object.defineProperty(corpusLinkEl, 'offsetWidth', {configurable: true, value: 90});
+
+    const originalMatchMedia = window.matchMedia;
+    try {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: vi.fn(() => ({matches: false})),
+      });
+      await links[3]!.trigger('click');
+      await flushPromises();
+      expect(scrollToSpy).toHaveBeenCalledWith({left: 218, behavior: 'smooth'});
+
+      // Reduced motion switches scroll behavior to 'auto'.
+      scrollToSpy.mockClear();
+      const overviewLinkEl = links[0]!.element as HTMLElement;
+      Object.defineProperty(overviewLinkEl, 'offsetLeft', {configurable: true, value: 0});
+      Object.defineProperty(overviewLinkEl, 'offsetWidth', {configurable: true, value: 80});
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: vi.fn((q: string) => ({matches: q === '(prefers-reduced-motion: reduce)'})),
+      });
+      await links[0]!.trigger('click');
+      await flushPromises();
+      expect(scrollToSpy).toHaveBeenCalledWith({left: 0, behavior: 'auto'});
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {configurable: true, value: originalMatchMedia});
+    }
 
     wrapper.unmount();
   });

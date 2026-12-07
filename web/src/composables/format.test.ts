@@ -5,7 +5,9 @@
 import {describe, expect, it} from 'vitest';
 import {
   computePercentChange,
+  extractLocalHour,
   formatCompact,
+  formatComparisonWindow,
   formatHourLabel,
   formatInteger,
   formatPercent,
@@ -178,5 +180,60 @@ describe('format composable', () => {
     );
     expect(shanghaiLabels.axis).toEqual(['09:00', '10:00', '09:00']);
     expect(shanghaiLabels.table).toEqual(['12-05 09:00', '12-05 10:00', '12-06 09:00']);
+  });
+
+  it('formats previous-period comparison windows in the server timezone and handles missing values', () => {
+    expect(
+      formatComparisonWindow(
+        '2026-11-23T00:00:00+08:00',
+        '2026-11-29T10:38:00+08:00',
+        'zh-CN',
+        'Asia/Shanghai',
+        '2026-12-06T10:38:00+08:00',
+      ),
+    ).toBe('11/23 00:00 \u2013 11/29 10:38');
+
+    expect(
+      formatComparisonWindow(
+        '2026-11-23T00:00:00+08:00',
+        '2026-11-29T10:38:00+08:00',
+        'en',
+        'Asia/Shanghai',
+        '2026-12-06T10:38:00+08:00',
+      ),
+    ).toBe('Nov 23 00:00 \u2013 Nov 29 10:38');
+
+    // Prior-year comparison includes the year.
+    expect(
+      formatComparisonWindow(
+        '2025-01-01T00:00:00+08:00',
+        '2025-12-06T10:38:00+08:00',
+        'zh-CN',
+        'Asia/Shanghai',
+        '2026-12-06T10:38:00+08:00',
+      ),
+    ).toBe('2025/01/01 00:00 \u2013 2025/12/06 10:38');
+    expect(
+      formatComparisonWindow(
+        '2025-01-01T00:00:00+08:00',
+        '2025-12-06T10:38:00+08:00',
+        'en',
+        'Asia/Shanghai',
+        '2026-12-06T10:38:00+08:00',
+      ),
+    ).toBe('Jan 1, 2025 00:00 \u2013 Dec 6, 2025 10:38');
+
+    // Missing or invalid bounds return empty string.
+    expect(formatComparisonWindow(null, '2026-11-29T10:38:00+08:00', 'en', 'UTC')).toBe('');
+    expect(formatComparisonWindow(undefined, undefined, 'zh-CN', 'UTC')).toBe('');
+    expect(formatComparisonWindow('bad', '2026-11-29T10:38:00+08:00', 'en', 'UTC')).toBe('');
+  });
+
+  it('extracts local hour index 0..23 in the given timezone', () => {
+    expect(extractLocalHour('2026-12-06T02:38:00Z', 'Asia/Shanghai')).toBe(10);
+    expect(extractLocalHour('2026-12-06T10:38:00+08:00', 'Asia/Shanghai')).toBe(10);
+    expect(extractLocalHour('2026-04-04T16:00:00Z', 'Australia/Lord_Howe')).toBe(2);
+    expect(extractLocalHour('', 'Asia/Shanghai')).toBeNull();
+    expect(extractLocalHour(null, 'Asia/Shanghai')).toBeNull();
   });
 });

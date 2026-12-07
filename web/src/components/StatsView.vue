@@ -22,7 +22,15 @@
     <div v-else-if="payload" class="docs-layout stats-layout">
       <aside class="docs-toc" :aria-label="t('stats.tocAria')">
         <p class="toc-heading">{{ t('stats.tocAria') }}</p>
-        <nav class="toc-nav">
+        <nav
+          ref="tocNavRef"
+          class="toc-nav stats-toc-nav"
+          :class="{
+            'can-scroll-left': tocCanScrollLeft,
+            'can-scroll-right': tocCanScrollRight,
+          }"
+          @scroll.passive="updateTocScrollHints"
+        >
           <a
             v-for="(item, idx) in TOC_ITEMS"
             :key="item.id"
@@ -60,13 +68,13 @@
         <!-- Inline alert when a range switch fails while older data remains visible -->
         <div v-if="stats.error.value" class="alert-banner" role="alert">
           <AppIcon name="alert" :size="15" />
-          <span>{{ stats.errorMessage.value }}</span>
-          <button type="button" class="btn-link alert-retry" @click="stats.retry()">
+          <span>{{ switchErrorText }}</span>
+          <button type="button" class="btn-link alert-retry" @click="onRetry">
             {{ t('stats.retry') }}
           </button>
         </div>
 
-        <!-- Subtle degraded-persistence notice -->
+        <!-- Subtle persistence notices -->
         <div
           v-if="payload.usage.persistence === 'degraded'"
           class="notice-banner stats-degraded-notice"
@@ -74,6 +82,14 @@
         >
           <AppIcon name="info" :size="15" />
           <span>{{ t('stats.notice.degraded') }}</span>
+        </div>
+        <div
+          v-else-if="payload.usage.enabled && payload.usage.persistence === 'memory'"
+          class="notice-banner stats-memory-notice"
+          role="status"
+        >
+          <AppIcon name="info" :size="15" />
+          <span>{{ t('stats.notice.memory') }}</span>
         </div>
 
         <!-- 01 Overview -->
@@ -102,8 +118,8 @@
               />
             </div>
             <p class="stats-freshness tabular-nums">
-              <AppIcon name="clock" :size="13" />
-              <span>{{ freshnessLine }}</span>
+              <AppIcon name="clock" :size="13" class="stats-freshness-icon" />
+              <span class="stats-freshness-text">{{ freshnessLine }}</span>
             </p>
           </div>
 
@@ -121,16 +137,35 @@
                     : '—'
                 }}
               </p>
-              <span
-                v-if="periodDeltaText"
-                class="stats-kpi-delta tabular-nums"
-                :class="periodDeltaClass"
-              >
-                {{ t('stats.kpi.vsPrevious', {delta: periodDeltaText}) }}
-              </span>
-              <p v-else-if="!hasUsageSummary" class="stats-kpi-sub">
-                {{ payload.usage.enabled ? t('stats.collectingTitle') : t('stats.disabledTitle') }}
-              </p>
+              <div class="stats-kpi-foot">
+                <template v-if="periodDeltaText">
+                  <span
+                    class="stats-kpi-delta tabular-nums"
+                    :class="periodDeltaClass"
+                    :title="periodDeltaComparison || undefined"
+                    :aria-describedby="periodDeltaComparison ? 'stats-kpi-delta-desc' : undefined"
+                  >
+                    <template v-if="locale === 'zh-CN'">
+                      <span class="stats-kpi-delta-label">{{ t('stats.kpi.vsPreviousShort') }}</span>
+                      <span class="stats-kpi-delta-num">{{ periodDeltaText }}</span>
+                    </template>
+                    <template v-else>
+                      <span class="stats-kpi-delta-num">{{ periodDeltaText }}</span>
+                      <span class="stats-kpi-delta-label">{{ t('stats.kpi.vsPreviousShort') }}</span>
+                    </template>
+                  </span>
+                  <span
+                    v-if="periodDeltaComparison"
+                    id="stats-kpi-delta-desc"
+                    class="sr-only"
+                  >
+                    {{ periodDeltaComparison }}
+                  </span>
+                </template>
+                <p v-else-if="!hasUsageSummary" class="stats-kpi-sub">
+                  {{ payload.usage.enabled ? t('stats.collectingTitle') : t('stats.disabledTitle') }}
+                </p>
+              </div>
             </article>
 
             <!-- KPI 2: Today's requests -->
@@ -243,7 +278,10 @@
                 <h3 class="stats-panel-title">{{ t('stats.chart.hourTitle') }}</h3>
                 <span class="stats-panel-sub">{{ t('stats.chart.hourSubtitle') }}</span>
               </div>
-              <HourOfDayChart :hours="usageSummary.hour_of_day" />
+              <HourOfDayChart
+                :hours="usageSummary.hour_of_day"
+                :in-progress-hour="hourChartInProgressHour"
+              />
             </article>
 
             <div class="stats-two-col">
@@ -369,14 +407,7 @@
               <h2 id="stats-corpus-title" class="doc-section-title">
                 {{ t('stats.section.corpus') }}
               </h2>
-              <p class="doc-lead">
-                {{
-                  t('stats.section.corpusHint', {
-                    version: payload.corpus.dataset_version,
-                    updatedAt: formattedCorpusUpdatedAt,
-                  })
-                }}
-              </p>
+              <p class="doc-lead">{{ corpusLeadText }}</p>
             </div>
           </div>
 
@@ -393,92 +424,92 @@
             />
           </article>
 
-          <div class="stats-two-col">
-            <article class="stats-panel">
-              <div class="stats-panel-head">
-                <h3 class="stats-panel-title">{{ t('stats.panel.tagsDist') }}</h3>
-              </div>
-              <RankedBarList
-                :items="corpusTagItems"
-                :interactive="true"
-                :show-percent="true"
-                :total="payload.corpus.word_count"
-                :aria-label="t('stats.panel.tagsDist')"
-                tone="accent"
-                @select="(tag) => emit('explore-filter', {tag})"
-              />
-            </article>
+          <div class="stats-corpus-grid">
+            <div class="stats-corpus-col">
+              <article class="stats-panel">
+                <div class="stats-panel-head">
+                  <h3 class="stats-panel-title">{{ t('stats.panel.tagsDist') }}</h3>
+                </div>
+                <RankedBarList
+                  :items="corpusTagItems"
+                  :interactive="true"
+                  :show-percent="true"
+                  :total="payload.corpus.word_count"
+                  :aria-label="t('stats.panel.tagsDist')"
+                  tone="accent"
+                  @select="(tag) => emit('explore-filter', {tag})"
+                />
+              </article>
 
-            <article class="stats-panel">
-              <div class="stats-panel-head">
-                <h3 class="stats-panel-title">{{ t('stats.panel.posDist') }}</h3>
-              </div>
-              <RankedBarList
-                :items="corpusPosItems"
-                :show-percent="true"
-                :aria-label="t('stats.panel.posDist')"
-                tone="tech"
-              />
-            </article>
-          </div>
+              <article class="stats-panel">
+                <div class="stats-panel-head">
+                  <h3 class="stats-panel-title">{{ t('stats.panel.quoteCategories') }}</h3>
+                  <span class="stats-panel-sub tabular-nums">
+                    {{
+                      t('stats.corpus.quotesTotal', {
+                        count: formatInteger(payload.corpus.quote_count, locale),
+                      })
+                    }}
+                  </span>
+                </div>
+                <SegmentedBar
+                  :items="corpusQuoteCategoryItems"
+                  palette="categorical"
+                  :interactive="false"
+                  :aria-label="t('stats.panel.quoteCategories')"
+                />
+              </article>
+            </div>
 
-          <div class="stats-two-col">
-            <article class="stats-panel">
-              <div class="stats-panel-head">
-                <h3 class="stats-panel-title">{{ t('stats.panel.ngslTiers') }}</h3>
-              </div>
-              <SegmentedBar
-                :items="corpusNgslItems"
-                palette="categorical"
-                :interactive="false"
-                :aria-label="t('stats.panel.ngslTiers')"
-              />
-            </article>
+            <div class="stats-corpus-col">
+              <article class="stats-panel">
+                <div class="stats-panel-head">
+                  <h3 class="stats-panel-title">{{ t('stats.panel.posDist') }}</h3>
+                </div>
+                <RankedBarList
+                  :items="corpusPosItems"
+                  :show-percent="true"
+                  :aria-label="t('stats.panel.posDist')"
+                  tone="tech"
+                />
+              </article>
 
-            <article class="stats-panel">
-              <div class="stats-panel-head">
-                <h3 class="stats-panel-title">{{ t('stats.panel.wordLength') }}</h3>
-              </div>
-              <SegmentedBar
-                :items="corpusLengthItems"
-                palette="categorical"
-                :interactive="false"
-                :aria-label="t('stats.panel.wordLength')"
-              />
-            </article>
-          </div>
+              <article class="stats-panel">
+                <div class="stats-panel-head">
+                  <h3 class="stats-panel-title">{{ t('stats.panel.ngslTiers') }}</h3>
+                </div>
+                <SegmentedBar
+                  :items="corpusNgslItems"
+                  palette="categorical"
+                  :interactive="false"
+                  :aria-label="t('stats.panel.ngslTiers')"
+                />
+              </article>
 
-          <div class="stats-two-col">
-            <article class="stats-panel">
-              <div class="stats-panel-head">
-                <h3 class="stats-panel-title">{{ t('stats.panel.collinsStars') }}</h3>
-              </div>
-              <SegmentedBar
-                :items="corpusCollinsItems"
-                palette="categorical"
-                :interactive="false"
-                :aria-label="t('stats.panel.collinsStars')"
-              />
-            </article>
+              <article class="stats-panel">
+                <div class="stats-panel-head">
+                  <h3 class="stats-panel-title">{{ t('stats.panel.wordLength') }}</h3>
+                </div>
+                <SegmentedBar
+                  :items="corpusLengthItems"
+                  palette="categorical"
+                  :interactive="false"
+                  :aria-label="t('stats.panel.wordLength')"
+                />
+              </article>
 
-            <article class="stats-panel">
-              <div class="stats-panel-head">
-                <h3 class="stats-panel-title">{{ t('stats.panel.quoteCategories') }}</h3>
-                <span class="stats-panel-sub tabular-nums">
-                  {{
-                    t('stats.corpus.quotesTotal', {
-                      count: formatInteger(payload.corpus.quote_count, locale),
-                    })
-                  }}
-                </span>
-              </div>
-              <SegmentedBar
-                :items="corpusQuoteCategoryItems"
-                palette="categorical"
-                :interactive="false"
-                :aria-label="t('stats.panel.quoteCategories')"
-              />
-            </article>
+              <article class="stats-panel">
+                <div class="stats-panel-head">
+                  <h3 class="stats-panel-title">{{ t('stats.panel.collinsStars') }}</h3>
+                </div>
+                <SegmentedBar
+                  :items="corpusCollinsItems"
+                  palette="categorical"
+                  :interactive="false"
+                  :aria-label="t('stats.panel.collinsStars')"
+                />
+              </article>
+            </div>
           </div>
         </section>
 
@@ -528,7 +559,7 @@
                 <button
                   type="button"
                   class="stats-edition-card"
-                  :aria-label="t('stats.action.openEdition', {date: item.date})"
+                  :aria-label="editionCardAriaLabel(item)"
                   @click="emit('open-edition', item.date)"
                 >
                   <span class="stats-edition-top">
@@ -564,6 +595,7 @@
                 <li>{{ t('stats.method.caching') }}</li>
                 <li>{{ t('stats.method.privacy') }}</li>
                 <li>{{ t('stats.method.thresholds') }}</li>
+                <li>{{ t('stats.method.comparison') }}</li>
                 <li>{{ t('stats.method.approx', {interval: refreshIntervalText}) }}</li>
               </ul>
 
@@ -590,9 +622,11 @@
 import '../styles/stats.css';
 
 import {useIntersectionObserver} from '@vueuse/core';
-import {computed, onMounted, onUnmounted, ref, watch} from 'vue';
+import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
 import {
   computePercentChange,
+  extractLocalHour,
+  formatComparisonWindow,
   formatInteger,
   formatPercentChange,
   formatTimestamp,
@@ -604,6 +638,7 @@ import {
   type StatsEndpointName,
   type StatsFormatName,
   type StatsRange,
+  type StatsRecentEdition,
 } from '../types';
 import AppIcon from './AppIcon.vue';
 import HourOfDayChart from './stats/HourOfDayChart.vue';
@@ -694,6 +729,9 @@ const {locale, t} = useI18n();
 const stats = useStats(props.initialRange);
 
 const activeSection = ref<string>('stats-overview');
+const tocNavRef = ref<HTMLElement | null>(null);
+const tocCanScrollLeft = ref<boolean>(false);
+const tocCanScrollRight = ref<boolean>(false);
 const overviewSectionRef = ref<HTMLElement | null>(null);
 const trafficSectionRef = ref<HTMLElement | null>(null);
 const popularSectionRef = ref<HTMLElement | null>(null);
@@ -730,7 +768,7 @@ watch(
   () => props.initialRange,
   (next) => {
     if (next !== stats.range.value) {
-      void stats.setRange(next);
+      void switchRange(next, false);
     }
   },
 );
@@ -748,9 +786,28 @@ const usageSummary = computed(() => {
 });
 const hasUsageSummary = computed<boolean>(() => usageSummary.value !== null);
 
-const activeRangeLabel = computed<string>(() =>
-  t(RANGE_LABEL_KEYS[stats.range.value]),
+const displayedRange = computed<StatsRange>(
+  () => usageSummary.value?.range ?? stats.loadedRange.value ?? stats.range.value,
 );
+
+const activeRangeLabel = computed<string>(() =>
+  t(RANGE_LABEL_KEYS[displayedRange.value]),
+);
+
+const switchErrorText = computed<string>(() => {
+  if (!stats.error.value) {
+    return '';
+  }
+  const detail = stats.errorMessage.value;
+  const failed = stats.failedRange.value;
+  if (failed && payload.value) {
+    return t('stats.error.rangeSwitchFailed', {
+      range: t(RANGE_LABEL_KEYS[failed]),
+      detail,
+    });
+  }
+  return detail;
+});
 
 const effectiveTimezone = computed<string>(
   () =>
@@ -758,6 +815,14 @@ const effectiveTimezone = computed<string>(
     payload.value?.usage.summary?.timezone ||
     'UTC',
 );
+
+const hourChartInProgressHour = computed<number | null>(() => {
+  const summary = usageSummary.value;
+  if (!summary || (summary.range !== 'today' && summary.range !== '24h')) {
+    return null;
+  }
+  return extractLocalHour(summary.end, effectiveTimezone.value);
+});
 
 const refreshIntervalSeconds = computed<number>(() => {
   const raw = payload.value?.usage.refresh_interval_seconds;
@@ -838,6 +903,21 @@ const periodDeltaClass = computed<string>(() => {
   return raw > 0 ? 'is-up' : 'is-down';
 });
 
+const periodDeltaComparison = computed<string>(() => {
+  const summary = usageSummary.value;
+  if (!summary || !periodDeltaText.value) {
+    return '';
+  }
+  const formatted = formatComparisonWindow(
+    summary.previous_start,
+    summary.previous_end,
+    locale.value,
+    effectiveTimezone.value,
+    summary.end,
+  );
+  return formatted ? t('stats.kpi.compareRange', {range: formatted}) : '';
+});
+
 const usageUnavailableTitle = computed<string>(() =>
   payload.value?.usage.enabled === false
     ? t('stats.disabledTitle')
@@ -906,11 +986,24 @@ const hotTagItems = computed<RankedBarItem[]>(() =>
 );
 
 const formattedCorpusUpdatedAt = computed<string>(() => {
-  const updated = payload.value?.corpus.updated_at;
+  const updated = payload.value?.corpus.updated_at?.trim();
   if (!updated) {
     return '';
   }
   return formatTimestamp(updated, locale.value, effectiveTimezone.value);
+});
+
+const corpusLeadText = computed<string>(() => {
+  const version = payload.value?.corpus.dataset_version;
+  if (version === undefined) {
+    return '';
+  }
+  return formattedCorpusUpdatedAt.value
+    ? t('stats.section.corpusHint', {
+        version,
+        updatedAt: formattedCorpusUpdatedAt.value,
+      })
+    : t('stats.section.corpusHintNoDate', {version});
 });
 
 const corpusCefrItems = computed<SegmentedBarItem[]>(() =>
@@ -1007,13 +1100,103 @@ const formattedSince = computed<string>(() => {
   return formatTimestamp(since, locale.value, effectiveTimezone.value);
 });
 
+function editionCardAriaLabel(item: StatsRecentEdition): string {
+  if (item.cefr) {
+    return t('stats.action.openEditionWithCefr', {
+      date: item.date,
+      word: item.word,
+      cefr: item.cefr,
+    });
+  }
+  return t('stats.action.openEdition', {
+    date: item.date,
+    word: item.word,
+  });
+}
+
+async function switchRange(next: StatsRange, emitInitial: boolean): Promise<void> {
+  if (emitInitial) {
+    emit('range-change', next);
+  }
+  await stats.setRange(next);
+  if (stats.failedRange.value === next && stats.range.value !== next) {
+    emit('range-change', stats.range.value);
+  }
+}
+
 function onRangeChange(next: StatsRange): void {
   if (next === stats.range.value) {
     return;
   }
-  emit('range-change', next);
-  void stats.setRange(next);
+  void switchRange(next, true);
 }
+
+async function onRetry(): Promise<void> {
+  const target = stats.failedRange.value ?? stats.range.value;
+  await stats.retry();
+  if (stats.error.value === null && stats.range.value === target) {
+    emit('range-change', stats.range.value);
+  }
+}
+
+function updateTocScrollHints(): void {
+  const nav = tocNavRef.value;
+  if (!nav) {
+    tocCanScrollLeft.value = false;
+    tocCanScrollRight.value = false;
+    return;
+  }
+  const maxScroll = nav.scrollWidth - nav.clientWidth;
+  if (maxScroll <= 1) {
+    tocCanScrollLeft.value = false;
+    tocCanScrollRight.value = false;
+    return;
+  }
+  tocCanScrollLeft.value = nav.scrollLeft > 2;
+  tocCanScrollRight.value = nav.scrollLeft < maxScroll - 2;
+}
+
+function scrollActiveTocPillIntoView(sectionId: string): void {
+  const nav = tocNavRef.value;
+  if (!nav || nav.scrollWidth <= nav.clientWidth + 1) {
+    return;
+  }
+  const activeLink = nav.querySelector<HTMLElement>(`a[href="#${sectionId}"]`);
+  if (!activeLink) {
+    return;
+  }
+  const padding = 28;
+  const linkLeft = activeLink.offsetLeft;
+  const linkRight = linkLeft + activeLink.offsetWidth;
+  let nextLeft = nav.scrollLeft;
+  if (linkLeft < nav.scrollLeft + padding) {
+    nextLeft = Math.max(0, linkLeft - padding);
+  } else if (linkRight > nav.scrollLeft + nav.clientWidth - padding) {
+    nextLeft = Math.min(
+      nav.scrollWidth - nav.clientWidth,
+      linkRight - nav.clientWidth + padding,
+    );
+  } else {
+    return;
+  }
+  if (typeof nav.scrollTo === 'function') {
+    nav.scrollTo({
+      left: nextLeft,
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
+  } else {
+    nav.scrollLeft = nextLeft;
+  }
+  updateTocScrollHints();
+}
+
+watch(activeSection, (sectionId) => {
+  scrollActiveTocPillIntoView(sectionId);
+});
+
+watch([payload, locale], () => {
+  void nextTick(updateTocScrollHints);
+});
 
 function prefersReducedMotion(): boolean {
   return (
@@ -1069,9 +1252,12 @@ function onWindowScroll(): void {
 
 onMounted(() => {
   window.addEventListener('scroll', onWindowScroll, {passive: true});
+  window.addEventListener('resize', updateTocScrollHints, {passive: true});
+  void nextTick(updateTocScrollHints);
 });
 
 onUnmounted(() => {
   window.removeEventListener('scroll', onWindowScroll);
+  window.removeEventListener('resize', updateTocScrollHints);
 });
 </script>
