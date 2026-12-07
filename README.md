@@ -11,7 +11,7 @@
 [![Vue 3.5](https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs&logoColor=white)](web/package.json)
 [![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1-6BA539?logo=openapiinitiative&logoColor=white)](api/openapi.yaml)
 
-[快速开始](#快速开始docker-compose) · [在线使用](#在线使用与集成示例) · [API 文档](docs/api.md) · [配置参考](#配置参考) · [许可证](#数据来源与许可证)
+[快速开始](#快速开始docker-compose) · [在线使用](#在线使用与集成示例) · [API 文档](docs/api.md) · [ETL 行为参考](docs/etl.md) · [配置参考](#配置参考) · [许可证](#数据来源与许可证)
 
 </div>
 
