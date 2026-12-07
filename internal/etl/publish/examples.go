@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
@@ -23,14 +22,26 @@ type headwordMatch struct {
 }
 
 type alignment struct {
-	ids    map[string]headwordMatch
-	known  map[string]struct{} // Includes ambiguous spellings, even when no ID can be chosen.
-	lemmas map[string]string
+	ids      map[string]headwordMatch // A zero match records an ambiguous spelling.
+	exchange map[string]string
+	lemmas   map[string]string
+}
+
+func (a alignment) lookupLemma(token string) (string, bool) {
+	if lemma, ok := a.exchange[token]; ok {
+		return lemma, true
+	}
+	lemma, ok := a.lemmas[token]
+	return lemma, ok
+}
+
+func (a alignment) isKnown(token string) bool {
+	_, known := a.ids[token]
+	return known
 }
 
 func loadAlignment(ctx context.Context, conn *sql.Conn, lemmaLookup map[string]string) (alignment, error) {
-	a := alignment{make(map[string]headwordMatch), make(map[string]struct{}), make(map[string]string, len(lemmaLookup))}
-	maps.Copy(a.lemmas, lemmaLookup)
+	a := alignment{make(map[string]headwordMatch), make(map[string]string), lemmaLookup}
 	err := batch(ctx, conn, func(sqlCtx context.Context, tx *sql.Tx) (err error) {
 		rows, err := tx.QueryContext(sqlCtx, "SELECT id, word, exchange_json FROM words_staging ORDER BY id")
 		if err != nil {
@@ -48,18 +59,17 @@ func loadAlignment(ctx context.Context, conn *sql.Conn, lemmaLookup map[string]s
 				return err
 			}
 			lower := pystr.Lower(word)
-			_, known := a.known[lower]
+			match, known := a.ids[lower]
 			switch {
 			case word == lower:
 				a.ids[lower] = headwordMatch{id, true}
 			case !known:
 				a.ids[lower] = headwordMatch{id, false}
-			case !a.ids[lower].exact:
+			case !match.exact:
 				a.ids[lower] = headwordMatch{} // two or more non-lowercase variants
 			}
-			a.known[lower] = struct{}{}
 			if raw.Valid {
-				if err := overrideLemmas(a.lemmas, raw.String, lower); err != nil {
+				if err := overrideLemmas(a.exchange, raw.String, lower); err != nil {
 					return fmt.Errorf("exchange_json for %q: %w", word, err)
 				}
 			}
@@ -99,10 +109,10 @@ type scoredExample struct {
 }
 
 func upsertExamples(ctx context.Context, conn *sql.Conn, examples corpus.Examples, lemmaLookup map[string]string, written map[string]struct{}, budget packetBudget) (count, links int, err error) {
-	a, err := loadAlignment(ctx, conn, lemmaLookup)
-	if err != nil || examples == nil {
-		return 0, 0, err
+	if examples == nil {
+		return 0, 0, nil
 	}
+	var a alignment
 	buffer := make([]scoredExample, 0, batchSize)
 	flush := func() error {
 		n, err := flushExamples(ctx, conn, buffer, a, written, budget)
@@ -119,6 +129,12 @@ func upsertExamples(ctx context.Context, conn *sql.Conn, examples corpus.Example
 		wc, score := normalize.ScoreExampleSentence(record.EN, record.ZH)
 		if score == 0 {
 			continue
+		}
+		if count == 0 {
+			a, err = loadAlignment(ctx, conn, lemmaLookup)
+			if err != nil {
+				return count, links, err
+			}
 		}
 		buffer = append(buffer, scoredExample{record, wc, score})
 		count++
@@ -156,7 +172,7 @@ func flushExamples(ctx context.Context, conn *sql.Conn, examples []scoredExample
 		}
 		for _, ex := range examples {
 			if id := ids[ex.SourceKey]; id != 0 {
-				for token := range normalize.TokenizeAndLemmatize(ex.EN, a.lemmas, a.known) {
+				for token := range normalize.TokenizeAndLemmatizeWithLookups(ex.EN, a.lookupLemma, a.isKnown) {
 					if word := a.ids[token]; word.id != 0 {
 						links = append(links, []any{word.id, id, ex.score})
 					}

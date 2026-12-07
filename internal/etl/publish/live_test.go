@@ -21,7 +21,7 @@ import (
 
 // Publisher tests require an explicit disposable database. The repo-wide
 // API tests use open_daily_english, populated by the Go ETL in CI.
-func liveConn(t *testing.T, role string, mutate bool) *sql.Conn {
+func liveConn(t testing.TB, role string, mutate bool) *sql.Conn {
 	t.Helper()
 	rawPort := os.Getenv("TEST_MYSQL_PORT")
 	if rawPort == "" {
@@ -90,7 +90,7 @@ func liveEnv(key, fallback string) string {
 	return fallback
 }
 
-func liveExec(t *testing.T, conn *sql.Conn, stmt string, args ...any) {
+func liveExec(t testing.TB, conn *sql.Conn, stmt string, args ...any) {
 	t.Helper()
 	if _, err := conn.ExecContext(t.Context(), stmt, args...); err != nil {
 		t.Fatalf("%s: %v", stmt, err)
@@ -98,14 +98,14 @@ func liveExec(t *testing.T, conn *sql.Conn, stmt string, args ...any) {
 	liveCommit(t, conn)
 }
 
-func liveCommit(t *testing.T, conn *sql.Conn) {
+func liveCommit(t testing.TB, conn *sql.Conn) {
 	t.Helper()
 	if _, err := conn.ExecContext(t.Context(), "COMMIT"); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func liveInt(t *testing.T, conn *sql.Conn, stmt string, args ...any) int64 {
+func liveInt(t testing.TB, conn *sql.Conn, stmt string, args ...any) int64 {
 	t.Helper()
 	var result int64
 	if err := conn.QueryRowContext(t.Context(), stmt, args...).Scan(&result); err != nil {
@@ -700,4 +700,28 @@ func TestLiveExampleUpsertRefreshesAllColumns(t *testing.T) {
 	publishExample()
 	example.RefID, example.AudioURL = nil, nil
 	publishExample()
+}
+
+// BenchmarkLoadAlignment200K uses the same disposable database as the live suite.
+func BenchmarkLoadAlignment200K(b *testing.B) {
+	conn := liveConn(b, "RW", true)
+	liveExec(b, conn, `CREATE TABLE words_staging (
+		id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		word VARCHAR(128) NOT NULL, exchange_json JSON
+	)`)
+	const digits = "(SELECT 0 n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)"
+	liveExec(b, conn, "INSERT INTO words_staging (word) SELECT CONCAT('word', f.n, e.n, d.n, c.n, b.n, a.n) FROM "+
+		digits+" a CROSS JOIN "+digits+" b CROSS JOIN "+digits+" c CROSS JOIN "+digits+" d CROSS JOIN "+digits+
+		" e CROSS JOIN (SELECT 0 n UNION ALL SELECT 1) f")
+	lemmas := make(map[string]string, 100_000)
+	for i := range 100_000 {
+		lemmas["form"+strconv.Itoa(i)] = "word"
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		got, err := loadAlignment(b.Context(), conn, lemmas)
+		if err != nil || len(got.ids) != 200_000 {
+			b.Fatalf("loadAlignment returned %d headwords: %v", len(got.ids), err)
+		}
+	}
 }

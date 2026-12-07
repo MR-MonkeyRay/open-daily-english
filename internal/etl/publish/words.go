@@ -15,7 +15,35 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/pystr"
 )
 
-func upsertWords(ctx context.Context, conn *sql.Conn, words corpus.Words, written map[int64]struct{}, budget packetBudget) (int, error) {
+const wordIDPageShift = 16
+
+// wordIDs allocates one 8 KiB page per occupied range of 64 Ki IDs.
+type wordIDs struct {
+	pages map[int64]*[1 << (wordIDPageShift - 6)]uint64
+	count int
+}
+
+func (ids *wordIDs) add(id int64) {
+	page, offset := id>>wordIDPageShift, id&((1<<wordIDPageShift)-1)
+	bits := ids.pages[page]
+	if bits == nil {
+		bits = new([1 << (wordIDPageShift - 6)]uint64)
+		ids.pages[page] = bits
+	}
+	mask := uint64(1) << (offset & 63)
+	if bits[offset>>6]&mask == 0 {
+		ids.count++
+		bits[offset>>6] |= mask
+	}
+}
+
+func (ids *wordIDs) has(id int64) bool {
+	page, offset := id>>wordIDPageShift, id&((1<<wordIDPageShift)-1)
+	bits := ids.pages[page]
+	return bits != nil && bits[offset>>6]&(uint64(1)<<(offset&63)) != 0
+}
+
+func upsertWords(ctx context.Context, conn *sql.Conn, words corpus.Words, written *wordIDs, budget packetBudget) (int, error) {
 	if words == nil {
 		return 0, nil
 	}
@@ -47,7 +75,7 @@ func upsertWords(ctx context.Context, conn *sql.Conn, words corpus.Words, writte
 	return count, nil
 }
 
-func flushWords(ctx context.Context, conn *sql.Conn, words []corpus.Word, written map[int64]struct{}, budget packetBudget) error {
+func flushWords(ctx context.Context, conn *sql.Conn, words []corpus.Word, written *wordIDs, budget packetBudget) error {
 	params := make([][]any, 0, len(words))
 	keys := make([][]any, 0, len(words))
 	for _, word := range words {
@@ -99,7 +127,7 @@ func flushWords(ctx context.Context, conn *sql.Conn, words []corpus.Word, writte
 	})
 	if err == nil && written != nil {
 		for _, id := range ids {
-			written[id] = struct{}{}
+			written.add(id)
 		}
 	}
 	return err

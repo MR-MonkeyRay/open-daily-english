@@ -44,7 +44,7 @@ type Input struct {
 }
 
 type writtenKeys struct {
-	words    map[int64]struct{}
+	words    *wordIDs
 	examples map[string]struct{}
 	quotes   map[string]struct{}
 }
@@ -84,7 +84,7 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 	}
 	var written writtenKeys
 	if input.Mode == "full" {
-		written = writtenKeys{make(map[int64]struct{}), make(map[string]struct{}), make(map[string]struct{})}
+		written = writtenKeys{&wordIDs{pages: make(map[int64]*[1 << (wordIDPageShift - 6)]uint64)}, make(map[string]struct{}), make(map[string]struct{})}
 	}
 	words, err := upsertWords(ctx, conn, input.Words, written.words, budget)
 	if err != nil {

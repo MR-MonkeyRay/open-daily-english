@@ -12,7 +12,7 @@ import (
 
 func guardShrink(ctx context.Context, conn *sql.Conn, written writtenKeys, copied copiedRows) error {
 	// Leave the existing empty-input errors to pruneFull.
-	if len(written.words) == 0 || len(written.quotes) == 0 || len(written.examples) == 0 {
+	if written.words.count == 0 || len(written.quotes) == 0 || len(written.examples) == 0 {
 		return nil
 	}
 	return batch(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
@@ -21,7 +21,7 @@ func guardShrink(ctx context.Context, conn *sql.Conn, written writtenKeys, copie
 			copied  int64
 			written int
 		}{
-			{"words", copied.words, len(written.words)},
+			{"words", copied.words, written.words.count},
 			{"examples", copied.examples, len(written.examples)},
 		} {
 			if entry.copied == 0 {
@@ -43,7 +43,7 @@ func guardShrink(ctx context.Context, conn *sql.Conn, written writtenKeys, copie
 					if err = rows.Scan(&id); err != nil {
 						break
 					}
-					if !contains(written.words, id) {
+					if !written.words.has(id) {
 						deleted--
 					}
 				}
@@ -60,7 +60,7 @@ func guardShrink(ctx context.Context, conn *sql.Conn, written writtenKeys, copie
 }
 
 func pruneFull(ctx context.Context, conn *sql.Conn, written writtenKeys, budget packetBudget) error {
-	if len(written.words) == 0 || len(written.quotes) == 0 {
+	if written.words.count == 0 || len(written.quotes) == 0 {
 		return errors.New("a full import must write at least one word and one quote")
 	}
 	return batch(ctx, conn, func(sqlCtx context.Context, tx *sql.Tx) error {
@@ -68,7 +68,7 @@ func pruneFull(ctx context.Context, conn *sql.Conn, written writtenKeys, budget 
 			table, key, editionKey string
 			written                func(int64, string) bool
 		}{
-			{"words_staging", "", "word_id", func(id int64, _ string) bool { return contains(written.words, id) }},
+			{"words_staging", "", "word_id", func(id int64, _ string) bool { return written.words.has(id) }},
 			{"examples_staging", "source_key", "", func(_ int64, key string) bool { return contains(written.examples, key) }},
 			{"daily_quotes_staging", "quote_hash", "quote_id", func(_ int64, key string) bool { return contains(written.quotes, key) }},
 		} {
@@ -127,7 +127,7 @@ func preserveEditionSenses(ctx, sqlCtx context.Context, tx *sql.Tx, written writ
 		if err = rows.Scan(&id); err != nil {
 			break
 		}
-		if !contains(written.words, id) {
+		if !written.words.has(id) {
 			retained = append(retained, []any{id})
 		}
 	}

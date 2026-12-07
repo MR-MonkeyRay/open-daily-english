@@ -593,11 +593,11 @@ ON DUPLICATE KEY UPDATE
 
 ### 7.5 例句写入、ID 解析和词例对齐
 
-[`publish.loadAlignment`](../internal/etl/publish/examples.go) 流式扫描 staging 的全部 `words(id, word, exchange_json)`，按 `ORDER BY id` 升序构建词头索引和词形映射：
+[`publish.loadAlignment`](../internal/etl/publish/examples.go) 有第一条通过评分的例句时，才流式扫描 staging 的全部 `words(id, word, exchange_json)`，按 `ORDER BY id` 升序构建词头索引和词形映射：
 
 - 精确小写词优先；没有精确小写词时，只有唯一的非小写变体才能提供 ID。有两个及以上非小写变体时不选择 ID，以免误配。
 - 所有小写后的键都视为已知词头，包括不能解析 ID 的歧义词。
-- 先复制上游 lemma，再读取 `exchange_json`。对象键属于 `{'p','d','i','3','r','t','s'}` 且值是字符串时，写入“词形小写 → 词头小写”并覆盖已有映射。词形不修剪、不拆分。同一小写词形被多个词头声称时，ID 最大的词头胜出。
+- 保留上游 lemma 映射供查询，并从 `exchange_json` 建立优先查询的覆盖层。对象键属于 `{'p','d','i','3','r','t','s'}` 且值是字符串时，写入“词形小写 → 词头小写”并覆盖已有映射。词形不修剪、不拆分。同一小写词形被多个词头声称时，ID 最大的词头胜出。
 - 格式错误的 JSON 被忽略；合法 JSON 但不是对象（包括数组和 `null`）时报错并中止。依据：[`publish.overrideLemmas`](../internal/etl/publish/examples.go)。
 
 输入例句先调用 `normalize.ScoreExampleSentence`；返回 `score == 0` 时完全跳过。其余保持输入顺序，每 `1000` 条一个事务批次；`ex_count` 是通过评分并尝试写入的数量。每批写入 `source_key`、`en` → `en_text`、`zh` → `zh_text`、评分函数返回的 `word_count`、`source`、`ref_id` → `source_ref_id`、`attribution`、`license`、`audio_url`。`ref_id`、`audio_url` 缺失时写 NULL。依据：[`publish.upsertExamples`](../internal/etl/publish/examples.go)。
@@ -739,7 +739,7 @@ END
 - **下载中断**：同目录 `.part` 只在下载完整且通过适用校验后才替换正式文件；正常异常退出清理临时文件，硬杀可遗留 `.part`，后续不续传；超过 24 小时后在下一次抓取该源时清理。旁车在文件替换后单独原子写入；若中断导致旧旁车仍在，下次抓取会校验摘要，不会复用不匹配的条件头。见 [`source.Fetch`](../internal/etl/source/fetch.go)。
 - **本地实测**：MariaDB 12.3 上用真实语料运行，Go `full` 约 **1 分 40 秒至 2 分 15 秒**（同等负载下旧版 Python 用时 **4–7 分钟**），Go `incremental` 约 **1 分 30 秒**，ETL 进程峰值 RSS 约 **250 MB**。旧版移除前曾验证两版真实语料结果一致；以下为当时的计数，当前 `full` 会重建释义和释义 ID：**770,609 个词条、846,446 条释义、27,616 条例句、195,620 条关联**。`Staged …` 统计处理量（曾记录 **770,644 条词记录**），可含重复 upsert，不等于 live 去重后的行数。
 
-源解析按行进行，词条和例句每批 1,000 条；例句关联流式扫描词表，但在内存中保留词头和词形索引，`full` 还保留本次写入键集合。部署时须为完整暂存表、索引和写入日志预留磁盘空间。依据：[`publish.Publish`](../internal/etl/publish/publish.go)、[`publish.loadAlignment`](../internal/etl/publish/examples.go)。
+源解析按行进行，词条和例句每批 1,000 条；例句关联流式扫描词表，但在内存中保留词头和词形索引，`full` 还保留本次写入键集合：词条 ID 按 65,536 个 ID 一页用位图记录，按需分配；例句和名言仍按业务键记录。部署时须为完整暂存表、索引和写入日志预留磁盘空间。依据：[`publish.Publish`](../internal/etl/publish/publish.go)、[`publish.loadAlignment`](../internal/etl/publish/examples.go)。
 
 ## 9. 与旧版 Python ETL 的差异
 

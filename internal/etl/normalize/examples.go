@@ -35,6 +35,18 @@ func nextWord(s string) (word, rest string) {
 // TokenizeAndLemmatize returns a set of lowercase surface forms and resolved
 // lemmas. Explicit lemmas take precedence over known headwords and guesses.
 func TokenizeAndLemmatize(sentence string, lemmas map[string]string, knownHeadwords map[string]struct{}) map[string]struct{} {
+	return TokenizeAndLemmatizeWithLookups(sentence, func(token string) (string, bool) {
+		lemma, ok := lemmas[token]
+		return lemma, ok
+	}, func(token string) bool {
+		_, known := knownHeadwords[token]
+		return known
+	})
+}
+
+// TokenizeAndLemmatizeWithLookups uses the same precedence as
+// TokenizeAndLemmatize with caller-provided lemma and headword lookups.
+func TokenizeAndLemmatizeWithLookups(sentence string, lookupLemma func(string) (string, bool), isKnown func(string) bool) map[string]struct{} {
 	// A typical sentence contributes one surface form per word plus some
 	// lemmas. A bounded hint avoids early growth without overallocating for a
 	// long sentence made of repeated words or containing few ASCII tokens.
@@ -46,11 +58,11 @@ func TokenizeAndLemmatize(sentence string, lemmas map[string]string, knownHeadwo
 		}
 		token := strings.ToLower(word) // nextWord only matches ASCII.
 		matched[token] = struct{}{}
-		if lemma, ok := lemmas[token]; ok {
+		if lemma, ok := lookupLemma(token); ok {
 			matched[lemma] = struct{}{}
 			continue
 		}
-		if _, ok := knownHeadwords[token]; ok {
+		if isKnown(token) {
 			continue
 		}
 		switch {
