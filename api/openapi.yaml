@@ -77,7 +77,7 @@ paths:
           description: Readiness probe throttled by Nginx; Go does not rate-limit probes.
         '503':
           $ref: '#/components/responses/ProblemResponse'
-          description: Database ping failed or the dataset snapshot is not loaded.
+          description: Dataset Not Ready (no snapshot, version zero, no words, or no quotes) or Database Unavailable.
 
   /healthz:
     get:
@@ -217,7 +217,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/daily/history:
     get:
@@ -267,7 +267,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/daily/calendar:
     get:
@@ -312,7 +312,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/words/random:
     get:
@@ -431,7 +431,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/quotes/random:
     get:
@@ -504,7 +504,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/dictionary:
     get:
@@ -565,6 +565,8 @@ paths:
           $ref: '#/components/responses/RateLimitedResponse'
         '500':
           $ref: '#/components/responses/ProblemResponse'
+        '503':
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/dictionary/{word}:
     get:
@@ -618,6 +620,8 @@ paths:
           $ref: '#/components/responses/RateLimitedResponse'
         '500':
           $ref: '#/components/responses/ProblemResponse'
+        '503':
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/words/{word}:
     get:
@@ -717,6 +721,12 @@ components:
           schema:
             type: integer
             minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    DatasetNotReadyResponse:
+      description: Dataset Not Ready (no snapshot, version zero, no words, or no quotes).
       content:
         application/problem+json:
           schema:

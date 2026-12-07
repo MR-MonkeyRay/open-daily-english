@@ -321,13 +321,13 @@
 
 `GET /api/v1/meta`（支持 `.json` / `.yaml` 后缀；支持格式：`json`, `yaml`）
 
-仅接受可选参数 `format`（`json` \| `yaml`）。直接从内存快照读取服务版本（`version`）、词库版本（`dataset_version`）、词条/例句/名言总量、最近更新时间（`updated_at`）、服务端日期与时区偏移、支持的 8 种格式列表，以及 `cefr_levels`、`pos_list`、`tags`、`quote_categories` 各维度词条/名言分布计数和 9 项上游开源语料署名列表 `attributions`。若快照尚未初始化，返回 `503 Snapshot Not Ready`。
+仅接受可选参数 `format`（`json` \| `yaml`）。直接从内存快照读取服务版本（`version`）、词库版本（`dataset_version`）、词条/例句/名言总量、最近更新时间（`updated_at`）、服务端日期与时区偏移、支持的 8 种格式列表，以及 `cefr_levels`、`pos_list`、`tags`、`quote_categories` 各维度词条/名言分布计数和 9 项上游开源语料署名列表 `attributions`。空词库已加载时仍可查询；若快照尚未初始化，返回 `503 Snapshot Not Ready`。
 
 ### 4.9 公开统计与词库年鉴
 
 `GET /api/v1/stats`（支持 `.json` / `.yaml` 后缀；支持格式：`json`, `yaml`）
 
-返回实时词库快照分布（`corpus`，在词库热重载后立即失效更新）与后台协程按 `stats.refresh_interval`（默认 `10m`）周期刷新的历史刊期摘要（`editions`）及匿名调用统计（`usage`）；**请求路径不执行任何数据库查询**。响应携带 `Cache-Control: public, max-age=300` 与强 `ETag`（支持 `If-None-Match` -> `304`）。若后台协程尚未完成首轮刊期查询，接口会基于内存构建即时初始视图返回 `200 OK`（此时 `data.editions` 为 `null`）；仅当内存词库快照尚未初始化时才返回 `503 Snapshot Not Ready`。
+返回实时词库快照分布（`corpus`，在词库热重载后立即失效更新）与后台协程按 `stats.refresh_interval`（默认 `10m`）周期刷新的历史刊期摘要（`editions`）及匿名调用统计（`usage`）；**请求路径不执行任何数据库查询**。响应携带 `Cache-Control: public, max-age=300` 与强 `ETag`（支持 `If-None-Match` -> `304`）。若后台协程尚未完成首轮刊期查询，接口会基于内存构建即时初始视图返回 `200 OK`（此时 `data.editions` 为 `null`）；空词库已加载时仍可查询，仅当内存词库快照尚未初始化时才返回 `503 Snapshot Not Ready`。
 
 | 参数 | 类型 | 默认值 | 约束与说明 |
 | :--- | :--- | :--- | :--- |
@@ -490,9 +490,9 @@
 ### 4.10 运维探针与指标
 
 - **`GET /livez`**：进程存活探针，不访问数据库，始终返回 `200 OK` 与 `{"status":"ok"}`（`Cache-Control: no-store`）。
-- **`GET /readyz` 与 `GET /healthz`**（两者等价）：执行带 `2s` 超时与进程内并发合并（探测结果成功与失败均缓存复用 `1s`）的数据库连通性探测，并检查内存词库快照是否已加载：
+- **`GET /readyz` 与 `GET /healthz`**（两者等价）：先检查内存词库快照，再执行带 `2s` 超时与进程内并发合并的数据库连通性探测（成功与失败结果均缓存复用 `1s`）：
   - 就绪时返回 `200 OK`：`{"status":"ok","version":"v0.1.6","dataset_version":42,"server_timezone":"Asia/Shanghai"}`。
-  - 数据库不可达时返回 `503 Database Unavailable`；词库快照未初始化时返回 `503 Snapshot Not Ready`。
+  - 快照未加载、版本为 `0`、无词条或无名言时返回 `503 Dataset Not Ready`。快照就绪但数据库不可达时返回 `503 Database Unavailable`。
 - **`GET /metrics`**：以 Prometheus `text/plain; version=0.0.4`（`Cache-Control: no-store`）暴露以下 11 项指标（9 项 `ode_*` 与 2 项 `go_*`；Nginx 网关对 `/metrics` 固定返回 `404`，请直接抓取 `api-server` 监听端口如 `127.0.0.1:10621/metrics`）：
 
 | 指标名 | 类型 | 说明 |
@@ -501,7 +501,7 @@
 | `ode_http_request_duration_seconds{route}` | `histogram` | 按路由统计的请求耗时直方图（秒；桶边界：`0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10` 及 `+Inf`）。 |
 | `ode_readiness_probe_failures_total` | `counter` | `/readyz` 与 `/healthz` 返回 `HTTP 503` 的累计次数。 |
 | `ode_rate_limited_requests_total` | `counter` | 被 Go 应用层限流器拒绝（返回 `HTTP 429`）的累计请求数。 |
-| `ode_dataset_version` | `gauge` | 当前内存词库快照的 `dataset_meta.version`（快照未就绪时为 `0`）。 |
+| `ode_dataset_version` | `gauge` | 当前内存词库快照的 `dataset_meta.version`（未加载快照时为 `0`）。 |
 | `ode_snapshot_reload_failures_total` | `counter` | 后台轮询检查或重载内存词库快照失败的累计次数。 |
 | `ode_usage_stats_save_failures_total` | `counter` | 公开调用统计文件原子写入保存失败的累计次数。 |
 | `ode_usage_stats_load_failures_total` | `counter` | 启动加载公开调用统计持久化文件失败的累计次数。 |
@@ -567,4 +567,5 @@
 | `500` | `Lookup Error` | `/api/v1/dictionary` 模糊搜索或 `/api/v1/dictionary/{word}` 精确查词数据库查询失败。 |
 | `500` | `Response Encoding Error` | 响应序列化渲染失败。 |
 | `503` | `Database Unavailable` | `/readyz` 或 `/healthz` 探测外部数据库超时或连接失败（`detail: "The service is temporarily unavailable."`）。 |
-| `503` | `Snapshot Not Ready` | 内存词库快照尚未完成初始化。 |
+| `503` | `Dataset Not Ready` | 快照未加载、版本为 `0`、无词条或无名言；适用于 `/readyz`、`/healthz` 和依赖词库的 `/api/v1/` 接口（不含 `meta`、`stats`）。 |
+| `503` | `Snapshot Not Ready` | `/api/v1/meta` 或 `/api/v1/stats` 尚无内存快照；已加载的空快照仍可查询。 |

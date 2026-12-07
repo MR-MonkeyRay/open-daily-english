@@ -953,7 +953,7 @@ const ERROR_ROWS: ReadonlyArray<{
   {code: 406, tone: 'warn', title: 'Not Acceptable', triggerKey: 'docs.err.406.trigger', actionKey: 'docs.err.406.action'},
   {code: 429, tone: 'danger', title: 'Too Many Requests', triggerKey: 'docs.err.429.trigger', actionKey: 'docs.err.429.action'},
   {code: 500, tone: 'danger', title: 'Daily Resolution Error / Lookup Error / Word Query Error', triggerKey: 'docs.err.500.trigger', actionKey: 'docs.err.500.action'},
-  {code: 503, tone: 'danger', title: 'Database Unavailable / Snapshot Not Ready', triggerKey: 'docs.err.503.trigger', actionKey: 'docs.err.503.action'},
+  {code: 503, tone: 'danger', title: 'Database Unavailable / Dataset Not Ready / Snapshot Not Ready', triggerKey: 'docs.err.503.trigger', actionKey: 'docs.err.503.action'},
 ];
 
 const RATE_LIMIT_429_SAMPLE = `HTTP/1.1 429 Too Many Requests

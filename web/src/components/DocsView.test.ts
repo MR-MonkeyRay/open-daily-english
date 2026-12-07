@@ -186,6 +186,22 @@ describe('DocsView.vue', () => {
     wrapper.unmount();
   });
 
+  it('documents every 503 problem title and its localized trigger', async () => {
+    const wrapper = mount(DocsView);
+    const row503 = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '503');
+
+    expect(row503).toBeDefined();
+    expect(row503!.text()).toContain('Database Unavailable / Dataset Not Ready / Snapshot Not Ready');
+    expect(row503!.text()).toContain('数据库不可用、词库尚未就绪或快照尚未加载');
+
+    setLocale('en');
+    await flushPromises();
+    expect(row503!.text()).toContain('Database Unavailable / Dataset Not Ready / Snapshot Not Ready');
+    expect(row503!.text()).toContain('Database unavailable, dataset not ready, or snapshot not loaded');
+
+    wrapper.unmount();
+  });
+
   it('implements complete ARIA tabs with roving tabindex and keyboard navigation on endpoint samples', async () => {
     const wrapper = mount(DocsView, {attachTo: document.body});
     const dailyCard = wrapper.find('#ep-daily');

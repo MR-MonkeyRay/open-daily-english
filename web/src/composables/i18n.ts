@@ -268,7 +268,7 @@ const MESSAGES = {
     'docs.err.429.action': '至少等待 Retry-After 指定的秒数再重试',
     'docs.err.500.trigger': '服务端内部处理异常',
     'docs.err.500.action': '稍后重试；如需反馈请附带响应头 X-Request-ID',
-    'docs.err.503.trigger': '服务暂时不可用或正在更新数据',
+    'docs.err.503.trigger': '数据库不可用、词库尚未就绪或快照尚未加载',
     'docs.err.503.action': '稍后退避重试',
 
     // Stats View (Editorial Almanac & Telemetry Bento)
@@ -798,7 +798,7 @@ const MESSAGES = {
     'docs.err.429.action': 'Wait at least Retry-After seconds before retrying',
     'docs.err.500.trigger': 'Unexpected server error',
     'docs.err.500.action': 'Retry shortly; include X-Request-ID if reporting an issue',
-    'docs.err.503.trigger': 'Service temporarily unavailable or refreshing data',
+    'docs.err.503.trigger': 'Database unavailable, dataset not ready, or snapshot not loaded',
     'docs.err.503.action': 'Retry with exponential backoff',
 
     // Stats View (Editorial Almanac & Telemetry Bento)
