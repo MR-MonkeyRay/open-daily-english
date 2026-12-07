@@ -1,6 +1,7 @@
 package usagestats
 
 import (
+	"math"
 	"slices"
 	"time"
 )
@@ -27,6 +28,8 @@ type Summary struct {
 	End                   time.Time   `json:"end" yaml:"end"`
 	TotalRequests         uint64      `json:"total_requests" yaml:"total_requests"`
 	PreviousTotalRequests *uint64     `json:"previous_total_requests" yaml:"previous_total_requests"`
+	PreviousStart         *time.Time  `json:"previous_start" yaml:"previous_start"`
+	PreviousEnd           *time.Time  `json:"previous_end" yaml:"previous_end"`
 	Series                []Point     `json:"series" yaml:"series"`
 	HourOfDay             [24]uint64  `json:"hour_of_day" yaml:"hour_of_day"`
 	ByEndpoint            []NameCount `json:"by_endpoint" yaml:"by_endpoint"`
@@ -136,13 +139,18 @@ func (s Snapshot) Summarize(rangeName string, now time.Time) *Summary {
 		out.Series = append(out.Series, Point{T: label, Count: seriesCount})
 	}
 
-	if covered && !w.previous[0].Before(coverage) {
-		var previous uint64
-		for _, point := range w.previous {
-			b, _ := s.bucketAt(w.granularity, point)
-			previous += bucketTotal(b)
+	previousCoverage, previousCovered := coverage, covered
+	if w.granularity == "hour" && !w.previousHourly {
+		// Today uses yesterday's date bucket, but keeps hourly coverage rules.
+		dayCoverage, dayCovered := s.coverageStart("day", now)
+		if dayCoverage.After(previousCoverage) {
+			previousCoverage = dayCoverage
 		}
-		out.PreviousTotalRequests = &previous
+		previousCovered = previousCovered && dayCovered
+	}
+	if previousCovered && !w.previousStart.Before(previousCoverage) {
+		out.PreviousTotalRequests = ptr(s.previousTotal(w, now))
+		out.PreviousStart, out.PreviousEnd = &w.previousStart, &w.previousEnd
 	}
 	out.ByEndpoint = sortedCounts(endpoints, a.endpoint[:])
 	out.ByFormat = sortedCounts(formats, a.format[:])
@@ -230,9 +238,11 @@ func addLocalDays(start time.Time, days int) time.Time {
 }
 
 type window struct {
-	granularity string
-	points      []time.Time
-	previous    []time.Time
+	granularity                string
+	points                     []time.Time
+	previousStart, previousEnd time.Time
+	previousCutDay             time.Time // Nonzero when the final calendar day is prorated.
+	previousHourly             bool
 }
 
 func makeWindow(name string, now time.Time) (window, bool) {
@@ -267,23 +277,128 @@ func makeWindow(name string, now time.Time) (window, bool) {
 		granularity, points = "day", dayPointsBetween(start, dayStart(now))
 	case "month":
 		y, m, _ := now.Date()
-		start := dayStart(time.Date(y, m, 1, 12, 0, 0, 0, now.Location()))
+		start := localDate(y, m, 1, now.Location())
 		granularity, points = "day", dayPointsBetween(start, dayStart(now))
 	case "year":
 		y, _, _ := now.Date()
-		start := dayStart(time.Date(y, 1, 1, 12, 0, 0, 0, now.Location()))
+		start := localDate(y, 1, 1, now.Location())
 		granularity, points = "day", dayPointsBetween(start, dayStart(now))
 	default:
 		return window{}, false
 	}
-	var previous []time.Time
-	if granularity == "hour" {
-		start := hoursBefore(points[0], len(points))
-		previous = hourPointsBetween(start, hourStart(points[0].Add(-time.Nanosecond)))
-	} else {
-		previous = dayPoints(addLocalDays(points[0], -1), len(points))
+	w := window{granularity: granularity, points: points}
+	switch name {
+	case "24h", "3d":
+		shift := -time.Duration(len(points)) * time.Hour
+		w.previousStart, w.previousEnd = points[0].Add(shift), now.Add(shift)
+		w.previousHourly = true
+	case "today":
+		w.previousStart = addLocalDays(dayStart(now), -1)
+		w.previousCutDay = w.previousStart
+	case "month":
+		y, m, d := now.Date()
+		last := time.Date(y, m, 0, 12, 0, 0, 0, time.UTC)
+		w.previousStart = localDate(last.Year(), last.Month(), 1, now.Location())
+		if d > last.Day() {
+			w.previousEnd = points[0]
+		} else {
+			w.previousCutDay = localDate(last.Year(), last.Month(), d, now.Location())
+		}
+	case "year":
+		y, m, d := now.Date()
+		w.previousStart = localDate(y-1, 1, 1, now.Location())
+		target := time.Date(y-1, m, d, 12, 0, 0, 0, time.UTC)
+		if target.Month() != m { // Feb 29 in a non-leap year: include all of Feb 28.
+			w.previousEnd = localDate(y-1, time.March, 1, now.Location())
+		} else {
+			w.previousCutDay = localDate(y-1, m, d, now.Location())
+		}
+	default:
+		shift := -len(points) // Rolling days shift by the number of calendar days.
+		if name == "week" {
+			shift = -7
+		}
+		w.previousStart = addLocalDays(points[0], shift)
+		w.previousCutDay = addLocalDays(dayStart(now), shift)
 	}
-	return window{granularity: granularity, points: points, previous: previous}, true
+	if !w.previousCutDay.IsZero() {
+		w.previousEnd = atLocalTime(w.previousCutDay, now)
+	}
+	return w, true
+}
+
+// localDate advances to the next existing civil date if a timezone skipped
+// the entire requested date.
+func localDate(y int, m time.Month, d int, loc *time.Location) time.Time {
+	civil := time.Date(y, m, d, 12, 0, 0, 0, time.UTC)
+	for {
+		if start, ok := dayStartForDate(civil.Year(), civil.Month(), civil.Day(), loc); ok {
+			return start
+		}
+		civil = civil.AddDate(0, 0, 1)
+	}
+}
+
+func wallHourElapsed(t time.Time) time.Duration {
+	return time.Duration(t.Minute())*time.Minute + time.Duration(t.Second())*time.Second + time.Duration(t.Nanosecond())
+}
+
+// atLocalTime uses the first occurrence of a repeated local time and the first
+// instant after a gap when the requested wall time does not exist.
+func atLocalTime(day, clockTime time.Time) time.Time {
+	offset := time.Duration(clockTime.Hour())*time.Hour + wallHourElapsed(clockTime)
+	for point := day; ; {
+		if point.Day() != day.Day() {
+			return point
+		}
+		start := time.Duration(point.Hour())*time.Hour + wallHourElapsed(point)
+		next := nextHour(point)
+		if start >= offset {
+			return point
+		}
+		if elapsed := offset - start; elapsed < next.Sub(point) {
+			return point.Add(elapsed)
+		}
+		point = next
+	}
+}
+
+func (s Snapshot) previousTotal(w window, now time.Time) uint64 {
+	var total uint64
+	var partial float64
+	if w.previousHourly {
+		last := hourStart(w.previousEnd)
+		for point := hourStart(w.previousStart); !point.After(last); point = nextHour(point) {
+			b, _ := s.bucketAt("hour", point)
+			count := bucketTotal(b)
+			switch {
+			case point.Equal(last):
+				partial += float64(count) * float64(now.Sub(hourStart(now))) / float64(time.Hour)
+			case point.Before(w.previousStart):
+				// A fractional DST change may place the shifted start inside a bucket.
+				next := nextHour(point)
+				partial += float64(count) * float64(next.Sub(w.previousStart)) / float64(next.Sub(point))
+			default:
+				total += count
+			}
+		}
+	} else {
+		fullDaysEnd := w.previousEnd
+		if !w.previousCutDay.IsZero() {
+			fullDaysEnd = w.previousCutDay
+			if _, day := s.bucketAt("day", w.previousCutDay); day != nil {
+				for _, count := range day.HourOfDay[:now.Hour()] {
+					total += count
+				}
+				partial = float64(day.HourOfDay[now.Hour()]) * float64(wallHourElapsed(now)) / float64(time.Hour)
+			}
+		}
+		for point := w.previousStart; point.Before(fullDaysEnd); point = addLocalDays(point, 1) {
+			b, _ := s.bucketAt("day", point)
+			total += bucketTotal(b)
+		}
+	}
+	return total + uint64(math.Round(partial))
 }
 
 func hourPoints(end time.Time, n int) []time.Time {

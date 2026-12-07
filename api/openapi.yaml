@@ -1168,7 +1168,7 @@ components:
 
     StatsUsageSummary:
       type: object
-      required: [range, timezone, granularity, start, end, total_requests, previous_total_requests, series, hour_of_day, by_endpoint, by_format, hot_filters, hot_words]
+      required: [range, timezone, granularity, start, end, total_requests, previous_total_requests, previous_start, previous_end, series, hour_of_day, by_endpoint, by_format, hot_filters, hot_words]
       properties:
         range:
           type: string
@@ -1189,7 +1189,33 @@ components:
           type: integer
         previous_total_requests:
           type: [integer, 'null']
-          description: Null when the previous window begins before coverage at this granularity.
+          description: >-
+            Estimated count for the comparison interval, rounded to the nearest integer.
+            For 24h and 3d, both bounds shift back by exactly 24 or 72 hours respectively,
+            and the final hour's count is weighted by the fraction of the current hour elapsed.
+            If a fractional offset change puts the shifted start inside a bucket, weight
+            that first bucket by the portion inside the interval.
+            For rolling day ranges, both bounds shift back N local calendar days (365 for 1y).
+            Today compares with yesterday from midnight, week with last week from Monday,
+            month with last month from day one, and year with last year from January 1.
+            Each calendar comparison ends at the corresponding local day and clock time.
+            The final day's estimate sums full clock hours and prorates the last clock hour
+            using the date bucket's hour_of_day. If the prior month has no matching day,
+            include the entire month; if February 29 has no match, include all of February 28.
+            Null, along with both comparison bounds, if any portion precedes first collection
+            or is outside retention or applicable hourly coverage.
+        previous_start:
+          type: [string, 'null']
+          format: date-time
+          description: Inclusive start of the comparison period in the server timezone; null exactly when previous_total_requests is null.
+        previous_end:
+          type: [string, 'null']
+          format: date-time
+          description: >-
+            Exclusive end of the comparison period in the server timezone, aligned to the
+            current window's progress. A repeated local time resolves to its first occurrence
+            and a nonexistent local time to the first instant after the gap.
+            Null exactly when previous_total_requests is null.
         series:
           type: array
           description: Oldest to newest; date labels for days and RFC 3339 local-hour starts for hours.

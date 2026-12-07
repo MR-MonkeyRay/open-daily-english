@@ -103,7 +103,8 @@ func TestStatsRanges(t *testing.T) {
 				t.Fatalf("summary shape = %+v", s)
 			}
 			last := s.Series[tc.points-1].Count
-			if s.TotalRequests != 1 || s.PreviousTotalRequests != nil || s.Series[0].Count != nil || last == nil ||
+			if s.TotalRequests != 1 || s.PreviousTotalRequests != nil || s.PreviousStart != nil || s.PreviousEnd != nil ||
+				s.Series[0].Count != nil || last == nil ||
 				*last != 1 || s.HourOfDay[10] != 1 {
 				t.Fatalf("summary totals and coverage = %+v", s)
 			}
@@ -421,4 +422,37 @@ func TestStatsEmptyEditions(t *testing.T) {
 			t.Fatalf("successful empty editions read: %s", rec.Body)
 		}
 	})
+}
+
+func TestStatsPreviousComparisonRepresentations(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 5, 10, 0, 0, 0, time.FixedZone("Asia/Shanghai", 8*60*60)), tz: "Asia/Shanghai"}
+	usage := usagestats.New(usagestats.Options{Enabled: true, Clock: clk})
+	event := usagestats.Event{Endpoint: "daily", Format: "json"}
+	clk.now = clk.now.Add(-10 * time.Hour)
+	usage.Record(event)
+	clk.now = clk.now.Add(10 * time.Hour)
+	for range 3 {
+		usage.Record(event)
+	}
+	clk.now = clk.now.Add(24*time.Hour + 30*time.Minute)
+	mux := handler.New(newMemStore(), memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{UsageStats: usage}).Routes()
+	for _, ext := range []string{".json", ".yaml"} {
+		t.Run(ext, func(t *testing.T) {
+			s := statsResult(t, get(mux, statsPath+ext+"?range=today")).Data.Usage.Summary
+			if s.PreviousTotalRequests == nil || *s.PreviousTotalRequests != 3 ||
+				s.PreviousStart == nil || s.PreviousStart.Format(time.RFC3339) != "2026-12-05T00:00:00+08:00" ||
+				s.PreviousEnd == nil || s.PreviousEnd.Format(time.RFC3339) != "2026-12-05T10:30:00+08:00" {
+				t.Fatalf("comparison did not survive %s encoding: %+v", ext, s)
+			}
+			rec := get(mux, statsPath+ext+"?range=7d")
+			for _, key := range []string{"previous_total_requests", "previous_start", "previous_end"} {
+				if ext == ".json" {
+					key = strconv.Quote(key)
+				}
+				if !strings.Contains(rec.Body.String(), key+": null") {
+					t.Errorf("missing explicit null for %s in %s", key, ext)
+				}
+			}
+		})
+	}
 }

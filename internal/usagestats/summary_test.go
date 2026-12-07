@@ -32,13 +32,13 @@ func TestWindowShapesAllRanges(t *testing.T) {
 			if !ok {
 				t.Fatal("range rejected")
 			}
-			if w.granularity != tc.granularity || len(w.points) != tc.points || len(w.previous) != tc.points {
-				t.Fatalf("window = %s/%d/%d, want %s/%d/%d", w.granularity, len(w.points), len(w.previous), tc.granularity, tc.points, tc.points)
+			if w.granularity != tc.granularity || len(w.points) != tc.points {
+				t.Fatalf("window = %s/%d, want %s/%d", w.granularity, len(w.points), tc.granularity, tc.points)
 			}
 			if got := w.points[0].Format(time.RFC3339); got != tc.start {
 				t.Fatalf("start = %s, want %s", got, tc.start)
 			}
-			if !w.previous[len(w.previous)-1].Before(w.points[0]) {
+			if w.previousEnd.After(w.points[0]) {
 				t.Fatal("previous window overlaps current")
 			}
 		})
@@ -167,9 +167,10 @@ func TestCoverageEdgesAndPreviousNull(t *testing.T) {
 	if hourSummary.Series[0].Count == nil || *hourSummary.Series[0].Count != 0 {
 		t.Fatalf("inside hour = %#v, want zero", hourSummary.Series[0].Count)
 	}
-	if hourSummary.PreviousTotalRequests == nil || *hourSummary.PreviousTotalRequests != 2 {
-		t.Fatalf("previous hour total = %#v, want 2", hourSummary.PreviousTotalRequests)
-	}
+	assertPrevious(t, hourSummary, hourInside.Format(time.RFC3339), now.Add(-72*time.Hour).Format(time.RFC3339), 2)
+	s.hourlyCoverageFloor = hourInside.Add(time.Minute)
+	assertNoPrevious(t, s.Summarize("3d", now))
+	s.hourlyCoverageFloor = time.Time{}
 
 	// With a shorter effective retention, the first current bucket is outside.
 	s.hourlyRetentionHours = 71
@@ -177,9 +178,7 @@ func TestCoverageEdgesAndPreviousNull(t *testing.T) {
 	if hourSummary.Series[0].Count != nil {
 		t.Fatalf("outside hour = %#v, want null", hourSummary.Series[0].Count)
 	}
-	if hourSummary.PreviousTotalRequests != nil {
-		t.Fatalf("previous hour = %#v, want null", hourSummary.PreviousTotalRequests)
-	}
+	assertNoPrevious(t, hourSummary)
 
 	dayInside := dayStart(now).AddDate(0, 0, -399)
 	d := &dayBucket{FirstHour: dayInside}
@@ -189,9 +188,7 @@ func TestCoverageEdgesAndPreviousNull(t *testing.T) {
 	if daySummary.Series[0].Count == nil {
 		t.Fatal("inside day is null")
 	}
-	if daySummary.PreviousTotalRequests != nil {
-		t.Fatal("1y previous should exceed day retention")
-	}
+	assertNoPrevious(t, daySummary)
 	s.retentionDays = 364
 	daySummary = s.Summarize("1y", now)
 	if daySummary.Series[0].Count != nil {
@@ -205,6 +202,7 @@ func TestCoverageEdgesAndPreviousNull(t *testing.T) {
 	}
 	s.firstCollectedAt = dayStart(now).Add(5 * time.Hour)
 	today := s.Summarize("today", now)
+	assertNoPrevious(t, today)
 	for i, point := range today.Series {
 		if (i < 5) != (point.Count == nil) {
 			t.Fatalf("point %d null = %v", i, point.Count == nil)
@@ -223,7 +221,8 @@ func TestEmptySnapshotNullsAndDefaultRange(t *testing.T) {
 		t.Fatal("empty since should be nil")
 	}
 	got := s.Summarize("", now)
-	if got.Range != "7d" || got.PreviousTotalRequests != nil {
+	assertNoPrevious(t, got)
+	if got.Range != "7d" {
 		t.Fatalf("summary = %#v", got)
 	}
 	for _, point := range got.Series {
@@ -247,4 +246,102 @@ func mustLocation(t *testing.T, name string) *time.Location {
 		t.Fatalf("load location: %v", err)
 	}
 	return loc
+}
+
+func TestElapsedComparisonAllRanges(t *testing.T) {
+	loc := mustLocation(t, "America/New_York")
+	now := time.Date(2026, 12, 6, 10, 25, 0, 0, loc)
+	for _, tc := range []struct {
+		name, start, end string
+	}{
+		{"24h", "2026-12-04T11:00:00-05:00", "2026-12-05T10:25:00-05:00"},
+		{"3d", "2026-11-30T11:00:00-05:00", "2026-12-03T10:25:00-05:00"},
+		{"today", "2026-12-05T00:00:00-05:00", "2026-12-05T10:25:00-05:00"},
+		{"7d", "2026-11-23T00:00:00-05:00", "2026-11-29T10:25:00-05:00"},
+		{"14d", "2026-11-09T00:00:00-05:00", "2026-11-22T10:25:00-05:00"},
+		{"30d", "2026-10-08T00:00:00-04:00", "2026-11-06T10:25:00-05:00"},
+		{"90d", "2026-06-10T00:00:00-04:00", "2026-09-07T10:25:00-04:00"},
+		{"180d", "2025-12-12T00:00:00-05:00", "2026-06-09T10:25:00-04:00"},
+		{"1y", "2024-12-07T00:00:00-05:00", "2025-12-06T10:25:00-05:00"},
+		{"week", "2026-11-23T00:00:00-05:00", "2026-11-29T10:25:00-05:00"},
+		{"month", "2026-11-01T00:00:00-04:00", "2026-11-06T10:25:00-05:00"},
+		{"year", "2025-01-01T00:00:00-05:00", "2025-12-06T10:25:00-05:00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start, end := comparisonInstant(t, tc.start, loc), comparisonInstant(t, tc.end, loc)
+			clk := &fixedClock{start}
+			c := New(Options{Enabled: true, Clock: clk, RetentionDays: 800})
+			record := func(at time.Time, n int) {
+				clk.t = at
+				for range n {
+					c.Record(Event{Endpoint: "daily", Format: "json"})
+				}
+			}
+			record(start, 2)
+			record(end.Add(-time.Hour), 4)
+			record(end, 6)
+			record(end.Add(2*time.Hour), 10) // After the cut; must not count.
+			record(now, 1)
+			assertPrevious(t, c.Snapshot().Summarize(tc.name, now), tc.start, tc.end, 9) // 2 + 4 + round(6 * 25/60).
+		})
+	}
+}
+
+func TestElapsedComparisonCalendarEdges(t *testing.T) {
+	ny := mustLocation(t, "America/New_York")
+	lh := mustLocation(t, "Australia/Lord_Howe")
+	for _, tc := range []struct {
+		name, r, now, start, end, record string
+		loc                              *time.Location
+		want                             uint64
+	}{
+		{"Monday 00:05", "week", "2026-12-07T00:05:00Z", "2026-11-30T00:00:00Z", "2026-11-30T00:05:00Z", "2026-11-30T13:00:00Z", time.UTC, 0},
+		{"shorter month", "month", "2026-03-31T10:30:00Z", "2026-02-01T00:00:00Z", "2026-03-01T00:00:00Z", "2026-02-28T23:59:00Z", time.UTC, 5},
+		{"leap day", "year", "2028-02-29T10:30:00Z", "2027-01-01T00:00:00Z", "2027-03-01T00:00:00Z", "2027-02-28T23:59:00Z", time.UTC, 5},
+		{"today after spring forward", "today", "2026-03-08T10:30:00-04:00", "2026-03-07T00:00:00-05:00", "2026-03-07T10:30:00-05:00", "2026-03-07T10:00:00-05:00", ny, 3},
+		{"today compares to missing hour", "today", "2026-03-09T02:30:00-04:00", "2026-03-08T00:00:00-05:00", "2026-03-08T03:00:00-04:00", "2026-03-08T03:15:00-04:00", ny, 0},
+		{"today compares to repeated hour", "today", "2026-11-02T01:30:00-05:00", "2026-11-01T00:00:00-04:00", "2026-11-01T01:30:00-04:00", "2026-11-01T01:15:00-05:00", ny, 3},
+		{"24h exact shift after spring forward", "24h", "2026-03-08T10:30:00-04:00", "2026-03-06T10:00:00-05:00", "2026-03-07T09:30:00-05:00", "2026-03-07T09:00:00-05:00", ny, 3},
+		{"24h fractional DST shift", "24h", "2026-10-05T02:30:00+11:00", "2026-10-03T02:30:00+10:30", "2026-10-04T02:30:00+11:00", "2026-10-03T02:45:00+10:30", lh, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clk := &fixedClock{comparisonInstant(t, tc.start, tc.loc).Add(-time.Hour)}
+			c := New(Options{Enabled: true, Clock: clk, RetentionDays: 800})
+			event := Event{Endpoint: "daily", Format: "json"}
+			c.Record(event) // Coverage begins before the comparison, not within it.
+			clk.t = comparisonInstant(t, tc.record, tc.loc)
+			for range 5 {
+				c.Record(event)
+			}
+			clk.t = comparisonInstant(t, tc.now, tc.loc)
+			assertPrevious(t, c.Snapshot().Summarize(tc.r, clk.t), tc.start, tc.end, tc.want)
+		})
+	}
+}
+
+func comparisonInstant(t *testing.T, stamp string, loc *time.Location) time.Time {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339, stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at.In(loc)
+}
+
+func assertPrevious(t *testing.T, got *Summary, start, end string, total uint64) {
+	t.Helper()
+	if got.PreviousStart == nil || got.PreviousEnd == nil || got.PreviousTotalRequests == nil {
+		t.Fatalf("comparison should be present: %+v", got)
+	}
+	if got.PreviousStart.Format(time.RFC3339) != start || got.PreviousEnd.Format(time.RFC3339) != end || *got.PreviousTotalRequests != total {
+		t.Fatalf("previous = %v to %v, total %d; want %s to %s, total %d",
+			got.PreviousStart, got.PreviousEnd, *got.PreviousTotalRequests, start, end, total)
+	}
+}
+
+func assertNoPrevious(t *testing.T, got *Summary) {
+	t.Helper()
+	if got.PreviousTotalRequests != nil || got.PreviousStart != nil || got.PreviousEnd != nil {
+		t.Fatalf("comparison should be null: %+v", got)
+	}
 }
