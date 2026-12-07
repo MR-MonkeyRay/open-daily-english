@@ -604,7 +604,18 @@
           </div>
         </section>
 
-        <!-- View 3: API Documentation -->
+        <!-- View 3: Public Statistics -->
+        <StatsView
+          v-else-if="activeView === 'stats'"
+          key="stats"
+          :initial-range="statsRange"
+          @range-change="onStatsRangeChange"
+          @lookup-word="onStatsLookupWord"
+          @open-edition="onStatsOpenEdition"
+          @explore-filter="onStatsExploreFilter"
+        />
+
+        <!-- View 4: API Documentation -->
         <DocsView v-else key="docs" />
       </Transition>
     </main>
@@ -666,21 +677,25 @@ import {
   renderUiMessage,
   type UiMessage,
 } from './composables/ui_message';
-import type {
-  ApiEnvelope,
-  BilingualQuote,
-  DailyEdition,
-  LexicalWord,
-  RandomFilterOptions,
-  ResponseMeta,
-  ServiceMeta,
-  TagStat,
+import {
+  DEFAULT_STATS_RANGE,
+  STATS_RANGES,
+  type ApiEnvelope,
+  type BilingualQuote,
+  type DailyEdition,
+  type LexicalWord,
+  type RandomFilterOptions,
+  type ResponseMeta,
+  type ServiceMeta,
+  type StatsRange,
+  type TagStat,
 } from './types';
 
-// The docs view (and highlight.js with it) is only needed on the Docs tab.
+// Heavy tabs are lazily loaded so highlight.js and chart.js stay out of the main bundle.
+const StatsView = defineAsyncComponent(() => import('./components/StatsView.vue'));
 const DocsView = defineAsyncComponent(() => import('./components/DocsView.vue'));
 
-type ActiveView = 'today' | 'explore' | 'docs';
+type ActiveView = 'today' | 'explore' | 'stats' | 'docs';
 type FilterKey = 'cefr' | 'pos' | 'tag' | 'ipaVariant';
 
 interface HistoryEditionItem {
@@ -700,8 +715,11 @@ const CEFR_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
 const NAV_TABS: readonly {id: ActiveView; labelKey: MessageKey; icon: IconName}[] = [
   {id: 'today', labelKey: 'nav.today', icon: 'book-open'},
   {id: 'explore', labelKey: 'nav.explore', icon: 'compass'},
+  {id: 'stats', labelKey: 'nav.stats', icon: 'chart-column'},
   {id: 'docs', labelKey: 'nav.docs', icon: 'file-code'},
 ];
+
+const VALID_STATS_RANGES: ReadonlySet<string> = new Set<string>(STATS_RANGES);
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const JSON_HEADERS = {Accept: 'application/json'} as const;
@@ -724,15 +742,69 @@ function isValidIsoDate(raw: string): boolean {
   );
 }
 
-function readInitialViewFromUrl(): ActiveView {
+function isValidStatsRange(raw: string): raw is StatsRange {
+  return VALID_STATS_RANGES.has(raw);
+}
+
+function isStatsPathname(pathname: string): boolean {
+  return pathname === '/stats' || pathname === '/stats/';
+}
+
+interface InitialRouteState {
+  view: ActiveView;
+  statsRange: StatsRange;
+  hadInvalidRange: boolean;
+  fromStatsPathname: boolean;
+}
+
+function readInitialRouteFromUrl(): InitialRouteState {
   if (typeof window === 'undefined') {
-    return 'today';
+    return {
+      view: 'today',
+      statsRange: DEFAULT_STATS_RANGE,
+      hadInvalidRange: false,
+      fromStatsPathname: false,
+    };
   }
-  const raw = new URLSearchParams(window.location.search).get('view');
-  if (raw === 'explore' || raw === 'docs' || raw === 'today') {
-    return raw;
+  const params = new URLSearchParams(window.location.search);
+  const fromStatsPathname = isStatsPathname(window.location.pathname);
+  const rawView = params.get('view');
+  let view: ActiveView = 'today';
+  if (fromStatsPathname) {
+    view = 'stats';
+  } else if (
+    rawView === 'explore' ||
+    rawView === 'stats' ||
+    rawView === 'docs' ||
+    rawView === 'today'
+  ) {
+    view = rawView;
   }
-  return 'today';
+
+  const rawRange = params.get('range');
+  if (rawRange === null) {
+    return {
+      view,
+      statsRange: DEFAULT_STATS_RANGE,
+      hadInvalidRange: false,
+      fromStatsPathname,
+    };
+  }
+  const trimmed = rawRange.trim();
+  if (isValidStatsRange(trimmed)) {
+    return {
+      view,
+      statsRange: trimmed,
+      hadInvalidRange: false,
+      fromStatsPathname,
+    };
+  }
+  return {
+    view,
+    statsRange: DEFAULT_STATS_RANGE,
+    hadInvalidRange: true,
+    fromStatsPathname,
+  };
 }
 
 function readInitialDateFromUrl(): {date: string; hadInvalid: boolean} {
@@ -754,10 +826,12 @@ const i18n = useI18n();
 const {t} = i18n;
 const theme = useTheme();
 
-// Read deep-link state before the first render so a `?view=` link never renders
-// (and then animates away) the Today view first.
+// Read deep-link state before the first render so a `?view=` or `/stats` link
+// never renders (and then animates away) the Today view first.
 const initialDate = readInitialDateFromUrl();
-const activeView = ref<ActiveView>(readInitialViewFromUrl());
+const initialRoute = readInitialRouteFromUrl();
+const activeView = ref<ActiveView>(initialRoute.view);
+const statsRange = ref<StatsRange>(initialRoute.statsRange);
 
 const serviceMeta = ref<ServiceMeta | null>(null);
 const dailyEdition = ref<DailyEdition | null>(null);
@@ -1013,6 +1087,38 @@ function syncDateQueryParam(dateStr: string | null): void {
   replaceQueryParam('date', dateStr);
 }
 
+function syncStatsRangeQueryParam(range: StatsRange | null): void {
+  replaceQueryParam('range', range && range !== DEFAULT_STATS_RANGE ? range : null);
+}
+
+function normalizeInitialStatsUrl(): void {
+  if (typeof window === 'undefined' || !window.history?.replaceState) {
+    return;
+  }
+  if (initialRoute.fromStatsPathname) {
+    const url = new URL(window.location.href);
+    url.pathname = '/';
+    const normalized = new URLSearchParams();
+    normalized.set('view', 'stats');
+    for (const [key, value] of url.searchParams.entries()) {
+      if (key === 'view' || (key === 'range' && initialRoute.hadInvalidRange)) {
+        continue;
+      }
+      normalized.append(key, value);
+    }
+    url.search = normalized.toString();
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState(window.history.state, '', nextUrl);
+    }
+    return;
+  }
+  if (initialRoute.hadInvalidRange) {
+    replaceQueryParam('range', null);
+  }
+}
+
 function onViewAfterLeave(): void {
   if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
     // `instant`, not `auto`: `auto` would inherit the page's smooth scroll-behavior.
@@ -1029,6 +1135,49 @@ function setView(view: ActiveView): void {
   }
   activeView.value = view;
   syncViewQueryParam(view);
+  if (view === 'stats') {
+    syncStatsRangeQueryParam(statsRange.value);
+  } else {
+    syncStatsRangeQueryParam(null);
+  }
+}
+
+function onStatsRangeChange(nextRange: StatsRange): void {
+  statsRange.value = nextRange;
+  if (activeView.value === 'stats') {
+    syncStatsRangeQueryParam(nextRange);
+  }
+}
+
+function onStatsLookupWord(word: string): void {
+  const trimmed = word.trim();
+  if (!trimmed) {
+    return;
+  }
+  setView('explore');
+  lookupQuery.value = trimmed;
+  void lookupExactWord();
+}
+
+function onStatsOpenEdition(dateStr: string): void {
+  if (!isValidIsoDate(dateStr)) {
+    return;
+  }
+  setView('today');
+  if (maxSelectableDate.value && dateStr === maxSelectableDate.value) {
+    resetToToday();
+  } else {
+    selectHistoryDate(dateStr);
+  }
+}
+
+function onStatsExploreFilter(filter: {cefr?: string; tag?: string}): void {
+  setView('explore');
+  filters.cefr = filter.cefr ?? '';
+  filters.pos = '';
+  filters.tag = filter.tag ?? '';
+  filters.ipaVariant = 'both';
+  void applyRandomFilters();
 }
 
 function focusSearchInput(): void {
@@ -1780,6 +1929,7 @@ onMounted(() => {
   if (initialDate.hadInvalid) {
     syncDateQueryParam(null);
   }
+  normalizeInitialStatsUrl();
   void Promise.all([
     loadServiceMeta(),
     loadDailyEdition(initialDate.date, {fromInitialUrl: initialDate.date.length > 0}),

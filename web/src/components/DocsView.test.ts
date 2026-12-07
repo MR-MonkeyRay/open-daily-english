@@ -33,16 +33,17 @@ describe('DocsView.vue', () => {
     document.execCommand = originalExecCommand;
   });
 
-  it('lists all 8 endpoints including fuzzy search and the calendar and matches backend /api/v1/meta JSON fields', async () => {
+  it('lists all 9 endpoints including fuzzy search, calendar, and stats and matches backend JSON fields', async () => {
     const wrapper = mount(DocsView);
 
-    expect(wrapper.findAll('.endpoint-card')).toHaveLength(8);
-    expect(wrapper.text()).toContain('共 8 个只读业务端点');
+    expect(wrapper.findAll('.endpoint-card')).toHaveLength(9);
+    expect(wrapper.text()).toContain('共 9 个只读业务端点');
     expect(wrapper.find('#ep-calendar').text()).toContain('/api/v1/daily/calendar');
+    expect(wrapper.find('#ep-stats').text()).toContain('/api/v1/stats');
 
     setLocale('en');
     await flushPromises();
-    expect(wrapper.text()).toContain('All 8 read-only endpoints');
+    expect(wrapper.text()).toContain('All 9 read-only endpoints');
 
     // Expand fuzzy search endpoint
     const searchCard = wrapper.find('#ep-dictionary-search');
@@ -79,8 +80,30 @@ describe('DocsView.vue', () => {
     expect(quotesCard.find('.code-viewer-sample').text()).not.toContain('format=text');
     expect(quotesCard.find('.common-params-summary').text()).not.toContain('conditional');
 
+    // Expand /api/v1/stats and verify params, cache note, and contract response in both locales
+    const statsCard = wrapper.find('#ep-stats');
+    expect(statsCard.exists()).toBe(true);
+    await statsCard.find('.endpoint-card-trigger').trigger('click');
+    await flushPromises();
+    expect(statsCard.text()).toContain('range');
+    expect(statsCard.text()).toContain('7d');
+    expect(statsCard.text()).toContain('format');
+    expect(statsCard.text()).toContain('Cache-Control: public, max-age=300');
+    expect(statsCard.text()).toContain('ETag');
+    expect(statsCard.find('.code-viewer-sample').text()).toContain('/api/v1/stats.yaml?range=30d');
+
+    await statsCard.find('#ep-stats-tab-response').trigger('click');
+    await flushPromises();
+    const statsCode = statsCard.find('.code-viewer-sample code.hljs.language-json').text();
+    expect(statsCode).toContain('"daily_pool_word_count"');
+    expect(statsCode).toContain('"refresh_interval_seconds"');
+    expect(statsCode).toContain('"hour_of_day"');
+    expect(statsCode).toContain('"hot_words"');
+
     setLocale('zh-CN');
     await flushPromises();
+    expect(statsCard.text()).toContain('公开调用统计');
+    expect(statsCard.text()).toContain('Cache-Control: public, max-age=300');
     expect(quotesCard.find('.common-params-summary').text()).not.toContain('条件请求');
 
     wrapper.unmount();

@@ -22,6 +22,7 @@ const MESSAGES = {
     'nav.aria': '主导航',
     'nav.today': '今日',
     'nav.explore': '词库',
+    'nav.stats': '统计',
     'nav.docs': '文档',
     'topbar.themeAria': '切换到{label}模式',
     'topbar.themeTitle': '切换到{label}模式',
@@ -173,7 +174,7 @@ const MESSAGES = {
     'docs.openapiLink': '查看 OpenAPI 契约',
 
     'docs.endpoints.title': '接口与参数样例',
-    'docs.endpoints.lead': '共 8 个只读业务端点，均无需鉴权；点击任意接口展开查看参数与请求 / 响应样例。',
+    'docs.endpoints.lead': '共 9 个只读业务端点，均无需鉴权；点击任意接口展开查看参数与请求 / 响应样例。',
     'docs.ep.daily': '当日或指定历史日期的双语一词与名言',
     'docs.ep.history': '近期已落库每日刊期列表（倒序）',
     'docs.ep.calendar': '按月列出已落库刊期的日期与单词（日历视图）',
@@ -182,6 +183,7 @@ const MESSAGES = {
     'docs.ep.dictionarySearch': '按规范化词头模糊搜索与输入联想（前缀优先、子串补足）',
     'docs.ep.dictionary': '精准单词查询（支持拼写规范化回退）',
     'docs.ep.meta': '服务版本、词库规模、时区与筛选项统计',
+    'docs.ep.stats': '公开调用统计、热门趋势、词库结构与刊期快照（带公共缓存）',
 
     'docs.ref.whitelistNote': '所有 /api/v1/* 业务端点均执行区分大小写的查询参数白名单校验，传入未定义参数（如 ?foo=1）将返回 400 Invalid Query Parameter。',
     'docs.ref.colParam': '参数',
@@ -200,6 +202,7 @@ const MESSAGES = {
     'docs.ref.paramCount': '{n} 个参数',
     'docs.ref.searchNote': '仅返回 JSON（按 Accept 协商，不支持 ?format= 与路径后缀）；返回词条不含例句，响应缓存 5 分钟。',
     'docs.ref.deprecatedAlias': '旧别名 /api/v1/words/{word} 已弃用；查询单词 "random" 请务必使用 /api/v1/dictionary/random。',
+    'docs.ref.statsNote': '响应带 Cache-Control: public, max-age=300 与强 ETag（支持 304）；仅接受 range 与 format 参数，请求自身不计入调用统计。',
 
     // Parameter descriptions
     'docs.p.date': '历史日期（YYYY-MM-DD），超前于服务端今日返回 400；缺失刊期自动回退并写入 meta.fallback_from_date。',
@@ -224,6 +227,8 @@ const MESSAGES = {
     'docs.p.wordPath': 'URL 编码词头；优先按 utf8mb4_bin 精确匹配，未命中回退至规范化 stripword。',
     'docs.p.format': '覆盖 Accept 请求头（忽略大小写与前导点，如 .YML）；仅当未传路径 .ext 后缀时生效。',
     'docs.p.formatMeta': '支持 json 或 yaml（别名 yml）。',
+    'docs.p.formatStats': '支持 json 或 yaml（别名 yml），支持路径后缀 .json / .yaml、?format= 与 Accept 协商。',
+    'docs.p.range': '统计时间段：滚动（24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y）或日历（today, week, month, year），仅影响 usage.summary。',
     'docs.p.formatHistory': '支持 json、csv、xml、yaml（yml）、markdown（md）。',
     'docs.p.formatCalendar': '支持 json、csv、yaml（yml）。',
     'docs.p.formatDict': '支持 json、text（txt/plain）、markdown（md）、xml、yaml（yml）、svg。',
@@ -425,6 +430,7 @@ const MESSAGES = {
     'nav.aria': 'Primary navigation',
     'nav.today': 'Today',
     'nav.explore': 'Explore',
+    'nav.stats': 'Stats',
     'nav.docs': 'Docs',
     'topbar.themeAria': 'Switch to {label} mode',
     'topbar.themeTitle': 'Switch to {label} mode',
@@ -576,7 +582,7 @@ const MESSAGES = {
     'docs.openapiLink': 'OpenAPI Spec',
 
     'docs.endpoints.title': 'Endpoints & Examples',
-    'docs.endpoints.lead': 'All 8 read-only endpoints require no authentication. Click any API to expand its parameters and examples.',
+    'docs.endpoints.lead': 'All 9 read-only endpoints require no authentication. Click any API to expand its parameters and examples.',
     'docs.ep.daily': 'Daily or historical bilingual word & quote',
     'docs.ep.history': 'Recent persisted daily editions (newest first)',
     'docs.ep.calendar': 'Dates and words of the persisted editions in one month (calendar view)',
@@ -585,6 +591,7 @@ const MESSAGES = {
     'docs.ep.dictionarySearch': 'Fuzzy word search & autocomplete (prefix first, substring fallback)',
     'docs.ep.dictionary': 'Exact dictionary lookup with normalized fallback',
     'docs.ep.meta': 'Service version, inventory counts, timezone & filter enums',
+    'docs.ep.stats': 'Public usage telemetry, trends, corpus inventory & edition archive (cached)',
 
     'docs.ref.whitelistNote': 'All /api/v1/* endpoints enforce a case-sensitive query parameter whitelist. Unknown parameters (e.g. ?foo=1) return 400 Invalid Query Parameter.',
     'docs.ref.colParam': 'Parameter',
@@ -603,6 +610,7 @@ const MESSAGES = {
     'docs.ref.paramCount': '{n} params',
     'docs.ref.searchNote': 'Returns JSON only (negotiated via Accept; ?format= and path extensions are not accepted). Omits example sentences and caches for 5 minutes.',
     'docs.ref.deprecatedAlias': 'Legacy alias /api/v1/words/{word} is deprecated; always use /api/v1/dictionary/random to look up the word "random".',
+    'docs.ref.statsNote': 'Sent with Cache-Control: public, max-age=300 and strong ETag (304). Accepts only range and format; calls to /api/v1/stats are excluded from telemetry.',
 
     // Parameter descriptions
     'docs.p.date': 'Historical date (YYYY-MM-DD). Future dates return 400; missing dates fall back and set meta.fallback_from_date.',
@@ -627,6 +635,8 @@ const MESSAGES = {
     'docs.p.wordPath': 'URL-encoded headword; exact utf8mb4_bin match first, then normalized stripword fallback.',
     'docs.p.format': 'Overrides Accept (case-insensitive, leading dot allowed e.g. .YML) when no .ext path suffix is present.',
     'docs.p.formatMeta': 'Accepted: json, yaml (alias yml).',
+    'docs.p.formatStats': 'Accepted: json, yaml (alias yml), via .json/.yaml path suffix, ?format=, or Accept.',
+    'docs.p.range': 'Time window: rolling (24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y) or calendar (today, week, month, year). Affects only usage.summary.',
     'docs.p.formatHistory': 'Accepted: json, csv, xml, yaml (yml), markdown (md).',
     'docs.p.formatCalendar': 'Accepted: json, csv, yaml (yml).',
     'docs.p.formatDict': 'Accepted: json, text (txt/plain), markdown (md), xml, yaml (yml), svg.',

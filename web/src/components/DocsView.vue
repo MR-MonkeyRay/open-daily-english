@@ -834,6 +834,73 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   }
 }`,
   },
+  {
+    id: 'ep-stats',
+    path: '/api/v1/stats',
+    summaryKey: 'docs.ep.stats',
+    noteKey: 'docs.ref.statsNote',
+    params: [
+      {name: 'range', type: '24h..1y | today..year', defaultVal: '7d', descKey: 'docs.p.range'},
+      {name: 'format', type: 'json | yaml', defaultVal: 'json', descKey: 'docs.p.formatStats'},
+    ],
+    commonParams: [],
+    requestTemplate: (base) =>
+      `# Default 7-day rolling window (JSON)\ncurl -sS "${base}/api/v1/stats"\n\n# 30-day window in YAML\ncurl -sS "${base}/api/v1/stats.yaml?range=30d"`,
+    responseJson: `{
+  "data": {
+    "corpus": {
+      "dataset_version": 42,
+      "updated_at": "2026-12-04T09:00:00Z",
+      "word_count": 770609,
+      "example_count": 27616,
+      "quote_count": 1200,
+      "daily_pool_word_count": 8056,
+      "cefr_levels": [{ "name": "B1", "count": 320 }],
+      "pos_list": [{ "name": "n", "count": 650 }],
+      "tags": [{ "name": "cet4", "count": 220 }],
+      "quote_categories": [{ "name": "learning", "count": 120 }],
+      "ngsl_tiers": [{ "name": "NGSL", "count": 300 }, { "name": "unlisted", "count": 700 }],
+      "collins_stars": [{ "name": "0", "count": 850 }, { "name": "3", "count": 150 }],
+      "word_length_buckets": [{ "name": "1-4", "count": 230 }, { "name": "5-8", "count": 510 }]
+    },
+    "editions": {
+      "total": 186,
+      "first_date": "2026-06-04",
+      "latest_date": "2026-12-06",
+      "recent": [{ "date": "2026-12-06", "word": "serendipity", "cefr": "C1" }]
+    },
+    "usage": {
+      "enabled": true,
+      "generated_at": "2026-12-06T10:00:00+08:00",
+      "refresh_interval_seconds": 600,
+      "persistence": "file",
+      "since": "2026-11-20T15:00:00+08:00",
+      "today_requests": 432,
+      "summary": {
+        "range": "7d",
+        "timezone": "Asia/Shanghai",
+        "granularity": "day",
+        "start": "2026-11-30T00:00:00+08:00",
+        "end": "2026-12-06T10:00:00+08:00",
+        "total_requests": 12840,
+        "previous_total_requests": 11020,
+        "series": [{ "t": "2026-11-30", "count": null }, { "t": "2026-12-01", "count": 0 }],
+        "hour_of_day": [0, 3, 1, 0, 0, 0, 2, 9, 30, 41, 38, 35, 33, 40, 37, 36, 30, 28, 25, 31, 34, 29, 18, 7],
+        "by_endpoint": [{ "name": "random_words", "count": 620 }],
+        "by_format": [{ "name": "json", "count": 1020 }],
+        "hot_filters": { "cefr": [{ "name": "B1", "count": 150 }], "tags": [{ "name": "cet4", "count": 90 }] },
+        "hot_words": [{ "name": "serendipity", "count": 57, "cefr": "C1" }]
+      }
+    }
+  },
+  "meta": {
+    "dataset_version": 42,
+    "server_date": "2026-12-06",
+    "server_timezone": "Asia/Shanghai",
+    "utc_offset": "+08:00"
+  }
+}`,
+  },
 ];
 
 const ERROR_ROWS: ReadonlyArray<{
