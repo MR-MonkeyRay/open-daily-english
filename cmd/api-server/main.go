@@ -1,4 +1,4 @@
-// The api-server command runs the stateless HTTP API service for Open Daily English.
+// The api-server command runs the HTTP API service for Open Daily English.
 package main
 
 import (
@@ -18,6 +18,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/usagestats"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
@@ -37,6 +38,12 @@ func defaultConfigPath() string {
 func warnIfDefaultDailySecretSalt(salt string) {
 	if salt == config.DefaultDailySecretSalt {
 		slog.Warn("lexicon.daily_secret_salt uses the public default, so daily picks are predictable. Changing the salt changes picks for dates not yet stored in daily_editions; stored editions stay unchanged.")
+	}
+}
+
+func warnIfStatsMemoryOnly(cfg config.StatsConfig) {
+	if cfg.Enabled && cfg.DataFile == "" {
+		slog.Warn("Usage statistics are enabled without stats.data_file; counts are memory-only and will be lost on restart. Set stats.data_file to enable persistence.")
 	}
 }
 
@@ -64,6 +71,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 
 	warnIfDefaultDailySecretSalt(cfg.Lexicon.DailySecretSalt)
+	warnIfStatsMemoryOnly(cfg.Stats)
 
 	clk, err := clock.New(cfg.Server.Timezone)
 	if err != nil {
@@ -105,14 +113,35 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	defer stopWorkers()
 	mgr.Start(workerCtx)
 
+	stats := usagestats.New(usagestats.Options{
+		Enabled:              cfg.Stats.Enabled,
+		Clock:                clk,
+		DataFile:             cfg.Stats.DataFile,
+		FlushInterval:        cfg.Stats.FlushInterval,
+		RetentionDays:        cfg.Stats.RetentionDays,
+		HourlyRetentionHours: cfg.Stats.HourlyRetentionHours,
+	})
+	go stats.RunFlusher(workerCtx)
+	defer func() {
+		// On the shutdown path, HTTP has drained before this runs. The DB
+		// close is deferred earlier, so it runs after the final save attempt.
+		stopWorkers()
+		if err := flushUsageStats(stats.Flush, 3*time.Second); err != nil {
+			slog.Warn("Final usage statistics flush failed", "error", err)
+		}
+	}()
+
 	api := handler.New(db, mgr, clk, handler.Options{
 		Salt:                 cfg.Lexicon.DailySecretSalt,
+		UsageStats:           stats,
+		StatsRefreshInterval: cfg.Stats.RefreshInterval,
 		CORSAllowOrigin:      cfg.Security.CORSAllowOrigin,
 		TrustedProxyPrefixes: cfg.Security.TrustedProxyPrefixes,
 		RateLimitEnabled:     cfg.Security.RateLimit.Enabled,
 		RateLimitRPS:         cfg.Security.RateLimit.RequestsPerSecond,
 		RateLimitBurst:       cfg.Security.RateLimit.Burst,
 	})
+	go api.RunStatsRefresher(workerCtx)
 
 	srv := &http.Server{
 		Addr:              cfg.Server.ListenAddr(),
@@ -153,6 +182,20 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			_ = srv.Close()
 		}
 		return err
+	}
+}
+
+// Bound process shutdown even if a filesystem syscall inside Flush stalls.
+func flushUsageStats(flush func(context.Context) error, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- flush(ctx) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

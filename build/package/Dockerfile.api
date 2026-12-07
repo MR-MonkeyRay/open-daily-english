@@ -50,8 +50,8 @@ ENV TZ=Asia/Shanghai
 RUN apk add --no-cache ca-certificates tzdata wget \
     && (addgroup -g 1000 -S ode || true) \
     && (adduser -u 1000 -S -G ode -H -s /sbin/nologin ode || true) \
-    && mkdir -p /etc/open-daily-english \
-    && chown -R 1000:1000 /etc/open-daily-english
+    && mkdir -p /etc/open-daily-english /var/lib/open-daily-english \
+    && chown -R 1000:1000 /etc/open-daily-english /var/lib/open-daily-english
 
 COPY --from=builder --chown=1000:1000 /out/api-server /usr/local/bin/api-server
 COPY LICENSE /usr/share/licenses/open-daily-english/LICENSE

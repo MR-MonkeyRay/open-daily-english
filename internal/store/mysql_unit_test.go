@@ -251,9 +251,9 @@ func (c *editionPublishConn) QueryContext(_ context.Context, query string, _ []d
 		), nil
 	case strings.Contains(query, "FROM words ORDER BY id ASC"):
 		return editionRows(
-			[]string{"id", "word_len", "collins", "cefr", "ngsl_tier", "pos_mask", "tag_csv", "is_daily_eligible"},
-			[]driver.Value{int64(2), int64(4), int64(4), "B1", "", int64(1), "", int64(1)},
-			[]driver.Value{int64(3), int64(6), int64(4), "B1", "", int64(1), "", int64(1)},
+			[]string{"id", "word", "word_len", "collins", "cefr", "ngsl_tier", "pos_mask", "tag_csv", "is_daily_eligible"},
+			[]driver.Value{int64(2), "live", int64(4), int64(4), "B1", "", int64(1), "", int64(1)},
+			[]driver.Value{int64(3), "backup", int64(6), int64(4), "B1", "", int64(1), "", int64(1)},
 		), nil
 	case strings.Contains(query, "FROM daily_quotes ORDER BY id ASC"):
 		return editionRows(

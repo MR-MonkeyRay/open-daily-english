@@ -604,7 +604,18 @@
           </div>
         </section>
 
-        <!-- View 3: API Documentation -->
+        <!-- View 3: Public Statistics -->
+        <StatsView
+          v-else-if="activeView === 'stats'"
+          key="stats"
+          :initial-range="statsRange"
+          @range-change="onStatsRangeChange"
+          @lookup-word="onStatsLookupWord"
+          @open-edition="onStatsOpenEdition"
+          @explore-filter="onStatsExploreFilter"
+        />
+
+        <!-- View 4: API Documentation -->
         <DocsView v-else key="docs" />
       </Transition>
     </main>
@@ -666,21 +677,25 @@ import {
   renderUiMessage,
   type UiMessage,
 } from './composables/ui_message';
-import type {
-  ApiEnvelope,
-  BilingualQuote,
-  DailyEdition,
-  LexicalWord,
-  RandomFilterOptions,
-  ResponseMeta,
-  ServiceMeta,
-  TagStat,
+import {
+  DEFAULT_STATS_RANGE,
+  STATS_RANGES,
+  type ApiEnvelope,
+  type BilingualQuote,
+  type DailyEdition,
+  type LexicalWord,
+  type RandomFilterOptions,
+  type ResponseMeta,
+  type ServiceMeta,
+  type StatsRange,
+  type TagStat,
 } from './types';
 
-// The docs view (and highlight.js with it) is only needed on the Docs tab.
+// Heavy tabs are lazily loaded so highlight.js and chart.js stay out of the main bundle.
+const StatsView = defineAsyncComponent(() => import('./components/StatsView.vue'));
 const DocsView = defineAsyncComponent(() => import('./components/DocsView.vue'));
 
-type ActiveView = 'today' | 'explore' | 'docs';
+type ActiveView = 'today' | 'explore' | 'stats' | 'docs';
 type FilterKey = 'cefr' | 'pos' | 'tag' | 'ipaVariant';
 
 interface HistoryEditionItem {
@@ -700,8 +715,11 @@ const CEFR_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
 const NAV_TABS: readonly {id: ActiveView; labelKey: MessageKey; icon: IconName}[] = [
   {id: 'today', labelKey: 'nav.today', icon: 'book-open'},
   {id: 'explore', labelKey: 'nav.explore', icon: 'compass'},
+  {id: 'stats', labelKey: 'nav.stats', icon: 'chart-column'},
   {id: 'docs', labelKey: 'nav.docs', icon: 'file-code'},
 ];
+
+const VALID_STATS_RANGES: ReadonlySet<string> = new Set<string>(STATS_RANGES);
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const JSON_HEADERS = {Accept: 'application/json'} as const;
@@ -724,15 +742,69 @@ function isValidIsoDate(raw: string): boolean {
   );
 }
 
-function readInitialViewFromUrl(): ActiveView {
+function isValidStatsRange(raw: string): raw is StatsRange {
+  return VALID_STATS_RANGES.has(raw);
+}
+
+function isStatsPathname(pathname: string): boolean {
+  return pathname === '/stats' || pathname === '/stats/';
+}
+
+interface InitialRouteState {
+  view: ActiveView;
+  statsRange: StatsRange;
+  hadInvalidRange: boolean;
+  fromStatsPathname: boolean;
+}
+
+function readInitialRouteFromUrl(): InitialRouteState {
   if (typeof window === 'undefined') {
-    return 'today';
+    return {
+      view: 'today',
+      statsRange: DEFAULT_STATS_RANGE,
+      hadInvalidRange: false,
+      fromStatsPathname: false,
+    };
   }
-  const raw = new URLSearchParams(window.location.search).get('view');
-  if (raw === 'explore' || raw === 'docs' || raw === 'today') {
-    return raw;
+  const params = new URLSearchParams(window.location.search);
+  const fromStatsPathname = isStatsPathname(window.location.pathname);
+  const rawView = params.get('view');
+  let view: ActiveView = 'today';
+  if (fromStatsPathname) {
+    view = 'stats';
+  } else if (
+    rawView === 'explore' ||
+    rawView === 'stats' ||
+    rawView === 'docs' ||
+    rawView === 'today'
+  ) {
+    view = rawView;
   }
-  return 'today';
+
+  const rawRange = params.get('range');
+  if (rawRange === null) {
+    return {
+      view,
+      statsRange: DEFAULT_STATS_RANGE,
+      hadInvalidRange: false,
+      fromStatsPathname,
+    };
+  }
+  const trimmed = rawRange.trim();
+  if (isValidStatsRange(trimmed)) {
+    return {
+      view,
+      statsRange: trimmed,
+      hadInvalidRange: false,
+      fromStatsPathname,
+    };
+  }
+  return {
+    view,
+    statsRange: DEFAULT_STATS_RANGE,
+    hadInvalidRange: true,
+    fromStatsPathname,
+  };
 }
 
 function readInitialDateFromUrl(): {date: string; hadInvalid: boolean} {
@@ -754,10 +826,12 @@ const i18n = useI18n();
 const {t} = i18n;
 const theme = useTheme();
 
-// Read deep-link state before the first render so a `?view=` link never renders
-// (and then animates away) the Today view first.
+// Read deep-link state before the first render so a `?view=` or `/stats` link
+// never renders (and then animates away) the Today view first.
 const initialDate = readInitialDateFromUrl();
-const activeView = ref<ActiveView>(readInitialViewFromUrl());
+const initialRoute = readInitialRouteFromUrl();
+const activeView = ref<ActiveView>(initialRoute.view);
+const statsRange = ref<StatsRange>(initialRoute.statsRange);
 
 const serviceMeta = ref<ServiceMeta | null>(null);
 const dailyEdition = ref<DailyEdition | null>(null);
@@ -820,6 +894,8 @@ let searchSuggestSeq = 0;
 let searchSuggestAbort: AbortController | null = null;
 let searchDebounceTimer: number | null = null;
 let pendingSearchFocus = false;
+let todayInitialized = false;
+let exploreInitialized = false;
 
 const nextThemeLabel = computed<string>(() =>
   translateThemeLabel(theme.effectiveTheme.value === 'dark' ? 'light' : 'dark'),
@@ -988,29 +1064,101 @@ function addDaysIso(isoDate: string, delta: number): string {
   return `${yy}-${mm}-${dd}`;
 }
 
-function replaceQueryParam(name: string, value: string | null): void {
-  if (typeof window === 'undefined' || !window.history?.replaceState) {
+function updateHistoryParams(
+  updates: Record<string, string | null>,
+  mode: 'push' | 'replace',
+): void {
+  if (typeof window === 'undefined' || !window.history) {
     return;
   }
   const url = new URL(window.location.href);
-  if (value) {
-    url.searchParams.set(name, value);
-  } else {
-    url.searchParams.delete(name);
+  for (const [name, value] of Object.entries(updates)) {
+    if (value) {
+      url.searchParams.set(name, value);
+    } else {
+      url.searchParams.delete(name);
+    }
   }
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
   const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  if (nextUrl !== currentUrl) {
+  if (nextUrl === currentUrl) {
+    return;
+  }
+  if (mode === 'push' && typeof window.history.pushState === 'function') {
+    window.history.pushState(null, '', nextUrl);
+  } else if (typeof window.history.replaceState === 'function') {
     window.history.replaceState(window.history.state, '', nextUrl);
   }
 }
 
-function syncViewQueryParam(view: ActiveView): void {
-  replaceQueryParam('view', view === 'today' ? null : view);
+function syncDateQueryParam(dateStr: string | null): void {
+  updateHistoryParams({date: dateStr}, 'replace');
 }
 
-function syncDateQueryParam(dateStr: string | null): void {
-  replaceQueryParam('date', dateStr);
+function syncStatsRangeQueryParam(range: StatsRange | null): void {
+  updateHistoryParams(
+    {range: range && range !== DEFAULT_STATS_RANGE ? range : null},
+    'replace',
+  );
+}
+
+function normalizeStatsUrl(route: InitialRouteState): void {
+  if (typeof window === 'undefined' || !window.history?.replaceState) {
+    return;
+  }
+  if (route.fromStatsPathname) {
+    const url = new URL(window.location.href);
+    url.pathname = '/';
+    const normalized = new URLSearchParams();
+    normalized.set('view', 'stats');
+    for (const [key, value] of url.searchParams.entries()) {
+      if (key === 'view' || (key === 'range' && route.hadInvalidRange)) {
+        continue;
+      }
+      normalized.append(key, value);
+    }
+    url.search = normalized.toString();
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState(window.history.state, '', nextUrl);
+    }
+    return;
+  }
+  if (route.hadInvalidRange) {
+    updateHistoryParams({range: null}, 'replace');
+  }
+}
+
+function ensureTodayLoaded(
+  options: {skipEdition?: boolean; dateParam?: string; fromInitialUrl?: boolean} = {},
+): void {
+  if (todayInitialized) {
+    return;
+  }
+  todayInitialized = true;
+  const tasks: Array<Promise<void>> = [loadDailyHistory()];
+  if (!options.skipEdition) {
+    const date = options.dateParam ?? selectedDate.value;
+    tasks.unshift(
+      loadDailyEdition(date, {
+        fromInitialUrl: options.fromInitialUrl ?? date.length > 0,
+      }),
+    );
+  }
+  void Promise.all(tasks);
+}
+
+function ensureExploreLoaded(options: {skipWords?: boolean} = {}): void {
+  if (exploreInitialized) {
+    return;
+  }
+  exploreInitialized = true;
+  const tasks: Array<Promise<void>> = [loadRandomQuote()];
+  if (!options.skipWords) {
+    tasks.unshift(prefetch.resetWithFilters(filters));
+  }
+  void Promise.all(tasks);
 }
 
 function onViewAfterLeave(): void {
@@ -1020,7 +1168,14 @@ function onViewAfterLeave(): void {
   }
 }
 
-function setView(view: ActiveView): void {
+interface SetViewOptions {
+  historyMode?: 'push' | 'replace' | 'none';
+  dateParam?: string | null;
+  skipTodayEdition?: boolean;
+  skipExploreWords?: boolean;
+}
+
+function setView(view: ActiveView, options: SetViewOptions = {}): void {
   closeDateMenu();
   if (view !== 'explore') {
     pendingSearchFocus = false;
@@ -1028,7 +1183,118 @@ function setView(view: ActiveView): void {
     closeSuggestions();
   }
   activeView.value = view;
-  syncViewQueryParam(view);
+
+  const historyMode = options.historyMode ?? 'push';
+  if (historyMode !== 'none') {
+    const updates: Record<string, string | null> = {
+      view: view === 'today' ? null : view,
+      range:
+        view === 'stats' && statsRange.value !== DEFAULT_STATS_RANGE
+          ? statsRange.value
+          : null,
+    };
+    if ('dateParam' in options) {
+      updates.date = options.dateParam ?? null;
+    }
+    updateHistoryParams(updates, historyMode);
+  }
+
+  if (view === 'today') {
+    ensureTodayLoaded({skipEdition: options.skipTodayEdition});
+  } else if (view === 'explore') {
+    ensureExploreLoaded({skipWords: options.skipExploreWords});
+  }
+}
+
+function handlePopState(): void {
+  const route = readInitialRouteFromUrl();
+  const dateInfo = readInitialDateFromUrl();
+
+  if (dateInfo.hadInvalid) {
+    syncDateQueryParam(null);
+  }
+  normalizeStatsUrl(route);
+
+  statsRange.value = route.statsRange;
+
+  if (route.view === 'today') {
+    const targetDate = dateInfo.date;
+    if (!todayInitialized) {
+      selectedDate.value = targetDate;
+      setView('today', {historyMode: 'none', skipTodayEdition: true});
+      void loadDailyEdition(targetDate, {fromInitialUrl: targetDate.length > 0});
+    } else {
+      setView('today', {historyMode: 'none'});
+      const targetIsToday =
+        !targetDate ||
+        (Boolean(maxSelectableDate.value) && targetDate === maxSelectableDate.value);
+      const currentIsToday =
+        !isViewingHistoryDate.value &&
+        dailyEdition.value !== null &&
+        !dailyError.value;
+      if (targetIsToday) {
+        if (!currentIsToday) {
+          dailyTransitionName.value = 'card-fade';
+          selectedDate.value = maxSelectableDate.value;
+          void loadDailyEdition('');
+        }
+      } else if (
+        selectedDate.value !== targetDate ||
+        dailyError.value !== null ||
+        dailyEdition.value === null
+      ) {
+        dailyTransitionName.value = 'card-fade';
+        selectedDate.value = targetDate;
+        void loadDailyEdition(targetDate, {fromInitialUrl: true});
+      }
+    }
+    return;
+  }
+
+  setView(route.view, {historyMode: 'none'});
+}
+
+function onStatsRangeChange(nextRange: StatsRange): void {
+  statsRange.value = nextRange;
+  if (activeView.value === 'stats') {
+    syncStatsRangeQueryParam(nextRange);
+  }
+}
+
+function onStatsLookupWord(word: string): void {
+  const trimmed = word.trim();
+  if (!trimmed) {
+    return;
+  }
+  setView('explore');
+  lookupQuery.value = trimmed;
+  void lookupExactWord();
+}
+
+function onStatsOpenEdition(dateStr: string): void {
+  if (!isValidIsoDate(dateStr)) {
+    return;
+  }
+  const isToday = Boolean(maxSelectableDate.value && dateStr === maxSelectableDate.value);
+  setView('today', {
+    historyMode: 'push',
+    dateParam: isToday ? null : dateStr,
+    skipTodayEdition: true,
+  });
+  if (isToday) {
+    resetToToday();
+  } else {
+    selectHistoryDate(dateStr);
+  }
+}
+
+function onStatsExploreFilter(filter: {cefr?: string; tag?: string}): void {
+  filters.cefr = filter.cefr ?? '';
+  filters.pos = '';
+  filters.tag = filter.tag ?? '';
+  filters.ipaVariant = 'both';
+  setView('explore', {skipExploreWords: true});
+  void applyRandomFilters();
 }
 
 function focusSearchInput(): void {
@@ -1780,15 +2046,19 @@ onMounted(() => {
   if (initialDate.hadInvalid) {
     syncDateQueryParam(null);
   }
-  void Promise.all([
-    loadServiceMeta(),
-    loadDailyEdition(initialDate.date, {fromInitialUrl: initialDate.date.length > 0}),
-    loadDailyHistory(),
-    prefetch.resetWithFilters(filters),
-    loadRandomQuote(),
-  ]);
+  normalizeStatsUrl(initialRoute);
+  void loadServiceMeta();
+  if (activeView.value === 'today') {
+    ensureTodayLoaded({
+      dateParam: initialDate.date,
+      fromInitialUrl: initialDate.date.length > 0,
+    });
+  } else if (activeView.value === 'explore') {
+    ensureExploreLoaded();
+  }
 
   countdownTimer = window.setInterval(syncRolloverCountdown, 1000);
+  window.addEventListener('popstate', handlePopState);
   document.addEventListener('visibilitychange', handleVisibilityChange);
   document.addEventListener('pointerdown', handleOutsidePointerDown);
   window.addEventListener('keydown', handleGlobalKeydown);
@@ -1801,6 +2071,7 @@ onUnmounted(() => {
     window.clearInterval(countdownTimer);
     countdownTimer = null;
   }
+  window.removeEventListener('popstate', handlePopState);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   document.removeEventListener('pointerdown', handleOutsidePointerDown);
   window.removeEventListener('keydown', handleGlobalKeydown);

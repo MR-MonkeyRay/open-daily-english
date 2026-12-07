@@ -311,7 +311,7 @@ jobs:
           # /work/data as its cache directory.
           sed 's/change_me_readonly_password/api_pass_test/' configs/api.example.yaml > configs/api.yaml
           sed 's/change_me_etl_writer_password/etl_pass_test/' configs/etl.example.yaml > configs/etl.yaml
-          sudo install -d -o 1000 -g 1000 -m 0755 data/etl
+          sudo install -d -o 1000 -g 1000 -m 0755 data/api data/etl
 
       - name: Seed database and start stack
         run: |

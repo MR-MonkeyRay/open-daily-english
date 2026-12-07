@@ -89,6 +89,30 @@ func TestWarnIfDefaultDailySecretSalt(t *testing.T) {
 	}
 }
 
+func TestWarnIfStatsMemoryOnly(t *testing.T) {
+	var logs bytes.Buffer
+	setTestLogger(t, slog.NewJSONHandler(&logs, nil))
+
+	warnIfStatsMemoryOnly(config.StatsConfig{Enabled: true})
+	got := logs.String()
+	if strings.Count(got, "\n") != 1 || !strings.Contains(got, `"level":"WARN"`) ||
+		!strings.Contains(got, "counts are memory-only and will be lost on restart") ||
+		!strings.Contains(got, "Set stats.data_file to enable persistence") {
+		t.Errorf("warnIfStatsMemoryOnly(enabled without file) = %q, want one actionable WARN", got)
+	}
+
+	for _, cfg := range []config.StatsConfig{
+		{Enabled: false},
+		{Enabled: true, DataFile: "/var/lib/open-daily-english/stats.json"},
+	} {
+		logs.Reset()
+		warnIfStatsMemoryOnly(cfg)
+		if logs.Len() != 0 {
+			t.Errorf("warnIfStatsMemoryOnly(%+v) = %q, want no warning", cfg, logs.String())
+		}
+	}
+}
+
 func TestRunVersion(t *testing.T) {
 	for _, arg := range []string{"--version", "-version", "--version=true"} {
 		t.Run(arg, func(t *testing.T) {

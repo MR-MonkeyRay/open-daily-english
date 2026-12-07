@@ -834,6 +834,98 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   }
 }`,
   },
+  {
+    id: 'ep-stats',
+    path: '/api/v1/stats',
+    summaryKey: 'docs.ep.stats',
+    noteKey: 'docs.ref.statsNote',
+    params: [
+      {name: 'range', type: '24h..1y | today..year', defaultVal: '7d', descKey: 'docs.p.range'},
+      {name: 'format', type: 'json | yaml', defaultVal: 'json', descKey: 'docs.p.formatStats'},
+    ],
+    commonParams: [],
+    requestTemplate: (base) =>
+      `# Default 7-day rolling window (JSON)\ncurl -sS "${base}/api/v1/stats"\n\n# 30-day window in YAML\ncurl -sS "${base}/api/v1/stats.yaml?range=30d"`,
+    responseJson: `{
+  "data": {
+    "corpus": {
+      "dataset_version": 42,
+      "updated_at": "2026-12-04T09:00:00Z",
+      "word_count": 770609,
+      "example_count": 27616,
+      "quote_count": 1200,
+      "daily_pool_word_count": 8056,
+      "cefr_levels": [{ "name": "B1", "count": 320 }, { "name": "B2", "count": 280 }],
+      "pos_list": [{ "name": "n", "count": 650 }, { "name": "v", "count": 420 }],
+      "tags": [{ "name": "cet4", "count": 220 }, { "name": "ielts", "count": 180 }],
+      "quote_categories": [{ "name": "wisdom", "count": 180 }, { "name": "learning", "count": 120 }],
+      "ngsl_tiers": [{ "name": "unlisted", "count": 700 }, { "name": "NGSL", "count": 300 }],
+      "collins_stars": [{ "name": "0", "count": 850 }, { "name": "3", "count": 150 }],
+      "word_length_buckets": [{ "name": "5-8", "count": 510 }, { "name": "1-4", "count": 230 }]
+    },
+    "editions": {
+      "total": 186,
+      "first_date": "2026-06-04",
+      "latest_date": "2026-12-06",
+      "recent": [{ "date": "2026-12-06", "word": "serendipity", "cefr": "C1" }]
+    },
+    "usage": {
+      "enabled": true,
+      "generated_at": "2026-12-06T10:30:00+08:00",
+      "refresh_interval_seconds": 600,
+      "persistence": "file",
+      "since": "2026-11-20T15:00:00+08:00",
+      "today_requests": 82,
+      "summary": {
+        "range": "7d",
+        "timezone": "Asia/Shanghai",
+        "granularity": "day",
+        "start": "2026-11-30T00:00:00+08:00",
+        "end": "2026-12-06T10:30:00+08:00",
+        "total_requests": 1240,
+        "previous_total_requests": 1080,
+        "previous_start": "2026-11-23T00:00:00+08:00",
+        "previous_end": "2026-11-29T10:30:00+08:00",
+        "series": [
+          { "t": "2026-11-30", "count": 160 },
+          { "t": "2026-12-01", "count": 180 },
+          { "t": "2026-12-02", "count": 210 },
+          { "t": "2026-12-03", "count": 190 },
+          { "t": "2026-12-04", "count": 220 },
+          { "t": "2026-12-05", "count": 198 },
+          { "t": "2026-12-06", "count": 82 }
+        ],
+        "hour_of_day": [10, 8, 5, 4, 4, 6, 14, 32, 68, 96, 92, 84, 78, 86, 82, 80, 74, 68, 62, 72, 76, 66, 48, 25],
+        "by_endpoint": [
+          { "name": "random_words", "count": 560 },
+          { "name": "daily", "count": 410 },
+          { "name": "dictionary_lookup", "count": 170 },
+          { "name": "dictionary_search", "count": 100 }
+        ],
+        "by_format": [
+          { "name": "json", "count": 1020 },
+          { "name": "markdown", "count": 140 },
+          { "name": "svg", "count": 80 }
+        ],
+        "hot_filters": {
+          "cefr": [{ "name": "B1", "count": 150 }, { "name": "C1", "count": 85 }],
+          "tags": [{ "name": "cet4", "count": 90 }, { "name": "ielts", "count": 64 }]
+        },
+        "hot_words": [
+          { "name": "serendipity", "count": 57, "cefr": "C1" },
+          { "name": "pragmatic", "count": 28, "cefr": "B1" }
+        ]
+      }
+    }
+  },
+  "meta": {
+    "dataset_version": 42,
+    "server_date": "2026-12-06",
+    "server_timezone": "Asia/Shanghai",
+    "utc_offset": "+08:00"
+  }
+}`,
+  },
 ];
 
 const ERROR_ROWS: ReadonlyArray<{

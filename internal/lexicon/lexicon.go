@@ -110,6 +110,38 @@ type TagStat struct {
 	Count int    `json:"count" yaml:"count" xml:"count"`
 }
 
+// CorpusStats summarizes the immutable in-memory lexical dataset.
+type CorpusStats struct {
+	DatasetVersion     uint64    `json:"dataset_version" yaml:"dataset_version"`
+	UpdatedAt          string    `json:"updated_at" yaml:"updated_at"`
+	WordCount          int       `json:"word_count" yaml:"word_count"`
+	ExampleCount       int       `json:"example_count" yaml:"example_count"`
+	QuoteCount         int       `json:"quote_count" yaml:"quote_count"`
+	DailyPoolWordCount int       `json:"daily_pool_word_count" yaml:"daily_pool_word_count"`
+	CEFRLevels         []TagStat `json:"cefr_levels" yaml:"cefr_levels"`
+	POSList            []TagStat `json:"pos_list" yaml:"pos_list"`
+	Tags               []TagStat `json:"tags" yaml:"tags"`
+	QuoteCategories    []TagStat `json:"quote_categories" yaml:"quote_categories"`
+	NGSLTiers          []TagStat `json:"ngsl_tiers" yaml:"ngsl_tiers"`
+	CollinsStars       []TagStat `json:"collins_stars" yaml:"collins_stars"`
+	WordLengthBuckets  []TagStat `json:"word_length_buckets" yaml:"word_length_buckets"`
+}
+
+// RecentEdition is the compact public representation of a materialized daily edition.
+type RecentEdition struct {
+	Date string  `json:"date" yaml:"date"`
+	Word string  `json:"word" yaml:"word"`
+	CEFR *string `json:"cefr" yaml:"cefr"`
+}
+
+// EditionsSummary describes the materialized edition range and its newest entries.
+type EditionsSummary struct {
+	Total      int             `json:"total" yaml:"total"`
+	FirstDate  *string         `json:"first_date" yaml:"first_date"`
+	LatestDate *string         `json:"latest_date" yaml:"latest_date"`
+	Recent     []RecentEdition `json:"recent" yaml:"recent"`
+}
+
 // ServiceMeta describes server capabilities, dataset counts, and filter enumerations.
 type ServiceMeta struct {
 	Service         string    `json:"service" yaml:"service"`

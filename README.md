@@ -29,7 +29,7 @@
 ```text
 open-daily-english/
 ├── cmd/api-server/            # Go API 服务启动入口与生命周期管理
-├── internal/                  # 编译器隔离的 8 个高内聚私有包
+├── internal/                  # 编译器隔离的 9 个高内聚私有包
 │   ├── clock/                 # IANA 时区解析与本地零点倒计时计算
 │   ├── config/                # 严格 KnownFields 与非 null 校验的 YAML 配置加载器
 │   ├── formatter/             # 双轨内容协商器与 8 种格式安全渲染器
@@ -37,10 +37,11 @@ open-daily-english/
 │   ├── lexicon/               # 词条、释义、双语例句、名言与信封模型及字段投影
 │   ├── sampler/               # 内存快照无放回随机采样与 ChaCha8 可复现种子
 │   ├── store/                 # MySQL 连接池、每日刊期固化与 atomic.Pointer 热重载器
+│   ├── usagestats/            # 匿名用量的小时与日期聚合、JSON 持久化与统计摘要
 │   └── version/               # 编译期 -ldflags 版本元数据注入与缓存
 ├── api/openapi.yaml           # OpenAPI 3.1 机器可读接口契约
 ├── docs/api.md                # 公共开放 API 详细参考手册
-├── web/                       # Vue 3 + TypeScript + Vite 双语门户（今日一词与词历日历、词库探索、静态 API 文档）
+├── web/                       # Vue 3 + TypeScript + Vite 双语门户（今日一词与词历日历、词库探索、公开统计、静态 API 文档）
 ├── scripts/                   # Python 3.15 ETL 模块（ode_etl/、run_etl.py、DDL 与授权脚本）
 ├── build/                     # 构建打包脚本（build.sh）与多架构 Dockerfile.{api,web,etl}
 ├── deployments/               # 自包含纯部署目录（docker-compose.yml、configs/、nginx/）
@@ -73,13 +74,13 @@ mysql -h "$MYSQL_HOST" -P 3306 -u root -p --database="$DB_NAME" < scripts/schema
 
 ```bash
 cd deployments
-mkdir -p data/etl
+mkdir -p data/api data/etl
 cp configs/api.example.yaml configs/api.yaml
 cp configs/etl.example.yaml configs/etl.yaml
 
 # 1. 编辑 configs/api.yaml 与 configs/etl.yaml 填入外部数据库连接地址与对应密码
 # 2. 所有容器默认以 1000:1000 非特权用户运行；若宿主机当前账号非 1000:1000，请授权数据目录可写：
-chown -R 1000:1000 data/etl
+chown -R 1000:1000 data/api data/etl
 
 # 3. 执行一次性词库初始化导入与完整性校验（默认 seed 模式无需外网下载，完成后自动退出）
 docker compose --profile etl run --rm etl-worker
@@ -88,10 +89,19 @@ docker compose --profile etl run --rm etl-worker
 docker compose up -d api-server web-gateway
 ```
 
+**升级已有部署：** 从 [`api.example.yaml`](deployments/configs/api.example.yaml) 将 `stats` 段加入现有的 `configs/api.yaml`，保留其他配置。在 `deployments/` 下创建 `data/api`，将其所有者设为 `1000:1000`，再应用新版 Compose 文件，使统计卷挂载和 `stop_grace_period` 生效：
+
+```bash
+mkdir -p data/api
+chown 1000:1000 data/api
+docker compose up -d
+```
+
 服务就绪后可通过以下地址访问验证：
 
-- **双语门户（今日一词与词历日历、词库探索与静态 API 文档）**：`http://localhost:10620/`
+- **双语门户（今日一词与词历日历、词库探索、公开统计与静态 API 文档）**：`http://localhost:10620/`
 - **OpenAPI 3.1 接口规范文件**：`http://localhost:10620/openapi.yaml`
+- **公开统计 API**：`http://localhost:10620/api/v1/stats`
 - **健康检查探针**：网关 `http://localhost:10620/livez` 检查 API 进程存活，`http://localhost:10620/readyz` 检查数据库和快照就绪（兼容别名 `/healthz`）；也可从宿主机直连 API 的 `127.0.0.1:10621`。
 - **内部 Prometheus 指标**：见 [抓取地址与指标清单](docs/api.md#内部指标get-metrics)。
 
@@ -104,6 +114,14 @@ docker compose up -d api-server web-gateway
 > 连接远程数据库时，推荐设置 `tls.mode: verify-full`，同时校验证书链和主机名（最低 TLS 1.2）。使用私有 CA 时，将 PEM 格式的 CA 证书挂载到容器内，并通过 `tls.ca_file` 指定路径；省略时使用系统根证书。如果连接地址与证书中的名称不同，请用 `tls.server_name` 指定证书名称；省略时使用 `database.host`。这两个选项仅在 `verify-full` 下可用。API 使用 Go 的证书校验，证书须在 SAN 中包含该名称（只写在 CN 中的名称不被接受，MySQL 自动生成的自签名证书即属此类）。`skip-verify` 会加密连接，但不验证服务器身份，无法防御中间人攻击；`disabled` 为默认值，不启用 TLS。请求 TLS 而服务器未启用 TLS 时，两个服务都会拒绝连接，不会退回明文。
 
 > **配置校验规则**：Go 与 Python 配置加载器均拒绝未知字段、无效字段类型和显式 `null` 值；不需要自定义的可选配置项请保持 `#` 注释状态，切勿填写 `: null`。
+
+### 公开统计
+
+公开统计只汇总成功的 `GET` 业务请求，包括端点、响应格式、随机词筛选条件，以及核心每日词池内的词条查询热度。统计数据不保存 IP、User-Agent、请求 ID、原始路径或查询文本；健康探针、内部指标、元信息和统计接口本身也不计数。
+
+无需鉴权的 `GET /api/v1/stats` 提供调用趋势、热门项、语料规模与近期刊期，默认展示 `7d`，也可选择从 `24h` 到 `1y` 的滚动窗口或今天、本周、本月、本年；支持 JSON、YAML、路径后缀和强 `ETag` 缓存验证。完整范围与字段见 [API 指南](docs/api.md#公开用量与语料统计get-apiv1stats)。
+
+API 在内存中维护小时与日期聚合桶，并按 `stats.flush_interval` 将变更原子写入 `stats.data_file` 指定的本地 JSON 文件。每个 API 实例必须配置独立文件，不能共享同一路径；留空则只在内存中计数，重启后丢失。过期桶会在保存时自动裁剪，但运维人员仍需按需清理重置后遗留的旧文件和自动隔离的 `.corrupt-*` 损坏文件；如需重置统计，请先停止该实例，再移走当前 JSON 文件并重启。首次采集后的停机时段按零请求显示；超过保留期限的时段显示为无数据。
 
 ## API 概览与接口文档
 

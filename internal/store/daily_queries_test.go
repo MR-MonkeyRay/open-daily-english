@@ -15,12 +15,13 @@ import (
 )
 
 const (
-	editionColumns    = "edition_date word_id quote_id server_tz"
-	editionSQL        = "FROM daily_editions WHERE edition_date = ?"
-	boundedEditionSQL = "FROM daily_editions WHERE edition_date <= ? ORDER BY edition_date DESC LIMIT "
-	fallbackSQL       = boundedEditionSQL + "1"
-	historySQL        = boundedEditionSQL + "?"
-	recentSQL         = "FROM daily_editions WHERE edition_date < ? AND edition_date >= DATE_SUB(?, INTERVAL 365 DAY) ORDER BY edition_date DESC"
+	editionColumns     = "edition_date word_id quote_id server_tz"
+	editionSQL         = "FROM daily_editions WHERE edition_date = ?"
+	boundedEditionSQL  = "FROM daily_editions WHERE edition_date <= ? ORDER BY edition_date DESC LIMIT "
+	fallbackSQL        = boundedEditionSQL + "1"
+	historySQL         = boundedEditionSQL + "?"
+	recentSQL          = "FROM daily_editions WHERE edition_date < ? AND edition_date >= DATE_SUB(?, INTERVAL 365 DAY) ORDER BY edition_date DESC"
+	editionsSummarySQL = "SELECT summary.total, summary.first_date, summary.latest_date, recent.edition_date, recent.word, recent.cefr FROM ( SELECT COUNT(*) AS total"
 )
 
 func TestResolveDailyEditionStoredAndFallback(t *testing.T) {
@@ -174,6 +175,74 @@ func TestFetchDailyHistoryEmptyAndErrors(t *testing.T) {
 				}
 			} else if got == nil || len(got) != 0 || err != nil {
 				t.Errorf("FetchDailyHistory(%q, 1) = (%v, %v), want (empty slice, nil)", before, got, err)
+			}
+		})
+	}
+}
+
+func TestFetchEditionsSummary(t *testing.T) {
+	const today = "2026-11-29"
+	args := []driver.Value{today, today}
+	first := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	latest := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	cefr := "B2"
+	got, err := scriptedMySQL(t,
+		sqlRows(editionsSummarySQL, args, "total first_date latest_date edition_date word cefr",
+			[]driver.Value{int64(9), first, latest, latest, "sample", cefr},
+			[]driver.Value{int64(9), first, latest, latest.AddDate(0, 0, -1), "untagged", nil}),
+	).FetchEditionsSummary(t.Context(), today)
+	wantFirst, wantLatest := "2026-11-20", "2026-11-29"
+	want := &lexicon.EditionsSummary{
+		Total:      9,
+		FirstDate:  &wantFirst,
+		LatestDate: &wantLatest,
+		Recent: []lexicon.RecentEdition{
+			{Date: "2026-11-29", Word: "sample", CEFR: &cefr},
+			{Date: "2026-11-28", Word: "untagged"},
+		},
+	}
+	if diff := cmp.Diff(want, got); err != nil || diff != "" {
+		t.Errorf("FetchEditionsSummary(%q) = (%+v, %v), want expected summary (-want +got):\n%s", today, got, err, diff)
+	}
+}
+
+func TestFetchEditionsSummaryEmptyAndErrors(t *testing.T) {
+	const today = "2026-11-29"
+	args := []driver.Value{today, today}
+	date := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	dbErr := errors.New("editions summary unavailable")
+	summary := func() sqlStep {
+		return sqlRows(editionsSummarySQL, args, "total first_date latest_date edition_date word cefr",
+			[]driver.Value{int64(1), date, date, date, "sample", "B1"})
+	}
+	for _, tc := range []struct {
+		name, operation string
+		cause           error
+		steps           []sqlStep
+	}{
+		{"empty", "", nil, []sqlStep{
+			sqlRows(editionsSummarySQL, args, "total first_date latest_date edition_date word cefr",
+				[]driver.Value{int64(0), nil, nil, nil, nil, nil}),
+		}},
+		{"query", "query daily_editions summary", dbErr, []sqlStep{{query: editionsSummarySQL, args: args, err: dbErr}}},
+		{"scan", "scan daily_editions summary", errScanConversion, []sqlStep{
+			sqlRows(editionsSummarySQL, args, "total first_date latest_date edition_date word cefr",
+				[]driver.Value{"invalid", nil, nil, nil, nil, nil}),
+		}},
+		{"iteration", "iterate daily_editions summary", dbErr, []sqlStep{rowsWithError(summary(), dbErr)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := scriptedMySQL(t, tc.steps...).FetchEditionsSummary(t.Context(), today)
+			if tc.cause != nil {
+				checkStoreError(t, "FetchEditionsSummary", err, tc.operation, tc.cause)
+				if got != nil {
+					t.Errorf("FetchEditionsSummary(%q) = %+v, want nil on error", today, got)
+				}
+				return
+			}
+			want := &lexicon.EditionsSummary{Recent: []lexicon.RecentEdition{}}
+			if diff := cmp.Diff(want, got); err != nil || diff != "" {
+				t.Errorf("FetchEditionsSummary(%q) = (%+v, %v), want empty summary (-want +got):\n%s", today, got, err, diff)
 			}
 		})
 	}

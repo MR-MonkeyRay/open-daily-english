@@ -205,6 +205,29 @@ func TestMySQLFetchDatasetVersionLive(t *testing.T) {
 	}
 }
 
+func TestMySQLSnapshotCoreHeadwordsLive(t *testing.T) {
+	db := openLiveStore(t)
+	snap := liveSnapshot(t, db)
+	if snap.DailyPoolFallback {
+		t.Skip("seed database has no real daily-eligible core pool")
+	}
+	words, err := db.FetchWordsByIDs(t.Context(), snap.DailyWordIDs, false)
+	if err != nil {
+		t.Fatalf("FetchWordsByIDs(core IDs) error = %v", err)
+	}
+	if len(words) != len(snap.DailyWordIDs) {
+		t.Fatalf("fetched %d words for %d core IDs", len(words), len(snap.DailyWordIDs))
+	}
+	for _, word := range words {
+		if !snap.IsCoreHeadword(word.Word) {
+			t.Errorf("IsCoreHeadword(%q) = false for daily-eligible word ID %d", word.Word, word.ID)
+		}
+	}
+	if snap.IsCoreHeadword("odezznomatch987654321") {
+		t.Error("IsCoreHeadword(missing) = true, want false")
+	}
+}
+
 func TestMySQLFetchDailyHistoryLiveOrderingAndLimit(t *testing.T) {
 	db := openLiveStore(t)
 	snap := liveSnapshot(t, db)
@@ -229,6 +252,51 @@ func TestMySQLFetchDailyHistoryLiveOrderingAndLimit(t *testing.T) {
 		got, err := db.FetchDailyHistory(t.Context(), tc.before, tc.limit)
 		if diff := gocmp.Diff(tc.want, got); err != nil || diff != "" {
 			t.Errorf("FetchDailyHistory(%q, %d) = %v, want expected editions (-want +got):\n%s", tc.before, tc.limit, err, diff)
+		}
+	}
+}
+
+func TestMySQLFetchEditionsSummaryLiveBoundsAndRecent(t *testing.T) {
+	db := openLiveStore(t)
+	snap := liveSnapshot(t, db)
+	const today = "2017-12-08"
+	// Include more than seven eligible dates and one future date.
+	editions := make(map[string]lexicon.DailyEdition)
+	for day := 1; day <= 9; day++ {
+		date := fmt.Sprintf("2017-12-%02d", day)
+		resolved, err := db.ResolveDailyEdition(t.Context(), date, date, "UTC", "store-editions-summary-test", snap, false)
+		if err != nil || !resolved.Persisted || resolved.Edition.Date != date {
+			t.Fatalf("ResolveDailyEdition(%s) = (%+v, %v), want persisted edition", date, resolved, err)
+		}
+		editions[date] = resolved.Edition
+	}
+
+	got, err := db.FetchEditionsSummary(t.Context(), today)
+	if err != nil {
+		t.Fatalf("FetchEditionsSummary(%q) error = %v, want nil", today, err)
+	}
+	if got.Total < 8 || got.FirstDate == nil || got.LatestDate == nil {
+		t.Fatalf("FetchEditionsSummary(%q) = %+v, want at least 8 editions and non-empty bounds", today, got)
+	}
+	tomorrow, err := db.FetchEditionsSummary(t.Context(), "2017-12-09")
+	if err != nil || tomorrow.Total != got.Total+1 {
+		t.Errorf("advancing cutoff by one day = (%+v, %v), want exactly one more edition", tomorrow, err)
+	}
+	if *got.LatestDate != today || *got.FirstDate > "2017-12-01" {
+		t.Errorf("edition bounds = (%q, %q), want ordered bounds ending at %q", *got.FirstDate, *got.LatestDate, today)
+	}
+	if len(got.Recent) != 7 {
+		t.Fatalf("recent editions length = %d, want 7", len(got.Recent))
+	}
+	for i, item := range got.Recent {
+		date := fmt.Sprintf("2017-12-%02d", 8-i)
+		word := editions[date].Word
+		want := lexicon.RecentEdition{Date: date, Word: word.Word}
+		if word.CEFR != "" {
+			want.CEFR = &word.CEFR
+		}
+		if diff := gocmp.Diff(want, item); diff != "" {
+			t.Errorf("Recent[%d] (-want +got):\n%s", i, diff)
 		}
 	}
 }

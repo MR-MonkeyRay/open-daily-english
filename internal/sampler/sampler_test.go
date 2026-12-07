@@ -156,6 +156,68 @@ func TestSampleWordsCorePool(t *testing.T) {
 	}
 }
 
+func TestSnapshotCoreMembershipAndFallback(t *testing.T) {
+	snap := sampler.NewSnapshot(1, 3, 0, 0, "", []sampler.WordEntry{
+		{ID: 42, Headword: "zebra", DailyEligible: true}, {ID: 7, Headword: "tail"},
+		{ID: 11, Headword: "apple", DailyEligible: true},
+	}, nil)
+	if snap.DailyPoolFallback {
+		t.Fatal("DailyPoolFallback = true, want false for a proper subset")
+	}
+	for _, tc := range []struct {
+		headword string
+		want     bool
+	}{{"apple", true}, {"zebra", true}, {"tail", false}, {"Apple", false}, {"", false}} {
+		if got := snap.IsCoreHeadword(tc.headword); got != tc.want {
+			t.Errorf("IsCoreHeadword(%q) = %t, want %t", tc.headword, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		id   uint32
+		want bool
+	}{{11, true}, {42, true}, {7, false}, {99, false}} {
+		if got := snap.IsCoreWordID(tc.id); got != tc.want {
+			t.Errorf("IsCoreWordID(%d) = %t, want %t", tc.id, got, tc.want)
+		}
+	}
+
+	fallback := sampler.NewSnapshot(1, 2, 0, 0, "", []sampler.WordEntry{{ID: 1}, {ID: 2}}, nil)
+	if !fallback.DailyPoolFallback {
+		t.Error("DailyPoolFallback = false, want true when no word is eligible")
+	}
+	if fallback.IsCoreWordID(1) {
+		t.Error("IsCoreWordID(1) = true for fallback pool, want false")
+	}
+	if fallback.IsCoreHeadword("anything") {
+		t.Error("IsCoreHeadword(anything) = true for fallback pool, want false")
+	}
+	var nilSnapshot *sampler.Snapshot
+	if nilSnapshot.IsCoreHeadword("anything") {
+		t.Error("nil Snapshot.IsCoreHeadword(anything) = true, want false")
+	}
+
+	// Every word eligible: the core pool is the whole corpus, not a fallback.
+	allCore := sampler.NewSnapshot(1, 2, 0, 0, "", []sampler.WordEntry{
+		{ID: 2, DailyEligible: true}, {ID: 1, DailyEligible: true},
+	}, nil)
+	if allCore.DailyPoolFallback {
+		t.Error("DailyPoolFallback = true when every word is eligible, want false")
+	}
+	for _, tc := range []struct {
+		id   uint32
+		want bool
+	}{{1, true}, {2, true}, {3, false}} {
+		if got := allCore.IsCoreWordID(tc.id); got != tc.want {
+			t.Errorf("all-eligible IsCoreWordID(%d) = %t, want %t", tc.id, got, tc.want)
+		}
+	}
+
+	empty := sampler.NewSnapshot(1, 0, 0, 0, "", nil, nil)
+	if empty.DailyPoolFallback {
+		t.Error("empty snapshot DailyPoolFallback = true, want false")
+	}
+}
+
 func TestWordIndexPreservesFiltersAndStatistics(t *testing.T) {
 	snap := sampler.NewSnapshot(1, 4, 0, 0, "", []sampler.WordEntry{
 		{ID: 11, WordLen: 7, CEFR: "B2", POSMask: 1 | 2, Tags: []string{"ielts", "gre", "ielts"}, DailyEligible: true},
@@ -168,6 +230,7 @@ func TestWordIndexPreservesFiltersAndStatistics(t *testing.T) {
 		got, want []lexicon.TagStat
 	}{
 		{snap.CEFRStats, []lexicon.TagStat{{Name: "B2", Count: 2}, {Name: "a1", Count: 1}}},
+		{snap.CEFRStatsByCount, []lexicon.TagStat{{Name: "B2", Count: 2}, {Name: "a1", Count: 1}}},
 		{snap.POSStats, []lexicon.TagStat{{Name: "v", Count: 2}, {Name: "adj", Count: 1}, {Name: "n", Count: 1}}},
 		{snap.TagStats, []lexicon.TagStat{{Name: "ielts", Count: 3}, {Name: "gre", Count: 1}}},
 	} {
@@ -186,6 +249,72 @@ func TestWordIndexPreservesFiltersAndStatistics(t *testing.T) {
 		tc.filter.Count = 5
 		if diff := cmp.Diff([]uint32{tc.want}, snap.SampleWords(tc.filter)); diff != "" {
 			t.Errorf("SampleWords(%+v) mismatch (-want +got):\n%s", tc.filter, diff)
+		}
+	}
+}
+
+func TestCEFRStatsByCountPreservesMetaAlphabeticalOrder(t *testing.T) {
+	snap := sampler.NewSnapshot(1, 4, 0, 0, "", []sampler.WordEntry{
+		{ID: 1, CEFR: "A1"},
+		{ID: 2, CEFR: "B2"},
+		{ID: 3, CEFR: "B2"},
+		{ID: 4, CEFR: "B2"},
+	}, nil)
+	if diff := cmp.Diff([]lexicon.TagStat{{Name: "A1", Count: 1}, {Name: "B2", Count: 3}}, snap.CEFRStats); diff != "" {
+		t.Errorf("CEFRStats meta order differs (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]lexicon.TagStat{{Name: "B2", Count: 3}, {Name: "A1", Count: 1}}, snap.CEFRStatsByCount); diff != "" {
+		t.Errorf("CEFRStatsByCount differs (-want +got):\n%s", diff)
+	}
+}
+
+func TestWordIndexPrecomputesCorpusAggregates(t *testing.T) {
+	snap := sampler.NewSnapshot(1, 9, 0, 0, "", []sampler.WordEntry{
+		{ID: 1, WordLen: 4, Collins: 5, NGSLTier: "NGSL"},
+		{ID: 2, WordLen: 8, Collins: 5, NGSLTier: "NGSL"},
+		{ID: 3, WordLen: 5, Collins: 0, NGSLTier: "NAWL"},
+		{ID: 4, WordLen: 7, Collins: 0},
+		{ID: 5, WordLen: 3, Collins: 3},
+		{ID: 6, WordLen: 13, Collins: 2},
+		{ID: 7, WordLen: 8, Collins: 4},
+		{ID: 8, WordLen: 10, Collins: 1},
+		{ID: 9, WordLen: 0, Collins: 0},
+	}, nil)
+
+	for _, tc := range []struct {
+		name string
+		got  []lexicon.TagStat
+		want []lexicon.TagStat
+	}{
+		{
+			name: "ngsl tiers include missing as unlisted",
+			got:  snap.NGSLTierStats,
+			want: []lexicon.TagStat{{Name: "unlisted", Count: 6}, {Name: "NGSL", Count: 2}, {Name: "NAWL", Count: 1}},
+		},
+		{
+			name: "collins stars use names zero through five",
+			got:  snap.CollinsStarStats,
+			want: []lexicon.TagStat{{Name: "0", Count: 3}, {Name: "5", Count: 2}, {Name: "1", Count: 1}, {Name: "2", Count: 1}, {Name: "3", Count: 1}, {Name: "4", Count: 1}},
+		},
+		{
+			name: "word length buckets omit empty and invalid lengths",
+			got:  snap.WordLengthStats,
+			want: []lexicon.TagStat{{Name: "5-8", Count: 4}, {Name: "1-4", Count: 2}, {Name: "13+", Count: 1}, {Name: "9-12", Count: 1}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if diff := cmp.Diff(tc.want, tc.got); diff != "" {
+				t.Errorf("aggregate differs (-want +got):\n%s", diff)
+			}
+		})
+	}
+
+	empty := sampler.NewSnapshot(1, 0, 0, 0, "", nil, nil)
+	for name, got := range map[string][]lexicon.TagStat{
+		"ngsl": empty.NGSLTierStats, "collins": empty.CollinsStarStats, "word length": empty.WordLengthStats,
+	} {
+		if got == nil || len(got) != 0 {
+			t.Errorf("empty %s aggregate = %#v, want non-nil empty slice", name, got)
 		}
 	}
 }
