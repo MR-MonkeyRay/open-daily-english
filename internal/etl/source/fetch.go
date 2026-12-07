@@ -178,6 +178,11 @@ func Fetch(ctx context.Context, src Source, dataDir string, opts FetchOptions) (
 	}
 	size, copyErr := copyDownload(io.MultiWriter(part, hash), body, limit)
 	if copyErr == nil {
+		// CreateTemp makes the file 0600; cached corpora are not secret and the
+		// sidecar metadata is 0644, so give the archive the same mode.
+		copyErr = part.Chmod(0o644)
+	}
+	if copyErr == nil {
 		copyErr = part.Sync()
 	}
 	if closeErr := part.Close(); copyErr == nil {

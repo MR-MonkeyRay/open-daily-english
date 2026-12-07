@@ -62,6 +62,11 @@ func TestFetchPinnedSuccessAndCachedHit(t *testing.T) {
 	if got.Path != filepath.Join(dir, src.Filename) || got.SHA256 != src.SHA256 {
 		t.Fatalf("Fetch() = %#v", got)
 	}
+	if info, err := os.Stat(got.Path); err != nil {
+		t.Fatal(err)
+	} else if mode := info.Mode().Perm(); mode != 0o644 {
+		t.Fatalf("cached file mode = %o, want 644", mode)
+	}
 	server.Close()
 	if _, err := Fetch(t.Context(), src, dir, FetchOptions{}); err != nil {
 		t.Fatalf("cached Fetch: %v", err)
