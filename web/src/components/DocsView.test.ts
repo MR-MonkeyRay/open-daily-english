@@ -68,7 +68,7 @@ describe('DocsView.vue', () => {
     const metaText = metaCode.text();
     expect(metaText).toContain('"formats"');
     expect(metaText).not.toContain('"supported_formats"');
-    expect(metaText).toContain('"version": "v0.1.6"');
+    expect(metaText).toMatch(/"version": "v\d+\.\d+\.\d+"/);
     expect(metaText).toContain('"service": "open-daily-english"');
     expect(metaText).toContain('"cefr_levels"');
     expect(metaText).toContain('"attributions"');

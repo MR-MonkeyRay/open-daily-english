@@ -1,6 +1,6 @@
 # Open Daily English HTTP API 参考手册
 
-本文档定义 Open Daily English **`v0.1.6`** 的公共 HTTP API 契约，与仓库内的 OpenAPI 3.1 规范文件 [`api/openapi.yaml`](../api/openapi.yaml)（网关同步发布于 `GET /openapi.yaml`）完全对应。
+本文档定义 Open Daily English **`v0.2.0`** 的公共 HTTP API 契约，与仓库内的 OpenAPI 3.1 规范文件 [`api/openapi.yaml`](../api/openapi.yaml)（网关同步发布于 `GET /openapi.yaml`）完全对应。
 
 ## 目录
 
@@ -34,7 +34,7 @@
 
 | 响应头 | 示例值 | 说明 |
 | :--- | :--- | :--- |
-| `X-Service-Version` | `v0.1.6` | 当前运行的服务语义化版本号。 |
+| `X-Service-Version` | `v0.2.0` | 当前运行的服务语义化版本号。 |
 | `X-Dataset-Version` | `42` | 当前活跃内存词库快照对应的 `dataset_meta.version`（快照尚未就绪时省略；`/api/v1/stats` 同样实时读取最新词库快照版本）。 |
 | `X-Server-Timezone` | `Asia/Shanghai` | 服务端 IANA 时区名称。 |
 | `X-Request-ID` | `8f3b2c9a1d4e7f0a` | 请求追踪 ID（直连对端命中 `security.trusted_proxy_cidrs` 且传入单个 1–64 位 `[A-Za-z0-9._-]` 值时复用，否则由 Go 随机生成）。 |
@@ -493,7 +493,7 @@
 
 - **`GET /livez`**：进程存活探针，不访问数据库，始终返回 `200 OK` 与 `{"status":"ok"}`（`Cache-Control: no-store`）。
 - **`GET /readyz` 与 `GET /healthz`**（两者等价）：先检查内存词库快照，再执行带 `2s` 超时与进程内并发合并的数据库连通性探测（成功与失败结果均缓存复用 `1s`）：
-  - 就绪时返回 `200 OK`：`{"status":"ok","version":"v0.1.6","dataset_version":42,"server_timezone":"Asia/Shanghai"}`。
+  - 就绪时返回 `200 OK`：`{"status":"ok","version":"v0.2.0","dataset_version":42,"server_timezone":"Asia/Shanghai"}`。
   - 快照未加载、版本为 `0`、无词条或无名言时返回 `503 Dataset Not Ready`。快照就绪但数据库不可达时返回 `503 Database Unavailable`。
 - **`GET /metrics`**：以 Prometheus `text/plain; version=0.0.4`（`Cache-Control: no-store`）暴露以下 11 项指标（9 项 `ode_*` 与 2 项 `go_*`；Nginx 网关对 `/metrics` 固定返回 `404`，请直接抓取 `api-server` 监听端口如 `127.0.0.1:10621/metrics`）：
 

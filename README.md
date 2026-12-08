@@ -309,7 +309,7 @@ make test && make build-web
 
 ```text
 open-daily-english/
-├── VERSION                        # 单一权威语义化版本号（v0.1.6）
+├── VERSION                        # 单一权威语义化版本号
 ├── Makefile                       # 格式化、测试、构建、打包与 Compose 快捷入口
 ├── api/openapi.yaml               # OpenAPI 3.1.0 接口契约（网关同步发布于 /openapi.yaml）
 ├── docs/api.md                    # 完整 HTTP API 参考手册
