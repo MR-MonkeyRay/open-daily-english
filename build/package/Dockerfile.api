@@ -34,7 +34,7 @@ RUN ver="${VERSION:-$(tr -d '[:space:]' < VERSION)}" \
     -o /out/ \
     ./cmd/api-server ./cmd/ode-etl
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 ARG VERSION
 ARG GIT_COMMIT
