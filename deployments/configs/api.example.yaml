@@ -46,7 +46,7 @@ database:
   max_open_conns: 30
   # 连接池最大空闲连接数（非负整数 >= 0，建议小于等于 max_open_conns，示例：5、10、20）
   max_idle_conns: 10
-  # 单个连接最大复用存活时长（支持单位：s、m、h；示例：10m、15m、1h）
+  # 单个连接最大复用存活时长（<= 0 时自动重置为 15m；支持单位：s、m、h；示例：10m、15m、1h）
   conn_max_lifetime: 15m
   # 数据库建连、读、写超时时长（支持单位：ms、s、m；示例：3s、5s、10s）
   connect_timeout: 5s
@@ -75,7 +75,8 @@ lexicon:
 stats:
   # 是否采集公开页面所需的匿名聚合使用统计；关闭后请求路径为低成本空操作
   enabled: true
-  # 本地 JSON 原子持久化文件（权限 0600）；多副本部署时每个 API 实例必须使用独立文件。留空字符串表示仅保存在内存中
+  # 本地 JSON 原子持久化文件（权限 0600）；多副本部署时每个 API 实例必须使用独立文件。
+  # 宿主机本地非容器运行可改为 "./deployments/data/api/stats.json"；留空字符串表示仅保存在内存中
   data_file: "/var/lib/open-daily-english/stats.json"
   # 脏数据刷入 JSON 文件的间隔（最小 30s；写入失败时服务继续以内存模式运行并按指数退避重试）
   flush_interval: 5m
