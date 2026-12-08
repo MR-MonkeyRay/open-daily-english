@@ -127,16 +127,6 @@ docker compose run --rm --no-deps --entrypoint ode-etl api-server --mode increme
   ```
 - **优雅停机**：停机时 API 并行排空 HTTP 请求（默认 `8s`）与中断清理后台 ETL（最多 `15s`），随后执行最长 `3s` 的统计刷盘。Compose 已配置 `stop_grace_period: 30s`；裸 `docker stop` 请加 `-t 30`。
 
-### 从 v0.1.6 或更早版本升级
-
-同步最新 `deployments/docker-compose.yml` 与 `nginx/nginx.conf`，对照新配置模板补齐字段后在 `deployments/` 下执行：
-
-```bash
-docker compose pull && docker compose up -d --remove-orphans
-```
-
-启用 `bootstrap` 并挂载 `etl.yaml` 时，启动仅自动补齐增量迁移（含 `006`），不会重导已有词库；未挂载写配置时请通过一次性容器执行 `ode-etl --migrate-only`。从旧版 Python ETL 升级后，首次执行 Go 上游导入会因管线版本更新重新发布一次，此后恢复指纹跳过。
-
 ## 在线使用与集成示例
 
 ### Web 单页应用视图与快捷键
