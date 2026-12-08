@@ -1,0 +1,340 @@
+[
+  {
+    "input": "",
+    "output": {
+      "database": {
+        "host": "127.0.0.1",
+        "name": "open_daily_english",
+        "password": "",
+        "password_file": "",
+        "port": 3306,
+        "tls": null,
+        "user": "ode_etl_rw"
+      },
+      "etl": {
+        "data_dir": "/work/data",
+        "http_user_agent": null,
+        "init_schema": true,
+        "kaikki_jsonl_path": null,
+        "manythings_sha256": null,
+        "max_upstream_examples": null,
+        "max_upstream_words": null,
+        "mode": "seed",
+        "verify_after_import": true
+      }
+    }
+  },
+  {
+    "input": "# defaults\n",
+    "output": {
+      "database": {
+        "host": "127.0.0.1",
+        "name": "open_daily_english",
+        "password": "",
+        "password_file": "",
+        "port": 3306,
+        "tls": null,
+        "user": "ode_etl_rw"
+      },
+      "etl": {
+        "data_dir": "/work/data",
+        "http_user_agent": null,
+        "init_schema": true,
+        "kaikki_jsonl_path": null,
+        "manythings_sha256": null,
+        "max_upstream_examples": null,
+        "max_upstream_words": null,
+        "mode": "seed",
+        "verify_after_import": true
+      }
+    }
+  },
+  {
+    "input": "null",
+    "output": {
+      "database": {
+        "host": "127.0.0.1",
+        "name": "open_daily_english",
+        "password": "",
+        "password_file": "",
+        "port": 3306,
+        "tls": null,
+        "user": "ode_etl_rw"
+      },
+      "etl": {
+        "data_dir": "/work/data",
+        "http_user_agent": null,
+        "init_schema": true,
+        "kaikki_jsonl_path": null,
+        "manythings_sha256": null,
+        "max_upstream_examples": null,
+        "max_upstream_words": null,
+        "mode": "seed",
+        "verify_after_import": true
+      }
+    }
+  },
+  {
+    "error": "Top-level YAML root must be a mapping",
+    "input": "[]"
+  },
+  {
+    "error": "database must be a mapping, got list",
+    "input": "database: []"
+  },
+  {
+    "error": "Configuration fields must not be null (etl); comment out unused optional keys instead",
+    "input": "etl: null"
+  },
+  {
+    "error": "Invalid ETL configuration file: etl.yaml",
+    "input": "weird: ["
+  },
+  {
+    "error": "Unknown configuration keys: a, z",
+    "input": "z: 1\na: 2"
+  },
+  {
+    "error": "Unknown configuration keys: database.z",
+    "input": "database: {password: null, name: null, z: 1}"
+  },
+  {
+    "error": "Configuration fields must not be null (database.name, database.password); comment out unused optional keys instead",
+    "input": "database: {password: null, name: null}"
+  },
+  {
+    "error": "database.host must be a string, got int",
+    "input": "database: {host: 127, port: true}"
+  },
+  {
+    "error": "database.port must be an integer, got bool",
+    "input": "database: {port: true, host: 127}"
+  },
+  {
+    "error": "database.port out of range: 0",
+    "input": "database: {port: 0}"
+  },
+  {
+    "error": "database.port out of range: 65536",
+    "input": "database: {port: 65536}"
+  },
+  {
+    "error": "database.name must be non-empty",
+    "input": "database: {name: \" \"}"
+  },
+  {
+    "input": "database: {password: \" secret \", user: \" writer \", host: \" localhost \", port: 1}",
+    "output": {
+      "database": {
+        "host": "localhost",
+        "name": "open_daily_english",
+        "password": " secret ",
+        "password_file": "",
+        "port": 1,
+        "tls": null,
+        "user": "writer"
+      },
+      "etl": {
+        "data_dir": "/work/data",
+        "http_user_agent": null,
+        "init_schema": true,
+        "kaikki_jsonl_path": null,
+        "manythings_sha256": null,
+        "max_upstream_examples": null,
+        "max_upstream_words": null,
+        "mode": "seed",
+        "verify_after_import": true
+      }
+    }
+  },
+  {
+    "error": "database.password and database.password_file cannot both be set",
+    "input": "database: {password: x, password_file: y}"
+  },
+  {
+    "error": "database.tls.mode must be a string, got bool",
+    "input": "database: {tls: {mode: off}}"
+  },
+  {
+    "error": "Invalid database.tls.mode 'off': use disabled, skip-verify, or verify-full",
+    "input": "database: {tls: {mode: \"off\"}}"
+  },
+  {
+    "error": "database.tls.ca_file requires database.tls.mode verify-full",
+    "input": "database: {tls: {ca_file: x, server_name: z}}"
+  },
+  {
+    "error": "database.tls.server_name requires database.tls.mode verify-full",
+    "input": "database: {tls: {mode: skip-verify, server_name: z}}"
+  },
+  {
+    "error": "Configuration fields must not be null (etl.max_upstream_words); comment out unused optional keys instead",
+    "input": "etl: {max_upstream_words: null}"
+  },
+  {
+    "error": "Unsupported etl.mode 'FULL'; expected ['full', 'incremental', 'seed']",
+    "input": "etl: {mode: FULL}"
+  },
+  {
+    "input": "etl: {mode: \" full \", max_upstream_words: 7, max_upstream_examples: 3}",
+    "output": {
+      "database": {
+        "host": "127.0.0.1",
+        "name": "open_daily_english",
+        "password": "",
+        "password_file": "",
+        "port": 3306,
+        "tls": null,
+        "user": "ode_etl_rw"
+      },
+      "etl": {
+        "data_dir": "/work/data",
+        "http_user_agent": null,
+        "init_schema": true,
+        "kaikki_jsonl_path": null,
+        "manythings_sha256": null,
+        "max_upstream_examples": 3,
+        "max_upstream_words": 7,
+        "mode": "full",
+        "verify_after_import": true
+      }
+    }
+  },
+  {
+    "input": "etl: {mode: seed, mode: incremental, init_schema: off, verify_after_import: on}",
+    "output": {
+      "database": {
+        "host": "127.0.0.1",
+        "name": "open_daily_english",
+        "password": "",
+        "password_file": "",
+        "port": 3306,
+        "tls": null,
+        "user": "ode_etl_rw"
+      },
+      "etl": {
+        "data_dir": "/work/data",
+        "http_user_agent": null,
+        "init_schema": false,
+        "kaikki_jsonl_path": null,
+        "manythings_sha256": null,
+        "max_upstream_examples": null,
+        "max_upstream_words": null,
+        "mode": "incremental",
+        "verify_after_import": true
+      }
+    }
+  },
+  {
+    "error": "etl.max_upstream_words must be a positive integer",
+    "input": "etl: {max_upstream_words: 0, max_upstream_examples: -1}"
+  },
+  {
+    "error": "etl.max_upstream_examples must be a positive integer",
+    "input": "etl: {max_upstream_examples: -1}"
+  },
+  {
+    "input": "etl: {data_dir: \"\"}",
+    "output": {
+      "database": {
+        "host": "127.0.0.1",
+        "name": "open_daily_english",
+        "password": "",
+        "password_file": "",
+        "port": 3306,
+        "tls": null,
+        "user": "ode_etl_rw"
+      },
+      "etl": {
+        "data_dir": ".",
+        "http_user_agent": null,
+        "init_schema": true,
+        "kaikki_jsonl_path": null,
+        "manythings_sha256": null,
+        "max_upstream_examples": null,
+        "max_upstream_words": null,
+        "mode": "seed",
+        "verify_after_import": true
+      }
+    }
+  },
+  {
+    "input": "etl: {data_dir: relative/data, kaikki_jsonl_path: \" \", http_user_agent: \"  \"}",
+    "output": {
+      "database": {
+        "host": "127.0.0.1",
+        "name": "open_daily_english",
+        "password": "",
+        "password_file": "",
+        "port": 3306,
+        "tls": null,
+        "user": "ode_etl_rw"
+      },
+      "etl": {
+        "data_dir": "relative/data",
+        "http_user_agent": "",
+        "init_schema": true,
+        "kaikki_jsonl_path": " ",
+        "manythings_sha256": null,
+        "max_upstream_examples": null,
+        "max_upstream_words": null,
+        "mode": "seed",
+        "verify_after_import": true
+      }
+    }
+  },
+  {
+    "input": "etl: {kaikki_jsonl_path: \"\", http_user_agent: \"\"}",
+    "output": {
+      "database": {
+        "host": "127.0.0.1",
+        "name": "open_daily_english",
+        "password": "",
+        "password_file": "",
+        "port": 3306,
+        "tls": null,
+        "user": "ode_etl_rw"
+      },
+      "etl": {
+        "data_dir": "/work/data",
+        "http_user_agent": null,
+        "init_schema": true,
+        "kaikki_jsonl_path": null,
+        "manythings_sha256": null,
+        "max_upstream_examples": null,
+        "max_upstream_words": null,
+        "mode": "seed",
+        "verify_after_import": true
+      }
+    }
+  },
+  {
+    "error": "etl.manythings_sha256 must be 64 lowercase hexadecimal characters",
+    "input": "etl: {manythings_sha256: \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}"
+  },
+  {
+    "input": "etl: {manythings_sha256: \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "output": {
+      "database": {
+        "host": "127.0.0.1",
+        "name": "open_daily_english",
+        "password": "",
+        "password_file": "",
+        "port": 3306,
+        "tls": null,
+        "user": "ode_etl_rw"
+      },
+      "etl": {
+        "data_dir": "/work/data",
+        "http_user_agent": null,
+        "init_schema": true,
+        "kaikki_jsonl_path": null,
+        "manythings_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "max_upstream_examples": null,
+        "max_upstream_words": null,
+        "mode": "seed",
+        "verify_after_import": true
+      }
+    }
+  }
+]

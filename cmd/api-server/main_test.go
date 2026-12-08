@@ -10,6 +10,9 @@ import (
 	"log"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,6 +92,30 @@ func TestWarnIfDefaultDailySecretSalt(t *testing.T) {
 	}
 }
 
+func TestWarnIfStatsMemoryOnly(t *testing.T) {
+	var logs bytes.Buffer
+	setTestLogger(t, slog.NewJSONHandler(&logs, nil))
+
+	warnIfStatsMemoryOnly(config.StatsConfig{Enabled: true})
+	got := logs.String()
+	if strings.Count(got, "\n") != 1 || !strings.Contains(got, `"level":"WARN"`) ||
+		!strings.Contains(got, "counts are memory-only and will be lost on restart") ||
+		!strings.Contains(got, "Set stats.data_file to enable persistence") {
+		t.Errorf("warnIfStatsMemoryOnly(enabled without file) = %q, want one actionable WARN", got)
+	}
+
+	for _, cfg := range []config.StatsConfig{
+		{Enabled: false},
+		{Enabled: true, DataFile: "/var/lib/open-daily-english/stats.json"},
+	} {
+		logs.Reset()
+		warnIfStatsMemoryOnly(cfg)
+		if logs.Len() != 0 {
+			t.Errorf("warnIfStatsMemoryOnly(%+v) = %q, want no warning", cfg, logs.String())
+		}
+	}
+}
+
 func TestRunVersion(t *testing.T) {
 	for _, arg := range []string{"--version", "-version", "--version=true"} {
 		t.Run(arg, func(t *testing.T) {
@@ -107,6 +134,86 @@ func TestRunVersion(t *testing.T) {
 		t.Errorf("run(--version, failing writer) = %v, want %v", err, sentinel)
 	}
 	checkStdout(t, out.attempt, version.Current().String()+"\n")
+}
+
+func TestHealthcheckExitCode(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []int{http.StatusOK, http.StatusFound, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/readyz" {
+					t.Errorf("request = %s %s, want GET /readyz", r.Method, r.URL.Path)
+				}
+				if status == http.StatusFound {
+					http.Redirect(w, r, "/livez", status)
+					return
+				}
+				w.WriteHeader(status)
+			})
+			server := &httptest.Server{Listener: listenLoopback(t), Config: &http.Server{Handler: handler}}
+			server.Start()
+			defer server.Close()
+			_, port, err := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := writeTestConfig(t, fmt.Sprintf("server: {host: 0.0.0.0, port: %s}\n", port))
+			cmd := exec.CommandContext(t.Context(), executable, mainChildArg, "-healthcheck", "-config", path)
+			setChildCoverage(cmd)
+			output, err := cmd.CombinedOutput()
+			if status == http.StatusOK {
+				if err != nil || len(output) != 0 {
+					t.Errorf("api-server -healthcheck = (%v, %s), want exit 0 and no output", err, output)
+				}
+			} else {
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || exit.ExitCode() != 1 || !bytes.Contains(output, []byte(http.StatusText(status))) {
+					t.Errorf("api-server -healthcheck = (%v, %s), want exit 1 with %s", err, output, http.StatusText(status))
+				}
+			}
+		})
+	}
+}
+
+func TestHealthcheckBypassesDefaultProxy(t *testing.T) {
+	previous := http.DefaultTransport
+	transport := previous.(*http.Transport).Clone()
+	transport.Proxy = func(*http.Request) (*url.URL, error) {
+		return nil, errors.New("healthcheck consulted the proxy")
+	}
+	dialErr := errors.New("direct connection attempted")
+	transport.DialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
+		if addr != "api.internal:10621" {
+			return nil, fmt.Errorf("dialed %q, want api.internal:10621", addr)
+		}
+		return nil, dialErr
+	}
+	http.DefaultTransport = transport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+
+	cfg := config.Default()
+	cfg.Server.Host = "api.internal"
+	cfg.Server.Port = 10621
+	if err := runHealthcheck(t.Context(), cfg); !errors.Is(err, dialErr) {
+		t.Fatalf("runHealthcheck() = %v, want a direct connection attempt", err)
+	}
+}
+
+func TestHealthcheckURLWildcardHosts(t *testing.T) {
+	for _, tc := range []struct {
+		host, want string
+	}{
+		{host: "", want: "http://127.0.0.1:10621/readyz"},
+		{host: "0.0.0.0", want: "http://127.0.0.1:10621/readyz"},
+		{host: "::", want: "http://[::1]:10621/readyz"},
+	} {
+		if got := healthcheckURL(config.ServerConfig{Host: tc.host, Port: 10621}); got != tc.want {
+			t.Errorf("healthcheckURL(host %q) = %q, want %q", tc.host, got, tc.want)
+		}
+	}
 }
 
 type failedWriter struct {

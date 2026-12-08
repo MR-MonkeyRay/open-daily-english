@@ -23,15 +23,19 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/usagestats"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 	"github.com/google/go-cmp/cmp"
 )
 
 type memStore struct {
-	ping       func(context.Context) error
-	dailyErr   error
-	dailyCalls atomic.Int32
-	histErr    error
+	storeCalls      atomic.Int32
+	editionsCalls   atomic.Int32
+	editionsSummary func(context.Context, string) (*lexicon.EditionsSummary, error)
+	ping            func(context.Context) error
+	dailyErr        error
+	dailyCalls      atomic.Int32
+	histErr         error
 	// calendarDays holds the persisted editions, oldest first.
 	calendarDays []lexicon.CalendarDay
 	calendarErr  error
@@ -66,6 +70,7 @@ func newMemStore() *memStore {
 }
 
 func (m *memStore) Ping(ctx context.Context) error {
+	m.storeCalls.Add(1)
 	if m.ping != nil {
 		return m.ping(ctx)
 	}
@@ -78,6 +83,7 @@ func (m *memStore) ResolveDailyEdition(
 	_ *sampler.Snapshot,
 	includeExamples bool,
 ) (lexicon.DailyResolution, error) {
+	m.storeCalls.Add(1)
 	m.dailyCalls.Add(1)
 	if m.dailyErr != nil {
 		return lexicon.DailyResolution{}, m.dailyErr
@@ -101,6 +107,7 @@ func (m *memStore) ResolveDailyEdition(
 }
 
 func (m *memStore) FetchDailyHistory(_ context.Context, beforeDate string, _ int) ([]lexicon.DailyEdition, error) {
+	m.storeCalls.Add(1)
 	if m.histErr != nil {
 		return nil, m.histErr
 	}
@@ -112,7 +119,17 @@ func (m *memStore) FetchDailyHistory(_ context.Context, beforeDate string, _ int
 	}}, nil
 }
 
+func (m *memStore) FetchEditionsSummary(ctx context.Context, today string) (*lexicon.EditionsSummary, error) {
+	m.storeCalls.Add(1)
+	m.editionsCalls.Add(1)
+	if m.editionsSummary != nil {
+		return m.editionsSummary(ctx, today)
+	}
+	return &lexicon.EditionsSummary{Recent: []lexicon.RecentEdition{}}, nil
+}
+
 func (m *memStore) FetchDailyCalendar(_ context.Context, fromDate, toDate, maxDate string) (lexicon.DailyCalendar, error) {
+	m.storeCalls.Add(1)
 	m.calendarArgs = []string{fromDate, toDate, maxDate}
 	if m.calendarErr != nil {
 		return lexicon.DailyCalendar{}, m.calendarErr
@@ -134,6 +151,7 @@ func (m *memStore) FetchDailyCalendar(_ context.Context, fromDate, toDate, maxDa
 }
 
 func (m *memStore) FetchWordsByIDs(_ context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error) {
+	m.storeCalls.Add(1)
 	if m.wordsErr != nil {
 		return nil, m.wordsErr
 	}
@@ -150,6 +168,7 @@ func (m *memStore) FetchWordsByIDs(_ context.Context, ids []uint32, includeExamp
 }
 
 func (m *memStore) FetchQuotesByIDs(_ context.Context, ids []uint32) ([]lexicon.Quote, error) {
+	m.storeCalls.Add(1)
 	if m.quotesErr != nil {
 		return nil, m.quotesErr
 	}
@@ -163,6 +182,7 @@ func (m *memStore) FetchQuotesByIDs(_ context.Context, ids []uint32) ([]lexicon.
 }
 
 func (m *memStore) FetchWordByHeadword(_ context.Context, hw string, includeExamples bool) (*lexicon.Word, error) {
+	m.storeCalls.Add(1)
 	if m.lookupErr != nil {
 		return nil, m.lookupErr
 	}
@@ -178,6 +198,7 @@ func (m *memStore) FetchWordByHeadword(_ context.Context, hw string, includeExam
 }
 
 func (m *memStore) SearchWords(_ context.Context, query string, limit int) ([]lexicon.Word, error) {
+	m.storeCalls.Add(1)
 	if m.lookupErr != nil {
 		return nil, m.lookupErr
 	}
@@ -215,8 +236,12 @@ func (p memSnapProvider) Snapshot() *sampler.Snapshot { return p.snap }
 func (p memSnapProvider) SnapshotReloadFailures() uint64 { return p.reloadFailures }
 
 func buildMemSnapshot() *sampler.Snapshot {
+	return buildMemSnapshotVersion(5)
+}
+
+func buildMemSnapshotVersion(version uint64) *sampler.Snapshot {
 	return sampler.NewSnapshot(
-		5, 1, 1, 1, "2026-11-29T00:00:00Z",
+		version, 1, 1, 1, "2026-11-29T00:00:00Z",
 		[]sampler.WordEntry{{ID: 1, WordLen: 11, Collins: 3, CEFR: "C1", POSMask: 1, Tags: []string{"ielts"}, DailyEligible: true}},
 		[]sampler.QuoteEntry{{ID: 10, Category: "wisdom", CharLen: 24}},
 	)
@@ -225,10 +250,10 @@ func buildMemSnapshot() *sampler.Snapshot {
 func TestRandomWordsPool(t *testing.T) {
 	st := newMemStore()
 	st.words[2] = lexicon.Word{ID: 2, Word: "hobbledehoy", CEFR: "C2"}
-	snap := sampler.NewSnapshot(1, 2, 0, 0, "", []sampler.WordEntry{
+	snap := sampler.NewSnapshot(1, 2, 0, 1, "", []sampler.WordEntry{
 		{ID: 1, CEFR: "C1", DailyEligible: true},
 		{ID: 2, CEFR: "C2"},
-	}, nil)
+	}, []sampler.QuoteEntry{{ID: 10}})
 	clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
 	router := handler.New(st, memSnapProvider{snap: snap}, clk, handler.Options{}).Routes()
 	for _, tc := range []struct {
@@ -273,6 +298,160 @@ func TestRandomWordsPool(t *testing.T) {
 	}
 }
 
+func TestUsageStatsRequestRules(t *testing.T) {
+	clk := &usageTestClock{now: time.Date(2026, 11, 29, 12, 34, 0, 0, time.UTC)}
+	newMux := func(st *memStore, snap *sampler.Snapshot) (http.Handler, *usagestats.Collector) {
+		usage := usagestats.New(usagestats.Options{Enabled: true, Clock: clk})
+		return handler.New(st, memSnapProvider{snap: snap}, clk, handler.Options{UsageStats: usage}).Routes(), usage
+	}
+	endpointCount := func(t *testing.T, usage *usagestats.Collector, endpoint string) uint64 {
+		t.Helper()
+		summary := usage.Snapshot().Summarize("24h", clk.Now())
+		for _, item := range summary.ByEndpoint {
+			if item.Name == endpoint {
+				return item.Count
+			}
+		}
+		return 0
+	}
+
+	t.Run("GET 2xx and canonical format", func(t *testing.T) {
+		mux, usage := newMux(newMemStore(), buildMemSnapshot())
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/daily.yaml", nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if got := endpointCount(t, usage, "daily"); got != 1 {
+			t.Fatalf("daily count = %d, want 1", got)
+		}
+		summary := usage.Snapshot().Summarize("24h", clk.Now())
+		if len(summary.ByFormat) != 1 || summary.ByFormat[0].Name != "yaml" || summary.ByFormat[0].Count != 1 {
+			t.Fatalf("by_format = %+v, want yaml=1", summary.ByFormat)
+		}
+		calendar := httptest.NewRecorder()
+		mux.ServeHTTP(calendar, httptest.NewRequest(http.MethodGet, "/api/v1/daily/calendar", nil))
+		if got := endpointCount(t, usage, "daily_calendar"); got != 1 {
+			t.Fatalf("daily_calendar count = %d, want 1", got)
+		}
+	})
+
+	t.Run("HEAD errors and excluded routes", func(t *testing.T) {
+		mux, usage := newMux(newMemStore(), buildMemSnapshot())
+		first := httptest.NewRecorder()
+		mux.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/api/v1/dictionary/serendipity", nil))
+		conditional := httptest.NewRequest(http.MethodGet, "/api/v1/dictionary/serendipity", nil)
+		conditional.Header.Set("If-None-Match", first.Header().Get("ETag"))
+		conditionalRec := httptest.NewRecorder()
+		mux.ServeHTTP(conditionalRec, conditional)
+		if conditionalRec.Code != http.StatusNotModified {
+			t.Fatalf("conditional status = %d, want 304", conditionalRec.Code)
+		}
+		for _, tc := range []struct{ method, path string }{
+			{http.MethodHead, "/api/v1/daily"},
+			{http.MethodGet, "/api/v1/dictionary/missing"},
+			{http.MethodGet, "/api/v1/meta"},
+			{http.MethodGet, "/metrics"},
+			{http.MethodGet, "/livez"},
+		} {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		}
+		if got := usage.Snapshot().Summarize("24h", clk.Now()).TotalRequests; got != 1 {
+			t.Fatalf("total requests = %d, want 1 (only initial 200)", got)
+		}
+	})
+
+	t.Run("lookup alias merges and core gating", func(t *testing.T) {
+		clk.now = time.Date(2026, 11, 29, 12, 34, 0, 0, time.UTC)
+		properCore := sampler.NewSnapshot(1, 2, 0, 1, "", []sampler.WordEntry{
+			{ID: 1, DailyEligible: true}, {ID: 2},
+		}, []sampler.QuoteEntry{{ID: 10}})
+		mux, usage := newMux(newMemStore(), properCore)
+		for i, path := range []string{"/api/v1/dictionary/serendipity", "/api/v1/words/serendipity", "/api/v1/dictionary/serendipity"} {
+			if i == 2 {
+				clk.now = clk.now.Add(time.Hour)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		}
+		summary := usage.Snapshot().Summarize("24h", clk.Now())
+		if got := endpointCount(t, usage, "dictionary_lookup"); got != 3 {
+			t.Fatalf("dictionary_lookup count = %d, want 3", got)
+		}
+		if len(summary.HotWords) != 1 || summary.HotWords[0].Name != "serendipity" || summary.HotWords[0].Count != 3 {
+			t.Fatalf("hot words = %+v, want serendipity=3", summary.HotWords)
+		}
+		if summary.HotWords[0].CEFR == nil || *summary.HotWords[0].CEFR != "C1" {
+			t.Fatalf("hot word CEFR = %v, want C1", summary.HotWords[0].CEFR)
+		}
+
+		nonCoreStore := newMemStore()
+		nonCoreStore.words[2] = lexicon.Word{ID: 2, Word: "outsider", CEFR: "B2"}
+		mux, usage = newMux(nonCoreStore, properCore)
+		for i := range 3 {
+			if i == 2 {
+				clk.now = clk.now.Add(time.Hour)
+			}
+			mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/dictionary/outsider", nil))
+		}
+		if words := usage.Snapshot().Summarize("24h", clk.Now()).HotWords; len(words) != 0 {
+			t.Fatalf("non-core hot words = %+v, want none", words)
+		}
+
+		// No eligible word: core sampling falls back to all words, so lookups
+		// must not feed the hot-word list.
+		fallback := sampler.NewSnapshot(1, 1, 0, 1, "", []sampler.WordEntry{{ID: 1}}, []sampler.QuoteEntry{{ID: 10}})
+		mux, usage = newMux(newMemStore(), fallback)
+		for i := range 3 {
+			if i == 2 {
+				clk.now = clk.now.Add(time.Hour)
+			}
+			mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/dictionary/serendipity", nil))
+		}
+		if words := usage.Snapshot().Summarize("24h", clk.Now()).HotWords; len(words) != 0 {
+			t.Fatalf("fallback pool hot words = %+v, want none", words)
+		}
+	})
+
+	t.Run("random filters require non-empty response and are whitelisted", func(t *testing.T) {
+		clk.now = time.Date(2026, 11, 29, 12, 34, 0, 0, time.UTC)
+		st := newMemStore()
+		mux, usage := newMux(st, buildMemSnapshot())
+		for i := range 3 {
+			if i == 2 {
+				clk.now = clk.now.Add(time.Hour)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/words/random?cefr=C1&tag=ielts,unknown&seed=a", nil))
+		}
+		// Valid empty-result filters cross the threshold but must still not be recorded.
+		for i := range 3 {
+			if i == 2 {
+				clk.now = clk.now.Add(time.Hour)
+			}
+			mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/words/random?cefr=C2&tag=gre&seed=b", nil))
+		}
+		summary := usage.Snapshot().Summarize("24h", clk.Now())
+		if len(summary.HotFilters.CEFR) != 1 || summary.HotFilters.CEFR[0].Name != "C1" || summary.HotFilters.CEFR[0].Count != 3 {
+			t.Fatalf("CEFR filters = %+v, want C1=3", summary.HotFilters.CEFR)
+		}
+		if len(summary.HotFilters.Tags) != 1 || summary.HotFilters.Tags[0].Name != "ielts" || summary.HotFilters.Tags[0].Count != 3 {
+			t.Fatalf("tag filters = %+v, want ielts=3", summary.HotFilters.Tags)
+		}
+		for _, item := range summary.HotFilters.Tags {
+			if item.Name == "unknown" || item.Name == "gre" {
+				t.Fatalf("unexpected tag filter recorded: %+v", summary.HotFilters.Tags)
+			}
+		}
+	})
+}
+
+type usageTestClock struct {
+	now time.Time
+}
+
+func (c *usageTestClock) Now() time.Time       { return c.now }
+func (c *usageTestClock) TimezoneName() string { return "UTC" }
+
 func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
 	shLoc, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
@@ -315,21 +494,6 @@ func TestHandlerUnitRoutesValidationAndMiddlewares(t *testing.T) {
 
 	t.Run("healthz_healthy", func(t *testing.T) {
 		checkHealthy(t, get(mux, "/healthz"))
-	})
-
-	t.Run("snapshot_nil_returns_503", func(t *testing.T) {
-		unready := handler.New(st, memSnapProvider{snap: nil}, clk, handler.Options{}).Routes()
-		for _, tc := range []struct{ path, detail string }{
-			{"/api/v1/meta", "lexical snapshot is not initialized"},
-			{"/api/v1/daily", "dataset snapshot not initialized"},
-			{"/api/v1/daily/history", "dataset snapshot unavailable"},
-			{"/api/v1/words/random", "dataset snapshot unavailable"},
-			{"/api/v1/quotes/random", "dataset snapshot unavailable"},
-		} {
-			t.Run(tc.path, func(t *testing.T) {
-				checkProblem(t, get(unready, tc.path), http.StatusServiceUnavailable, "Snapshot Not Ready", tc.detail)
-			})
-		}
 	})
 
 	t.Run("client_error_details_unchanged", func(t *testing.T) {
@@ -775,13 +939,55 @@ func TestProbesWithNoSnapshot(t *testing.T) {
 	}
 	for _, probe := range []string{"/readyz", "/healthz"} {
 		rec := get(mux, probe)
-		checkProblem(t, rec, http.StatusServiceUnavailable, "Snapshot Not Ready", "The service is temporarily unavailable.")
+		checkProblem(t, rec, http.StatusServiceUnavailable, "Dataset Not Ready", "The service is temporarily unavailable.")
 		if got := rec.Header().Get("RateLimit-Limit"); got != "" {
 			t.Errorf("%s RateLimit-Limit = %q, want empty", probe, got)
 		}
 	}
-	if got := pings.Load(); got != 1 {
-		t.Errorf("readiness probes made %d pings, want 1 shared ping", got)
+	if got := pings.Load(); got != 0 {
+		t.Errorf("readiness probes made %d pings with no snapshot, want none", got)
+	}
+}
+
+func TestEmptyDataset(t *testing.T) {
+	words := []sampler.WordEntry{{ID: 1}}
+	quotes := []sampler.QuoteEntry{{ID: 10}}
+	for _, tc := range []struct {
+		name string
+		snap *sampler.Snapshot
+	}{
+		{"nil snapshot", nil},
+		{"empty database", sampler.NewSnapshot(0, 0, 0, 0, "", nil, nil)},
+		{"version zero", sampler.NewSnapshot(0, 1, 0, 1, "", words, quotes)},
+		{"missing word index", sampler.NewSnapshot(1, 1, 0, 1, "", nil, quotes)},
+		{"missing quotes", sampler.NewSnapshot(1, 1, 0, 1, "", words, nil)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := handler.New(newMemStore(), memSnapProvider{snap: tc.snap}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
+			for _, path := range []string{
+				"/readyz", "/healthz",
+				"/api/v1/daily.yaml", "/api/v1/daily/history", "/api/v1/daily/calendar",
+				"/api/v1/words/random", "/api/v1/quotes/random",
+				"/api/v1/dictionary?q=ser", "/api/v1/dictionary/serendipity.svg", "/api/v1/words/serendipity",
+			} {
+				t.Run(path, func(t *testing.T) {
+					checkProblem(t, get(mux, path), http.StatusServiceUnavailable, "Dataset Not Ready", "The service is temporarily unavailable.")
+				})
+			}
+			for _, path := range []string{"/api/v1/meta.yaml", "/api/v1/stats.json"} {
+				if rec := get(mux, path); tc.snap == nil {
+					checkProblem(t, rec, http.StatusServiceUnavailable, "Snapshot Not Ready", "lexical snapshot is not initialized")
+				} else if rec.Code != http.StatusOK {
+					t.Errorf("GET %s = %d, want 200", path, rec.Code)
+				}
+			}
+			if rec := get(mux, "/api/v1/unknown"); rec.Code != http.StatusNotFound {
+				t.Errorf("unknown route returned %d, want 404", rec.Code)
+			}
+			if rec := get(mux, "/metrics"); !strings.Contains(rec.Body.String(), "ode_readiness_probe_failures_total 2\n") {
+				t.Error("readiness failure counter did not count two probe failures")
+			}
+		})
 	}
 }
 
@@ -1014,12 +1220,12 @@ func TestRandomWordsNormalizesFiltersAndProjectsExamples(t *testing.T) {
 	st.words[2] = lexicon.Word{ID: 2, Word: "learn", CEFR: "B1"}
 	st.words[3] = lexicon.Word{ID: 3, Word: "slowly", CEFR: "B1"}
 	st.words[4] = lexicon.Word{ID: 4, Word: "explore", CEFR: "B2"}
-	snap := sampler.NewSnapshot(1, 4, 1, 0, "", []sampler.WordEntry{
+	snap := sampler.NewSnapshot(1, 4, 1, 1, "", []sampler.WordEntry{
 		{ID: 1, CEFR: "C1", POSMask: sampler.POSBitMap["n"]},
 		{ID: 2, CEFR: "B1", POSMask: sampler.POSBitMap["v"]},
 		{ID: 3, CEFR: "B1", POSMask: sampler.POSBitMap["adv"]},
 		{ID: 4, CEFR: "B2", POSMask: sampler.POSBitMap["v"]},
-	}, nil)
+	}, []sampler.QuoteEntry{{ID: 10}})
 	mux := handler.New(st, memSnapProvider{snap: snap}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
 	for _, tc := range []struct {
 		projection string
@@ -1053,9 +1259,9 @@ func TestRandomWordsNormalizesFiltersAndProjectsExamples(t *testing.T) {
 	}
 }
 
-func TestDictionaryLookupWithoutSnapshot(t *testing.T) {
+func TestDictionaryLookupNormalizesAndProjects(t *testing.T) {
 	st := newMemStore()
-	mux := handler.New(st, memSnapProvider{}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
+	mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
 	rec := get(mux, "/api/v1/dictionary/%20SERENDIPITY%20?include=zh&examples=false")
 	var body struct {
 		Data lexicon.Word
@@ -1070,7 +1276,7 @@ func TestDictionaryLookupWithoutSnapshot(t *testing.T) {
 	if diff := cmp.Diff(want, body.Data); diff != "" {
 		t.Errorf("GET projected dictionary entry = %+v, want %+v (-want +got):\n%s", body.Data, want, diff)
 	}
-	if body.Meta.DatasetVersion != 0 || body.Meta.Count != 1 {
-		t.Errorf("GET projected dictionary entry metadata = %+v, want dataset version 0 and count 1", body.Meta)
+	if body.Meta.DatasetVersion != 5 || body.Meta.Count != 1 {
+		t.Errorf("GET projected dictionary entry metadata = %+v, want dataset version 5 and count 1", body.Meta)
 	}
 }

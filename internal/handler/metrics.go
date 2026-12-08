@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/usagestats"
 )
 
 // Bucket boundaries are in seconds and cover both fast lookups and slow probes.
@@ -109,6 +111,13 @@ func (a *API) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeMetric(&out, "ode_dataset_version", "gauge", "Loaded dataset version, or zero without a snapshot.", version)
 	writeMetric(&out, "ode_snapshot_reload_failures_total", "counter", "Failed snapshot reload checks or loads.", a.mgr.SnapshotReloadFailures())
+	var usage usagestats.Metrics
+	if a.usageStats != nil {
+		usage = a.usageStats.Metrics()
+	}
+	writeMetric(&out, "ode_usage_stats_save_failures_total", "counter", "Failed usage statistics file saves.", usage.SaveFailures)
+	writeMetric(&out, "ode_usage_stats_load_failures_total", "counter", "Failed usage statistics file loads.", usage.LoadFailures)
+	writeMetric(&out, "ode_usage_stats_dropped_total", "counter", "Usage statistic increments dropped by validation or bounds.", usage.Dropped)
 
 	samples := []metrics.Sample{
 		{Name: "/sched/goroutines:goroutines"},

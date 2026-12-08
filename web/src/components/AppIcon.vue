@@ -28,12 +28,17 @@
 <script setup lang="ts">
 import {computed, type Component} from 'vue';
 import {
+  Activity,
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
   BookOpen,
   Braces,
   Calendar,
+  ChartArea,
+  ChartColumn,
+  ChartPie,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -41,8 +46,14 @@ import {
   Clock,
   Compass,
   Copy,
+  Database,
   ExternalLink,
   FileCode2,
+  Flame,
+  Hexagon,
+  Info,
+  Layers,
+  LayoutGrid,
   Moon,
   RefreshCw,
   Scale,
@@ -51,7 +62,10 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Sun,
+  Table2,
+  TrendingUp,
   Volume2,
   X,
 } from '@lucide/vue';
@@ -83,7 +97,21 @@ export type IconName =
   | 'compass'
   | 'file-code'
   | 'scale'
-  | 'sparkles';
+  | 'sparkles'
+  | 'chart-column'
+  | 'chart-area'
+  | 'chart-pie'
+  | 'layout-grid'
+  | 'hexagon'
+  | 'star'
+  | 'trending-up'
+  | 'flame'
+  | 'database'
+  | 'info'
+  | 'arrow-up-right'
+  | 'activity'
+  | 'layers'
+  | 'table';
 
 const ICON_MAP: Record<Exclude<IconName, 'github'>, Component> = {
   sun: Sun,
@@ -112,6 +140,20 @@ const ICON_MAP: Record<Exclude<IconName, 'github'>, Component> = {
   'file-code': FileCode2,
   scale: Scale,
   sparkles: Sparkles,
+  'chart-column': ChartColumn,
+  'chart-area': ChartArea,
+  'chart-pie': ChartPie,
+  'layout-grid': LayoutGrid,
+  hexagon: Hexagon,
+  star: Star,
+  'trending-up': TrendingUp,
+  flame: Flame,
+  database: Database,
+  info: Info,
+  'arrow-up-right': ArrowUpRight,
+  activity: Activity,
+  layers: Layers,
+  table: Table2,
 };
 
 const props = withDefaults(

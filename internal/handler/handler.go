@@ -19,6 +19,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/formatter"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/usagestats"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
@@ -44,6 +45,7 @@ var (
 		"/api/v1/words/random":   true,
 		"/api/v1/quotes/random":  true,
 		"/api/v1/meta":           true,
+		"/api/v1/stats":          true,
 	}
 )
 
@@ -63,6 +65,7 @@ type dataStore interface {
 		includeExamples bool,
 	) (lexicon.DailyResolution, error)
 	FetchDailyHistory(ctx context.Context, beforeDate string, days int) ([]lexicon.DailyEdition, error)
+	FetchEditionsSummary(ctx context.Context, today string) (*lexicon.EditionsSummary, error)
 	FetchDailyCalendar(ctx context.Context, fromDate, toDate, maxDate string) (lexicon.DailyCalendar, error)
 	FetchWordsByIDs(ctx context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error)
 	FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error)
@@ -84,6 +87,8 @@ type Options struct {
 	RateLimitEnabled     bool
 	RateLimitRPS         float64
 	RateLimitBurst       int
+	UsageStats           *usagestats.Collector
+	StatsRefreshInterval time.Duration
 }
 
 // API serves the auth-free public REST endpoints for Open Daily English.
@@ -98,6 +103,8 @@ type API struct {
 	health         healthState
 	dailyCache     dailyCache
 	metrics        apiMetrics
+	usageStats     *usagestats.Collector
+	stats          statsState
 }
 
 // New constructs an API handler wired to db, mgr, clk, and opts.
@@ -120,6 +127,9 @@ func New(
 	if opts.RateLimitEnabled {
 		lim = newIPLimiter(opts.RateLimitRPS, opts.RateLimitBurst)
 	}
+	if opts.StatsRefreshInterval <= 0 {
+		opts.StatsRefreshInterval = config.Default().Stats.RefreshInterval
+	}
 	return &API{
 		db:             db,
 		mgr:            mgr,
@@ -128,6 +138,8 @@ func New(
 		corsOrigin:     corsOrigin,
 		trustedProxies: opts.TrustedProxyPrefixes,
 		limiter:        lim,
+		usageStats:     opts.UsageStats,
+		stats:          statsState{interval: opts.StatsRefreshInterval},
 		metrics: apiMetrics{
 			requests:  make(map[requestSeries]uint64),
 			durations: make(map[string]*durationHistogram),
@@ -144,20 +156,42 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /readyz", a.handleReadyz)
 	mux.HandleFunc("GET /healthz", a.handleReadyz)
 	mux.HandleFunc("GET /api/v1/meta", a.handleMeta)
+	mux.HandleFunc("GET /api/v1/stats", a.handleStats)
 
-	mux.HandleFunc("GET /api/v1/daily", a.handleDaily)
-	mux.HandleFunc("GET /api/v1/daily/history", a.handleDailyHistory)
-	mux.HandleFunc("GET /api/v1/daily/calendar", a.handleDailyCalendar)
+	mux.HandleFunc("GET /api/v1/daily", a.requireDataset(a.handleDaily))
+	mux.HandleFunc("GET /api/v1/daily/history", a.requireDataset(a.handleDailyHistory))
+	mux.HandleFunc("GET /api/v1/daily/calendar", a.requireDataset(a.handleDailyCalendar))
 
-	mux.HandleFunc("GET /api/v1/words/random", a.handleRandomWords)
+	mux.HandleFunc("GET /api/v1/words/random", a.requireDataset(a.handleRandomWords))
 
-	mux.HandleFunc("GET /api/v1/quotes/random", a.handleRandomQuotes)
+	mux.HandleFunc("GET /api/v1/quotes/random", a.requireDataset(a.handleRandomQuotes))
 
-	mux.HandleFunc("GET /api/v1/dictionary", a.handleWordSearch)
-	mux.HandleFunc("GET /api/v1/dictionary/{word}", a.handleWordLookup)
-	mux.HandleFunc("GET /api/v1/words/{word}", a.handleWordLookup)
+	mux.HandleFunc("GET /api/v1/dictionary", a.requireDataset(a.handleWordSearch))
+	mux.HandleFunc("GET /api/v1/dictionary/{word}", a.requireDataset(a.handleWordLookup))
+	mux.HandleFunc("GET /api/v1/words/{word}", a.requireDataset(a.handleWordLookup))
 
 	return a.observeRequest(mux)
+}
+
+// requireDataset checks readiness once and passes the same snapshot to the data handler.
+func (a *API) requireDataset(next func(http.ResponseWriter, *http.Request, *sampler.Snapshot)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		snap := a.mgr.Snapshot()
+		if !datasetReady(snap) {
+			writeDatasetNotReady(w, r)
+			return
+		}
+		w.Header().Set("X-Dataset-Version", strconv.FormatUint(snap.Version, 10))
+		next(w, r, snap)
+	}
+}
+
+func datasetReady(snap *sampler.Snapshot) bool {
+	return snap != nil && snap.Version > 0 && snap.HasWords() && len(snap.Quotes) > 0
+}
+
+func writeDatasetNotReady(w http.ResponseWriter, r *http.Request) {
+	writeServerError(w, r, http.StatusServiceUnavailable, "Dataset Not Ready", "snapshot readiness", nil)
 }
 
 func pathExtFromContext(r *http.Request) string {
@@ -172,16 +206,17 @@ func (a *API) handleLivez(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (a *API) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	snap := a.mgr.Snapshot()
+	if !datasetReady(snap) {
+		writeDatasetNotReady(w, r)
+		return
+	}
 	if !a.databaseReady(r.Context()) {
 		// The shared probe has its own failure log; waiters only write a response.
 		writeServerError(w, r, http.StatusServiceUnavailable, "Database Unavailable", healthProbeOp, nil)
 		return
 	}
-	snap := a.mgr.Snapshot()
-	if snap == nil {
-		writeServerError(w, r, http.StatusServiceUnavailable, "Snapshot Not Ready", "snapshot readiness", nil)
-		return
-	}
+	w.Header().Set("X-Dataset-Version", strconv.FormatUint(snap.Version, 10))
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = fmt.Fprintf(w, `{"status":"ok","version":%q,"dataset_version":%d,"server_timezone":%q}`+"\n", version.Current().Version, snap.Version, a.clk.TimezoneName())
@@ -243,7 +278,7 @@ func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
 	renderResponse(w, r, format, env, formatter.Options{})
 }
 
-func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
+func (a *API) handleDaily(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
 	query := r.URL.Query()
 	if err := validateAllowedParams(query, "date", "include", "ipa_variant", "format", "theme", "select", "examples"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
@@ -254,6 +289,7 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "daily", format)
 
 	includeSet, ipaVar, includeEx, err := parseProjectionParams(query)
 	if err != nil {
@@ -280,12 +316,6 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 			)
 			return
 		}
-	}
-
-	snap := a.mgr.Snapshot()
-	if snap == nil {
-		formatter.WriteProblem(w, http.StatusServiceUnavailable, "Snapshot Not Ready", "dataset snapshot not initialized")
-		return
 	}
 
 	resolved, err := a.resolveDailyEdition(r.Context(), targetDate, today, snap, includeEx)
@@ -315,7 +345,7 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
+func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
 	query := r.URL.Query()
 	if err := validateAllowedParams(query, "days", "before", "format"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
@@ -326,6 +356,7 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "daily_history", format)
 
 	now := a.clk.Now()
 	today := clock.FormatDate(now)
@@ -346,12 +377,6 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	snap := a.mgr.Snapshot()
-	if snap == nil {
-		formatter.WriteProblem(w, http.StatusServiceUnavailable, "Snapshot Not Ready", "dataset snapshot unavailable")
-		return
-	}
-
 	if before == today {
 		a.warmUpToday(r, today, snap, "Daily history warm-up failed")
 	}
@@ -367,7 +392,7 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request) {
 	renderResponse(w, r, format, lexicon.Envelope{Data: items, Meta: meta}, formatter.Options{})
 }
 
-func (a *API) handleDailyCalendar(w http.ResponseWriter, r *http.Request) {
+func (a *API) handleDailyCalendar(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
 	query := r.URL.Query()
 	if err := validateAllowedParams(query, "month", "format"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
@@ -378,6 +403,7 @@ func (a *API) handleDailyCalendar(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "daily_calendar", format)
 
 	now := a.clk.Now()
 	today := clock.FormatDate(now)
@@ -394,12 +420,6 @@ func (a *API) handleDailyCalendar(w http.ResponseWriter, r *http.Request) {
 	}
 	fromDate := month + "-01"
 	toDate := min(clock.FormatDate(monthStart.AddDate(0, 1, -1)), today)
-
-	snap := a.mgr.Snapshot()
-	if snap == nil {
-		formatter.WriteProblem(w, http.StatusServiceUnavailable, "Snapshot Not Ready", "dataset snapshot unavailable")
-		return
-	}
 
 	if month == currentMonth {
 		a.warmUpToday(r, today, snap, "Daily calendar warm-up failed")
@@ -425,7 +445,7 @@ func (a *API) warmUpToday(r *http.Request, today string, snap *sampler.Snapshot,
 	}
 }
 
-func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
+func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
 	query := r.URL.Query()
 	if err := validateAllowedParams(
 		query,
@@ -441,6 +461,7 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "random_words", format)
 
 	pool, specified := query["pool"]
 	if specified && (len(pool) != 1 || (pool[0] != "core" && pool[0] != "all")) {
@@ -491,12 +512,6 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	snap := a.mgr.Snapshot()
-	if snap == nil {
-		formatter.WriteProblem(w, http.StatusServiceUnavailable, "Snapshot Not Ready", "dataset snapshot unavailable")
-		return
-	}
-
 	seed := strings.TrimSpace(query.Get("seed"))
 	ids := snap.SampleWords(sampler.WordFilter{
 		CoreOnly: coreOnly,
@@ -514,6 +529,12 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeServerError(w, r, http.StatusInternalServerError, "Word Query Error", "random words query", err)
 		return
+	}
+	if len(words) > 0 {
+		if u := usageForRequest(r); u != nil {
+			u.event.CEFR = mapKeys(cefrSet)
+			u.event.Tags = mapKeys(tagSet)
+		}
 	}
 	for i := range words {
 		words[i] = lexicon.ProjectWord(words[i], includeSet, ipaVar)
@@ -533,7 +554,7 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
+func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
 	query := r.URL.Query()
 	if err := validateAllowedParams(query, "count", "seed", "category", "min_len", "max_len", "format", "theme", "select"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
@@ -544,6 +565,7 @@ func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "random_quotes", format)
 
 	count, err := parseIntParam(query, "count", 1, 1, 20)
 	if err != nil {
@@ -562,12 +584,6 @@ func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request) {
 	}
 	if maxLen > 0 && minLen > maxLen {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Length Range", "min_len cannot exceed max_len")
-		return
-	}
-
-	snap := a.mgr.Snapshot()
-	if snap == nil {
-		formatter.WriteProblem(w, http.StatusServiceUnavailable, "Snapshot Not Ready", "dataset snapshot unavailable")
 		return
 	}
 
@@ -612,7 +628,7 @@ func countASCIILetters(s string) int {
 	return n
 }
 
-func (a *API) handleWordSearch(w http.ResponseWriter, r *http.Request) {
+func (a *API) handleWordSearch(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
 	query := r.URL.Query()
 	if err := validateAllowedParams(query, "q", "limit", "ipa_variant"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
@@ -623,6 +639,7 @@ func (a *API) handleWordSearch(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "dictionary_search", format)
 
 	rawQ := strings.TrimSpace(query.Get("q"))
 	if countASCIILetters(rawQ) < 3 {
@@ -657,18 +674,13 @@ func (a *API) handleWordSearch(w http.ResponseWriter, r *http.Request) {
 		projected = append(projected, lexicon.ProjectWord(item, includeSet, ipaVar))
 	}
 
-	var ver uint64
-	if snap := a.mgr.Snapshot(); snap != nil {
-		ver = snap.Version
-	}
-
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	now := a.clk.Now()
-	meta := a.buildMeta(now, ver, len(projected), "", "")
+	meta := a.buildMeta(now, snap.Version, len(projected), "", "")
 	renderResponse(w, r, format, lexicon.Envelope{Data: projected, Meta: meta}, formatter.Options{})
 }
 
-func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
+func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
 	query := r.URL.Query()
 	if err := validateAllowedParams(query, "include", "examples", "ipa_variant", "format", "theme"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
@@ -689,16 +701,12 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
 		writeNegotiationProblem(w, err)
 		return
 	}
+	setUsageRoute(r, "dictionary_lookup", format)
 
 	includeSet, ipaVar, includeEx, err := parseProjectionParams(query)
 	if err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Projection Parameter", err.Error())
 		return
-	}
-
-	var ver uint64
-	if snap := a.mgr.Snapshot(); snap != nil {
-		ver = snap.Version
 	}
 
 	item, err := a.db.FetchWordByHeadword(r.Context(), rawParam, includeEx)
@@ -710,11 +718,16 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request) {
 		formatter.WriteProblem(w, http.StatusNotFound, "Word Not Found", fmt.Sprintf("no entry matched %q", rawParam))
 		return
 	}
+	if u := usageForRequest(r); u != nil {
+		if snap.IsCoreWordID(item.ID) {
+			u.event.Word = &usagestats.WordHit{Headword: item.Word, CEFR: item.CEFR}
+		}
+	}
 
 	projected := lexicon.ProjectWord(*item, includeSet, ipaVar)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	now := a.clk.Now()
-	meta := a.buildMeta(now, ver, 1, "", "")
+	meta := a.buildMeta(now, snap.Version, 1, "", "")
 	renderResponse(w, r, format, lexicon.Envelope{Data: &projected, Meta: meta}, formatter.Options{
 		Theme: query.Get("theme"),
 	})
@@ -907,6 +920,17 @@ func parseCSVSet(raw string) map[string]bool {
 		if s != "" {
 			out[s] = true
 		}
+	}
+	return out
+}
+
+func mapKeys(set map[string]bool) []string {
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for key := range set {
+		out = append(out, key)
 	}
 	return out
 }

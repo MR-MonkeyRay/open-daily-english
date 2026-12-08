@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Open Daily English">
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="#0f766e"/>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#1d4ed8"/>
   <path d="M14 21c0-2.2 1.8-4 4-4h10c2.2 0 4 1.8 4 4v25c-1.8-1.4-4-2-6.5-2H18c-2.2 0-4-1.8-4-4V21z" fill="#ffffff"/>
-  <path d="M50 21c0-2.2-1.8-4-4-4H36c-2.2 0-4 1.8-4 4v25c1.8-1.4 4-2 6.5-2H46c2.2 0 4-1.8 4-4V21z" fill="#e6fffa"/>
-  <line x1="32" y1="20" x2="32" y2="46" stroke="#0f766e" stroke-width="2.5" stroke-linecap="round"/>
-  <line x1="19" y1="25" x2="27" y2="25" stroke="#0f766e" stroke-width="2.5" stroke-linecap="round"/>
-  <line x1="19" y1="31" x2="27" y2="31" stroke="#0f766e" stroke-width="2.5" stroke-linecap="round"/>
-  <line x1="19" y1="37" x2="25" y2="37" stroke="#0f766e" stroke-width="2.5" stroke-linecap="round"/>
-  <line x1="37" y1="25" x2="45" y2="25" stroke="#0f766e" stroke-width="2.5" stroke-linecap="round"/>
-  <line x1="37" y1="31" x2="45" y2="31" stroke="#0f766e" stroke-width="2.5" stroke-linecap="round"/>
-  <line x1="37" y1="37" x2="43" y2="37" stroke="#0f766e" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M50 21c0-2.2-1.8-4-4-4H36c-2.2 0-4 1.8-4 4v25c1.8-1.4 4-2 6.5-2H46c2.2 0 4-1.8 4-4V21z" fill="#eff6ff"/>
+  <line x1="32" y1="20" x2="32" y2="46" stroke="#1d4ed8" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="19" y1="25" x2="27" y2="25" stroke="#1d4ed8" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="19" y1="31" x2="27" y2="31" stroke="#1d4ed8" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="19" y1="37" x2="25" y2="37" stroke="#1d4ed8" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="37" y1="25" x2="45" y2="25" stroke="#1d4ed8" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="37" y1="31" x2="45" y2="31" stroke="#1d4ed8" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="37" y1="37" x2="43" y2="37" stroke="#1d4ed8" stroke-width="2.5" stroke-linecap="round"/>
 </svg>

@@ -1,4 +1,4 @@
-// The api-server command runs the stateless HTTP API service for Open Daily English.
+// The api-server command runs the HTTP API service for Open Daily English.
 package main
 
 import (
@@ -8,16 +8,19 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/MR-MonkeyRay/open-daily-english/internal/bootstrap"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/usagestats"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
@@ -40,11 +43,18 @@ func warnIfDefaultDailySecretSalt(salt string) {
 	}
 }
 
+func warnIfStatsMemoryOnly(cfg config.StatsConfig) {
+	if cfg.Enabled && cfg.DataFile == "" {
+		slog.Warn("Usage statistics are enabled without stats.data_file; counts are memory-only and will be lost on restart. Set stats.data_file to enable persistence.")
+	}
+}
+
 func run(ctx context.Context, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("api-server", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	configPath := fs.String("config", defaultConfigPath(), "Path to YAML configuration file")
 	showVersion := fs.Bool("version", false, "Print version information and exit")
+	healthcheck := fs.Bool("healthcheck", false, "Check /readyz and exit")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
@@ -62,8 +72,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
+	if *healthcheck {
+		return runHealthcheck(ctx, cfg)
+	}
 
 	warnIfDefaultDailySecretSalt(cfg.Lexicon.DailySecretSalt)
+	warnIfStatsMemoryOnly(cfg.Stats)
 
 	clk, err := clock.New(cfg.Server.Timezone)
 	if err != nil {
@@ -95,24 +109,75 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		)
 	}
 
+	etlExecutor := bootstrap.CommandExecutor{Stderr: os.Stderr}
+	bootstrapResult, bootstrapErr := bootstrap.Prepare(ctx, cfg.Bootstrap, etlExecutor)
+	if ctx.Err() != nil {
+		return nil
+	}
+
 	mgr := store.NewReloader(db, clk, cfg.Lexicon.DailySecretSalt, cfg.Lexicon.ReloadPollInterval)
 	if err := mgr.Init(ctx); err != nil {
-		return fmt.Errorf("load initial snapshot: %w", err)
+		if errors.Is(bootstrapErr, bootstrap.ErrLockBusy) {
+			return fmt.Errorf("load initial snapshot (ETL lock busy; wait for the running import, then restart the API): %w", err)
+		}
+		return fmt.Errorf("load initial snapshot (mount etl.yaml for automatic bootstrap or run ode-etl manually): %w", err)
 	}
-	// Stop the reloader whenever run returns, not only when the caller cancels;
-	// this deferred cancel runs before the database is closed.
+	if errors.Is(bootstrapErr, bootstrap.ErrLockBusy) {
+		snap := mgr.Snapshot()
+		if snap.Version == 0 || !snap.HasWords() || len(snap.Quotes) == 0 {
+			return errors.New("no published dataset is ready and the ETL lock is busy; wait for the running import, then restart the API")
+		}
+	}
+	// Inherit the signal context so the ETL child gets SIGINT as soon as
+	// shutdown begins, while HTTP requests drain. Also stop workers on
+	// other exits before closing the database.
 	workerCtx, stopWorkers := context.WithCancel(ctx)
-	defer stopWorkers()
+	var upstreamDone <-chan struct{}
+	defer func() {
+		stopWorkers()
+		if upstreamDone != nil {
+			// Outlast CommandExecutor's 15s cleanup window.
+			select {
+			case <-upstreamDone:
+			case <-time.After(16 * time.Second):
+				slog.Warn("Timed out waiting for background upstream import to stop")
+			}
+		}
+	}()
 	mgr.Start(workerCtx)
+	if bootstrapResult.UpstreamPending {
+		upstreamDone = bootstrap.StartUpstream(workerCtx, cfg.Bootstrap, etlExecutor, mgr)
+	}
+
+	stats := usagestats.New(usagestats.Options{
+		Enabled:              cfg.Stats.Enabled,
+		Clock:                clk,
+		DataFile:             cfg.Stats.DataFile,
+		FlushInterval:        cfg.Stats.FlushInterval,
+		RetentionDays:        cfg.Stats.RetentionDays,
+		HourlyRetentionHours: cfg.Stats.HourlyRetentionHours,
+	})
+	go stats.RunFlusher(workerCtx)
+	defer func() {
+		// On the shutdown path, HTTP has drained before this runs. The DB
+		// close is deferred earlier, so it runs after the final save attempt.
+		stopWorkers()
+		if err := flushUsageStats(stats.Flush, 3*time.Second); err != nil {
+			slog.Warn("Final usage statistics flush failed", "error", err)
+		}
+	}()
 
 	api := handler.New(db, mgr, clk, handler.Options{
 		Salt:                 cfg.Lexicon.DailySecretSalt,
+		UsageStats:           stats,
+		StatsRefreshInterval: cfg.Stats.RefreshInterval,
 		CORSAllowOrigin:      cfg.Security.CORSAllowOrigin,
 		TrustedProxyPrefixes: cfg.Security.TrustedProxyPrefixes,
 		RateLimitEnabled:     cfg.Security.RateLimit.Enabled,
 		RateLimitRPS:         cfg.Security.RateLimit.RequestsPerSecond,
 		RateLimitBurst:       cfg.Security.RateLimit.Burst,
 	})
+	go api.RunStatsRefresher(workerCtx)
 
 	srv := &http.Server{
 		Addr:              cfg.Server.ListenAddr(),
@@ -153,6 +218,62 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			_ = srv.Close()
 		}
 		return err
+	}
+}
+
+func runHealthcheck(ctx context.Context, cfg config.Config) error {
+	url := healthcheckURL(cfg.Server)
+	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(checkCtx, http.MethodGet, url, nil)
+	if err != nil {
+		return fmt.Errorf("create healthcheck request: %w", err)
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("GET %s: %w", url, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return fmt.Errorf("GET %s: status %s", url, resp.Status)
+	}
+	if err := resp.Body.Close(); err != nil {
+		return fmt.Errorf("close GET %s response: %w", url, err)
+	}
+	return nil
+}
+
+func healthcheckURL(server config.ServerConfig) string {
+	host := server.Host
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	return "http://" + net.JoinHostPort(host, fmt.Sprint(server.Port)) + "/readyz"
+}
+
+// Bound process shutdown even if a filesystem syscall inside Flush stalls.
+func flushUsageStats(flush func(context.Context) error, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- flush(ctx) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

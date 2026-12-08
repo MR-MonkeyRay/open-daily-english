@@ -43,6 +43,15 @@ func TestLoadDeploymentExampleConfigAndDSN(t *testing.T) {
 	if got, want := cfg.Lexicon.ReloadPollInterval, 60*time.Second; got != want {
 		t.Errorf("cfg.Lexicon.ReloadPollInterval = %v, want %v", got, want)
 	}
+	if got, want := cfg.Stats.FlushInterval, 5*time.Minute; got != want {
+		t.Errorf("cfg.Stats.FlushInterval = %v, want %v", got, want)
+	}
+	if got, want := cfg.Stats.RefreshInterval, 10*time.Minute; got != want {
+		t.Errorf("cfg.Stats.RefreshInterval = %v, want %v", got, want)
+	}
+	if !cfg.Stats.Enabled || cfg.Stats.DataFile != "/var/lib/open-daily-english/stats.json" || cfg.Stats.RetentionDays != 400 || cfg.Stats.HourlyRetentionHours != 168 {
+		t.Errorf("cfg.Stats = %+v, want enabled file-backed example with default retention", cfg.Stats)
+	}
 	db := parseDSN(t, cfg.Database)
 	if db.DBName != "open_daily_english" || db.TLS != nil {
 		t.Error("the example must select open_daily_english with TLS disabled by default")
@@ -55,6 +64,108 @@ func TestLoadPathErrors(t *testing.T) {
 	}
 	if _, err := config.Load(filepath.Join(t.TempDir(), "nonexistent.yaml")); err == nil {
 		t.Error("config.Load(missing) succeeded, want error")
+	}
+}
+
+func TestDefaultStatsConfig(t *testing.T) {
+	cfg := config.Default()
+	want := config.StatsConfig{
+		Enabled:              true,
+		FlushInterval:        5 * time.Minute,
+		RefreshInterval:      10 * time.Minute,
+		RetentionDays:        400,
+		HourlyRetentionHours: 168,
+	}
+	if diff := cmp.Diff(want, cfg.Stats); diff != "" {
+		t.Errorf("default stats config mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestDefaultBootstrapConfig(t *testing.T) {
+	cfg := config.Default()
+	want := config.BootstrapConfig{
+		Enabled:     true,
+		Mode:        "full",
+		ETLCommand:  "/usr/local/bin/ode-etl",
+		ETLConfig:   "/etc/open-daily-english/etl.yaml",
+		LockTimeout: 10 * time.Minute,
+	}
+	if diff := cmp.Diff(want, cfg.Bootstrap); diff != "" {
+		t.Errorf("default bootstrap config mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoadBootstrapConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "api.yaml")
+	writeTestFile(t, path, []byte(`bootstrap:
+  enabled: false
+  mode: incremental
+  etl_command: /tmp/ode-etl
+  etl_config: /tmp/etl.yaml
+  lock_timeout: 25s
+`))
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("config.Load() failed: %v", err)
+	}
+	want := config.BootstrapConfig{Enabled: false, Mode: "incremental", ETLCommand: "/tmp/ode-etl", ETLConfig: "/tmp/etl.yaml", LockTimeout: 25 * time.Second}
+	if diff := cmp.Diff(want, cfg.Bootstrap); diff != "" {
+		t.Errorf("bootstrap config mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestBootstrapConfigValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml, want string
+	}{
+		{name: "mode", yaml: "bootstrap: {mode: delta}\n", want: "bootstrap.mode"},
+		{name: "command", yaml: `bootstrap: {etl_command: ""}` + "\n", want: "bootstrap.etl_command"},
+		{name: "config", yaml: `bootstrap: {etl_config: ""}` + "\n", want: "bootstrap.etl_config"},
+		{name: "timeout", yaml: "bootstrap: {lock_timeout: -1s}\n", want: "bootstrap.lock_timeout"},
+		{name: "unknown", yaml: "bootstrap: {extra: true}\n", want: "field extra not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "api.yaml")
+			writeTestFile(t, path, []byte(tc.yaml))
+			if _, err := config.Load(path); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("config.Load() error = %v, want text %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestStatsConfigBounds(t *testing.T) {
+	tests := []struct {
+		name                 string
+		retentionDays        int
+		hourlyRetentionHours int
+		wantErr              string
+	}{
+		{name: "minimums", retentionDays: 366, hourlyRetentionHours: 144},
+		{name: "maximums", retentionDays: 3660, hourlyRetentionHours: 744},
+		{name: "days below minimum", retentionDays: 365, hourlyRetentionHours: 168, wantErr: "stats.retention_days must be at least 366"},
+		{name: "days above maximum", retentionDays: 3661, hourlyRetentionHours: 168, wantErr: "stats.retention_days must be at most 3660"},
+		{name: "hours below minimum", retentionDays: 400, hourlyRetentionHours: 143, wantErr: "stats.hourly_retention_hours must be at least 144"},
+		{name: "hours above maximum", retentionDays: 400, hourlyRetentionHours: 745, wantErr: "stats.hourly_retention_hours must be at most 744"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Stats.FlushInterval = 30 * time.Second
+			cfg.Stats.RefreshInterval = time.Minute
+			cfg.Stats.RetentionDays = tc.retentionDays
+			cfg.Stats.HourlyRetentionHours = tc.hourlyRetentionHours
+			err := cfg.Validate()
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Config.Validate() rejected documented bounds: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("Config.Validate() error = %v, want text %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -256,6 +367,36 @@ security:
 		{
 			name:    "enabled_rate_limit_with_infinite_rate_rejected",
 			yaml:    "security:\n  rate_limit: {enabled: true, requests_per_second: .inf, burst: 1}\n",
+			wantErr: true,
+		},
+		{
+			name:    "stats_flush_interval_too_short",
+			yaml:    "stats:\n  flush_interval: 29s\n",
+			wantErr: true,
+		},
+		{
+			name:    "stats_refresh_interval_too_short",
+			yaml:    "stats:\n  refresh_interval: 59s\n",
+			wantErr: true,
+		},
+		{
+			name:    "stats_retention_days_too_short",
+			yaml:    "stats:\n  retention_days: 365\n",
+			wantErr: true,
+		},
+		{
+			name:    "stats_retention_days_too_long",
+			yaml:    "stats:\n  retention_days: 3661\n",
+			wantErr: true,
+		},
+		{
+			name:    "stats_hourly_retention_too_short",
+			yaml:    "stats:\n  hourly_retention_hours: 143\n",
+			wantErr: true,
+		},
+		{
+			name:    "stats_hourly_retention_too_long",
+			yaml:    "stats:\n  hourly_retention_hours: 745\n",
 			wantErr: true,
 		},
 	}

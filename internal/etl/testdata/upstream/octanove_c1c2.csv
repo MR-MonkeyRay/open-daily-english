@@ -1,0 +1,9 @@
+word,cefr,note
+tieword,C1,CEFR-J wins exact tie
+orbit,B1,strictly lower level replaces CEFR-J
+slash-one/slash-two,C2,higher level does not replace
+octanove-only / spaced-variant,C2,new slash variants
+CASE,A1,strictly lower after lowercase collision
+,C1,empty word ignored
+bad, c3 ,invalid level ignored
+ Spaced-Level , c2 ,strip and uppercase

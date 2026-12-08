@@ -1,5 +1,5 @@
 /*
- * Open Daily English — Editorial Minimal & Swiss Mono Design System
+ * Open Daily English — Editorial Minimal Design System (Plus Jakarta Sans, Source Serif 4 & JetBrains Mono)
  * Token-driven Light/Dark palette, WCAG AA (>= 4.5:1) contrast,
  * 150ms–240ms transform/opacity motion with prefers-reduced-motion.
  */
@@ -2108,7 +2108,7 @@ html[data-theme='dark'] .filter-count-dot {
   justify-content: center;
   margin: 0 auto;
   max-width: 1080px;
-  padding: 20px 24px 28px;
+  padding: 12px 0 14px;
 }
 
 .footer-version {
@@ -2882,7 +2882,7 @@ html[data-theme='dark'] body {
 /* Shared 1160px Spatial Frame — eliminates horizontal jump across all 3 views */
 .page-container {
   max-width: 1160px;
-  padding: 28px 24px 56px;
+  padding: 26px 24px 22px;
   transition: none;
 }
 
@@ -3049,7 +3049,7 @@ html[data-theme='dark'] body {
   border-top: 1px solid var(--border-hairline);
   flex-shrink: 0;
   margin-top: auto;
-  padding: 16px 24px;
+  padding: 0 24px;
 }
 
 .footer-inner {
@@ -3869,7 +3869,7 @@ html[data-theme='dark'] .sample-switch-btn-response.is-active {
     display: none;
   }
   .page-container {
-    padding: 18px 16px 40px;
+    padding: 18px 16px 18px;
   }
   .word-card.skeleton-word {
     padding: 22px 20px 24px;

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Open Daily English Public API
-  version: 0.1.5
+  version: 0.2.0
   description: |
     Unauthenticated bilingual (EN/ZH) dictionary and daily English API.
     The Go API accepts GET and HEAD, returns 204 for OPTIONS (CORS preflight),
@@ -32,7 +32,12 @@ paths:
       summary: Process liveness probe independent of the database
       responses:
         '200':
-          description: API process is serving requests (Cache-Control is no-store)
+          description: API process is serving requests
+          headers: &noStoreHeaders
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
           content:
             application/json:
               schema:
@@ -55,6 +60,7 @@ paths:
       responses: &readinessResponses
         '200':
           description: Healthy API server and active dataset version
+          headers: *noStoreHeaders
           content:
             application/json:
               schema:
@@ -77,7 +83,7 @@ paths:
           description: Readiness probe throttled by Nginx; Go does not rate-limit probes.
         '503':
           $ref: '#/components/responses/ProblemResponse'
-          description: Database ping failed or the dataset snapshot is not loaded.
+          description: Dataset Not Ready (no snapshot, version zero, no words, or no quotes) or Database Unavailable.
 
   /healthz:
     get:
@@ -98,13 +104,17 @@ paths:
         - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
-          description: Service capability metadata
-          headers: &cacheableHeaders
-            Vary:
+          description: Service capability metadata (Cache-Control is public, max-age=60)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: public, max-age=60
+            Vary: &cacheableVaryHeader
               schema:
                 type: string
                 example: Accept, Accept-Encoding
-            ETag:
+            ETag: &strongETagHeader
               schema:
                 type: string
           content:
@@ -120,8 +130,62 @@ paths:
           $ref: '#/components/responses/ProblemResponse'
         '429':
           $ref: '#/components/responses/RateLimitedResponse'
+        '500':
+          $ref: '#/components/responses/ProblemResponse'
         '503':
           $ref: '#/components/responses/ProblemResponse'
+          description: Snapshot Not Ready (returned only before any snapshot is initialized; an empty loaded snapshot returns 200).
+
+  /api/v1/stats:
+    get:
+      operationId: getPublicStats
+      summary: Cached public usage, corpus, and daily-edition statistics
+      description: >-
+        Returns a precomputed usage window together with corpus aggregates from
+        the current in-memory dataset snapshot and a periodically refreshed
+        daily-edition summary. The range affects only data.usage.summary.
+      parameters:
+        - name: range
+          in: query
+          description: Usage window; defaults to the last 7 local calendar days. Repeating the parameter returns 400.
+          schema:
+            type: string
+            enum: [24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y, today, week, month, year]
+            default: 7d
+        - name: format
+          in: query
+          description: Accepted formats are json and yaml (alias yml).
+          schema:
+            type: string
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Public statistics (Cache-Control is public, max-age=300)
+          headers: &shortCacheHeaders
+            Cache-Control:
+              schema:
+                type: string
+                const: public, max-age=300
+            Vary: *cacheableVaryHeader
+            ETag: *strongETagHeader
+          content:
+            application/json: &statsRepresentation
+              schema:
+                $ref: '#/components/schemas/StatsEnvelope'
+            application/yaml: *statsRepresentation
+        '304':
+          $ref: '#/components/responses/NotModifiedResponse'
+        '400':
+          $ref: '#/components/responses/ProblemResponse'
+        '406':
+          $ref: '#/components/responses/ProblemResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+        '500':
+          $ref: '#/components/responses/ProblemResponse'
+        '503':
+          $ref: '#/components/responses/ProblemResponse'
+          description: Snapshot Not Ready (returned only before any snapshot is initialized; an empty loaded snapshot returns 200).
 
   /api/v1/daily:
     get:
@@ -144,7 +208,16 @@ paths:
       responses:
         '200':
           description: Daily edition rendered in negotiated format
-          headers: *cacheableHeaders
+          headers:
+            Cache-Control:
+              description: >-
+                public, max-age=<rollover> for today; public, max-age=86400, immutable
+                for a persisted historical date; public, max-age=60 for a fallback or
+                synthesized historical date.
+              schema:
+                type: string
+            Vary: *cacheableVaryHeader
+            ETag: *strongETagHeader
           content:
             application/json: &dailyRepresentation
               schema:
@@ -169,7 +242,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/daily/history:
     get:
@@ -199,7 +272,7 @@ paths:
       responses:
         '200':
           description: Ordered list of daily editions
-          headers: *cacheableHeaders
+          headers: *shortCacheHeaders
           content:
             application/json: &historyRepresentation
               schema:
@@ -219,7 +292,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/daily/calendar:
     get:
@@ -246,7 +319,7 @@ paths:
       responses:
         '200':
           description: Persisted editions of the month and the overall edition range
-          headers: *cacheableHeaders
+          headers: *shortCacheHeaders
           content:
             application/json: &calendarRepresentation
               schema:
@@ -264,7 +337,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/words/random:
     get:
@@ -346,6 +419,10 @@ paths:
         '200':
           description: Sampled lexical entries
           headers: &randomHeaders
+            Cache-Control:
+              description: no-store when unseeded; public, max-age=86400 when a nonempty trimmed seed is supplied.
+              schema:
+                type: string
             Vary:
               description: >
                 Go responses vary by Accept and, when the trimmed seed is
@@ -383,7 +460,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/quotes/random:
     get:
@@ -456,7 +533,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/dictionary:
     get:
@@ -467,9 +544,9 @@ paths:
         stripword (sw), prioritizing exact and prefix hits first and filling
         remaining slots with substring hits (ordered by higher Collins rating,
         shorter headword, and lower ID). Only JSON output is supported via
-        Accept negotiation; ?format= and path extensions are not accepted.
-        Returned word entries omit example sentences to keep autocomplete fast.
-        Responses include Cache-Control: public, max-age=300 and ETag.
+        Accept negotiation: passing ?format= returns 400 Invalid Query Parameter,
+        and /api/v1/dictionary.<ext> is unmatched (404 text/plain). Returned
+        entries omit example sentences.
       parameters:
         - name: q
           in: query
@@ -491,18 +568,7 @@ paths:
       responses:
         '200':
           description: Matching lexical entries without example sentences (Cache-Control is public, max-age=300)
-          headers:
-            Cache-Control:
-              schema:
-                type: string
-                example: public, max-age=300
-            Vary:
-              schema:
-                type: string
-                example: Accept, Accept-Encoding
-            ETag:
-              schema:
-                type: string
+          headers: *shortCacheHeaders
           content:
             application/json:
               schema:
@@ -517,6 +583,8 @@ paths:
           $ref: '#/components/responses/RateLimitedResponse'
         '500':
           $ref: '#/components/responses/ProblemResponse'
+        '503':
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/dictionary/{word}:
     get:
@@ -547,8 +615,14 @@ paths:
         - $ref: '#/components/parameters/IfNoneMatch'
       responses: &dictionaryResponses
         '200':
-          description: Matched lexical card
-          headers: *cacheableHeaders
+          description: Matched lexical card (Cache-Control is public, max-age=86400)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: public, max-age=86400
+            Vary: *cacheableVaryHeader
+            ETag: *strongETagHeader
           content:
             application/json: &wordRepresentation
               schema:
@@ -570,6 +644,8 @@ paths:
           $ref: '#/components/responses/RateLimitedResponse'
         '500':
           $ref: '#/components/responses/ProblemResponse'
+        '503':
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/words/{word}:
     get:
@@ -673,8 +749,16 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
+    DatasetNotReadyResponse:
+      description: Dataset Not Ready (no snapshot, version zero, no words, or no quotes).
+      headers: *noStoreHeaders
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
     ProblemResponse:
       description: RFC 9457 Problem Details error response
+      headers: *noStoreHeaders
       content:
         application/problem+json:
           schema:
@@ -690,11 +774,15 @@ components:
           const: about:blank
         title:
           type: string
-          description: 简短、稳定的错误摘要。
+          description: Short, stable human-readable summary of the problem type.
         status:
           type: integer
         detail:
           type: string
+          description: >-
+            Human-readable explanation. Redacted to "An internal error occurred." on 500,
+            "The service is temporarily unavailable." on 503 Dataset Not Ready / Database
+            Unavailable, and "lexical snapshot is not initialized" on 503 Snapshot Not Ready.
 
     IPA:
       type: object
@@ -754,14 +842,20 @@ components:
           type: string
         collins:
           type: integer
+          minimum: 1
+          maximum: 5
+          description: Collins star rating (1–5); omitted when unrated (0).
         oxford_3000:
           type: boolean
+          const: true
+          description: True when listed in the Oxford 3000; omitted when false.
         tags:
           type: array
           items:
             type: string
         exchange:
           type: object
+          description: Inflected forms map; omitted when empty or in XML responses.
           additionalProperties:
             type: string
         senses:
@@ -974,13 +1068,18 @@ components:
               description: Formats supported across the API; individual endpoints may accept fewer.
               items:
                 type: string
-            cefr_levels: &filterStats
+            cefr_levels:
               type: array
+              description: Sorted alphabetically by level name (A1 through C2); zero-count levels are omitted.
               items:
                 $ref: '#/components/schemas/FilterStat'
-            pos_list: *filterStats
-            tags: *filterStats
-            quote_categories: *filterStats
+            pos_list: &metaCountSortedStats
+              type: array
+              description: Sorted by count descending, then name ascending; zero-count items are omitted.
+              items:
+                $ref: '#/components/schemas/FilterStat'
+            tags: *metaCountSortedStats
+            quote_categories: *metaCountSortedStats
             attributions:
               type: array
               items:
@@ -997,3 +1096,220 @@ components:
           type: string
         count:
           type: integer
+
+    StatsEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          $ref: '#/components/schemas/StatsData'
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    StatsData:
+      type: object
+      required: [corpus, editions, usage]
+      properties:
+        corpus:
+          $ref: '#/components/schemas/StatsCorpus'
+        editions:
+          description: Null until the first successful background database refresh.
+          oneOf:
+            - $ref: '#/components/schemas/StatsEditions'
+            - type: 'null'
+        usage:
+          $ref: '#/components/schemas/StatsUsage'
+
+    StatsCorpus:
+      type: object
+      required: [dataset_version, updated_at, word_count, example_count, quote_count, daily_pool_word_count, cefr_levels, pos_list, tags, quote_categories, ngsl_tiers, collins_stars, word_length_buckets]
+      properties:
+        dataset_version:
+          type: integer
+        updated_at:
+          type: string
+          description: Dataset update timestamp in RFC 3339, or an empty string if unavailable.
+        word_count:
+          type: integer
+        example_count:
+          type: integer
+        quote_count:
+          type: integer
+        daily_pool_word_count:
+          type: integer
+          description: Number of daily-eligible words, or all words if none are eligible. Hot words are not collected in the fallback case.
+        cefr_levels: &statsFilterStats
+          type: array
+          description: Sorted by count descending, then name ascending; zero-count items are omitted.
+          items:
+            $ref: '#/components/schemas/FilterStat'
+        pos_list: *statsFilterStats
+        tags: *statsFilterStats
+        quote_categories: *statsFilterStats
+        ngsl_tiers:
+          description: NGSL tiers, with missing tiers counted as unlisted.
+          allOf: [*statsFilterStats]
+        collins_stars:
+          description: Collins star ratings with names "0" through "5".
+          allOf: [*statsFilterStats]
+        word_length_buckets:
+          description: Headword length buckets named "1-4", "5-8", "9-12", and "13+".
+          allOf: [*statsFilterStats]
+
+    StatsEditions:
+      type: object
+      required: [total, first_date, latest_date, recent]
+      properties:
+        total:
+          type: integer
+        first_date:
+          type: [string, 'null']
+          format: date
+          description: Earliest edition on or before today; null when total is zero.
+        latest_date:
+          type: [string, 'null']
+          format: date
+          description: Latest edition on or before today; null when total is zero.
+        recent:
+          type: array
+          maxItems: 7
+          description: Editions on or before today, newest first.
+          items:
+            $ref: '#/components/schemas/StatsRecentEdition'
+
+    StatsRecentEdition:
+      type: object
+      required: [date, word, cefr]
+      properties:
+        date:
+          type: string
+          format: date
+        word:
+          type: string
+        cefr:
+          type: [string, 'null']
+
+    StatsUsage:
+      type: object
+      required: [enabled, generated_at, refresh_interval_seconds, persistence, since, today_requests, summary]
+      properties:
+        enabled:
+          type: boolean
+        generated_at:
+          type: string
+          format: date-time
+          description: Time at which this usage view was precomputed, using the server timezone offset.
+        refresh_interval_seconds:
+          type: integer
+          minimum: 1
+        persistence:
+          type: string
+          enum: [file, memory, degraded]
+          description: With memory, counts are not persisted and are lost on restart.
+        since:
+          type: [string, 'null']
+          format: date-time
+          description: Day-level coverage start, or null before any request has been collected.
+        today_requests:
+          type: integer
+        summary:
+          description: Null when usage collection is disabled.
+          oneOf:
+            - $ref: '#/components/schemas/StatsUsageSummary'
+            - type: 'null'
+
+    StatsUsageSummary:
+      type: object
+      required: [range, timezone, granularity, start, end, total_requests, previous_total_requests, previous_start, previous_end, series, hour_of_day, by_endpoint, by_format, hot_filters, hot_words]
+      properties:
+        range:
+          type: string
+          enum: [24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y, today, week, month, year]
+        timezone:
+          type: string
+        granularity:
+          type: string
+          enum: [hour, day]
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+          description: Equal to usage.generated_at.
+        total_requests:
+          type: integer
+        previous_total_requests:
+          type: [integer, 'null']
+          description: >-
+            Estimated comparison count rounded to the nearest integer. Shifts [start, end)
+            back 24h/72h for 24h/3d (prorating the final hour by elapsed current-hour fraction,
+            and any fractional-offset-split first bucket by its in-window share) or N local
+            calendar days for rolling day windows (365 for 1y). Calendar windows (today/week/month/year)
+            compare from yesterday 00:00, prior Monday, prior month day 1, or Jan 1 of prior year
+            to the matching local day and wall time via date-bucket hour_of_day prorating (clamping
+            missing month-end days to full prior month and Feb 29 to full Feb 28). Null (with
+            previous_start/previous_end) if previous_start precedes first collection, retention, or hourly coverage.
+        previous_start:
+          type: [string, 'null']
+          format: date-time
+          description: Inclusive start of the comparison period in the server timezone; null exactly when previous_total_requests is null.
+        previous_end:
+          type: [string, 'null']
+          format: date-time
+          description: >-
+            Exclusive end of the comparison period in the server timezone, aligned to the
+            current window's progress. A repeated local time resolves to its first occurrence
+            and a nonexistent local time to the first instant after the gap.
+            Null exactly when previous_total_requests is null.
+        series:
+          type: array
+          description: Oldest to newest; date labels for days and RFC 3339 local-hour starts for hours.
+          items:
+            $ref: '#/components/schemas/StatsSeriesPoint'
+        hour_of_day:
+          type: array
+          minItems: 24
+          maxItems: 24
+          items:
+            type: integer
+        by_endpoint: *statsFilterStats
+        by_format: *statsFilterStats
+        hot_filters:
+          $ref: '#/components/schemas/StatsHotFilters'
+        hot_words:
+          type: array
+          maxItems: 10
+          description: Ranked only among core words in the lexicon snapshot at stats refresh, so a reload may take one refresh interval to affect the list.
+          items:
+            $ref: '#/components/schemas/StatsHotWord'
+
+    StatsSeriesPoint:
+      type: object
+      required: [t, count]
+      properties:
+        t:
+          type: string
+        count:
+          type: [integer, 'null']
+          description: Null only when the entire bucket is before coverage; zero means covered with no calls.
+
+    StatsHotFilters:
+      type: object
+      required: [cefr, tags]
+      properties:
+        cefr: &statsHotFilterStats
+          allOf: [*statsFilterStats]
+          maxItems: 10
+        tags: *statsHotFilterStats
+
+    StatsHotWord:
+      type: object
+      required: [name, count, cefr]
+      properties:
+        name:
+          type: string
+        count:
+          type: integer
+        cefr:
+          type: [string, 'null']

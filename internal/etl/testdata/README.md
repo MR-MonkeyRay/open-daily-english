@@ -1,0 +1,38 @@
+# ETL 合成夹具与黄金文件
+
+`upstream/` 中的文件均为手写合成测试数据，未从真实词典、维基词典或双语句对语料中复制；解析器产出的署名与许可证字段仅用于校验格式和回退逻辑。
+
+| 夹具 | 验证内容 |
+| :--- | :--- |
+| `ecdict.csv` | ECDICT 表头、CRLF、引号内逗号与换行、双引号转义、非法 UTF-8、变长行、大小写词头、`96` 码点边界、词性别名与复合标签回退、双语词义排序、词形冲突、全角数字与 CEFR 推断。 |
+| `ecdict-bom.csv`、`ecdict-header-edges.csv` | 表头不剥除 BOM、重复列名后列覆盖、默认容忍文件末尾未闭合引号（仅单元测试读取，不入库）。 |
+| `lemma.en.txt` | `;` 注释、坏行、`/` 词干截断、空项、重复变体后值覆盖、非法 UTF-8 替换，以及 `İ` 和希腊词尾 `ς` 的 Unicode 小写映射。 |
+| `cefrj.csv`、`octanove_c1c2.csv` | 两种表头列名回退、`/` 斜杠变体、大小写折叠、非法等级过滤与跨源合并（同级 CEFR-J 优先，Octanove 严格更低等级覆盖）。 |
+| `kaikki.jsonl`、`kaikki.jsonl.gz` | 同一份 Kaikki 输入：语言与空记录过滤、UK/US 音标标签优先级与先到先得、IPA 原样保留、中文译文去重取前 5、每条 sense 取首个新英文释义且总计至多 3 条。 |
+| `kaikki-invalid.jsonl` | 独立错误样例：验证 Kaikki 严格拒绝非法 UTF-8，不替换为 `U+FFFD`。 |
+| `cmn-eng.txt`、`cmn-eng.zip` | 同一份 ManyThings TSV（ZIP 跳过 `_ABOUT.txt`、读取 `cmn.txt` 并忽略 `second.txt`）：覆盖低分过滤、英文 SHA-1 去重、缺省署名、`255` 码点截断、多余列及词形对齐规则。 |
+| `cmn-eng-no-corpus.zip` | 仅含说明文件与大写 `.TXT` 扩展名成员，验证无可用语料成员报错。 |
+
+> **编辑注意**：部分夹具故意包含非法 UTF-8 字节与 CRLF，切勿自动转码或统一换行符。修改明文夹具后须同步重新生成对应压缩文件（gzip `mtime=0`；ZIP 成员保持固定时间戳、路径与归档顺序）。
+
+## 冻结的黄金文件
+
+`golden/` 下的 JSON 为 Go ETL 回归测试的冻结基准（[`../seed/seed_corpus.json`](../seed/seed_corpus.json) 为内置种子语料的唯一权威来源）。仅在有意变更 ETL 行为时同步更新对应 JSON，并在提交说明中写明变更原因：
+
+- `golden/normalize.json`：按归一化函数分组，`input` 为位置参数数组，`output` 为预期结果（分词集合已排序）。
+- `golden/parsers.json`：锁定各解析器产出顺序、行数上限截断、CEFR 映射与 lemma 查表结果。
+- `golden/config.json`：锁定独立 YAML 输入的解析结果或精确错误文案（测试配置路径固定为 `etl.yaml`）。
+
+### 数据库集成快照
+
+运行实库集成测试时，`TEST_MYSQL_PORT` 与 `TEST_MYSQL_DB`（可选配合 `TEST_MYSQL_HOST`、`TEST_MYSQL_RW_USER`、`TEST_MYSQL_RW_PASS`）必须指向**可丢弃的专用测试库**：重置逻辑会 `DROP` 语料表、暂存/旧表与 `dataset_meta`，并 `DELETE` 清空已存在的 `daily_editions`。
+
+| 快照文件 | 集成验证场景 |
+| :--- | :--- |
+| `db_S1.json` | 空库 → `seed` 模式导入。 |
+| `db_S2.json` | 空库 → `incremental` 模式导入。 |
+| `db_S3.json` | 重建 `S2` → 启用 `kaikki.jsonl.gz` 执行 `full`（`Orbit` 验证 ECDICT 与 Kaikki 合并，`journey` 验证内置种子最后覆盖）。 |
+| `db_S4.json` | 重建 `S2` → 写入引用 `lanternfish` 的刊期 → 启用 `kaikki.jsonl.gz` 并从 `full` 输入移除该词及其例句：验证刊期、词条及其原有 `word_senses`（保留原 sense ID）均被保护保留，例句与孤立 `word_example_map` 被裁剪。 |
+| `db_S5.json` | 重建 `S2` → 注入例句脏元数据（含非空 `audio_url`），改写夹具例句首字母小写、译文与第 3 列署名并新增 `fixturecomet` → 执行 `incremental`：验证 `source_key` 冲突保留 `examples.id`、全量覆盖非键列（`audio_url` 清回 `NULL`）并重算 `rank_score`（`98 → 90`）。 |
+
+快照按业务键排序并保留数据库分配的 ID；`exchange_json` 比较反序列化后的 JSON 结构；不记录时间戳与 `etl_fingerprint`，但校验 `etl_source_ts` 模式标记。

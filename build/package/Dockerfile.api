@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Multi-stage Dockerfile for the stateless Go api-server (root build context).
+# Multi-stage Dockerfile for the Go api-server and ode-etl (root build context).
 
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 
@@ -31,15 +31,15 @@ RUN ver="${VERSION:-$(tr -d '[:space:]' < VERSION)}" \
       -X github.com/MR-MonkeyRay/open-daily-english/internal/version.version=${ver} \
       -X github.com/MR-MonkeyRay/open-daily-english/internal/version.gitCommit=${GIT_COMMIT} \
       -X github.com/MR-MonkeyRay/open-daily-english/internal/version.buildTime=${BUILD_TIME}" \
-    -o /out/api-server \
-    ./cmd/api-server
+    -o /out/ \
+    ./cmd/api-server ./cmd/ode-etl
 
 FROM alpine:3.24
 
 ARG VERSION
 ARG GIT_COMMIT
 LABEL org.opencontainers.image.title="open-daily-english api-server" \
-      org.opencontainers.image.description="Open Daily English public read-only HTTP API" \
+      org.opencontainers.image.description="Open Daily English HTTP API with Go corpus ETL" \
       org.opencontainers.image.source="https://github.com/MR-MonkeyRay/open-daily-english" \
       org.opencontainers.image.licenses="GPL-3.0-only" \
       org.opencontainers.image.version="${VERSION}" \
@@ -47,20 +47,28 @@ LABEL org.opencontainers.image.title="open-daily-english api-server" \
 
 ENV TZ=Asia/Shanghai
 
-RUN apk add --no-cache ca-certificates tzdata wget \
-    && (addgroup -g 1000 -S ode || true) \
-    && (adduser -u 1000 -S -G ode -H -s /sbin/nologin ode || true) \
-    && mkdir -p /etc/open-daily-english \
-    && chown -R 1000:1000 /etc/open-daily-english
+RUN apk add --no-cache ca-certificates tzdata \
+    && addgroup -g 1000 -S ode \
+    && adduser -u 1000 -S -G ode -H -s /sbin/nologin ode \
+    && mkdir -m 0755 /etc/open-daily-english \
+    && mkdir -p -m 0755 /usr/local/share/open-daily-english/sql/migrations \
+    && mkdir -p /var/lib/open-daily-english /work/data \
+    && chown 1000:1000 /var/lib/open-daily-english /work/data
 
-COPY --from=builder --chown=1000:1000 /out/api-server /usr/local/bin/api-server
+COPY --from=builder --chown=0:0 --chmod=0755 /out/api-server /usr/local/bin/api-server
+COPY --from=builder --chown=0:0 --chmod=0755 /out/ode-etl /usr/local/libexec/open-daily-english/ode-etl
+COPY --chown=0:0 --chmod=0755 build/package/ode-etl /usr/local/bin/ode-etl
 COPY LICENSE /usr/share/licenses/open-daily-english/LICENSE
-COPY --chown=1000:1000 deployments/configs/api.example.yaml /etc/open-daily-english/api.yaml
+COPY --chown=0:0 --chmod=0644 deployments/configs/api.example.yaml /etc/open-daily-english/api.yaml
+COPY --chown=0:0 --chmod=0644 deployments/configs/etl.example.yaml /etc/open-daily-english/etl.example.yaml
+
+COPY --chown=0:0 --chmod=0644 internal/etl/publish/sql/schema.sql /usr/local/share/open-daily-english/sql/
+COPY --chown=0:0 --chmod=0644 internal/etl/publish/sql/migrations/*.sql /usr/local/share/open-daily-english/sql/migrations/
 
 USER 1000:1000
 EXPOSE 10621
 
-HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget -qO- http://127.0.0.1:10621/readyz >/dev/null || exit 1
+HEALTHCHECK --interval=15s --timeout=3s --start-period=60s --retries=3 \
+    CMD ["api-server", "-healthcheck", "-config", "/etc/open-daily-english/api.yaml"]
 
 ENTRYPOINT ["/usr/local/bin/api-server", "-config", "/etc/open-daily-english/api.yaml"]

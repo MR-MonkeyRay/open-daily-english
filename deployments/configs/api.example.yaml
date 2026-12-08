@@ -12,12 +12,13 @@ server:
   # 每日英语零点切换与日期计算使用的 IANA 时区（默认注释即可，自动沿用容器内置 TZ=Asia/Shanghai）
   # 可选值示例："Asia/Shanghai" | "UTC" | "Asia/Tokyo" | "America/New_York" | "Europe/London"
   # timezone: "Asia/Shanghai"
-  # HTTP 超时参数（支持单位：ms、s、m、h；示例：500ms、5s、1m30s）
+  # HTTP 请求头与读写超时参数（必须为正时长 > 0；支持单位：ms、s、m、h）
   read_header_timeout: 5s
   read_timeout: 10s
   write_timeout: 15s
+  # 空闲长连接保持时长（0 表示交由 Go net/http 标准库默认处理）
   idle_timeout: 60s
-  # 收到退出信号后等待存量请求优雅结束的最大时长（示例：5s、8s、15s）
+  # 收到退出信号后等待存量 HTTP 请求排空的最大时长；排空结束后还会执行最长 3s 的统计最终落盘
   shutdown_timeout: 8s
 
 database:
@@ -45,24 +46,52 @@ database:
   max_open_conns: 30
   # 连接池最大空闲连接数（非负整数 >= 0，建议小于等于 max_open_conns，示例：5、10、20）
   max_idle_conns: 10
-  # 单个连接最大复用存活时长（支持单位：s、m、h；示例：10m、15m、1h）
+  # 单个连接最大复用存活时长（<= 0 时自动重置为 15m；支持单位：s、m、h；示例：10m、15m、1h）
   conn_max_lifetime: 15m
   # 数据库建连、读、写超时时长（支持单位：ms、s、m；示例：3s、5s、10s）
   connect_timeout: 5s
   read_timeout: 5s
   write_timeout: 5s
 
+# 启动时的数据引导（可选）。整段保持注释时使用下列内置默认值；未挂载 etl.yaml 时会自动跳过。
+# bootstrap:
+#   # 是否由 api-server 启动独立的 Go ode-etl 子进程完成迁移、快速种子导入与待执行的后台上游同步（默认 true）
+#   enabled: true
+#   # 种子导入后的上游同步模式（可选值：seed | incremental | full；默认 full）
+#   mode: "full"
+#   # 镜像中的 ode-etl 入口（以 nice -n 10 运行）与 ETL 子进程使用的写入配置路径（API 与子进程在容器内使用同一 UID）
+#   etl_command: "/usr/local/bin/ode-etl"
+#   etl_config: "/etc/open-daily-english/etl.yaml"
+#   # 等待 ETL 数据库锁的时长（必须 >= 0，按整秒向上取整；默认 10m）
+#   # 同步引导最多等待 30s；后台导入使用完整配置值。0s 表示不等待。
+#   lock_timeout: 10m
+
 lexicon:
-  # 每日词卡确定性抽样的哈希盐值（非空字符串；相同日期与盐值生成固定刊期，更换后不影响已落库的刊期，示例："prod-ode-salt-v1"）
+  # 每日词卡确定性抽样的哈希盐值（非空字符串；相同日期与盐值生成固定刊期，更换后不影响已落库的刊期，生产环境请替换为随机密钥）
   daily_secret_salt: "open-daily-english-v1"
-  # 后台轮询 dataset_meta.version 检测词库零停机热更新的间隔（最小 100ms，示例：30s、60s、5m）
+  # 后台轮询 dataset_meta.version 检测词库版本并热重载的间隔（最小 100ms，示例：30s、60s、5m）
   reload_poll_interval: 60s
+
+stats:
+  # 是否采集公开页面所需的匿名聚合使用统计；关闭后请求路径为低成本空操作
+  enabled: true
+  # 本地 JSON 原子持久化文件（权限 0600）；多副本部署时每个 API 实例必须使用独立文件。
+  # 宿主机本地非容器运行可改为 "./deployments/data/api/stats.json"；留空字符串表示仅保存在内存中
+  data_file: "/var/lib/open-daily-english/stats.json"
+  # 脏数据刷入 JSON 文件的间隔（最小 30s；写入失败时服务继续以内存模式运行并按指数退避重试）
+  flush_interval: 5m
+  # 公开统计视图与数据库派生摘要的后台刷新间隔（最小 1m）
+  refresh_interval: 10m
+  # 日聚合桶保留天数（最小 366，最大 3660）
+  retention_days: 400
+  # 小时聚合桶保留小时数（最小 144，最大 744）
+  hourly_retention_hours: 168
 
 security:
   # CORS 允许的跨域来源（可选内容：默认 "*" 允许所有公共来源，或指定前端站点源如 "https://english.example.com"）
   cors_allow_origin: "*"
-  # 留空时不信任任何转发头。若要采用 web-gateway 转发的来源 IP 和请求 ID，请加入网关所在的本机回环地址
-  # "127.0.0.1/32"（Compose 使用宿主机网络，网关经 127.0.0.1 访问 API）；切勿加入公网网段。
+  # 留空时不信任任何转发头。仅当直连 TCP 对端 IP 命中此处的无主机位 CIDR（禁止 /0 与 IPv4-mapped IPv6）时，
+  # 才采信 X-Forwarded-For 转发链及单值合法 X-Request-ID（本机 Nginx 反代可填 ["127.0.0.1/32"]）；切勿加入公网网段。
   trusted_proxy_cidrs: []
   # 应用层单 IP 令牌桶限流（默认交由前置 Nginx 网关处理；若直接对外暴露 10621 则必须启用）
   rate_limit:

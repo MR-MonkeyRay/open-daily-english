@@ -1,182 +1,344 @@
+<div align="center">
+
 # Open Daily English
 
+零鉴权、多格式、开源合规的每日英语词汇与双语名言自托管服务。
+
 [![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](LICENSE)
-[![CI & Release](https://github.com/MR-MonkeyRay/open-daily-english/actions/workflows/ci.yml/badge.svg)](https://github.com/MR-MonkeyRay/open-daily-english/actions/workflows/ci.yml)
-[![Go 1.27+](https://img.shields.io/badge/Go-1.27%2B-00ADD8.svg)](go.mod)
-[![Python 3.15](https://img.shields.io/badge/Python-3.15-3776AB.svg)](scripts/requirements.txt)
+[![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Node.js 26](https://img.shields.io/badge/Node.js-26-5FA04E?logo=nodedotjs&logoColor=white)](build/package/Dockerfile.web)
+[![Vue 3.5](https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs&logoColor=white)](web/package.json)
+[![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1-6BA539?logo=openapiinitiative&logoColor=white)](api/openapi.yaml)
 
-**Open Daily English** 是一个公开免鉴权的中英双语「每日英语 + 随机英语」Web 门户与 8 格式公共开放 API 服务。
+[快速开始](#快速开始docker-compose) · [在线使用](#在线使用与集成示例) · [API 文档](docs/api.md) · [ETL 行为参考](docs/etl.md) · [配置参考](#配置参考) · [许可证](#数据来源与许可证)
 
-[核心特性](#核心特性) · [架构与目录](#系统架构与目录结构) · [快速部署](#快速部署) · [配置说明](#配置说明) · [API 文档](#api-概览与接口文档) · [本地开发](#本地开发与测试) · [引用数据清单](#引用数据与合规说明) · [开源协议](#开源协议)
+</div>
+
+Open Daily English 是面向自托管场景的只读双语词典、每日刊期与公共 REST API 服务。镜像内置的 `ode-etl` 从开源合规语料构建词库，常驻 Go 服务在内存中维护无锁词库快照与匿名调用统计，并通过单页 Web 应用及 8 种标准格式对外输出。
+
+> **设计边界（Non-Goals）**：专注于零鉴权只读词库与公共 API 分发，不提供用户注册登录、个人生词本同步、打卡记录或任何写接口。
 
 ## 核心特性
 
-- **本地零点切换与防重抽样**：默认内置 `Asia/Shanghai` 时区，每日 `00:00:00` 自动切换「今日双语一词 + 每日名言」，基于 `HMAC-SHA256` 优先从近 365 天未展示的候选项中抽取，候选用尽后选最久未展示的项，再通过 `INSERT IGNORE` 幂等持久化，同时支持历史日期回溯。
-- **每日词历日历**：每天抽中的单词固化在 `daily_editions` 中（近 365 天内不重复）；门户首页以月历形式展示所有已生成的日期及当天单词，点选即可查看当日词卡，接口 `/api/v1/daily/calendar` 按月提供同样的数据。
-- **内存快照随机抽词与前端预取**：后端不使用 SQL `ORDER BY RAND()`，而是从加载到内存的不可变词库快照中均匀无放回抽样（支持 `CEFR`、词性、考试标签、词长与可复现 `seed` 交集过滤；无过滤时直接从 ID 列表抽取，带过滤时仅线性扫描所选词池）；前端用低水位异步预取队列提前缓存后续词卡，切换时通常无需等待网络请求，并支持朗读；英式和美式音标按词条实际数据展示。
-- **双轨内容协商与 8 种输出格式**：原生支持路径后缀（`.svg`、`.md`、`.csv` 等）、`?format=` 查询参数与 [RFC 9110 `Accept` 权重协商](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Content_negotiation)，统一输出 `JSON`、`Text`、`CSV`、`XML`、`YAML`、`Markdown`、`SVG` 矢量卡片与 `JS` 网页挂件。
-- **动静物理拆分与零停机热更新**：按需运行的批处理容器 `etl-worker` 先在暂存表完成导入，再用一条 `RENAME TABLE` 同时切换五张语料表，补齐切换期间新增刊期所需的记录后递增数据版本，随后退出释放内存；常驻服务 `api-server` 仅持最小只读权限账号，通过 `sync/atomic.Pointer` 轮询版本号实现零停机快照热切换。
-- **根级非特权安全运行与纯 YAML 配置**：三套官方 GHCR 多架构镜像均默认强制 `USER 1000:1000`，采用 `deployments/` 相对目录挂载（零 Docker 命名数据卷），配置解析器严格校验未知字段并禁止显式 `null` 值。
+- **四视图双语单页应用**：包含 `Today`（今日词卡与月度日历）、`Explore`（多维抽样与 `≥ 3` 字母模糊查词）、`Stats`（调用统计与词库年鉴）和 `Docs`（内置接口文档）；支持按需懒加载、明暗主题、中英双语与 URL 深链，零外部字体 CDN 依赖。
+- **8 种输出格式协商**：支持通过路径后缀（`.md` / `.svg` / `.yaml` 等）、`?format=` 或 `Accept` 头输出 `JSON`、`Plain Text`、`CSV`、`XML`、`YAML`、`Markdown`、`SVG`（明暗双色矢量卡片）与 `JavaScript`（纯 DOM 零 `innerHTML` 挂件）。
+- **无锁内存抽样与确定性每日一词**：通过 `atomic.Pointer` 持有紧凑词库索引，微秒级完成多维过滤与主键回表；每日刊期由 `HMAC-SHA256(salt, "daily:" + date)` 结合近 365 天去重策略确定性选出，写入 `daily_editions` 永久固化。
+- **隐私优先的公开统计**：`GET /api/v1/stats` 仅按小时桶与天桶聚合 `2xx` `GET` 业务调用，不记录 IP、User-Agent、请求 ID 或搜索词；热词严格限定于核心候选池且须跨多个时间桶达标，支持 `0600` 原子落盘、同进度环比与零数据库查询预计算。
+- **语料溯源与原子发布**：`JSON`、`YAML`、`XML` 完整保留例句与名言的 `source`、`attribution`、`license`。`ode-etl` 支持 `seed`、`incremental`、`full` 三种模式，通过 `_staging` 暂存表与单条 `RENAME TABLE` 原子切换五张语料表。
+- **生产级安全基线**：容器均以非特权 `UID:GID 1000:1000` 运行；数据库拆分只读/单表追加账号 `ode_api_ro` 与导入账号 `ode_etl_rw`；Nginx 网关内置 `25 req/s` 单 IP 限流、Gzip 压缩与严格 CSP 头，并屏蔽外部访问 `/metrics`。
 
-## 系统架构与目录结构
+## 架构概览
 
-系统由三组职责正交的组件与用户自备的外部 MySQL 8.0+ / MariaDB 10.6+ 数据库组成：
-
-1. **`web-gateway`（Nginx 1.30 + Vue 3 SPA，端口 `10620`）**：对外统一入口，托管门户和接口规范，代理 API 和健康探针，并在网关限流。
-2. **`api-server`（Go 1.27，端口 `10621`）**：7×24 无状态接口服务，使用最小权限数据库账号（`ode_api_ro`：全库 `SELECT` + 仅 `daily_editions` 单表 `INSERT`）提供高并发查询与多格式渲染。
-3. **`etl-worker`（Python 3.15，按需运行）**：离线语料拉取、NFKC 归一化、CEFR 等级对齐、双语例句优选与暂存表原子切换批处理任务（Compose `profiles: ["etl"]`），校验通过后即刻退出。同一数据库同时只允许一个 ETL 运行；`seed` 和 `incremental` 保留本次未更新的数据，`full` 移除本次未写入的数据，但保留历史刊期引用的词条、释义和名言。首次导入全量词库前，请按下方的数据规模说明预留数据库磁盘和 API 内存。
-
-```text
-open-daily-english/
-├── cmd/api-server/            # Go API 服务启动入口与生命周期管理
-├── internal/                  # 编译器隔离的 8 个高内聚私有包
-│   ├── clock/                 # IANA 时区解析与本地零点倒计时计算
-│   ├── config/                # 严格 KnownFields 与非 null 校验的 YAML 配置加载器
-│   ├── formatter/             # 双轨内容协商器与 8 种格式安全渲染器
-│   ├── handler/               # HTTP 路由、参数白名单、可选限流与 RFC 9457 错误响应
-│   ├── lexicon/               # 词条、释义、双语例句、名言与信封模型及字段投影
-│   ├── sampler/               # 内存快照无放回随机采样与 ChaCha8 可复现种子
-│   ├── store/                 # MySQL 连接池、每日刊期固化与 atomic.Pointer 热重载器
-│   └── version/               # 编译期 -ldflags 版本元数据注入与缓存
-├── api/openapi.yaml           # OpenAPI 3.1 机器可读接口契约
-├── docs/api.md                # 公共开放 API 详细参考手册
-├── web/                       # Vue 3 + TypeScript + Vite 双语门户（今日一词与词历日历、词库探索、静态 API 文档）
-├── scripts/                   # Python 3.15 ETL 模块（ode_etl/、run_etl.py、DDL 与授权脚本）
-├── build/                     # 构建打包脚本（build.sh）与多架构 Dockerfile.{api,web,etl}
-├── deployments/               # 自包含纯部署目录（docker-compose.yml、configs/、nginx/）
-├── Makefile                   # 统一格式化、静态检查、三端测试、构建与编排命令
-└── VERSION                    # 语义化版本号单一事实源
+```mermaid
+flowchart LR
+  Client["Browser / CLI / Embeds"] -->|":10620 HTTP"| Nginx["web-gateway (Nginx 1.31 :10620)"]
+  Nginx -->|"Static SPA & /openapi.yaml"| Client
+  Nginx -->|"Proxy /api/* & Probes (127.0.0.1:10621)"| API["api-server (Go 1.27 :10621)"]
+  API -->|"SELECT + INSERT IGNORE daily_editions"| DB[("MySQL 8.0+ / MariaDB 10.6+ (:3306)")]
+  API <-->|"Atomic 0600 JSON Flush/Load"| Stats["data/api/stats.json"]
+  API -->|"First-boot bootstrap"| ETL
+  ETL["ode-etl (Go 1.27, inside api-server)"] -->|"Staging + Atomic RENAME TABLE"| DB
+  Corpora["Upstream Open Corpora (data/etl)"] --> ETL
 ```
 
-## 快速部署
+| 组件 | 技术栈 | 默认端口 / 运行形态 | 核心职责 |
+| :--- | :--- | :--- | :--- |
+| `web-gateway` | Vue 3.5 + TypeScript 6 + Nginx 1.31 | `:10620`（常驻容器） | 托管 SPA 与 `/openapi.yaml`，反代 API/探针，执行 `25 req/s`（突发 `50`）单 IP 限流与 Gzip 压缩，拦截外部 `/metrics`。 |
+| `api-server` | Go 1.27 标准库 `net/http` | `127.0.0.1:10621`（常驻容器） | 提供只读 REST API、强 `ETag` 条件缓存、内存快照热重载、匿名统计落盘、JSON 访问日志与 Prometheus 指标。 |
+| `ode-etl`（内置于 `api-server`） | Go 1.27 | 启动时按需引导，后续手动同步 | 拉取并校验开源语料，执行幂等建表与增量迁移（`001`–`006`），原子替换五张语料表并递增 `dataset_meta.version`。 |
+| 外部数据库 | MySQL 8.0+ / MariaDB 10.6+ | `:3306`（外部独立实例） | 持久化词库、释义、例句、名言、历史刊期 `daily_editions` 与单行版本信标 `dataset_meta`。 |
 
-### 前置准备：初始化外部数据库与最小权限账号
+## 快速开始（Docker Compose）
 
-在外部 MySQL 8.0+ 或 MariaDB 10.6+ 实例上，先用 `scripts/grants.example.sql` 创建数据库并配置最小权限账号，再用 `scripts/schema.sql` 在指定库中建表。执行前请替换授权脚本中的示例密码，并将 `MYSQL_HOST` 改为实际地址。
+### 前置条件
 
-默认库名为 `open_daily_english`。若使用自定义库名，请统一修改授权脚本中所有库名引用、下方的 `DB_NAME`，以及 `api.yaml` 和 `etl.yaml` 中的 `database.name`。
+- Linux 宿主机（`deployments/docker-compose.yml` 默认使用 `network_mode: host` 直连本机/内网数据库并保留真实客户端 IP）、Docker Engine `24+` 与 Docker Compose `v2.20+`。
+- 已运行的外部 **MySQL 8.0+** 或 **MariaDB 10.6+** 实例（字符集 `utf8mb4`）。
+
+### 1. 初始化数据库与最小权限账号
+
+先将 `scripts/grants.example.sql` 中的两处示例密码替换为强密码，再以管理员身份执行。该脚本会创建数据库、预先建好 `daily_editions` 表以完成单表 `INSERT` 细粒度授权，并创建双账号；其余 6 张表由首次启动的 `ode-etl` 自动创建：
 
 ```bash
-MYSQL_HOST='127.0.0.1'
-DB_NAME='open_daily_english'
-mysql -h "$MYSQL_HOST" -P 3306 -u root -p < scripts/grants.example.sql
-mysql -h "$MYSQL_HOST" -P 3306 -u root -p --database="$DB_NAME" < scripts/schema.sql
+mysql -h 127.0.0.1 -u root -p < scripts/grants.example.sql
 ```
 
-如果旧版 ETL 将数据误写入 `open_daily_english`，这些数据仍留在原库；如需在目标库中使用，请另行迁移。
-
-**升级旧库：** 先备份数据库，再在维护窗口运行 ETL。默认 `etl.init_schema: true` 会按顺序应用所需迁移；设为 `false` 时，须先在目标库按顺序手动执行 ETL 提示的迁移，否则 ETL 会拒绝导入：[`001_case_sensitive_headwords.sql`](scripts/migrations/001_case_sensitive_headwords.sql) 使词头区分大小写，[`002_drop_random_buckets.sql`](scripts/migrations/002_drop_random_buckets.sql) 删除旧 SQL 分桶表，[`003_drop_unused_word_columns.sql`](scripts/migrations/003_drop_unused_word_columns.sql) 删除未使用的 `rand_key`、`bnc_rank`、`frq_rank` 及相关索引，[`004_add_cefr_source.sql`](scripts/migrations/004_add_cefr_source.sql) 增加难度等级来源字段，[`005_drop_sense_synset_id.sql`](scripts/migrations/005_drop_sense_synset_id.sql) 删除释义表中未使用的 `synset_id` 字段。应用 `001` 后请重新导入受影响的语料，恢复此前因大小写冲突而丢失的释义。
-
-### 启动容器服务（`deployments/` 自包含部署）
-
-`deployments/docker-compose.yml` 直接拉取 GitHub Container Registry 官方镜像（`ghcr.io/mr-monkeyray/open-daily-english/*`），所有挂载文件均位于 `deployments/` 下：
+### 2. 准备配置文件、数据目录并启动
 
 ```bash
 cd deployments
-mkdir -p data/etl
 cp configs/api.example.yaml configs/api.yaml
 cp configs/etl.example.yaml configs/etl.yaml
+chmod 600 configs/api.yaml configs/etl.yaml
 
-# 1. 编辑 configs/api.yaml 与 configs/etl.yaml 填入外部数据库连接地址与对应密码
-# 2. 所有容器默认以 1000:1000 非特权用户运行；若宿主机当前账号非 1000:1000，请授权数据目录可写：
-chown -R 1000:1000 data/etl
-
-# 3. 执行一次性词库初始化导入与完整性校验（默认 seed 模式无需外网下载，完成后自动退出）
-docker compose --profile etl run --rm etl-worker
-
-# 4. 后台启动常驻 API 服务（宿主机网络，默认仅监听 127.0.0.1:10621）与 Web 网关（10620）
-docker compose up -d api-server web-gateway
+# 容器以 UID:GID 1000:1000 运行，预先创建统计落盘与语料缓存目录并授权
+mkdir -p data/api data/etl
+sudo chown -R 1000:1000 data/api data/etl
 ```
 
-服务就绪后可通过以下地址访问验证：
+按实际环境修改 `configs/api.yaml`（数据库地址、`ode_api_ro` 密码、随机 `daily_secret_salt`）与 `configs/etl.yaml`（数据库地址、`ode_etl_rw` 密码），并确保容器内 `UID 1000` 可读。
 
-- **双语门户（今日一词与词历日历、词库探索与静态 API 文档）**：`http://localhost:10620/`
-- **OpenAPI 3.1 接口规范文件**：`http://localhost:10620/openapi.yaml`
-- **健康检查探针**：网关 `http://localhost:10620/livez` 检查 API 进程存活，`http://localhost:10620/readyz` 检查数据库和快照就绪（兼容别名 `/healthz`）；也可从宿主机直连 API 的 `127.0.0.1:10621`。
-- **内部 Prometheus 指标**：见 [抓取地址与指标清单](docs/api.md#内部指标get-metrics)。
+> **挂载注意**：保留 Compose 默认的 `etl.yaml` 挂载时，必须在 `docker compose up` 前创建 `configs/etl.yaml` 普通文件；否则 Docker 会在该路径自动生成空目录，导致空库跳过自动引导并使 `/readyz` 持续返回 `503 Dataset Not Ready`（阻塞 `web-gateway` 启动）。如需禁用自动引导，请移除该挂载行或在 `api.yaml` 中设置 `bootstrap.enabled: false`。
 
-## 配置说明
+```bash
+docker compose up -d
+docker compose logs -f api-server
+```
 
-运行参数由 YAML 配置文件提供。字段说明见 [API 配置样例](deployments/configs/api.example.yaml)和 [ETL 配置样例](deployments/configs/etl.example.yaml)。所有服务使用宿主机网络（`network_mode: host`），宿主机需空出 `10620` 与 `10621` 端口，宿主机上的数据库直接以 `127.0.0.1` 访问。镜像默认使用 `latest` 标签，升级时执行 `docker compose pull` 后再 `docker compose up -d`；如需固定版本，用环境变量 `ODE_VERSION` 指定（如 `ODE_VERSION=v0.1.4`）。
+首次连接空库时，`api-server` 调用 `ode-etl` 秒级导入内置种子词库并立即对外就绪；随后在后台按 `bootstrap.mode`（默认 `full`）拉取并导入完整上游语料，完成后立即热重载内存快照（仅需种子词库时可将 `bootstrap.mode` 设为 `seed`）。
 
-> **数据库密码与 TLS**：两份配置共用数据库连接、密码和 TLS 字段；连接池与超时字段仅用于 API。若通过 Docker Secrets 等文件提供密码，请设置 `password_file`，并注释掉 `password` 或将其设为空字符串。文件必须可读，且移除末尾的一个 `CRLF` 或 `LF` 后内容不能为空；其余字符（包括空格）原样保留。
->
-> 连接远程数据库时，推荐设置 `tls.mode: verify-full`，同时校验证书链和主机名（最低 TLS 1.2）。使用私有 CA 时，将 PEM 格式的 CA 证书挂载到容器内，并通过 `tls.ca_file` 指定路径；省略时使用系统根证书。如果连接地址与证书中的名称不同，请用 `tls.server_name` 指定证书名称；省略时使用 `database.host`。这两个选项仅在 `verify-full` 下可用。API 使用 Go 的证书校验，证书须在 SAN 中包含该名称（只写在 CN 中的名称不被接受，MySQL 自动生成的自签名证书即属此类）。`skip-verify` 会加密连接，但不验证服务器身份，无法防御中间人攻击；`disabled` 为默认值，不启用 TLS。请求 TLS 而服务器未启用 TLS 时，两个服务都会拒绝连接，不会退回明文。
+### 3. 验证部署
 
-> **配置校验规则**：Go 与 Python 配置加载器均拒绝未知字段、无效字段类型和显式 `null` 值；不需要自定义的可选配置项请保持 `#` 注释状态，切勿填写 `: null`。
+```bash
+curl -fsS http://127.0.0.1:10620/readyz
+curl -fsS http://127.0.0.1:10620/api/v1/daily.txt
+curl -fsS "http://127.0.0.1:10620/api/v1/stats?range=7d"
+```
 
-## API 概览与接口文档
+浏览器访问 `http://127.0.0.1:10620` 打开 Web 应用，访问 `http://127.0.0.1:10620/openapi.yaml` 获取 OpenAPI 3.1 契约。
 
-[接口速查](docs/api.md#端点速查总表)列出各路径及其输出格式；[API 指南](docs/api.md)包含调用示例、内容协商、缓存与限流说明。参数和响应结构见 [OpenAPI 契约](api/openapi.yaml)。
+### 数据同步与运维
+
+首次引导完成后不会定时运行 ETL。可在 `deployments/` 下按需手动执行：
+
+```bash
+# 常驻容器内执行增量/全量同步、只读校验或仅执行迁移
+docker compose exec api-server ode-etl --mode incremental
+docker compose exec api-server ode-etl --mode full
+docker compose exec api-server ode-etl --verify-only
+docker compose exec api-server ode-etl --migrate-only
+
+# api-server 未运行时启动一次性容器执行
+docker compose run --rm --no-deps --entrypoint ode-etl api-server --mode incremental
+```
+
+| 模式 | 导入内容与清理策略 |
+| :--- | :--- |
+| `seed` | 仅写入内置精选种子词库，不联网下载上游语料，不清理既有数据。 |
+| `incremental` | 导入上游语料，**不清理**本次未写入的旧词条或旧释义；仍会复制并重写五张语料暂存表（非仅写差量）。 |
+| `full` | 全量重建词义并清理未写入条目（自动保留已发布刊期引用的词条、释义与名言）；禁止配置调试行数上限，`kaikki_jsonl_path` 若配置须为现有普通文件。 |
+
+- **安全防呆与跳过规则**：任一上游源产出 0 条有效记录时在改库前直接中止；`full` 模式若将删减超过 50% 的现有词条或例句会拒绝发布（确认上游缩减后加 `--allow-shrink` 重试）；输入指纹未变化时自动跳过（输出 `"skipped": true`，可用 `--force` 强制重发）；其他 ETL 持有数据库锁时返回退出码 `75`。
+- **资源与低峰建议**：`incremental` 与 `full` 均会复制整套语料表（MariaDB 12.3 实测约 `2 分钟`，`ode-etl` 峰值 RSS 约 `170 MB`），换表瞬间可能短暂等待元数据锁，建议在低峰期运行。
+- **写凭据物理隔离（可选）**：默认同容器共享挂载；若需彻底隔离写库凭据，可从 `docker-compose.yml` 的 `api-server` 移除 `etl.yaml`（及其密码文件）挂载，仅在初始化与手动同步时通过一次性容器挂载：
+  ```bash
+  docker compose run --rm --no-deps -v ./configs/etl.yaml:/etc/open-daily-english/etl.yaml:ro \
+    --entrypoint ode-etl api-server --mode incremental
+  ```
+- **优雅停机**：停机时 API 并行排空 HTTP 请求（默认 `8s`）与中断清理后台 ETL（最多 `15s`），随后执行最长 `3s` 的统计刷盘。Compose 已配置 `stop_grace_period: 30s`；裸 `docker stop` 请加 `-t 30`。
+
+## 在线使用与集成示例
+
+### Web 单页应用视图与快捷键
+
+| 视图 | 访问路径 / 深链参数 | 功能说明 |
+| :--- | :--- | :--- |
+| **Today（今日）** | `/` 或 `/?date=2026-12-01` | 当日或指定历史日期的双语词卡、英美音标、词形变化、例句、名言、午夜倒计时与月度刊期日历。 |
+| **Explore（探索）** | `/?view=explore` | 按 CEFR `A1`–`C2`、词性、标签与音标偏好随机抽样（含后台预取与回退历史），以及 `≥ 3` 个 ASCII 字母实时模糊查词。 |
+| **Stats（统计）** | `/?view=stats&range=30d` 或 `/stats` | 12 个时间窗口的请求趋势、24 小时活跃热力图、格式/端点构成、热门词/筛选榜单与多维词库语料图谱。 |
+| **Docs（文档）** | `/?view=docs` | 内置 9 个业务端点的参数说明、`cURL` / `Fetch` / `Python` 示例、限流说明与 RFC 9457 错误码速查。 |
+
+快捷键：`/` 聚焦查词输入框，`←` / `→` 在 `Explore` 切换上/下一词，`Esc` 关闭日历弹层与搜索下拉框。
+
+### 命令行、Markdown 与网页嵌入
+
+```bash
+# 1. 终端每日一词（可写入 ~/.bashrc 或 ~/.zshrc）
+curl -fsS --max-time 2 http://localhost:10620/api/v1/daily.txt
+
+# 2. 按条件可复现抽样（CEFR C1/C2 + IELTS 标签 + 固定随机种子）
+curl -fsS "http://localhost:10620/api/v1/words/random?count=3&cefr=C1,C2&tag=ielts&seed=study-01"
+
+# 3. 模糊联想搜索与词典精确查词（导出 YAML）
+curl -fsS "http://localhost:10620/api/v1/dictionary?q=seren&limit=5"
+curl -fsS "http://localhost:10620/api/v1/dictionary/serendipity.yaml?include=ipa,senses,examples"
+
+# 4. 导出月度刊期日历 CSV 与 30 天公开调用统计 YAML
+curl -fsS "http://localhost:10620/api/v1/daily/calendar.csv?month=2026-12"
+curl -fsS "http://localhost:10620/api/v1/stats.yaml?range=30d"
+```
+
+Markdown / GitHub README 静态嵌入 SVG 词卡：
+
+```markdown
+![Daily English Card](https://your-domain.example.com/api/v1/daily.svg?theme=dark)
+```
+
+网页零依赖嵌入（纯 DOM `textContent` 渲染，无 `innerHTML`）：
+
+```html
+<div class="open-daily-english"></div>
+<script async src="https://your-domain.example.com/api/v1/daily.js?select=.open-daily-english"></script>
+```
+
+### API 端点速览
+
+完整参数约束、字段投影、缓存策略、统计口径与全部 31 个 RFC 9457 错误标题见 **[`docs/api.md`](docs/api.md)** 与 **[`api/openapi.yaml`](api/openapi.yaml)**。
+
+| 路径 | 支持格式 | 说明 |
+| :--- | :--- | :--- |
+| `GET /api/v1/daily` | 全部 8 种 | 当日或 `?date=YYYY-MM-DD` 历史刊期（禁止未来日期；历史缺口回退至最近一期）。 |
+| `GET /api/v1/daily/history` | `json` `csv` `xml` `yaml` `markdown` | 获取截至 `before`（含）最近 `1–30` 期已落库完整刊期（按日期倒序）。 |
+| `GET /api/v1/daily/calendar` | `json` `csv` `yaml` | 指定 `month=YYYY-MM` 月度已落库刊期摘要及全库归档首末日期边界。 |
+| `GET /api/v1/words/random` | 全部 8 种 | 按词池（`core`/`all`）、CEFR、词性、标签、难度、词长及可选 `seed` 无放回抽样 `1–50` 词。 |
+| `GET /api/v1/quotes/random` | 全部 8 种 | 按分类、长度及可选 `seed` 无放回抽样 `1–20` 条双语名言。 |
+| `GET /api/v1/dictionary` | `json`（仅 `Accept`） | 词典模糊搜索（`q` 至少含 3 个 ASCII 字母，`limit` `1–20`，默认 `8`，省略例句）。 |
+| `GET /api/v1/dictionary/{word}` | `json` `text` `markdown` `xml` `yaml` `svg` | 按词头精确查词（区分大小写优先，回退归一化 `sw`；查单词 `"random"` 须走此路径；旧别名 `/api/v1/words/{word}` 已弃用）。 |
+| `GET /api/v1/meta` | `json` `yaml` | 服务版本、词库版本与规模、各维度计数分布、服务器时钟与开源语料致谢列表。 |
+| `GET /api/v1/stats` | `json` `yaml` | 公开词库年鉴、刊期概览与 12 个时间窗口（`range=24h..1y` / `today..year`）匿名调用统计。 |
+| `GET /livez` · `/readyz` · `/healthz` | `json`（固定，无协商） | 存活探针与数据库 + 内存快照就绪探针（`/healthz` 与 `/readyz` 等价）。 |
+| `GET /metrics` | Prometheus 文本 | 暴露 11 项指标（9 项 `ode_*` 与 2 项 `go_*`；仅限 `api-server` 端口内部抓取，Nginx 网关固定返回 `404`）。 |
+
+## 配置参考
+
+- **`api-server` 命令行标志**：`-config <path>`、`-version`、`-healthcheck`、`-h`。
+- **`ode-etl` 命令行标志**：`--config <path>`、`--mode {seed,incremental,full}`、`--bootstrap` \| `--verify-only` \| `--migrate-only`（三者互斥）、`--force`、`--allow-shrink`、`--lock-timeout <seconds>`（默认 `0`）、`--version`、`-h`/`--help`。
+
+两者均采用严格 YAML 校验（完整逐项注释见 [`deployments/configs/api.example.yaml`](deployments/configs/api.example.yaml) 与 [`deployments/configs/etl.example.yaml`](deployments/configs/etl.example.yaml)）。**切勿将任何配置项设为 `null`**；未启用的可选键请保持 `#` 注释状态。
+
+### `api.yaml` 关键配置项
+
+| 配置键 | 默认值（代码 / 样例） | 校验范围与说明 |
+| :--- | :--- | :--- |
+| `server.host` / `server.port` | `"0.0.0.0"` / `10621`（样例 `"127.0.0.1"`） | 监听地址与端口（`1–65535`）；本机 Nginx 反代时请绑定 `127.0.0.1`，若改为 `0.0.0.0` 直连暴露则须开启 `security.rate_limit`。 |
+| `server.timezone` | `""`（沿用进程时区，容器 `TZ=Asia/Shanghai`） | 显式设置时须为有效 IANA 时区名；决定零点切日、`today`/`week`/`month`/`year` 统计边界与未来日期校验。 |
+| `server.read_header_timeout` / `read_timeout` / `write_timeout` | `5s` / `10s` / `15s` | 三个 HTTP 读写超时均须为正时长（`> 0`）。 |
+| `server.idle_timeout` / `shutdown_timeout` | `60s` / `8s` | 空闲长连接超时与优雅停机 HTTP 排空上限（排空后另有最长 `3s` 统计刷盘）。 |
+| `database.*` | `127.0.0.1:3306` / `open_daily_english` | 使用 `ode_api_ro` 账号；连接池默认 `max_open_conns: 30`（`>=1`）、`max_idle_conns: 10`（`>=0`）、`conn_max_lifetime: 15m`（`<=0` 时重置为 `15m`）、建连/读/写超时各 `5s`。 |
+| `bootstrap.enabled` / `mode` | `true` / `"full"` | 启动时调用 `ode-etl` 建表、迁移并在 `version == 0` 时导入种子；随后按 `mode`（`seed` \| `incremental` \| `full`）后台同步上游（`seed` 或写配置缺失时跳过后台导入）。 |
+| `bootstrap.etl_command` / `etl_config` | `"/usr/local/bin/ode-etl"` / `"/etc/open-daily-english/etl.yaml"` | ETL 可执行文件与写库配置文件路径（非普通文件或不可执行时自动跳过引导）。 |
+| `bootstrap.lock_timeout` | `10m` | 等锁时长（`>= 0`，向上取整为整秒）；同步引导阶段封顶 `30s`，后台导入使用完整配置值。锁占用且已有可用词库时继续启动，否则启动失败。 |
+| `lexicon.daily_secret_salt` | `"open-daily-english-v1"` | 非空哈希盐值；使用公开默认值时启动打印提示，生产环境请替换为随机高熵密钥（已落库刊期不受影响）。 |
+| `lexicon.reload_poll_interval` | `60s` | 后台轮询 `dataset_meta.version` 无锁热切换内存词库快照的间隔（`>= 100ms`）。 |
+| `stats.enabled` / `data_file` | `true` / `""`（样例 `"/var/lib/open-daily-english/stats.json"`） | 匿名统计开关与 `0600` 原子持久化路径（留空仅存内存）；**多副本部署时各实例必须使用独立文件路径**。 |
+| `stats.flush_interval` / `refresh_interval` | `5m` / `10m` | 脏数据刷盘周期（`>= 30s`）与 `/api/v1/stats` 视图及刊期摘要后台刷新周期（`>= 1m`）。 |
+| `stats.retention_days` / `hourly_retention_hours` | `400` / `168` | 天桶保留天数（`366–3660`）与小时桶保留小时数（`144–744`）。 |
+| `security.cors_allow_origin` | `"*"` | `Access-Control-Allow-Origin` 响应头；修改时须同步调整 `deployments/nginx/nginx.conf` `@rate_limited` 中的同名头。 |
+| `security.trusted_proxy_cidrs` | `[]` | 可信反代 CIDR（禁止 `/0`、主机位非零或 IPv4-mapped IPv6）；仅直连对端命中时才采信 `X-Forwarded-For` 与合法单值 `X-Request-ID`。 |
+| `security.rate_limit.*` | `enabled: false`（`25` rps / 突发 `50`） | 应用层单 IP 令牌桶（默认交由前置 Nginx 限流）；启用时要求 `requests_per_second > 0` 且 `burst >= 1`。 |
+
+### `etl.yaml` 关键配置项
+
+| 配置键 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `database.*` | `127.0.0.1:3306` / `open_daily_english` | 使用具备建表、迁移与 `RENAME TABLE` 权限的 `ode_etl_rw` 账号。 |
+| `etl.mode` | `"seed"` | `"seed"` \| `"incremental"` \| `"full"`（可被命令行 `--mode` 覆盖）。 |
+| `etl.data_dir` | `"/work/data"` | 上游语料下载与 `.etag.json` 缓存目录（宿主机本地运行可改为 `"./data/etl"`）。 |
+| `etl.init_schema` / `verify_after_import` | `true` / `true` | 导入前自动建表并应用 `001`–`006` 迁移；发布后执行数据完整性校验。 |
+| `etl.max_upstream_words` / `max_upstream_examples` | 未启用 | 调试用正整数上限，限制读取的 ECDICT 原始记录数与 ManyThings 原始行数（`full` 模式禁止设置）。 |
+| `etl.kaikki_jsonl_path` / `manythings_sha256` / `http_user_agent` | 未启用 | 离线 Kaikki `.jsonl[.gz]` 路径（仅 `full` 模式生效）、ManyThings 64 位小写 SHA-256 固定值与自定义抓取 `User-Agent`。 |
+
+- **密码文件与数据库连接加密**：API 与 ETL 的 `password` 和 `password_file` 均互斥；密码文件仅剥除末尾一组 `CRLF` 或单个 `LF` 且不得为空（ETL 额外要求有效 UTF-8）。`database.tls.mode` 支持 `disabled`、`skip-verify`、`verify-full`；`ca_file`（须使用标准 `CERTIFICATE` PEM 块）与 `server_name` 仅限 `verify-full` 使用，细则见 [`docs/etl.md`](docs/etl.md#23-database-与-tls-配置)。
 
 ## 本地开发与测试
 
-本地开发需准备 **Go 1.27+**、**Python 3.15**（或 3.12+ 兼容环境）及 **Node.js 26 LTS**。常用工程任务均已封装于 [`Makefile`](Makefile)：
+需要 **Go `1.27+`**、**Node.js `26+`** 与 `npm`。本地启动前先按[快速开始](#快速开始docker-compose)初始化数据库与账号，执行 `make deploy-init` 并修改 `deployments/configs/{api,etl}.yaml`（宿主机非容器运行 `api-server` 时，请将 `api.yaml` 中的 `stats.data_file` 改为 `"./deployments/data/api/stats.json"` 或 `""`）：
 
-| 命令 | 说明 |
+```bash
+# 全量测试（Go race 单测 + 前端 ESLint / Vitest / vue-tsc）与完整构建
+make test
+make all
+
+# 本地导入种子词库、运行 ETL 专项测试或只读巡检
+make etl-seed
+make test-etl
+go run ./cmd/ode-etl --config deployments/configs/etl.yaml --verify-only
+
+# 本地启动 Go API (:10621) 与 Vite 开发服务器 (:10620 自动代理 /api、探针与 /openapi.yaml)
+go run ./cmd/api-server -config deployments/configs/api.yaml
+cd web && npm ci && npm run dev
+
+# 单独构建二进制、前端静态包、Linux 发行归档包（dist/）或容器镜像
+make build-api build-etl build-web
+make package
+make images
+```
+
+API 容器镜像内置 `/usr/local/bin/api-server` 与 `/usr/local/bin/ode-etl`（通过 `nice -n 10` 调用 `/usr/local/libexec/open-daily-english/ode-etl`）。若将 `etl.init_schema` 设为 `false`，需提前由 DBA 手动执行发行包 `sql/`（或 API 镜像 `/usr/local/share/open-daily-english/sql/`）下的 `schema.sql` 与 `migrations/*.sql`。
+
+提交 Pull Request 前请确保通过本地校验：
+
+```bash
+./build/check-version.sh
+test -z "$(gofmt -l .)"
+go vet ./...
+make test && make build-web
+```
+
+## 目录结构
+
+```text
+open-daily-english/
+├── VERSION                        # 单一权威语义化版本号
+├── Makefile                       # 格式化、测试、构建、打包与 Compose 快捷入口
+├── api/openapi.yaml               # OpenAPI 3.1.0 接口契约（网关同步发布于 /openapi.yaml）
+├── docs/
+│   ├── api.md                     # 完整 HTTP API 参考手册
+│   └── etl.md                     # Go ETL 行为、Schema、解析归一化与原子发布参考
+├── build/
+│   ├── build.sh                   # Go 二进制、Web 产物、发行归档包与多架构镜像统一构建脚本
+│   ├── check-version.sh           # 校验 VERSION、OpenAPI、Web package.json 与 Compose 镜像标签一致性
+│   └── package/                   # Dockerfile.{api,web} 与容器内 ode-etl 低优先级包装脚本
+├── cmd/
+│   ├── api-server/                # Go API 服务启动、后台协程编排与优雅停机刷盘入口
+│   └── ode-etl/                   # Go ETL 命令行入口、参数解析、信号与退出码处理
+├── internal/
+│   ├── bootstrap/                 # 首次启动与后台导入的 ETL 子进程监督管理
+│   ├── clock/                     # IANA 时区封装、日期格式化与午夜切日秒数计算
+│   ├── config/                    # api.yaml 严格解码、默认值与边界校验
+│   ├── etl/                       # Go ETL 核心实现
+│   │   ├── config/                # etl.yaml 严格解码与校验
+│   │   ├── corpus/                # 流式导入内存语料模型
+│   │   ├── normalize/             # 词头、释义、例句、CEFR 与 Unicode 归一化
+│   │   ├── pystr/                 # 冻结语料语义的 Unicode 字符串与数值解析层
+│   │   ├── seed/                  # go:embed 内嵌精选种子语料
+│   │   ├── source/                # 上游下载、ETag 缓存、SHA-256 校验与各语料解析器
+│   │   ├── publish/               # MySQL 暂存、001–006 内嵌 SQL/迁移、原子换表与恢复
+│   │   ├── pipeline/              # 模式编排、bootstrap、管线指纹与跳过判定
+│   │   └── testdata/              # 合成上游夹具与回归测试黄金快照说明
+│   ├── formatter/                 # 8 种输出格式渲染器、Accept 协商与 RFC 9457 错误编码
+│   ├── handler/                   # HTTP 路由、强 ETag、限流、JSON 访问日志与 Prometheus 指标
+│   ├── lexicon/                   # 领域模型、响应信封与字段投影
+│   ├── sampler/                   # 无锁内存词库快照与 HMAC-SHA256 / ChaCha8 确定性抽样器
+│   ├── store/                     # MySQL 连接池、每日刊期幂等落库与快照热重载器
+│   ├── usagestats/                # 匿名小时桶/天桶统计采集、0600 原子落盘与窗口汇总
+│   └── version/                   # 编译期 -ldflags 注入与构建信息回退
+├── web/                           # Vue 3.5 + TypeScript 6 单页应用（Today / Explore / Stats / Docs）
+├── scripts/grants.example.sql     # 建库、daily_editions 预建表与双账号最小权限授权模板
+└── deployments/
+    ├── docker-compose.yml         # 生产级非特权双容器编排文件
+    ├── configs/                   # api.example.yaml 与 etl.example.yaml 配置模板
+    └── nginx/nginx.conf           # Nginx 反代、限流、缓存、安全头与 CSP 配置
+```
+
+## 数据来源与许可证
+
+### 上游开源语料致谢（TASL）
+
+二次分发语料时，请使用 `JSON`、`YAML` 或 `XML` 获取完整署名：这三种格式均包含 `meta.license_notice`（XML 为 `<meta><license_notice>`，且 XML 不输出 `Word.exchange`），并为每条例句和名言保留 `source`、`attribution`、`license`。其余精简展示格式的署名保留范围如下：
+
+| 格式 | 例句与名言的署名及许可输出范围 |
 | :--- | :--- |
-| `make fmt` / `make vet` | 使用 `gofmt -s` 格式化全部 Go 源码并运行 `go vet ./...` 静态检查 |
-| `make test` | 一键串联运行后端（`test-go`）、ETL（`test-etl`）与前端 Vitest + 类型检查（`test-web`）；设置 `TEST_MYSQL_PORT=3306` 可启用实库集成测试；需先按 [CI 的授权和种子导入步骤](.github/workflows/ci.yml)准备测试数据库 |
-| `make build-api` / `make build-web` | 编译注入版本信息的 `bin/api-server` 二进制与 `web/dist` 前端生产静态包 |
-| `make package` | 在 `dist/` 生成跨架构发行归档包（`linux-amd64` / `linux-arm64` / `web`）及 `SHA256SUMS.txt` |
-| `make images` | 使用 `build/package/Dockerfile.{api,web,etl}` 构建三套容器镜像：默认按本机架构构建并载入本地；`IMAGE_PLATFORMS=linux/arm64` 可指定目标架构；`PUSH_IMAGES=true` 时默认构建 `linux/amd64,linux/arm64` 多架构镜像并推送（跨架构构建需 QEMU 或原生构建节点；多架构推送可使用 `docker buildx create --use` 创建的构建器，加载到本地则需支持多架构的镜像存储） |
+| `markdown` | 输出全部例句与名言的 `attribution`，不含 `source` 与 `license`。 |
+| `csv` | `quotes/random` 含 `attribution` 列（无 `source`/`license`）；`daily` 与 `daily/history` 含名言文本、`quote_author` 及 `cefr_source`（不含例句）；`daily/calendar` 仅含 `date,word,cefr,zh_def`；`words/random` 含 `cefr_source` 与首条例句文本，不含例句溯源字段。 |
+| `svg` | `daily` 底栏显示名言 `license`；`quotes/random` 底栏显示首条名言 `attribution`；`words/random` 底栏显示首词的首条英文例句（无溯源字段）；`dictionary/{word}` 底栏固定显示 `open-daily-english`（不渲染例句）。 |
+| `text` / `js` | 名言显示 `author`（词条至多附首条例句文本），均不输出 `source`、`attribution` 或 `license`。 |
 
-[CI](.github/workflows/ci.yml)运行版本校验、三端静态检查与测试、依赖漏洞扫描和 Compose 冒烟测试。实库测试覆盖 MySQL 8.0、8.4 与 MariaDB 10.6、12.3；Compose 冒烟还检查 amd64 和 arm64 的 API 二进制架构。通过检查后，`main` 分支才可发布。[Dependabot](.github/dependabot.yml)每周检查依赖更新。
+| 语料 / 项目 | 用途 | 许可证 | 来源与接入方式 |
+| :--- | :--- | :--- | :--- |
+| **ECDICT** | 核心英汉词头、释义、音标、词形变化、考试标签与柯林斯星级 | MIT License | [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT)（`incremental` / `full` 自动拉取） |
+| **Kaikki.org / Wiktionary** | 英文词义与音标扩充 | CC BY-SA 4.0 | [kaikki.org](https://kaikki.org/dictionary/English/)（`full` 模式可选离线导入，种子含精选扩充） |
+| **Open English WordNet** | 英文词义交叉校验参考（预标注于内置精选词条） | CC BY 4.0 | [globalwordnet/english-wordnet](https://github.com/globalwordnet/english-wordnet) |
+| **CEFR-J Vocabulary Profile v1.5** | `A1`–`B2` 欧洲共同语言参考框架分级 | Attribution Required | [Tokyo University of Foreign Studies (Tono Lab)](http://www.cefr-j.org/)（`incremental` / `full` 自动拉取） |
+| **Octanove Vocabulary Profile C1/C2** | `C1`–`C2` 高阶词汇分级补充 | CC BY-SA 4.0 | [octanove/vocabulary-profile](https://github.com/octanove/vocabulary-profile)（`incremental` / `full` 自动拉取） |
+| **New General Service List 1.2** | 核心高频通用/口语/学术/商务词表分层（预标注于内置种子） | CC BY-SA 4.0 | Browne, Culligan & Phillips ([newgeneralservicelist.com](https://www.newgeneralservicelist.com/)) |
+| **Tatoeba & ManyThings.org** | 英汉双语例句及词形对齐映射 | CC BY 2.0 FR | [Tatoeba Project](https://tatoeba.org/) · [ManyThings.org](https://www.manythings.org/anki/)（`incremental` / `full` ETag 同步） |
+| **English Wikiquote** | 双语名言出处（预收录于内置名言库） | CC BY-SA 4.0 | [en.wikiquote.org](https://en.wikiquote.org/) |
+| **Open Daily English Curated** | 内置自编双语例句（`curated_cc0`）、公有领域名言与谚语译文 | CC0 1.0 / Public Domain | `internal/etl/seed/seed_corpus.json`（词条释义与 Wikiquote 名言仍遵循各自上游许可证） |
 
-Python 依赖的直接声明位于 `scripts/requirements.in`（运行时）和 `scripts/requirements-dev.in`（测试、Lint 与审计工具）；修改后按文件头注释用 `uv pip compile` 重新生成带哈希的 `requirements.txt` 与 `requirements-dev.txt`，不要手工编辑生成的锁文件。
+> **数据库磁盘容量**：`seed` 模式约占 `15 MB`；导入上游约 `77` 万词条与 `2.8` 万例句后稳态约占 `350–500 MB`。原子换表期间需同时容纳线上表、`_staging` 暂存表及 Binlog/Undo 日志，请预留至少 **`1.0–1.5 GB`** 可用空间。
 
-发布新版本时，更新 `VERSION`、`api/openapi.yaml` 的 `info.version`，以及 `web/package.json` 和 `web/package-lock.json` 的版本。`VERSION` 保留 `v` 前缀，OpenAPI 和 npm 版本不带 `v`。Compose 镜像默认使用 `latest`，无需随版本修改。运行 `build/check-version.sh` 校验 `VERSION` 与 OpenAPI、`package.json` 一致，并确认 Compose 镜像均为 `${ODE_VERSION:-latest}`。
+### 许可证
 
-## 引用数据与合规说明
-
-### 引用的开源数据集清单
-
-本项目严格遵循开放数据 [TASL（Title, Author, Source, License）署名规范](https://creativecommons.org/use-remix/)，词库构建、难度分级、双语例句及每日名言所引用的全部外部开源数据与内置语料如下表所示（单条记录的 `attribution` 与 `license` 字段以及接口 `meta.license_notice` 均在运行时完整保留署名）：
-
-| 数据集名称（Title） | 作者 / 维护机构（Author） | 官方来源（Source） | 开源许可证（License） | 在本项目中的具体用途与接入方式 |
-| :--- | :--- | :--- | :--- | :--- |
-| **ECDICT (`ecdict.csv` & `lemma.en.txt`)** | skywind3000（韦易笑） | [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT) | `MIT` | `incremental`/`full` 模式使用固定提交 `39cfb96` 的文件并校验 SHA-256，导入所有有效词条（包括专有名词、短语和罕见词），提供英汉释义、以英式为主的音标（仅写入英式字段）、柯林斯星级、牛津 3000 标记、考试标签、词形变化及词干还原表 |
-| **Kaikki.org English Wiktionary Data** | Tatu Ylönen & Wiktionary Contributors（基于 [wiktextract](https://github.com/tatuylonen/wiktextract) 提取） | [Kaikki.org Raw Dictionary Data](https://kaikki.org/dictionary/rawdata.html) | 数据 `CC-BY-SA-4.0`（兼容 `GFDL`）<br>提取工具 `MIT` | 提取英式（RP）与美式（GA）双音标 IPA、结构化英文义项及中文译词（支持 `full` 模式离线 JSONL 流式导入与种子融合） |
-| **Open English WordNet (OEWN) 2025+** | Global WordNet Association | [en-word.net](https://en-word.net/downloads) · [globalwordnet/english-wordnet](https://github.com/globalwordnet/english-wordnet) | `CC-BY-4.0` | 内置种子词库英文释义的整理来源（种子词义 `source` 标注 `+oewn`）；当前没有自动导入流程 |
-| **CEFR-J Vocabulary Profile v1.5** | 东京外国语大学投野由纪夫研究室（Tono Lab, TUFS） | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | Tono Lab 免费学术与商用署名许可 | `incremental`/`full` 模式使用固定提交 `d4e45b7` 的文件并校验 SHA-256，提供核心词汇 `A1`–`B2` 难度等级映射 |
-| **Octanove Vocabulary Profile C1/C2 v1.0** | Octanove Labs | [openlanguageprofiles/olp-en-cefrj](https://github.com/openlanguageprofiles/olp-en-cefrj) | `CC-BY-SA-4.0` | `incremental`/`full` 模式使用固定提交 `d4e45b7` 的文件并校验 SHA-256，提供高阶学术与专业词汇 `C1`–`C2` 难度等级映射 |
-| **New General Service List (NGSL) 1.2** | Charles Browne, Brent Culligan & Joseph Phillips | [newgeneralservicelist.com](https://www.newgeneralservicelist.com/new-general-service-list) | `CC-BY-SA-4.0` | 内置种子词库 `ngsl_tier` 分层标注（`NGSL` / `NGSL_SPOKEN` / `NAWL` / `TSL` / `BSL`）的来源；在线模式尚未拉取 NGSL 词表 |
-| **Tatoeba & ManyThings.org (`cmn-eng`)** | Tatoeba Contributors & Charles Kelly (ManyThings.org) | [Tatoeba Downloads](https://tatoeba.org/en/downloads) · [ManyThings.org Anki](https://www.manythings.org/anki/) | 例句全集 `CC-BY-2.0-FR`<br>谚语子集 `CC0-1.0` | `incremental`/`full` 模式通过 HTTP ETag 缓存滚动更新的中英双语例句，可用 `etl.manythings_sha256` 固定归档校验值；完整保留原生贡献者编号署名；收录公有领域英语谚语子集 |
-| **English Wikiquote** | Wikiquote Contributors | [en.wikiquote.org](https://en.wikiquote.org/wiki/Main_Page) | `CC-BY-SA-4.0` | 内置种子名言中标注 `wikiquote` 的条目（英文原文与出处，逐条标注 `CC-BY-SA-4.0`）；当前没有自动抓取流程 |
-| **Open Daily English Curated Seed Corpus** | Open Daily English Authors & Classical Public Domain Works | 仓库内置 [`scripts/ode_etl/seed_corpus.py`](scripts/ode_etl/seed_corpus.py) | 逐条标注：自编例句 `CC0-1.0`；Wikiquote 名言 `CC-BY-SA-4.0`；公有领域文献与 Tatoeba 谚语 `CC0-1.0`；词条释义随其上游（ECDICT / Kaikki / OEWN）许可 | 提供零外网依赖冷启动词库（含现代工程技术词汇、自编双语例句及名言格言） |
-
-词条的 `words.cefr_source` 记录难度等级的来源：`cefrj` 为 CEFR-J，`octanove` 为 Octanove，`curated` 为种子词库人工分级，`inferred` 为按词频、柯林斯星级与考试标签推断。未分级的词条为 `NULL`；旧库迁移后，ETL 会在重新导入词条时补上可确定的来源。
-
-### 全量词库与部署容量
-
-`seed` 模式只读内置种子词库。默认不设词条上限时，`incremental` 和 `full` 都读取完整的 `ecdict.csv`。本版本固定文件约 66 MB，离线解析得到约 77 万条词条、85 万条义项（不含其他语料）。`etl.max_upstream_words` 可限制调试时读取的行数，但仍会下载完整文件。
-
-核心词池不影响词条入库。候选词须有至少一个同时包含中英文释义的义项，还须符合至少一项学习依据：CEFR-J、Octanove 或人工分级、牛津 3000、至少一颗柯林斯星，或考试标签。满足这些条件后，还须有已匹配的例句、至少三颗柯林斯星，或来源明确且非推断的 B1、B2、C1 分级。
-
-导入时，数据库需同时容纳现有语料表和新暂存表（均含索引），另给事务日志和二进制日志留出空间。首次从种子词库升级时，请按新词库的规模预留暂存空间；全量词库更新时，暂存表约为另一份词库。API 快照仍加载全量词库，切换时旧快照和新快照可能同时占用内存；部署前请在目标环境实测磁盘与内存峰值。
-
-参考数据（单次实测，MySQL 8.0 容器，不含 Kaikki；不同硬件和数据库配置下会有差异）：
-
-| 项目 | 实测值 |
-|---|---|
-| 入库数据 | 770,609 个词条、850,339 条义项、27,616 条例句；核心词池 8,056 个词 |
-| 语料表（含索引） | 约 275 MB |
-| 从种子词库首次 `incremental` 导入 | 9 分 45 秒，ETL 进程峰值内存约 156 MB |
-| 在全量词库上再次 `full` 刷新 | 10 分 34 秒，ETL 进程峰值内存约 219 MB；期间 API 持续响应并在切换后热加载新快照 |
-| API 快照 | 加载约 1 秒；加载后进程常驻内存约 35 MB，热切换期间新旧快照短暂并存 |
-
-### 合规校验机制与明确排除的数据源
-
-数据库禁止 `examples` 和 `daily_quotes` 的 `attribution` 与 `license` 为 `NULL`；启用导入后校验时，ETL 还会检查空字符串。同时，为确保全量词库可合法开源再分发与商用部署，项目明确**排除**以下存在版权缺陷、非商用（`NC`）限制或已停更的数据集：
-
-| 已排除数据源 | 排除原因说明 |
-| :--- | :--- |
-| [kajweb/dict](https://github.com/kajweb/dict) | 仓库未提供开源许可证，且数据抓取自商业背单词软件及受版权保护的教材词书 |
-| [mahavivo/english-wordlists](https://github.com/mahavivo/english-wordlists) | 仓库未提供开源许可证，混编了商业词典（如牛津高阶双解、金山词霸等）受版权保护的释义文本 |
-| [KyleBing/english-vocabulary](https://github.com/KyleBing/english-vocabulary) | 上游数据血统派生自无授权的 `kajweb/dict`，存在上游商业词书版权污染风险 |
-| [IWSLT/ted_talks_iwslt](https://huggingface.co/datasets/IWSLT/ted_talks_iwslt) | 采用 `CC-BY-NC-ND-4.0` 协议，带有非商业性使用（`NC`）与禁止演绎（`ND`）限制，与开源自由分发不兼容 |
-| [rspeer/wordfreq](https://github.com/rspeer/wordfreq) | 已于 2024 年 9 月正式归档停更（见其 `SUNSET.md`），本项目改用可溯源的 CEFR-J / Octanove / NGSL 与 BNC 词频体系 |
-
-## 开源协议
-
-本项目源代码基于 **GNU General Public License v3.0 only (`GPL-3.0-only`)** 协议开源，完整条款请参阅仓库根目录下的 [LICENSE](LICENSE) 文件。
+- **源代码**：服务端、前端、Go ETL 与部署配置均以 **[GNU General Public License v3.0 only (`GPL-3.0-only`)](LICENSE)** 授权发布。
+- **词典与语料内容**：API 输出及导入数据库的词条、例句与名言分别遵循各自上游开源许可证（见上表及响应中的 `license` / `attribution` 字段），不适用源代码的 GPL-3.0 协议；二次分发时请保留对应署名与相同方式共享声明。

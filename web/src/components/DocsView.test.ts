@@ -33,16 +33,17 @@ describe('DocsView.vue', () => {
     document.execCommand = originalExecCommand;
   });
 
-  it('lists all 8 endpoints including fuzzy search and the calendar and matches backend /api/v1/meta JSON fields', async () => {
+  it('lists all 9 endpoints including fuzzy search, calendar, and stats and matches backend JSON fields', async () => {
     const wrapper = mount(DocsView);
 
-    expect(wrapper.findAll('.endpoint-card')).toHaveLength(8);
-    expect(wrapper.text()).toContain('共 8 个只读业务端点');
+    expect(wrapper.findAll('.endpoint-card')).toHaveLength(9);
+    expect(wrapper.text()).toContain('共 9 个只读业务端点');
     expect(wrapper.find('#ep-calendar').text()).toContain('/api/v1/daily/calendar');
+    expect(wrapper.find('#ep-stats').text()).toContain('/api/v1/stats');
 
     setLocale('en');
     await flushPromises();
-    expect(wrapper.text()).toContain('All 8 read-only endpoints');
+    expect(wrapper.text()).toContain('All 9 read-only endpoints');
 
     // Expand fuzzy search endpoint
     const searchCard = wrapper.find('#ep-dictionary-search');
@@ -67,7 +68,7 @@ describe('DocsView.vue', () => {
     const metaText = metaCode.text();
     expect(metaText).toContain('"formats"');
     expect(metaText).not.toContain('"supported_formats"');
-    expect(metaText).toContain('"version": "v0.1.4"');
+    expect(metaText).toMatch(/"version": "v\d+\.\d+\.\d+"/);
     expect(metaText).toContain('"service": "open-daily-english"');
     expect(metaText).toContain('"cefr_levels"');
     expect(metaText).toContain('"attributions"');
@@ -79,9 +80,124 @@ describe('DocsView.vue', () => {
     expect(quotesCard.find('.code-viewer-sample').text()).not.toContain('format=text');
     expect(quotesCard.find('.common-params-summary').text()).not.toContain('conditional');
 
+    // Expand /api/v1/stats and verify params, cache note, and contract response in both locales
+    const statsCard = wrapper.find('#ep-stats');
+    expect(statsCard.exists()).toBe(true);
+    await statsCard.find('.endpoint-card-trigger').trigger('click');
+    await flushPromises();
+    expect(statsCard.text()).toContain('range');
+    expect(statsCard.text()).toContain('7d');
+    expect(statsCard.text()).toContain('format');
+    expect(statsCard.text()).toContain('Cache-Control: public, max-age=300');
+    expect(statsCard.text()).toContain('ETag');
+    expect(statsCard.find('.code-viewer-sample').text()).toContain('/api/v1/stats.yaml?range=30d');
+
+    await statsCard.find('#ep-stats-tab-response').trigger('click');
+    await flushPromises();
+    const statsCode = statsCard.find('.code-viewer-sample code.hljs.language-json').text();
+    expect(statsCode).toContain('"daily_pool_word_count"');
+    expect(statsCode).toContain('"refresh_interval_seconds"');
+    expect(statsCode).toContain('"hour_of_day"');
+    expect(statsCode).toContain('"hot_words"');
+    expect(statsCode).toContain('"previous_start"');
+    expect(statsCode).toContain('"previous_end"');
+
+    // Verify internal mathematical consistency and sorting invariants of the /api/v1/stats sample.
+    const parsedStats = JSON.parse(statsCode) as {
+      data: {
+        corpus: Record<string, unknown>;
+        usage: {
+          today_requests: number;
+          summary: {
+            range: string;
+            total_requests: number;
+            previous_total_requests: number;
+            previous_start: string;
+            previous_end: string;
+            series: Array<{t: string; count: number | null}>;
+            hour_of_day: number[];
+            by_endpoint: Array<{name: string; count: number}>;
+            by_format: Array<{name: string; count: number}>;
+            hot_filters: {
+              cefr: Array<{name: string; count: number}>;
+              tags: Array<{name: string; count: number}>;
+            };
+            hot_words: Array<{name: string; count: number; cefr: string | null}>;
+          };
+        };
+      };
+    };
+    const {corpus, usage} = parsedStats.data;
+    const {summary} = usage;
+    expect(summary.range).toBe('7d');
+    expect(summary.series).toHaveLength(7);
+    expect(summary.series.every((pt) => pt.count !== null)).toBe(true);
+    expect(summary.series.reduce((acc, pt) => acc + (pt.count ?? 0), 0)).toBe(summary.total_requests);
+    expect(summary.series[summary.series.length - 1]!.count).toBe(usage.today_requests);
+    expect(summary.hour_of_day).toHaveLength(24);
+    expect(summary.hour_of_day.reduce((a, b) => a + b, 0)).toBe(summary.total_requests);
+    expect(summary.by_endpoint.reduce((a, b) => a + b.count, 0)).toBe(summary.total_requests);
+    expect(summary.by_format.reduce((a, b) => a + b.count, 0)).toBe(summary.total_requests);
+    expect(summary.previous_start).toBe('2026-11-23T00:00:00+08:00');
+    expect(summary.previous_end).toBe('2026-11-29T10:30:00+08:00');
+
+    const assertSortedDesc = (items: Array<{name: string; count: number}>) => {
+      for (let i = 1; i < items.length; i += 1) {
+        const prev = items[i - 1]!;
+        const curr = items[i]!;
+        expect(prev.count > curr.count || (prev.count === curr.count && prev.name <= curr.name)).toBe(true);
+      }
+    };
+    for (const key of [
+      'cefr_levels',
+      'pos_list',
+      'tags',
+      'quote_categories',
+      'ngsl_tiers',
+      'collins_stars',
+      'word_length_buckets',
+    ]) {
+      assertSortedDesc(corpus[key] as Array<{name: string; count: number}>);
+    }
+    const sumCounts = (items: Array<{count: number}>) => items.reduce((a, b) => a + b.count, 0);
+    expect(sumCounts(corpus['ngsl_tiers'] as Array<{count: number}>)).toBe(corpus['word_count']);
+    expect(sumCounts(corpus['collins_stars'] as Array<{count: number}>)).toBe(corpus['word_count']);
+    expect(sumCounts(corpus['word_length_buckets'] as Array<{count: number}>)).toBe(corpus['word_count']);
+    expect(sumCounts(corpus['quote_categories'] as Array<{count: number}>)).toBe(corpus['quote_count']);
+    assertSortedDesc(summary.by_endpoint);
+    assertSortedDesc(summary.by_format);
+    assertSortedDesc(summary.hot_filters.cefr);
+    assertSortedDesc(summary.hot_filters.tags);
+    assertSortedDesc(summary.hot_words);
+    expect(summary.hot_words.every((w) => w.count >= 5)).toBe(true);
+    expect(summary.hot_filters.cefr.every((c) => c.count >= 5)).toBe(true);
+    expect(summary.hot_filters.tags.every((t) => t.count >= 5)).toBe(true);
+
+    expect(statsCard.text()).toContain('previous_start / previous_end');
+    expect(statsCard.text()).toContain('hot_filters');
+
     setLocale('zh-CN');
     await flushPromises();
+    expect(statsCard.text()).toContain('公开调用统计');
+    expect(statsCard.text()).toContain('Cache-Control: public, max-age=300');
+    expect(statsCard.text()).toContain('previous_start / previous_end');
     expect(quotesCard.find('.common-params-summary').text()).not.toContain('条件请求');
+
+    wrapper.unmount();
+  });
+
+  it('documents every 503 problem title and its localized trigger', async () => {
+    const wrapper = mount(DocsView);
+    const row503 = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '503');
+
+    expect(row503).toBeDefined();
+    expect(row503!.text()).toContain('Database Unavailable / Dataset Not Ready / Snapshot Not Ready');
+    expect(row503!.text()).toContain('数据库不可用、词库尚未就绪或快照尚未加载');
+
+    setLocale('en');
+    await flushPromises();
+    expect(row503!.text()).toContain('Database Unavailable / Dataset Not Ready / Snapshot Not Ready');
+    expect(row503!.text()).toContain('Database unavailable, dataset not ready, or snapshot not loaded');
 
     wrapper.unmount();
   });

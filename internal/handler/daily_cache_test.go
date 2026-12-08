@@ -77,7 +77,7 @@ func TestDailyCacheKeysAndProjection(t *testing.T) {
 	if got := st.dailyCalls.Load(); got != 3 {
 		t.Errorf("after rollover: got %d store calls, want 3", got)
 	}
-	provider.Store(sampler.NewSnapshot(6, 1, 1, 1, "", nil, nil))
+	provider.Store(buildMemSnapshotVersion(6))
 	request(t, "", "2026-11-30", 1, 6)
 	if got := st.dailyCalls.Load(); got != 4 {
 		t.Errorf("after snapshot update: got %d store calls, want 4", got)
@@ -174,7 +174,7 @@ func TestDailyCacheConcurrentResolution(t *testing.T) {
 					t.Fatalf("GET %s did not reach the store, want a paused store call", path)
 				}
 				if tc.reload {
-					provider.Store(sampler.NewSnapshot(tc.newVersion, 1, 1, 1, "", nil, nil))
+					provider.Store(buildMemSnapshotVersion(tc.newVersion))
 				}
 				next := make(chan *httptest.ResponseRecorder, 1)
 				go func() { next <- get(mux, path) }()

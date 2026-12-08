@@ -1,0 +1,12 @@
+; synthetic lemma fixture
+run/v -> runs, running, RAN
+city -> cities
+fish -> fishes, lanternfishes
+first -> shared
+second -> SHARED
+override -> ran
+ΟΣ -> ΟΣ, ΟΣΟΣ
+İSTANBUL -> İSTANBULS
+ -> ignored
+no arrow here
+invalid -> malformed�form

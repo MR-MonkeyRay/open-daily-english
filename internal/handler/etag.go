@@ -13,11 +13,19 @@ import (
 )
 
 type renderBuffer struct {
-	http.ResponseWriter
-	body bytes.Buffer
+	header http.Header
+	body   bytes.Buffer
 }
 
+func (w *renderBuffer) Header() http.Header         { return w.header }
+func (w *renderBuffer) WriteHeader(int)             {}
 func (w *renderBuffer) Write(p []byte) (int, error) { return w.body.Write(p) }
+
+type encodedResponse struct {
+	contentType string
+	tag         string
+	body        []byte
+}
 
 func renderResponse(w http.ResponseWriter, r *http.Request, format string, env lexicon.Envelope, opts formatter.Options) {
 	if w.Header().Get("Cache-Control") == "no-store" {
@@ -25,31 +33,46 @@ func renderResponse(w http.ResponseWriter, r *http.Request, format string, env l
 		return
 	}
 
-	buf := renderBuffer{ResponseWriter: w}
-	if err := formatter.Render(&buf, format, env, opts); err != nil {
+	encoded, err := encodeResponse(format, env, opts)
+	if err != nil {
 		writeServerError(w, r, http.StatusInternalServerError, "Response Encoding Error", "response encoding", err)
 		return
 	}
+	writeEncodedResponse(w, r, encoded)
+}
+
+func encodeResponse(format string, env lexicon.Envelope, opts formatter.Options) (encodedResponse, error) {
+	buf := renderBuffer{header: make(http.Header)}
+	if err := formatter.Render(&buf, format, env, opts); err != nil {
+		return encodedResponse{}, err
+	}
+	contentType := buf.header.Get("Content-Type")
+	body := buf.body.Bytes()
 	// Hash the representation, not the input: negotiation and projection can
 	// change the media type or bytes independently of the edition or dataset.
 	h := sha256.New()
-	h.Write([]byte(w.Header().Get("Content-Type")))
+	h.Write([]byte(contentType))
 	h.Write([]byte{0})
-	h.Write(buf.body.Bytes())
-	tag := fmt.Sprintf(`"%x"`, h.Sum(nil))
-	w.Header().Set("ETag", tag)
+	h.Write(body)
+	return encodedResponse{contentType: contentType, tag: fmt.Sprintf(`"%x"`, h.Sum(nil)), body: body}, nil
+}
+
+func writeEncodedResponse(w http.ResponseWriter, r *http.Request, encoded encodedResponse) {
+	w.Header().Set("ETag", encoded.tag)
+	w.Header().Add("Vary", "Accept")
 	// The gateway may apply gzip. Keep the same Vary dimensions on 200 and 304.
 	w.Header().Add("Vary", "Accept-Encoding")
-	if matchesETag(r.Header.Values("If-None-Match"), tag) {
+	if matchesETag(r.Header.Values("If-None-Match"), encoded.tag) {
 		w.Header().Del("Content-Type")
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
+	w.Header().Set("Content-Type", encoded.contentType)
 	if r.Method == http.MethodHead {
-		w.Header().Set("Content-Length", strconv.Itoa(buf.body.Len()))
+		w.Header().Set("Content-Length", strconv.Itoa(len(encoded.body)))
 		return
 	}
-	_, _ = w.Write(buf.body.Bytes())
+	_, _ = w.Write(encoded.body)
 }
 
 func matchesETag(values []string, tag string) bool {

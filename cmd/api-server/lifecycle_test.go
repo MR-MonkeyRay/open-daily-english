@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime/pprof"
 	"strconv"
 	"strings"
@@ -62,12 +63,107 @@ func TestRunSnapshotFailureWithLiveMySQL(t *testing.T) {
 	err := run(ctx, []string{"--config", path}, &stdout)
 	var dbErr *mysql.MySQLError
 	if !errors.As(err, &dbErr) || string(dbErr.SQLState[:]) != "42S02" ||
-		!strings.HasPrefix(err.Error(), "load initial snapshot: query dataset_meta summary: ") {
+		!strings.HasPrefix(err.Error(), "load initial snapshot (mount etl.yaml for automatic bootstrap or run ode-etl manually): query dataset_meta summary: ") {
 		t.Errorf("run(information_schema) = %v, want initial snapshot failure wrapping MySQL table-not-found", err)
 	}
 	checkStdout(t, stdout.String(), "")
 	checkServerStopped(t, httpAddr(port))
 	checkRunWorkersStopped(t)
+}
+
+func TestRunAfterBootstrapLockBusyWithLiveMySQL(t *testing.T) {
+	mysqlPort := liveMySQLPort(t)
+	for _, database := range []string{"open_daily_english", "information_schema"} {
+		t.Run(database, func(t *testing.T) {
+			dir := t.TempDir()
+			command := filepath.Join(dir, "ode-etl")
+			if err := os.WriteFile(command, []byte("#!/bin/sh\nexit 75\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			port := availableLoopbackPort(t)
+			path := withBootstrapConfig(t, liveConfig(t, port, mysqlPort, database, time.Second), command)
+			server, cancel := startTestRun(t, path, func() {})
+			addr := httpAddr(port)
+			if database == "open_daily_english" {
+				waitForReadiness(t, testHTTPClient(t), addr, server.done)
+				cancel()
+				awaitTestDone(t, server.done, "shutdown")
+				if server.err != nil {
+					t.Fatalf("run() = %v, want clean shutdown", server.err)
+				}
+			} else {
+				awaitTestDone(t, server.done, "startup failure")
+				var dbErr *mysql.MySQLError
+				if !errors.As(server.err, &dbErr) || string(dbErr.SQLState[:]) != "42S02" ||
+					!strings.Contains(server.err.Error(), "load initial snapshot (ETL lock busy;") {
+					t.Fatalf("run() = %v, want ETL lock busy and missing dataset error", server.err)
+				}
+				checkServerStopped(t, addr)
+			}
+		})
+	}
+}
+
+func withBootstrapConfig(t *testing.T, path, command string) string {
+	t.Helper()
+	yaml, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writerCfg := filepath.Join(t.TempDir(), "etl.yaml")
+	if err := os.WriteFile(writerCfg, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return writeTestConfig(t, string(yaml)+fmt.Sprintf("bootstrap: {enabled: true, etl_command: %q, etl_config: %q}\n", command, writerCfg))
+}
+
+func TestRunStopsWhenBootstrapIsCanceledWithLiveMySQL(t *testing.T) {
+	mysqlPort := liveMySQLPort(t)
+	dir := t.TempDir()
+	command := filepath.Join(dir, "ode-etl")
+	started := filepath.Join(dir, "started")
+	t.Setenv("TEST_BOOTSTRAP_STARTED", started)
+	if err := os.WriteFile(command, []byte(`#!/bin/sh
+trap 'exit 130' INT
+touch "$TEST_BOOTSTRAP_STARTED"
+while :; do sleep 0.05; done
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// information_schema has no snapshot to load. Reaching Init would
+	// therefore turn cancellation during bootstrap into a startup error.
+	port := availableLoopbackPort(t)
+	path := withBootstrapConfig(t, liveConfig(t, port, mysqlPort, "information_schema", time.Second), command)
+	server, cancel := startTestRun(t, path, func() {})
+	waitForETLMarker(t, started, server)
+	cancel()
+	awaitTestDone(t, server.done, "bootstrap cancellation")
+	if server.err != nil {
+		t.Errorf("run() after cancellation during bootstrap = %v, want nil", server.err)
+	}
+	checkServerStopped(t, httpAddr(port))
+}
+
+func waitForETLMarker(t *testing.T, path string, server *testRun) {
+	t.Helper()
+	timeout := time.NewTimer(testWait)
+	defer timeout.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(path); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		select {
+		case <-server.done:
+			t.Fatalf("run() ended before %s was created: %v", path, server.err)
+		case <-timeout.C:
+			t.Fatalf("%s was not created", path)
+		case <-ticker.C:
+		}
+	}
 }
 
 func TestRunListenFailureWithLiveMySQL(t *testing.T) {
@@ -110,11 +206,34 @@ func TestRunFullServerLifecycleWithLiveMySQL(t *testing.T) {
 			port := availableLoopbackPort(t)
 			addr := httpAddr(port)
 			path := liveConfig(t, port, mysqlPort, "open_daily_english", tc.timeout)
+			var started, interrupted string
+			if tc.want == nil {
+				dir := t.TempDir()
+				command := filepath.Join(dir, "ode-etl")
+				started = filepath.Join(dir, "started")
+				interrupted = filepath.Join(dir, "interrupted")
+				t.Setenv("TEST_ETL_STARTED", started)
+				t.Setenv("TEST_ETL_INTERRUPTED", interrupted)
+				if err := os.WriteFile(command, []byte(`#!/bin/sh
+case " $* " in
+  *" --bootstrap "*) echo '{"bootstrap":"initialized","dataset_version":1,"upstream_pending":true}'; exit 0 ;;
+esac
+trap 'touch "$TEST_ETL_INTERRUPTED"; exit 130' INT
+touch "$TEST_ETL_STARTED"
+while :; do sleep 0.05; done
+`), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				path = withBootstrapConfig(t, path, command)
+			}
 			release, entered := holdLiveRequest(t)
 
 			server, cancel := startTestRun(t, path, release)
 			client := testHTTPClient(t)
 			waitForReadiness(t, client, addr, server.done)
+			if started != "" {
+				waitForETLMarker(t, started, server)
+			}
 
 			requestDone := make(chan struct{})
 			var requestErr error
@@ -136,6 +255,8 @@ func TestRunFullServerLifecycleWithLiveMySQL(t *testing.T) {
 			cancel()
 			checkServerStopped(t, addr)
 			if tc.want == nil {
+				// The ETL child must receive SIGINT before the HTTP request drains.
+				waitForETLMarker(t, interrupted, server)
 				select {
 				case <-server.done:
 					t.Errorf("run() returned %v while a request was active, want it to drain the request", server.err)
