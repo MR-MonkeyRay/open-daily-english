@@ -81,6 +81,59 @@ func TestDefaultStatsConfig(t *testing.T) {
 	}
 }
 
+func TestDefaultBootstrapConfig(t *testing.T) {
+	cfg := config.Default()
+	want := config.BootstrapConfig{
+		Enabled:     true,
+		Mode:        "full",
+		ETLCommand:  "/usr/local/bin/ode-etl",
+		ETLConfig:   "/etc/open-daily-english/etl.yaml",
+		LockTimeout: 10 * time.Minute,
+	}
+	if diff := cmp.Diff(want, cfg.Bootstrap); diff != "" {
+		t.Errorf("default bootstrap config mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoadBootstrapConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "api.yaml")
+	writeTestFile(t, path, []byte(`bootstrap:
+  enabled: false
+  mode: incremental
+  etl_command: /tmp/ode-etl
+  etl_config: /tmp/etl.yaml
+  lock_timeout: 25s
+`))
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("config.Load() failed: %v", err)
+	}
+	want := config.BootstrapConfig{Enabled: false, Mode: "incremental", ETLCommand: "/tmp/ode-etl", ETLConfig: "/tmp/etl.yaml", LockTimeout: 25 * time.Second}
+	if diff := cmp.Diff(want, cfg.Bootstrap); diff != "" {
+		t.Errorf("bootstrap config mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestBootstrapConfigValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml, want string
+	}{
+		{name: "mode", yaml: "bootstrap: {mode: delta}\n", want: "bootstrap.mode"},
+		{name: "command", yaml: `bootstrap: {etl_command: ""}` + "\n", want: "bootstrap.etl_command"},
+		{name: "config", yaml: `bootstrap: {etl_config: ""}` + "\n", want: "bootstrap.etl_config"},
+		{name: "timeout", yaml: "bootstrap: {lock_timeout: -1s}\n", want: "bootstrap.lock_timeout"},
+		{name: "unknown", yaml: "bootstrap: {extra: true}\n", want: "field extra not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "api.yaml")
+			writeTestFile(t, path, []byte(tc.yaml))
+			if _, err := config.Load(path); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("config.Load() error = %v, want text %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestStatsConfigBounds(t *testing.T) {
 	tests := []struct {
 		name                 string

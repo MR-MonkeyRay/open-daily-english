@@ -189,7 +189,7 @@ func TestDailyCalendarRejectsBadQueries(t *testing.T) {
 
 	unready := handler.New(st, memSnapProvider{}, fakeClock{now: time.Now(), tz: "UTC"}, handler.Options{}).Routes()
 	checkProblem(t, get(unready, "/api/v1/daily/calendar"), http.StatusServiceUnavailable,
-		"Snapshot Not Ready", "dataset snapshot unavailable")
+		"Dataset Not Ready", "The service is temporarily unavailable.")
 }
 
 func TestDailyCalendarErrors(t *testing.T) {

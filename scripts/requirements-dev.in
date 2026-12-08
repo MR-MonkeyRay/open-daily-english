@@ -1,9 +1,0 @@
-# Test, lint and audit tools for CI (source for scripts/requirements-dev.txt).
-# Regenerate after scripts/requirements.txt:
-#   uv pip compile --universal --python-version 3.15 --generate-hashes \
-#     scripts/requirements-dev.in -o scripts/requirements-dev.txt
--c requirements.txt
--r requirements.in
-pytest
-ruff
-pip-audit

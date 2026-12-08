@@ -13,9 +13,3 @@ coverage.out
 web/node_modules/
 web/dist/
 web/*.tsbuildinfo
-
-# Python caches and local corpus workdir
-__pycache__/
-*.py[cod]
-.pytest_cache/
-scripts/data/

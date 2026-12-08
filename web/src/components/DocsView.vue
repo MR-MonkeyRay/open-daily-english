@@ -593,8 +593,8 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "cefr": "C1",
       "cefr_source": "curated",
       "tags": ["ielts", "toefl", "gre"],
-      "senses": [{ "pos": "n", "zh": "机缘巧合；意外发现珍奇事物的本领", "en": "happy chance discovery" }],
-      "examples": [{ "en": "Finding that bookstore was pure serendipity.", "zh": "找到那家书店纯属机缘巧合。", "source": "curated_cc0", "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0", "license": "CC0-1.0" }]
+      "senses": [{ "pos": "n", "zh": "意外发现珍奇事物的本领；机缘巧合", "en": "the occurrence and development of events by chance in a happy or beneficial way", "source": "kaikki+oewn" }],
+      "examples": [{ "en": "Finding that rare bilingual edition in a tiny bookstore was pure serendipity.", "zh": "在一家小书店里淘到那本罕见的双语版纯属机缘巧合。", "source": "curated_cc0", "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0", "license": "CC0-1.0" }]
     },
     "quote": {
       "id": 1,
@@ -665,8 +665,8 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "first_date": "2026-11-20",
     "last_date": "2026-12-06",
     "days": [
-      { "date": "2026-12-05", "word": "ephemeral", "cefr": "C2", "zh": "短暂的；瞬息的" },
-      { "date": "2026-12-06", "word": "serendipity", "cefr": "C1", "zh": "机缘巧合" }
+      { "date": "2026-12-05", "word": "ephemeral", "cefr": "C2", "zh": "短暂的；朝生暮死的；转瞬即逝的" },
+      { "date": "2026-12-06", "word": "serendipity", "cefr": "C1", "zh": "意外发现珍奇事物的本领；机缘巧合" }
     ]
   },
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
@@ -700,7 +700,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     responseJson: `{
   "data": [
     {
-      "id": 4,
+      "id": 5,
       "word": "pragmatic",
       "ipa": { "uk": "/præɡˈmæt.ɪk/", "us": "/præɡˈmæt̬.ɪk/" },
       "cefr": "C1",
@@ -765,7 +765,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "ipa": { "uk": "/ˌser.ənˈdɪp.ə.ti/", "us": "/ˌser.ənˈdɪp.ə.t̬i/" },
       "cefr": "C1",
       "cefr_source": "curated",
-      "senses": [{ "pos": "n", "zh": "机缘巧合；意外发现珍奇事物的本领", "en": "happy chance discovery" }]
+      "senses": [{ "pos": "n", "zh": "意外发现珍奇事物的本领；机缘巧合", "en": "the occurrence and development of events by chance in a happy or beneficial way", "source": "kaikki+oewn" }]
     },
     {
       "id": 2,
@@ -802,7 +802,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "ipa": { "uk": "/ˌser.ənˈdɪp.ə.ti/", "us": "/ˌser.ənˈdɪp.ə.t̬i/" },
     "cefr": "C1",
     "cefr_source": "curated",
-    "senses": [{ "pos": "n", "zh": "机缘巧合；意外发现珍奇事物的本领", "en": "happy chance discovery" }]
+    "senses": [{ "pos": "n", "zh": "意外发现珍奇事物的本领；机缘巧合", "en": "the occurrence and development of events by chance in a happy or beneficial way", "source": "kaikki+oewn" }]
   },
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
@@ -820,7 +820,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     responseJson: `{
   "data": {
     "service": "open-daily-english",
-    "version": "v0.1.6",
+    "version": "v0.2.0",
     "dataset_version": 1,
     "word_count": 3240,
     "example_count": 6480,
@@ -953,7 +953,7 @@ const ERROR_ROWS: ReadonlyArray<{
   {code: 406, tone: 'warn', title: 'Not Acceptable', triggerKey: 'docs.err.406.trigger', actionKey: 'docs.err.406.action'},
   {code: 429, tone: 'danger', title: 'Too Many Requests', triggerKey: 'docs.err.429.trigger', actionKey: 'docs.err.429.action'},
   {code: 500, tone: 'danger', title: 'Daily Resolution Error / Lookup Error / Word Query Error', triggerKey: 'docs.err.500.trigger', actionKey: 'docs.err.500.action'},
-  {code: 503, tone: 'danger', title: 'Database Unavailable / Snapshot Not Ready', triggerKey: 'docs.err.503.trigger', actionKey: 'docs.err.503.action'},
+  {code: 503, tone: 'danger', title: 'Database Unavailable / Dataset Not Ready / Snapshot Not Ready', triggerKey: 'docs.err.503.trigger', actionKey: 'docs.err.503.action'},
 ];
 
 const RATE_LIMIT_429_SAMPLE = `HTTP/1.1 429 Too Many Requests

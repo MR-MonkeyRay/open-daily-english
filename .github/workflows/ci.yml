@@ -65,33 +65,21 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Set up Python 3.15
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.15'
-          cache: pip
-          cache-dependency-path: |
-            scripts/requirements.txt
-            scripts/requirements-dev.txt
-
-      - name: Install Python ETL dependencies
-        run: |
-          python -m pip install --require-hashes -r scripts/requirements-dev.txt
-
       - name: Apply deployment grants
         env:
           DB_CONTAINER: ${{ job.services.database.id }}
           DB_CLIENT: ${{ matrix.client }}
         run: |
-          sed -e 's/CHANGE_ME_STRONG_ETL_PASSWORD/etl_pass_test/g' \
-              -e 's/CHANGE_ME_STRONG_API_PASSWORD/api_pass_test/g' scripts/grants.example.sql |
-            docker exec -i "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec "$1" -uroot' sh "$DB_CLIENT"
+          for db in open_daily_english ode_go_test; do
+            sed -e "s/open_daily_english/$db/g" \
+                -e 's/CHANGE_ME_STRONG_ETL_PASSWORD/etl_pass_test/g' \
+                -e 's/CHANGE_ME_STRONG_API_PASSWORD/api_pass_test/g' scripts/grants.example.sql |
+              docker exec -i "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec "$1" -uroot' sh "$DB_CLIENT"
+          done
 
-      - name: Seed database and run Python ETL tests
-        env:
-          TEST_MYSQL_PORT: '3306'
+      - name: Seed database with Go ETL
         run: |
-          PYTHONPATH=scripts python scripts/run_etl.py --config <(cat <<'YAML'
+          go run ./cmd/ode-etl --config <(cat <<'YAML'
           database:
             host: "127.0.0.1"
             port: 3306
@@ -105,7 +93,6 @@ jobs:
             verify_after_import: true
           YAML
           )
-          PYTHONPATH=scripts pytest -v scripts/tests
 
       - name: Run Go unit and live database integration tests
         env:
@@ -114,10 +101,19 @@ jobs:
           go test -v -race -coverprofile=coverage.out ./...
           go tool cover -func=coverage.out | tail -n 5
 
-      - name: Build Go api-server binary
+      - name: Run Go ETL tests on a disposable database
+        env:
+          TEST_MYSQL_PORT: '3306'
+          TEST_MYSQL_DB: ode_go_test
+        # Live ETL packages reset tables in this shared schema; run serially.
+        run: go test -race -p 1 -count=1 ./internal/etl/... ./cmd/ode-etl/...
+
+      - name: Build Go binaries
         run: |
           ./build/build.sh api
+          ./build/build.sh etl
           ./bin/api-server --version
+          ./bin/ode-etl --version
 
   version-check:
     name: Release Version Consistency
@@ -152,28 +148,6 @@ jobs:
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
-
-  etl-lint:
-    name: Python ETL Lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.15'
-          cache: pip
-          cache-dependency-path: |
-            scripts/requirements.txt
-            scripts/requirements-dev.txt
-
-      - name: Install Python ETL dependencies
-        run: python -m pip install --require-hashes -r scripts/requirements-dev.txt
-
-      - run: ruff check scripts
-
-      - run: ruff format --check scripts
 
   frontend-ci:
     name: Frontend Lint, Tests & Production Build
@@ -213,19 +187,6 @@ jobs:
           cache: true
 
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.15'
-          cache: pip
-          cache-dependency-path: |
-            scripts/requirements.txt
-            scripts/requirements-dev.txt
-
-      - name: Install Python ETL dependencies
-        run: python -m pip install --require-hashes -r scripts/requirements-dev.txt
-
-      - run: pip-audit --disable-pip --require-hashes -r scripts/requirements.txt
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -272,9 +233,48 @@ jobs:
           registry=ghcr.io/mr-monkeyray/open-daily-english
           docker build -f build/package/Dockerfile.api -t "$registry/api-server:$ODE_VERSION" .
           docker build -f build/package/Dockerfile.web -t "$registry/web-gateway:$ODE_VERSION" .
-          docker build -f build/package/Dockerfile.etl -t "$registry/etl-worker:$ODE_VERSION" .
 
-      - name: Verify api-server binary architecture for each image platform
+      - name: Verify ETL image files, ownership and permissions
+        working-directory: .
+        run: |
+          sql_dir=internal/etl/publish/sql
+          sql_files=(schema.sql)
+          for migration in "$sql_dir"/migrations/*.sql; do
+            sql_files+=("${migration#"$sql_dir"/}")
+          done
+          docker run --rm --entrypoint sh "ghcr.io/mr-monkeyray/open-daily-english/api-server:$ODE_VERSION" -eu -c '
+            for executable in /usr/local/bin/api-server /usr/local/bin/ode-etl /usr/local/libexec/open-daily-english/ode-etl; do
+              test "$(stat -c "%u:%g %a" "$executable")" = "0:0 755"
+            done
+            config_dir=/etc/open-daily-english
+            test "$(stat -c "%u:%g %a" "$config_dir")" = "0:0 755"
+            test ! -w "$config_dir"
+            for config in "$config_dir/api.yaml" "$config_dir/etl.example.yaml"; do
+              test "$(stat -c "%u:%g %a" "$config")" = "0:0 644"
+              test -r "$config"
+              test ! -w "$config"
+            done
+            for dir in /var/lib/open-daily-english /work/data; do
+              test "$(stat -c "%u:%g" "$dir")" = "1000:1000"
+              test -w "$dir"
+            done
+            sql_dir=/usr/local/share/open-daily-english/sql
+            for dir in "$sql_dir" "$sql_dir/migrations"; do
+              test "$(stat -c "%u:%g %a" "$dir")" = "0:0 755"
+              test ! -w "$dir"
+            done
+            for path in "$@"; do
+              sql_file="$sql_dir/$path"
+              test -f "$sql_file"
+              test "$(stat -c "%u:%g %a" "$sql_file")" = "0:0 644"
+              test -r "$sql_file"
+              test ! -w "$sql_file"
+            done
+            test ! -e /opt/open-daily-english
+            ! command -v python3
+          ' sh "${sql_files[@]}"
+
+      - name: Verify both Go binary architectures for each image platform
         working-directory: .
         run: |
           set -euo pipefail
@@ -286,14 +286,16 @@ jobs:
             docker buildx build --platform "linux/${arch}" --target builder --load \
               -f build/package/Dockerfile.api -t "${tag}" .
             cid="$(docker create "${tag}")"
-            docker cp "${cid}:/out/api-server" "${RUNNER_TEMP}/api-server-${arch}"
+            docker cp "${cid}:/out" "${RUNNER_TEMP}/ode-binaries-${arch}"
             docker rm "${cid}" >/dev/null
-            info="$(file -b "${RUNNER_TEMP}/api-server-${arch}")"
-            echo "linux/${arch}: ${info}"
-            if [[ "${info}" != *"${expected[${arch}]}"* ]]; then
-              echo "::error::linux/${arch} image would ship a binary built for another architecture: ${info}"
-              exit 1
-            fi
+            for binary in api-server ode-etl; do
+              info="$(file -b "${RUNNER_TEMP}/ode-binaries-${arch}/${binary}")"
+              echo "linux/${arch} ${binary}: ${info}"
+              if [[ "${info}" != *"${expected[${arch}]}"* ]]; then
+                echo "::error::linux/${arch} image would ship ${binary} built for another architecture: ${info}"
+                exit 1
+              fi
+            done
           done
 
       - name: Apply deployment grants
@@ -307,16 +309,20 @@ jobs:
       - name: Prepare Compose configuration
         run: |
           # The stack uses host networking: the examples reach the database service
-          # at 127.0.0.1:3306, bind the API to 127.0.0.1, and use ETL seed mode with
-          # /work/data as its cache directory.
+          # at 127.0.0.1:3306, bind the API to 127.0.0.1, and bootstrap from the
+          # embedded seed corpus without downloading the large upstream corpus.
           sed 's/change_me_readonly_password/api_pass_test/' configs/api.example.yaml > configs/api.yaml
+          cat >> configs/api.yaml <<'YAML'
+
+          bootstrap:
+            mode: "seed"
+          YAML
           sed 's/change_me_etl_writer_password/etl_pass_test/' configs/etl.example.yaml > configs/etl.yaml
           sudo install -d -o 1000 -g 1000 -m 0755 data/api data/etl
 
-      - name: Seed database and start stack
+      - name: Start stack and bootstrap seed data
         run: |
-          docker compose --profile etl run --rm etl-worker
-          docker compose up -d --wait
+          docker compose up -d --wait --wait-timeout 180
 
       - name: Check gateway health, dataset, and CSP
         run: |
@@ -351,6 +357,28 @@ jobs:
           assert type(version) is int and version >= 1, f'meta: invalid dataset_version {version!r}'
           PY
 
+      - name: Verify embedded ETL and unchanged-input skip
+        run: |
+          set -euo pipefail
+          verify_json="$(docker compose exec -T api-server ode-etl --verify-only)"
+          before_version="$(curl -fsS http://127.0.0.1:10620/api/v1/meta | python3 -c 'import json, sys; print(json.load(sys.stdin)["data"]["dataset_version"])')"
+          first_json="$(docker compose exec -T api-server ode-etl --mode seed)"
+          second_json="$(docker compose exec -T api-server ode-etl --mode seed)"
+          BEFORE_VERSION="${before_version}" VERIFY_JSON="${verify_json}" FIRST_JSON="${first_json}" SECOND_JSON="${second_json}" python3 - <<'PY'
+          import json
+          import os
+
+          before = int(os.environ["BEFORE_VERSION"])
+          verified = json.loads(os.environ["VERIFY_JSON"])
+          first = json.loads(os.environ["FIRST_JSON"])
+          second = json.loads(os.environ["SECOND_JSON"])
+          first_version = first["dataset_version"]
+          assert verified["status"] == "OK" and verified["dataset_version"] == before, verified
+          assert first_version > before, (before, first)
+          assert second.get("skipped") is True, second
+          assert second["dataset_version"] == first_version, (first, second)
+          PY
+
       - name: Print Compose logs
         if: failure()
         run: docker compose logs --no-color
@@ -366,7 +394,6 @@ jobs:
       - frontend-ci
       - version-check
       - go-lint
-      - etl-lint
       - security
       - compose-smoke
     if: >-
@@ -426,7 +453,7 @@ jobs:
           fi
 
           images_exist=true
-          for svc in api-server web-gateway etl-worker; do
+          for svc in api-server web-gateway; do
             if ! docker buildx imagetools inspect "ghcr.io/${image_ns}/${svc}:${ver}" >/dev/null 2>&1; then
               images_exist=false
               break
@@ -483,6 +510,20 @@ jobs:
           GIT_COMMIT: ${{ steps.check.outputs.commit_short }}
         run: ./build/build.sh package
 
+      - name: Verify the schema and migrations in both Linux release archives
+        if: steps.check.outputs.should_publish == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          sql_dir=internal/etl/publish/sql
+          for arch in amd64 arm64; do
+            name="open-daily-english-${VERSION}-linux-${arch}"
+            for file in "$sql_dir/schema.sql" "$sql_dir"/migrations/*.sql; do
+              tar -xOf "dist/$name.tar.gz" "$name/sql/${file#"$sql_dir"/}" | cmp "$file" -
+            done
+          done
+
       - name: Set up QEMU for multi-platform builds
         if: steps.check.outputs.should_publish == 'true'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -525,23 +566,6 @@ jobs:
             ghcr.io/${{ steps.check.outputs.image_ns }}/web-gateway:latest
           cache-from: type=gha,scope=web-gateway
           cache-to: type=gha,mode=max,scope=web-gateway
-
-      - name: Build and push etl-worker image to GHCR
-        if: steps.check.outputs.should_publish == 'true'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: build/package/Dockerfile.etl
-          platforms: linux/amd64,linux/arm64
-          push: true
-          build-args: |
-            VERSION=${{ steps.check.outputs.version }}
-            GIT_COMMIT=${{ steps.check.outputs.commit_short }}
-          tags: |
-            ghcr.io/${{ steps.check.outputs.image_ns }}/etl-worker:${{ steps.check.outputs.version }}
-            ghcr.io/${{ steps.check.outputs.image_ns }}/etl-worker:latest
-          cache-from: type=gha,scope=etl-worker
-          cache-to: type=gha,mode=max,scope=etl-worker
 
       - name: Create Git tag and publish GitHub Release packages
         if: steps.check.outputs.should_publish == 'true'

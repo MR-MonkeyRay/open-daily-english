@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Open Daily English Public API
-  version: 0.1.6
+  version: 0.2.0
   description: |
     Unauthenticated bilingual (EN/ZH) dictionary and daily English API.
     The Go API accepts GET and HEAD, returns 204 for OPTIONS (CORS preflight),
@@ -32,7 +32,12 @@ paths:
       summary: Process liveness probe independent of the database
       responses:
         '200':
-          description: API process is serving requests (Cache-Control is no-store)
+          description: API process is serving requests
+          headers: &noStoreHeaders
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
           content:
             application/json:
               schema:
@@ -55,6 +60,7 @@ paths:
       responses: &readinessResponses
         '200':
           description: Healthy API server and active dataset version
+          headers: *noStoreHeaders
           content:
             application/json:
               schema:
@@ -77,7 +83,7 @@ paths:
           description: Readiness probe throttled by Nginx; Go does not rate-limit probes.
         '503':
           $ref: '#/components/responses/ProblemResponse'
-          description: Database ping failed or the dataset snapshot is not loaded.
+          description: Dataset Not Ready (no snapshot, version zero, no words, or no quotes) or Database Unavailable.
 
   /healthz:
     get:
@@ -98,8 +104,12 @@ paths:
         - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
-          description: Service capability metadata
-          headers: &cacheableHeaders
+          description: Service capability metadata (Cache-Control is public, max-age=60)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: public, max-age=60
             Vary: &cacheableVaryHeader
               schema:
                 type: string
@@ -120,8 +130,11 @@ paths:
           $ref: '#/components/responses/ProblemResponse'
         '429':
           $ref: '#/components/responses/RateLimitedResponse'
+        '500':
+          $ref: '#/components/responses/ProblemResponse'
         '503':
           $ref: '#/components/responses/ProblemResponse'
+          description: Snapshot Not Ready (returned only before any snapshot is initialized; an empty loaded snapshot returns 200).
 
   /api/v1/stats:
     get:
@@ -148,7 +161,7 @@ paths:
       responses:
         '200':
           description: Public statistics (Cache-Control is public, max-age=300)
-          headers:
+          headers: &shortCacheHeaders
             Cache-Control:
               schema:
                 type: string
@@ -168,8 +181,11 @@ paths:
           $ref: '#/components/responses/ProblemResponse'
         '429':
           $ref: '#/components/responses/RateLimitedResponse'
+        '500':
+          $ref: '#/components/responses/ProblemResponse'
         '503':
           $ref: '#/components/responses/ProblemResponse'
+          description: Snapshot Not Ready (returned only before any snapshot is initialized; an empty loaded snapshot returns 200).
 
   /api/v1/daily:
     get:
@@ -192,7 +208,16 @@ paths:
       responses:
         '200':
           description: Daily edition rendered in negotiated format
-          headers: *cacheableHeaders
+          headers:
+            Cache-Control:
+              description: >-
+                public, max-age=<rollover> for today; public, max-age=86400, immutable
+                for a persisted historical date; public, max-age=60 for a fallback or
+                synthesized historical date.
+              schema:
+                type: string
+            Vary: *cacheableVaryHeader
+            ETag: *strongETagHeader
           content:
             application/json: &dailyRepresentation
               schema:
@@ -217,7 +242,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/daily/history:
     get:
@@ -247,7 +272,7 @@ paths:
       responses:
         '200':
           description: Ordered list of daily editions
-          headers: *cacheableHeaders
+          headers: *shortCacheHeaders
           content:
             application/json: &historyRepresentation
               schema:
@@ -267,7 +292,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/daily/calendar:
     get:
@@ -294,7 +319,7 @@ paths:
       responses:
         '200':
           description: Persisted editions of the month and the overall edition range
-          headers: *cacheableHeaders
+          headers: *shortCacheHeaders
           content:
             application/json: &calendarRepresentation
               schema:
@@ -312,7 +337,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/words/random:
     get:
@@ -394,6 +419,10 @@ paths:
         '200':
           description: Sampled lexical entries
           headers: &randomHeaders
+            Cache-Control:
+              description: no-store when unseeded; public, max-age=86400 when a nonempty trimmed seed is supplied.
+              schema:
+                type: string
             Vary:
               description: >
                 Go responses vary by Accept and, when the trimmed seed is
@@ -431,7 +460,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/quotes/random:
     get:
@@ -504,7 +533,7 @@ paths:
         '500':
           $ref: '#/components/responses/ProblemResponse'
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/dictionary:
     get:
@@ -515,9 +544,9 @@ paths:
         stripword (sw), prioritizing exact and prefix hits first and filling
         remaining slots with substring hits (ordered by higher Collins rating,
         shorter headword, and lower ID). Only JSON output is supported via
-        Accept negotiation; ?format= and path extensions are not accepted.
-        Returned word entries omit example sentences to keep autocomplete fast.
-        Responses include Cache-Control: public, max-age=300 and ETag.
+        Accept negotiation: passing ?format= returns 400 Invalid Query Parameter,
+        and /api/v1/dictionary.<ext> is unmatched (404 text/plain). Returned
+        entries omit example sentences.
       parameters:
         - name: q
           in: query
@@ -539,18 +568,7 @@ paths:
       responses:
         '200':
           description: Matching lexical entries without example sentences (Cache-Control is public, max-age=300)
-          headers:
-            Cache-Control:
-              schema:
-                type: string
-                example: public, max-age=300
-            Vary:
-              schema:
-                type: string
-                example: Accept, Accept-Encoding
-            ETag:
-              schema:
-                type: string
+          headers: *shortCacheHeaders
           content:
             application/json:
               schema:
@@ -565,6 +583,8 @@ paths:
           $ref: '#/components/responses/RateLimitedResponse'
         '500':
           $ref: '#/components/responses/ProblemResponse'
+        '503':
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/dictionary/{word}:
     get:
@@ -595,8 +615,14 @@ paths:
         - $ref: '#/components/parameters/IfNoneMatch'
       responses: &dictionaryResponses
         '200':
-          description: Matched lexical card
-          headers: *cacheableHeaders
+          description: Matched lexical card (Cache-Control is public, max-age=86400)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: public, max-age=86400
+            Vary: *cacheableVaryHeader
+            ETag: *strongETagHeader
           content:
             application/json: &wordRepresentation
               schema:
@@ -618,6 +644,8 @@ paths:
           $ref: '#/components/responses/RateLimitedResponse'
         '500':
           $ref: '#/components/responses/ProblemResponse'
+        '503':
+          $ref: '#/components/responses/DatasetNotReadyResponse'
 
   /api/v1/words/{word}:
     get:
@@ -721,8 +749,16 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
+    DatasetNotReadyResponse:
+      description: Dataset Not Ready (no snapshot, version zero, no words, or no quotes).
+      headers: *noStoreHeaders
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
     ProblemResponse:
       description: RFC 9457 Problem Details error response
+      headers: *noStoreHeaders
       content:
         application/problem+json:
           schema:
@@ -743,6 +779,10 @@ components:
           type: integer
         detail:
           type: string
+          description: >-
+            Human-readable explanation. Redacted to "An internal error occurred." on 500,
+            "The service is temporarily unavailable." on 503 Dataset Not Ready / Database
+            Unavailable, and "lexical snapshot is not initialized" on 503 Snapshot Not Ready.
 
     IPA:
       type: object
@@ -802,14 +842,20 @@ components:
           type: string
         collins:
           type: integer
+          minimum: 1
+          maximum: 5
+          description: Collins star rating (1–5); omitted when unrated (0).
         oxford_3000:
           type: boolean
+          const: true
+          description: True when listed in the Oxford 3000; omitted when false.
         tags:
           type: array
           items:
             type: string
         exchange:
           type: object
+          description: Inflected forms map; omitted when empty or in XML responses.
           additionalProperties:
             type: string
         senses:
@@ -1022,13 +1068,18 @@ components:
               description: Formats supported across the API; individual endpoints may accept fewer.
               items:
                 type: string
-            cefr_levels: &filterStats
+            cefr_levels:
               type: array
+              description: Sorted alphabetically by level name (A1 through C2); zero-count levels are omitted.
               items:
                 $ref: '#/components/schemas/FilterStat'
-            pos_list: *filterStats
-            tags: *filterStats
-            quote_categories: *filterStats
+            pos_list: &metaCountSortedStats
+              type: array
+              description: Sorted by count descending, then name ascending; zero-count items are omitted.
+              items:
+                $ref: '#/components/schemas/FilterStat'
+            tags: *metaCountSortedStats
+            quote_categories: *metaCountSortedStats
             attributions:
               type: array
               items:
@@ -1191,20 +1242,14 @@ components:
         previous_total_requests:
           type: [integer, 'null']
           description: >-
-            Estimated count for the comparison interval, rounded to the nearest integer.
-            For 24h and 3d, both bounds shift back by exactly 24 or 72 hours respectively,
-            and the final hour's count is weighted by the fraction of the current hour elapsed.
-            If a fractional offset change puts the shifted start inside a bucket, weight
-            that first bucket by the portion inside the interval.
-            For rolling day ranges, both bounds shift back N local calendar days (365 for 1y).
-            Today compares with yesterday from midnight, week with last week from Monday,
-            month with last month from day one, and year with last year from January 1.
-            Each calendar comparison ends at the corresponding local day and clock time.
-            The final day's estimate sums full clock hours and prorates the last clock hour
-            using the date bucket's hour_of_day. If the prior month has no matching day,
-            include the entire month; if February 29 has no match, include all of February 28.
-            Null, along with both comparison bounds, if any portion precedes first collection
-            or is outside retention or applicable hourly coverage.
+            Estimated comparison count rounded to the nearest integer. Shifts [start, end)
+            back 24h/72h for 24h/3d (prorating the final hour by elapsed current-hour fraction,
+            and any fractional-offset-split first bucket by its in-window share) or N local
+            calendar days for rolling day windows (365 for 1y). Calendar windows (today/week/month/year)
+            compare from yesterday 00:00, prior Monday, prior month day 1, or Jan 1 of prior year
+            to the matching local day and wall time via date-bucket hour_of_day prorating (clamping
+            missing month-end days to full prior month and Feb 29 to full Feb 28). Null (with
+            previous_start/previous_end) if previous_start precedes first collection, retention, or hourly coverage.
         previous_start:
           type: [string, 'null']
           format: date-time

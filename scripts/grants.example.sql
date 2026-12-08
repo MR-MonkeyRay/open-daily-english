@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: GPL-3.0-only
 --
 -- MySQL 8.0+ / MariaDB 10.6+ 最小权限双账号授权配置样例
--- 说明：全新部署时请先执行本脚本，再执行 `schema.sql`。本脚本会创建数据库，并预先幂等创建
+-- 说明：全新部署时请先执行本脚本，再启动挂载了 `etl.yaml` 的 API 容器。本脚本会创建数据库，并预先幂等创建
 -- `daily_editions` 表，以便完成单表 INSERT 细粒度授权。执行前请务必替换下方的示例强密码。
 -- 若使用自定义库名，请替换下方所有 `open_daily_english` 引用（建库、建表与授权语句）。
 
@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS open_daily_english.daily_editions (
     KEY idx_quote (quote_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 1. 离线批处理专用读写账号（仅供按需运行的 etl-worker 使用，对应 configs/etl.yaml）
+-- 1. 导入专用读写账号（仅供 ode-etl 使用，对应 configs/etl.yaml）
 CREATE USER IF NOT EXISTS 'ode_etl_rw'@'%' IDENTIFIED BY 'CHANGE_ME_STRONG_ETL_PASSWORD';
 -- 迁移 004 查询 information_schema 并执行 ALTER TABLE（MySQL 还要求 CREATE、INSERT）；
 -- 原子换表也需要暂存表和旧表上的权限，因此下列授权限定到目标库而非单张表。

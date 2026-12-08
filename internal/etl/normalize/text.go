@@ -1,0 +1,162 @@
+// Copyright 2026 Open Daily English Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Package normalize applies the ETL's lexical and example-sentence rules.
+package normalize
+
+import (
+	"crypto/sha1" // Stable corpus keys must match the Python ETL.
+	"encoding/hex"
+	"slices"
+	"strings"
+
+	"golang.org/x/text/unicode/norm"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/pystr"
+)
+
+// RulesRevision is part of the import fingerprint. Bump it whenever a
+// normalization rule changes, including changes in the underlying Unicode rules.
+const RulesRevision = "1"
+
+func asciiLetter(c byte) bool {
+	c |= 0x20
+	return 'a' <= c && c <= 'z'
+}
+
+// StripWord removes non-ASCII alphanumerics, lowercases, and caps at 128 characters.
+func StripWord(word string) string {
+	var out strings.Builder
+	for i := 0; i < len(word) && out.Len() < 128; i++ {
+		c := word[i]
+		switch {
+		case asciiLetter(c):
+			c |= 0x20
+		case c >= '0' && c <= '9':
+		default:
+			continue
+		}
+		if out.Cap() == 0 {
+			out.Grow(min(len(word), 128))
+		}
+		out.WriteByte(c)
+	}
+	return out.String()
+}
+
+var lineEscapes = strings.NewReplacer("\\n", "\n", "\\r", "")
+
+// NormalizeText applies NFKC, decodes literal backslash-n/backslash-r sequences,
+// strips HTML-style tags, and collapses whitespace within nonempty lines.
+func NormalizeText(text string) string {
+	normalized := norm.NFKC.String(text)
+	if strings.Contains(normalized, norm.GraphemeJoiner) {
+		normalized = normalizeWithoutStreamLimit(text)
+	}
+	if strings.ContainsRune(normalized, '\\') {
+		normalized = lineEscapes.Replace(normalized)
+	}
+	return collapseSpace(stripTags(normalized))
+}
+
+func stripTags(s string) string {
+	var out strings.Builder
+	kept, scan := 0, 0
+	for {
+		start := strings.IndexByte(s[scan:], '<')
+		if start < 0 {
+			break
+		}
+		start += scan
+		end := strings.IndexByte(s[start+1:], '>')
+		if end < 0 {
+			break
+		}
+		scan = start + end + 2
+		if end == 0 { // <> does not match <[^>]+>.
+			continue
+		}
+		if kept == 0 {
+			out.Grow(len(s))
+		}
+		out.WriteString(s[kept:start])
+		kept = scan
+	}
+	if kept == 0 {
+		return s
+	}
+	out.WriteString(s[kept:])
+	return out.String()
+}
+
+// collapseSpace defers copying until an interior gap actually changes. Leading
+// and trailing gaps alone can be removed by returning a substring.
+func collapseSpace(s string) string {
+	var out strings.Builder
+	start, end := -1, 0
+	var sep byte
+	for i, r := range s {
+		if pystr.IsSpace(r) {
+			if sep == 0 {
+				sep = ' '
+				end = i
+			}
+			if pystr.IsLineBreak(r) {
+				sep = '\n'
+			}
+			continue
+		}
+		if start < 0 {
+			start = i
+		} else if sep != 0 && (i-end != 1 || s[end] != sep) {
+			if out.Cap() == 0 {
+				out.Grow(len(s))
+			}
+			out.WriteString(s[start:end])
+			out.WriteByte(sep)
+			start = i
+		}
+		sep = 0
+	}
+	if start < 0 {
+		return ""
+	}
+	if sep == 0 {
+		end = len(s)
+	}
+	if out.Cap() == 0 {
+		return s[start:end]
+	}
+	out.WriteString(s[start:end])
+	return out.String()
+}
+
+// NormalizeTags merges lowercase tags into a sorted CSV string of up to 128
+// code points. A nonempty tier is lowercased but not trimmed or split.
+func NormalizeTags(raw, tier string) *string {
+	tags := make(map[string]struct{})
+	for tag := range strings.FieldsFuncSeq(pystr.Lower(pystr.Strip(raw)), func(r rune) bool {
+		return r == ',' || r == '|' || pystr.IsSpace(r)
+	}) {
+		tags[tag] = struct{}{}
+	}
+	if tier != "" {
+		tags[pystr.Lower(tier)] = struct{}{}
+	}
+	if len(tags) == 0 {
+		return nil
+	}
+	sorted := make([]string, 0, len(tags))
+	for tag := range tags {
+		sorted = append(sorted, tag)
+	}
+	slices.Sort(sorted)
+	result := pystr.Truncate(strings.Join(sorted, ","), 128)
+	return &result
+}
+
+// SHA1Hex returns the stable corpus key for the trimmed, lowercased input.
+func SHA1Hex(text string) string {
+	digest := sha1.Sum([]byte(pystr.Lower(pystr.Strip(text))))
+	return hex.EncodeToString(digest[:])
+}

@@ -68,7 +68,7 @@ describe('DocsView.vue', () => {
     const metaText = metaCode.text();
     expect(metaText).toContain('"formats"');
     expect(metaText).not.toContain('"supported_formats"');
-    expect(metaText).toContain('"version": "v0.1.6"');
+    expect(metaText).toMatch(/"version": "v\d+\.\d+\.\d+"/);
     expect(metaText).toContain('"service": "open-daily-english"');
     expect(metaText).toContain('"cefr_levels"');
     expect(metaText).toContain('"attributions"');
@@ -182,6 +182,22 @@ describe('DocsView.vue', () => {
     expect(statsCard.text()).toContain('Cache-Control: public, max-age=300');
     expect(statsCard.text()).toContain('previous_start / previous_end');
     expect(quotesCard.find('.common-params-summary').text()).not.toContain('条件请求');
+
+    wrapper.unmount();
+  });
+
+  it('documents every 503 problem title and its localized trigger', async () => {
+    const wrapper = mount(DocsView);
+    const row503 = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '503');
+
+    expect(row503).toBeDefined();
+    expect(row503!.text()).toContain('Database Unavailable / Dataset Not Ready / Snapshot Not Ready');
+    expect(row503!.text()).toContain('数据库不可用、词库尚未就绪或快照尚未加载');
+
+    setLocale('en');
+    await flushPromises();
+    expect(row503!.text()).toContain('Database Unavailable / Dataset Not Ready / Snapshot Not Ready');
+    expect(row503!.text()).toContain('Database unavailable, dataset not ready, or snapshot not loaded');
 
     wrapper.unmount();
   });

@@ -1,0 +1,14 @@
+
+The lanternfish glows quietly under dark ocean waves.	灯笼鱼在黑暗的海浪下静静发光。
+Orbiting planets trace paths through silent space.		No translation, no dedupe
+Orbiting planets trace paths through silent space.	环绕运行的行星在寂静太空中划出轨迹。
+Orbiting  planets trace paths through silent space.	这条规范化后英文重复，应被去重。	Duplicate row
+Too short here.	词数太少。
+One two three four.		No Chinese text
+Bad line without tabs
+Ｆｕｌｌ　ｗｉｄｔｈ words become a valid sentence now.	全角字符经过 NFKC。	署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名署名
+HTML <b>tags</b> disappear from this useful sentence.	HTML 标签会删除。	Markup fixture
+This valid sentence contains a malformed attribution byte.	这条有效句子的署名字节非法。	bad�credit
+This sentence has extra columns and remains valid.	这句话有多余列。	Named source	extra ignored
+one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty one two three four five six seven eight nine ten eleven twelve thirtythree.	这句正好三十三词，应被拒绝。
+Case markers label cities while we ran running races.	我们奔跑时，标记区分了各个城市。	Synthetic alignment example

@@ -10,15 +10,20 @@ name: open-daily-english
 #   宿主机上的 MySQL / MariaDB 直接以 127.0.0.1 访问。
 #
 # - 版本说明：镜像默认使用 latest 标签，可通过环境变量 ODE_VERSION 固定为发行版本，
-#   例如 `ODE_VERSION=v0.1.6 docker compose up -d`；升级到最新版本执行 `docker compose pull` 后再 `docker compose up -d`
+#   例如 `ODE_VERSION=v0.2.0 docker compose up -d`；升级到最新版本执行 `docker compose pull` 后再 `docker compose up -d`
 #
-# 快速启动步骤（在 deployments/ 目录下执行）：
-#   mkdir -p data/api data/etl
-#   sudo chown -R 1000:1000 data/api data/etl
+# 快速启动步骤（先按 README 执行数据库授权，再在 deployments/ 目录下执行）：
 #   cp configs/api.example.yaml configs/api.yaml
 #   cp configs/etl.example.yaml configs/etl.yaml
-#   docker compose --profile etl run --rm etl-worker
-#   docker compose up -d api-server web-gateway
+#   # 修改两个配置文件中的数据库连接信息与密码
+#   mkdir -p data/api data/etl
+#   sudo chown -R 1000:1000 data/api data/etl
+#   docker compose up -d
+# 首次启动会先快速导入种子语料，再在后台执行 bootstrap.mode 指定的上游同步。
+# 后续手动同步：docker compose exec api-server ode-etl --mode incremental
+# 保留 etl.yaml 挂载时，必须先创建 configs/etl.yaml 普通文件再执行 docker compose up；
+# 否则 Docker 会在该路径创建空目录，跳过自动引导并使空库下 /readyz 持续返回 503（阻塞 web-gateway 启动）。
+# 如需关闭自动初始化，请删除 etl.yaml 挂载行或在 api.yaml 中设置 bootstrap.enabled: false。
 
 services:
   api-server:
@@ -28,12 +33,14 @@ services:
     user: "1000:1000"
     # 重启策略（可选值：unless-stopped | always | on-failure | "no"）
     restart: unless-stopped
-    # HTTP 排空 8s + 最终统计刷盘 3s
-    stop_grace_period: 15s
+    # HTTP 排空（默认 8s）与 ETL 中断清理（最多 15s）并行开始，排空后另有最多 3s 的统计刷盘
+    stop_grace_period: 30s
     network_mode: host
     volumes:
       - ./configs/api.yaml:/etc/open-daily-english/api.yaml:ro
+      - ./configs/etl.yaml:/etc/open-daily-english/etl.yaml:ro
       - ./data/api:/var/lib/open-daily-english
+      - ./data/etl:/work/data
     extra_hosts:
       # 兼容数据库地址仍填写 host.docker.internal 的旧配置（新配置直接填 127.0.0.1）
       - "host.docker.internal:host-gateway"
@@ -50,17 +57,3 @@ services:
         condition: service_healthy
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-
-  etl-worker:
-    image: ghcr.io/mr-monkeyray/open-daily-english/etl-worker:${ODE_VERSION:-latest}
-    container_name: open-daily-english-etl-worker
-    user: "1000:1000"
-    # 按需激活分组：默认 docker compose up 不会常驻启动，仅在指定 --profile etl 时运行并在完成后自动退出
-    profiles: ["etl"]
-    restart: "no"
-    network_mode: host
-    volumes:
-      - ./configs/etl.yaml:/etc/open-daily-english/etl.yaml:ro
-      - ./data/etl:/work/data
-    extra_hosts:
-      - "host.docker.internal:host-gateway"

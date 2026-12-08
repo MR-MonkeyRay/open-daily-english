@@ -44,6 +44,7 @@ func mustOpenStore(t *testing.T, port string) *store.MySQL {
 	return db
 }
 
+// TestLiveEndToEndAndHotSwap uses the database populated by ode-etl in seed mode.
 func TestLiveEndToEndAndHotSwap(t *testing.T) {
 	port := os.Getenv("TEST_MYSQL_PORT")
 	if port == "" {
