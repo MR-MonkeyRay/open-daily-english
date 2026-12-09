@@ -89,7 +89,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
   - `/api/v1/daily/calendar.csv`：`date,word,cefr,zh_def`
   - `/api/v1/words/random.csv`：`word,ipa_uk,ipa_us,cefr,pos,zh_def,en_def,tags,example_en,example_zh,cefr_source`（`tags` 以 `|` 连接，取首条释义与首条例句）
   - `/api/v1/quotes/random.csv`：`id,en,zh,author,category,attribution`
-- **Plain Text / JavaScript 与 Markdown**：`text` 输出全部释义但至多附**首条**双语例句，`js` 将该纯文本经 `el.textContent` 安全注入目标 DOM 节点（零 `innerHTML`）；`markdown` 输出全部释义与最多 `3` 条带 `attribution` 的例句。
+- **Plain Text / JavaScript 与 Markdown**：`text` 输出全部释义但至多附**首条**双语例句，`js` 将该纯文本经 `el.textContent` 安全注入目标 DOM 节点（零 `innerHTML`）；`markdown` 输出全部释义与最多 `3` 条带 `attribution` 的例句；`.md` 中的语料仅作为字面文本（转义 Markdown 和 HTML 标记，移除 C0/C1 控制字符，行内换行和制表符转为空格）。`text` 与 `js` 移除语料中的 C0/C1 控制字符（保留换行和制表符）。
 - **SVG 矢量卡片（`560×210`）**：`daily.svg` 渲染当日词与名言，底栏为 `quote.zh · quote.license`；`words/random.svg` 与 `quotes/random.svg` 仅渲染返回列表的**首条记录**（`words/random.svg` 有例句时底栏显示首条英文例句，无例句为 `open-daily-english`；`quotes/random.svg` 底栏显示 `attribution`）；`dictionary/{word}.svg` 不渲染例句，底栏固定为 `open-daily-english`。
 
 ## 3. 响应信封与通用参数
