@@ -51,7 +51,7 @@
     </div>
 
     <div class="stats-chart-stage stats-chart-stage-hour">
-      <!-- Mode 1: 4×6 Circadian Quadrant Heatmap Matrix -->
+      <!-- Mode 1: 4×6 hourly heatmap -->
       <div
         v-if="viewMode === 'matrix'"
         class="circadian-matrix-stage"
@@ -125,7 +125,7 @@
         </div>
       </div>
 
-      <!-- Mode 2: 24-Hour Vertical Rhythm Columns (Chart.js Bar) -->
+      <!-- Mode 2: 24-hour bar chart (Chart.js) -->
       <div
         v-else-if="viewMode === 'bars'"
         class="stats-chart-canvas-wrap stats-chart-canvas-wrap-bar"
@@ -135,7 +135,7 @@
         <Bar :data="chartData" :options="chartOptions" :plugins="chartPlugins" />
       </div>
 
-      <!-- Mode 3: Accessible Semantic Data Table -->
+      <!-- Mode 3: Data table -->
       <div
         v-else
         class="table-wrap table-wrap-nested stats-chart-table-wrap"
@@ -194,9 +194,9 @@ import {
 } from '../../composables/format';
 import {useI18n, type MessageKey} from '../../composables/i18n';
 import {
-  computeCircadianMatrix,
-  type CircadianHourCell,
-  type CircadianQuadrantRow,
+  computeHourMatrix,
+  type HourCell,
+  type HourQuadrantRow,
 } from '../../composables/stats_charts';
 import AppIcon from '../AppIcon.vue';
 
@@ -214,7 +214,7 @@ const HOUR_LABELS: readonly string[] = Array.from(
   (_, h) => formatHourLabel(h),
 );
 
-const QUADRANT_KEYS: Record<CircadianQuadrantRow['id'], MessageKey> = {
+const QUADRANT_KEYS: Record<HourQuadrantRow['id'], MessageKey> = {
   night: 'stats.chart.quadrantNight',
   morning: 'stats.chart.quadrantMorning',
   afternoon: 'stats.chart.quadrantAfternoon',
@@ -229,7 +229,7 @@ const props = withDefaults(
     hours: readonly number[];
     /** Optional local hour index `0..23` currently in progress (for `today` / `24h`). */
     inProgressHour?: number | null;
-    /** Initial visualization mode (`'matrix'` 4×6 circadian heatmap by default). */
+    /** Initial visualization mode (`'matrix'` 4×6 hourly heatmap by default). */
     initialMode?: 'matrix' | 'bars';
   }>(),
   {
@@ -267,14 +267,14 @@ const activeInProgressHour = computed<number | null>(() => {
 });
 
 const matrix = computed(() =>
-  computeCircadianMatrix(props.hours, activeInProgressHour.value),
+  computeHourMatrix(props.hours, activeInProgressHour.value),
 );
 
-const allCells = computed<CircadianHourCell[]>(() =>
+const allCells = computed<HourCell[]>(() =>
   matrix.value.quadrants.flatMap((q) => q.cells),
 );
 
-const inspectedCell = computed<CircadianHourCell | null>(() => {
+const inspectedCell = computed<HourCell | null>(() => {
   const cells = allCells.value;
   if (cells.length === 0) {
     return null;

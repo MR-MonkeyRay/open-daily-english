@@ -5,7 +5,7 @@
     </div>
 
     <template v-else>
-      <!-- Non-wrapping Grid Toolbar: Domain Filter Capsules + Right-Aligned Table Switch -->
+      <!-- Toolbar: group filters and right-aligned table toggle -->
       <div class="endpoint-domain-toolbar">
         <div class="endpoint-domain-pills" role="group" :aria-label="ariaLabel">
           <button
@@ -47,7 +47,7 @@
         </button>
       </div>
 
-      <!-- 8 + 4 Asymmetric Split: Grouped Bar Canvas + Editorial Funnel Sidebar -->
+      <!-- 8 columns for endpoint bars, 4 for request ratios -->
       <div class="endpoint-domain-body">
         <template v-if="!showTable">
           <div class="endpoint-canvas-wrap" :class="{'is-mobile-horiz': isNarrowMobile}" role="img" :aria-label="ariaSummary">

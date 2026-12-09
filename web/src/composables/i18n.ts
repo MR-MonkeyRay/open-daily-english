@@ -481,7 +481,7 @@ const MESSAGES = {
     'asyncView.retry': '重试',
     'asyncView.reload': '刷新页面',
 
-    // Minimal Footer
+    // Footer
     'footer.githubAria': '访问 open-daily-english GitHub 仓库',
     'footer.licenseAria': '查看 GPL-3.0 开源协议',
   },
@@ -950,7 +950,7 @@ const MESSAGES = {
     'asyncView.retry': 'Retry',
     'asyncView.reload': 'Reload page',
 
-    // Minimal Footer
+    // Footer
     'footer.githubAria': 'Visit open-daily-english on GitHub',
     'footer.licenseAria': 'View GPL-3.0 License',
   },

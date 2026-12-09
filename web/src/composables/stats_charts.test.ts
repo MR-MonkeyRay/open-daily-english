@@ -4,7 +4,7 @@
 
 import {describe, expect, it} from 'vitest';
 import {
-  computeCircadianMatrix,
+  computeHourMatrix,
   computePolarRose,
   computeDonutSlices,
   computeMovingAverage,
@@ -98,7 +98,7 @@ describe('stats_charts geometry & math engine', () => {
 
   it('folds 24 hourly counts into 4×6 circadian quadrants with 5-tier heat levels', () => {
     const hours = Array.from({length: 24}, (_, h) => (h === 9 ? 100 : h * 2));
-    const mat = computeCircadianMatrix(hours, 10);
+    const mat = computeHourMatrix(hours, 10);
     expect(mat.quadrants).toHaveLength(4);
     expect(mat.peakHour).toBe(9);
     expect(mat.peakValue).toBe(100);

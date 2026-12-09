@@ -3,7 +3,7 @@
     <div v-if="buckets.length === 0" class="stats-empty-note" role="status">—</div>
 
     <template v-else>
-      <!-- 1D Proportional Luminance Spectrum + Millimeter Ruler Scale -->
+      <!-- Proportional bar and scale -->
       <div class="length-spectrum-wrap" role="group" :aria-label="ariaSummary">
         <div class="length-spectrum-track">
           <button
@@ -33,7 +33,7 @@
         </div>
       </div>
 
-      <!-- 4-Column Caliper Readout Cards -->
+      <!-- Four columns with word-length counts -->
       <div class="length-readout-grid" role="group" :aria-label="ariaLabel">
         <div
           v-for="(bucket, idx) in buckets"

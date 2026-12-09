@@ -1,6 +1,6 @@
 /*
- * Open Daily English — Editorial Minimal Design System (Plus Jakarta Sans, Source Serif 4 & JetBrains Mono)
- * Token-driven Light/Dark palette, WCAG AA (>= 4.5:1) contrast,
+ * Open Daily English — Styles (Plus Jakarta Sans, Source Serif 4 & JetBrains Mono)
+ * Light and dark colour tokens, WCAG AA (>= 4.5:1) contrast,
  * 150ms–240ms transform/opacity motion with prefers-reduced-motion.
  */
 
@@ -30,7 +30,7 @@ html[data-theme='light'] {
   --border-subtle: #efede9;
   --border-strong: #d6d3d1;
 
-  /* Ink */
+  /* Text colours */
   --ink-primary: #1c1917;
   --ink-secondary: #57534e;
   --ink-muted: #6b6661;
@@ -409,7 +409,7 @@ a {
   width: 100%;
 }
 
-/* --- Redesigned Editorial Date Bar --- */
+/* --- Date bar --- */
 .edition-bar {
   align-items: center;
   display: flex;
@@ -2135,7 +2135,7 @@ html[data-theme='dark'] .filter-count-dot {
   color: var(--danger-text);
 }
 
-/* --- Minimalist Footer --- */
+/* --- Footer --- */
 .footer-inner {
   align-items: center;
   color: var(--ink-muted);
@@ -2170,7 +2170,7 @@ html[data-theme='dark'] .filter-count-dot {
   color: var(--ink-primary);
 }
 
-/* --- Restrained Transitions (150ms–220ms, transform & opacity only) --- */
+/* --- Transitions (150ms–220ms, transform & opacity only) --- */
 .card-fade-enter-active {
   transition: opacity var(--dur-enter) var(--ease-out),
     transform var(--dur-enter) var(--ease-out);
@@ -2519,12 +2519,12 @@ html[data-theme='dark'] .filter-count-dot {
 }
 
 
-/* === Lexicon Press Design System (Mineral Paper, Archival Cypress & Bookbinder's Claret) === */
+/* Colour and shadow tokens */
 :root,
 html[data-theme='light'] {
   color-scheme: light;
 
-  /* 1. Unified Mineral-Rag Neutral Surfaces (Single Temperature — Zero Warm/Cool Collision) */
+  /* 1. Backgrounds */
   --bg-canvas: #f3f5f2;
   --bg-surface: #fafbf9;
   --bg-specimen-head: #eef1ed;
@@ -2533,45 +2533,45 @@ html[data-theme='light'] {
   --bg-topbar: rgba(243, 245, 242, 0.88);
   --bg-code: #131817;
 
-  /* 2. Archival Carbon-Mineral Ink Hierarchy (WCAG AAA / AA) */
+  /* 2. Text colours (WCAG AAA / AA) */
   --ink-primary: #17201d;
   --ink-secondary: #46534e;
   --ink-muted: #56655f;
 
-  /* 3. Structural Hairlines */
+  /* 3. Borders */
   --border-hairline: #d6ddd8;
   --border-subtle: #e3e8e4;
   --border-strong: #b6c2bb;
   --border-bookplate-outer: #d6ddd8;
   --border-bookplate-inner: rgba(124, 54, 74, 0.16);
 
-  /* 4. Primary Signature Ink: Archival Cypress (Botanical Verdigris) */
+  /* 4. Primary accent (green) */
   --accent-primary: #1b5e54;
   --accent-hover: #144a42;
   --accent-text: #18554c;
   --accent-soft: #e3efec;
   --accent-border: #a9cfc7;
 
-  /* 5. Secondary Literary Ink: Bookbinder's Claret (Rubrication) */
+  /* 5. Quote accent (burgundy) */
   --literary-primary: #7c364a;
   --literary-text: #742f43;
   --literary-soft: #f3e8ec;
   --literary-border: rgba(124, 54, 74, 0.24);
 
-  /* 6. Technical / API Accent: Mineral Steel Blue */
+  /* 6. API accent (blue) */
   --tech-primary: #255785;
   --tech-hover: #1c456b;
   --tech-text: #1d4f7a;
   --tech-soft: #e8f1f8;
   --tech-border: #8eb0cc;
 
-  /* Brand Badge & Primary CTA */
+  /* Logo badge and primary button */
   --brand-badge-bg: linear-gradient(135deg, #1b5e54 0%, #276e63 100%);
   --btn-primary-bg: #1b5e54;
   --btn-primary-hover: #144a42;
   --btn-primary-ink: #fafbf9;
 
-  /* 7. Restrained Mineral Semantic Status */
+  /* 7. Status colours */
   --success-text: #1b5e54;
   --success-soft: #e4f0ec;
   --success-border: #9ec8be;
@@ -2582,12 +2582,12 @@ html[data-theme='light'] {
   --danger-soft: #f8e8e9;
   --danger-border: #dca6a9;
 
-  /* 8. Cohesive CEFR Progression: Cypress-Sage -> Mineral Slate -> Claret */
+  /* 8. CEFR colours: green, blue-grey, burgundy */
   --cefr-a-bg: #e4f0ea; --cefr-a-bd: #a8cfc0; --cefr-a-ink: #1e5245;
   --cefr-b-bg: #e7eef4; --cefr-b-bd: #aec4d6; --cefr-b-ink: #294c66;
   --cefr-c-bg: #f3e8ec; --cefr-c-bd: #d7b2be; --cefr-c-ink: #742f43;
 
-  /* 9. Quiet Structural Metadata (POS & Exam Stamps) */
+  /* 9. Part-of-speech and exam labels */
   --pos-bg: #e7ebe5;
   --pos-text: #384640;
   --pos-border: #cdd5ce;
@@ -2595,7 +2595,7 @@ html[data-theme='light'] {
   --stamp-text: #4c5a54;
   --stamp-border: #c8d1cb;
 
-  /* 10. Docs & Paper Contact Elevation */
+  /* 10. Docs backgrounds and shadows */
   --docs-hero-bg: linear-gradient(135deg, #fafbf9 0%, #edf2ef 100%);
   --docs-hero-glow: rgba(27, 94, 84, 0.07);
   --docs-hero-glow-2: rgba(37, 87, 133, 0.06);
@@ -2612,7 +2612,7 @@ html[data-theme='light'] {
   :root:not([data-theme='light']) {
     color-scheme: dark;
 
-    /* Monotonic Inkwell-Mineral Dark Elevation Ramp */
+    /* Dark backgrounds, ordered by brightness */
     --bg-code: #0d1110;
     --bg-canvas: #111514;
     --bg-surface: #171c1b;
@@ -2761,7 +2761,7 @@ html[data-theme='dark'] {
     0 0 0 1px var(--border-hairline);
 }
 
-/* Quiet Mineral Canvas — zero competing neon gradients */
+/* Page background */
 body {
   background-color: var(--bg-canvas);
   background-image: radial-gradient(960px 340px at 50% -10%, rgba(27, 94, 84, 0.045), transparent 68%);
@@ -2778,7 +2778,7 @@ html[data-theme='dark'] body {
   background-image: radial-gradient(960px 340px at 50% -10%, rgba(91, 181, 162, 0.07), transparent 68%);
 }
 
-/* Shared 1160px Spatial Frame — eliminates horizontal jump across all 3 views */
+/* Shared 1160px width prevents horizontal shifts across views */
 .page-container {
   max-width: 1160px;
   padding: 26px 24px 22px;
@@ -2802,7 +2802,7 @@ html[data-theme='dark'] body {
   width: 100%;
 }
 
-/* Silky View Transition (Zero Tear) */
+/* View transition */
 .view-fade-enter-active {
   transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
   will-change: opacity, transform;
@@ -2823,7 +2823,7 @@ html[data-theme='dark'] body {
   transform: translateY(-3px);
 }
 
-/* Frosted Topbar & True Vertically-Centered Segmented Capsule Navigation */
+/* Blurred top bar and vertically centred navigation */
 .topbar {
   backdrop-filter: saturate(140%) blur(14px);
   -webkit-backdrop-filter: saturate(140%) blur(14px);
@@ -2943,7 +2943,7 @@ html[data-theme='dark'] body {
   color: var(--accent-text);
 }
 
-/* Sticky-Bottom Colophon Footer */
+/* Sticky-bottom footer */
 .site-footer {
   border-top: 1px solid var(--border-hairline);
   flex-shrink: 0;
@@ -2964,7 +2964,7 @@ html[data-theme='dark'] body {
   width: 1px;
 }
 
-/* Today Edition Masthead & Unified Date Capsule */
+/* Today header and date controls */
 .edition-bar {
   border-bottom: 1px solid var(--border-hairline);
   padding-bottom: 14px;
@@ -3019,7 +3019,7 @@ html[data-theme='dark'] body {
   width: 6px;
 }
 
-/* Asymmetric Editorial Spread (Desktop 2-column -> Mobile 1-column) */
+/* Today layout: 2 columns on desktop, 1 on mobile */
 .editorial-spread {
   align-items: start;
   display: grid;
@@ -3040,7 +3040,7 @@ html[data-theme='dark'] body {
   top: 84px;
 }
 
-/* Specimen WordCard with Archival Cypress Bookmark Spine */
+/* Word card */
 .word-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
@@ -3208,7 +3208,7 @@ html[data-theme='dark'] body {
   text-decoration-color: var(--accent-primary);
 }
 
-/* Harmonious Literary Bookplate QuoteBox (Same Mineral Paper + Claret Rubrication) */
+/* Quote card */
 .bookplate {
   background: var(--bg-bookplate);
   border: 1px solid var(--border-bookplate-outer);
@@ -3283,7 +3283,7 @@ html[data-theme='dark'] body {
   color: var(--literary-text);
 }
 
-/* Explore Search Anchor, One-Click CEFR Rail & Docked Deck Bar */
+/* Explore search, CEFR filters and word navigation */
 .search-field {
   position: relative;
 }
@@ -3431,7 +3431,7 @@ html[data-theme='dark'] body {
   margin-top: 6px;
 }
 
-/* === DocsView Harmonized Developer Portal === */
+/* API docs */
 .toc-heading {
   color: var(--ink-muted);
   font-size: 0.72rem;
@@ -3564,7 +3564,7 @@ html[data-theme='dark'] body {
   background: var(--docs-card-open-bg);
 }
 
-/* Harmonized Request (Mineral Steel Blue) & Response (Archival Cypress Green) Toggle Buttons */
+/* Request (blue) and response (green) buttons */
 .sample-switch-btn-request {
   background: #f0f4f8;
   border-color: #84a0b8;
@@ -3670,7 +3670,7 @@ html[data-theme='dark'] .sample-switch-btn-response.is-active {
   color: #0b1714;
 }
 
-/* IDE Code Window Chrome & Editorial Syntax Highlighting */
+/* Code panels and syntax highlighting */
 .code-card {
   background: var(--bg-code);
   border: 1px solid rgba(236, 240, 237, 0.09);
@@ -3702,7 +3702,7 @@ html[data-theme='dark'] .sample-switch-btn-response.is-active {
 .dot-blue { background: #7fb3dc; }
 .dot-emerald { background: #6bc0ac; }
 
-/* Rate-Limit Bento Metric Tiles */
+/* Rate-limit metrics */
 .limit-metric {
   background: var(--bg-canvas);
   border: 1px solid var(--border-hairline);
@@ -3726,7 +3726,7 @@ html[data-theme='dark'] .sample-switch-btn-response.is-active {
 .metric-danger { color: var(--danger-text); }
 .metric-accent { color: var(--accent-text); }
 
-/* Restrained Editorial highlight.js Palette (WCAG AA >= 5.5:1 on #0d1110 / #131817) */
+/* highlight.js colours (WCAG AA >= 5.5:1 on #0d1110 / #131817) */
 .hljs { color: #dce2ea; }
 .hljs-comment, .hljs-quote { color: #8490a3; font-style: italic; }
 .hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: #df928b; }
@@ -3968,7 +3968,7 @@ html[data-theme='dark'] .sample-switch-btn-response.is-active {
   position: relative;
 }
 
-/* Indeterminate hairline shown while another month loads over the current grid. */
+/* Indeterminate loading line shown while another month loads over the current grid. */
 .cal-progress {
   border-radius: 2px;
   height: 2px;
@@ -4077,7 +4077,7 @@ button.cal-day[data-cefr='c'] {
   --cal-soft: var(--cefr-c-bg);
 }
 
-/* CEFR-tinted ribbon that unrolls across the top edge on hover and selection. */
+/* CEFR colour line expands on hover and selection. */
 button.cal-day::before {
   background: var(--cal-ink, var(--accent-primary));
   border-radius: 0 0 2px 2px;

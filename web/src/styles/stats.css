@@ -1,10 +1,10 @@
 /*
- * Open Daily English — Editorial Almanac & Telemetry Bento (Public Stats)
- * Loaded lazily with StatsView. Extends Lexicon Press tokens from styles.css
+ * Public statistics styles
+ * Loaded with StatsView. Extends shared tokens from styles.css
  * with WCAG AA (>= 4.5:1 text, >= 3.5:1 non-text graphical) solid chart ramps.
  */
 
-/* --- 1. Dedicated Solid Chart & CEFR Spectrum Tokens --- */
+/* --- 1. Chart and CEFR colour tokens --- */
 :root,
 html[data-theme='light'] {
   --chart-track: #eef2ed;
@@ -23,7 +23,7 @@ html[data-theme='light'] {
   --chart-series-brass: #8a5a19;
   --chart-series-slate: #52625c;
 
-  /* 6-Step Ordered Solid CEFR Ramp (>= 4.3:1 vs track, >= 4.7:1 vs surface) */
+  /* Six CEFR colours (>= 4.3:1 vs track, >= 4.7:1 vs surface) */
   --chart-cefr-a1: #2f7d6f;
   --chart-cefr-a2: #1b5e54;
   --chart-cefr-b1: #3b73a5;
@@ -84,7 +84,7 @@ html[data-theme='dark'] {
   --chart-cefr-c2: #eba5b8;
 }
 
-/* --- 2. Full-Width 1112px Stage & Workspace --- */
+/* --- 2. Stats layout (1112px maximum width) --- */
 .stats-stage {
   margin: 0 auto;
   max-width: 1112px;
@@ -97,7 +97,7 @@ html[data-theme='dark'] {
   gap: 20px;
 }
 
-/* --- 3. Compact Masthead (Replaces Bloated Hero Box) --- */
+/* --- 3. Page header --- */
 .stats-masthead {
   align-items: baseline;
   display: flex;
@@ -127,7 +127,7 @@ html[data-theme='dark'] {
   margin: 0;
 }
 
-/* --- 4. Sticky Command Bar & Hybrid RangeSelect --- */
+/* --- 4. Sticky toolbar and range picker --- */
 .stats-command-bar {
   align-items: center;
   backdrop-filter: saturate(140%) blur(12px);
@@ -182,7 +182,7 @@ html[data-theme='dark'] {
   font-weight: 600;
 }
 
-/* Hybrid Quick-Pill + All-12 Native Select Bar */
+/* Range presets and picker with 12 options */
 .stats-range-bar {
   align-items: center;
   background: var(--bg-subtle);
@@ -262,7 +262,7 @@ html[data-theme='dark'] {
   opacity: 0.5;
 }
 
-/* --- 5. Dynamic Zone Scoped Updating State --- */
+/* --- 5. Loading state for usage stats --- */
 .stats-zone-dynamic {
   display: flex;
   flex-direction: column;
@@ -302,7 +302,7 @@ html[data-theme='dark'] {
   opacity: 1;
 }
 
-/* --- 6. Entity 1: Unified Pulse Folio (4-KPI Ribbon + Dual Charts + Protocol Ledger) --- */
+/* --- 6. Traffic card (4 KPI cards and charts) --- */
 .stats-pulse-folio {
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
@@ -434,13 +434,13 @@ html[data-theme='dark'] {
   color: var(--ink-secondary);
 }
 
-/* Integrated Dual-Chart Stage & Protocol Ledger inside Pulse Folio */
+/* Traffic charts */
 .stats-pulse-body {
   display: flex;
   flex-direction: column;
 }
 
-/* --- 7. Charts (Inline Telemetry Strip + Zero-Jump Table Toggle) --- */
+/* --- 7. Charts (summary metrics and in-place table toggle) --- */
 .stats-chart {
   display: flex;
   flex-direction: column;
@@ -678,7 +678,7 @@ html[data-theme='dark'] {
   margin: 0;
 }
 
-/* --- 9. Entity 2: Lexicon Specimen Leaderboard (Spend Boldness in One Place) --- */
+/* --- 9. Top lookups --- */
 .stats-popular-bento {
   align-items: stretch;
   display: grid;
@@ -791,7 +791,7 @@ html[data-theme='dark'] {
   margin-top: auto;
 }
 
-/* Column-major 2-column dictionary register (04..07 down left, 08..10 down right) */
+/* Two-column list: 04–07 on the left, 08–10 on the right */
 .specimen-register {
   border-top: 1px solid var(--border-subtle);
   column-gap: 20px;
@@ -871,7 +871,7 @@ html[data-theme='dark'] {
   margin-left: auto;
 }
 
-/* Companion Popular Filters Card */
+/* Popular filters card */
 .stats-filter-groups {
   display: flex;
   flex-direction: column;
@@ -895,7 +895,7 @@ html[data-theme='dark'] {
   font-weight: 600;
 }
 
-/* --- 10. Hot-Word Specimen Interactive Hooks --- */
+/* --- 10. Top lookup interactions --- */
 .ranked-row-btn {
   appearance: none;
   cursor: pointer;
@@ -914,7 +914,7 @@ html[data-theme='dark'] {
   padding: 1px 6px;
 }
 
-/* --- 12. Zone B: Static Corpus Structure Folio & Solid 6-Step CEFR Spectrum --- */
+/* --- 12. Zone B: Corpus stats and six CEFR colours --- */
 .stats-archival-divider {
   border-bottom: 1px solid var(--border-subtle);
   border-top: 1px solid var(--border-hairline);
@@ -933,7 +933,7 @@ html[data-theme='dark'] {
   transition: filter var(--dur-instant) var(--ease-out);
 }
 
-/* --- 13. 2x2 Specialized Corpus Micro-Visualizations --- */
+/* --- 13. 2×2 corpus chart grid --- */
 .stats-feature-footnote {
   align-items: center;
   border-top: 1px dashed var(--border-hairline);
@@ -1018,7 +1018,7 @@ html[data-theme='dark'] {
   text-align: right;
 }
 
-/* Word Length 4-Bucket Readout Typography */
+/* Labels for four word-length groups */
 .length-col {
   align-items: center;
   display: flex;
@@ -1074,7 +1074,7 @@ html[data-theme='dark'] {
   color: var(--warning-text);
 }
 
-/* --- 16. Multi-Viewport Responsive Breakpoints --- */
+/* --- 16. Responsive layout --- */
 @media (max-width: 959px) {
   .stats-kpi-ribbon {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1198,7 +1198,7 @@ html[data-theme='dark'] {
 }
 
 /* ==========================================================================
-   18. Divergent Multi-Chart Geometry Suite (Lexicon Press Tokens)
+   18. Chart styles and colour tokens
    ========================================================================== */
 
 :root,
@@ -1291,7 +1291,7 @@ html[data-theme='dark'] {
   --treemap-slate-border: rgba(134, 150, 144, 0.34);
 }
 
-/* --- 18.1 KPI Micro-Visualizations --- */
+/* --- 18.1 KPI charts --- */
 .stats-kpi-body-row {
   align-items: center;
   display: flex;
@@ -1388,7 +1388,7 @@ html[data-theme='dark'] {
   border-radius: var(--radius-pill);
 }
 
-/* --- 18.2 Full-Width Hero Trend + 12-Col Telemetry Triad --- */
+/* --- 18.2 Full-width trend chart and 12-column traffic grid --- */
 .stats-trend-hero {
   border-bottom: 1px solid var(--border-hairline);
   display: flex;
@@ -1516,7 +1516,7 @@ html[data-theme='dark'] {
   grid-column: span 12;
 }
 
-/* --- 18.3 4×6 Circadian Quadrant Heatmap Matrix --- */
+/* --- 18.3 4×6 hourly heatmap --- */
 .stats-chart-stage-hour {
   height: auto;
   min-height: 214px;
@@ -1696,7 +1696,7 @@ html[data-theme='dark'] {
 .circadian-legend-chip[data-heat='3'] { background: var(--heat-3-bg); border-color: var(--heat-3-border); }
 .circadian-legend-chip[data-heat='4'] { background: var(--heat-4-bg); border-color: var(--heat-4-border); }
 
-/* --- 18.4 Interactive Center-Readout Doughnut Ring + Protocol Chips --- */
+/* --- 18.4 Doughnut chart with centre summary and format buttons --- */
 .stats-donut-card {
   display: flex;
   flex: 1;
@@ -1873,7 +1873,7 @@ html[data-theme='dark'] {
   font-size: 0.71rem;
 }
 
-/* --- 18.5 3-Domain Endpoint Vertical Column Chart & Funnel Strip --- */
+/* --- 18.5 Endpoint bar chart and ratios for three groups --- */
 .endpoint-domain-chart {
   display: flex;
   flex-direction: column;
@@ -1958,7 +1958,7 @@ html[data-theme='dark'] {
   padding: 1px 5px;
 }
 
-/* --- 18.6 CEFR 6-Axis Hexagonal Radar + Weighted Heat Tag Capsules + 5-Dot Specimens --- */
+/* --- 18.6 Six-axis CEFR radar, count-based filter colours and five-dot indicators --- */
 .cefr-radar-pod {
   display: flex;
   flex-direction: column;
@@ -2217,7 +2217,7 @@ html[data-theme='dark'] {
   opacity: 0.34;
 }
 
-/* --- 18.7 Zone B: 3-Band Open Corpus Atlas --- */
+/* --- 18.7 Zone B: Three rows of corpus charts --- */
 .stats-atlas-band {
   display: grid;
   gap: 16px;
@@ -2253,7 +2253,7 @@ html[data-theme='dark'] {
   gap: 3px;
 }
 
-/* --- 18.8 CEFR Vertical Distribution Columns + Density Envelope Ridge --- */
+/* --- 18.8 CEFR distribution bars and density curve --- */
 .cefr-dist-chart {
   display: flex;
   flex: 1;
@@ -2338,7 +2338,7 @@ html[data-theme='dark'] {
   font-size: 0.69rem;
 }
 
-/* --- 18.9 Dual-Track Stepped Academic Skyline --- */
+/* --- 18.9 Domestic and international exam bar charts --- */
 .exam-skyline-chart {
   display: flex;
   flex: 1;
@@ -2459,7 +2459,7 @@ html[data-theme='dark'] {
   white-space: nowrap;
 }
 
-/* --- 18.10 POS Cell Base Hooks (Retained for PosPolarRoseChart) --- */
+/* --- 18.10 Shared styles used by PosPolarRoseChart --- */
 .pos-treemap-cell {
   align-items: flex-start;
   appearance: none;
@@ -2510,7 +2510,7 @@ html[data-theme='dark'] {
   z-index: 2;
 }
 
-/* --- 18.11 10×10 Core Frequency Waffle Matrix + Macro Bar --- */
+/* --- 18.11 10×10 core vocabulary grid and share bar --- */
 .ngsl-waffle-card {
   display: flex;
   flex: 1;
@@ -2656,7 +2656,7 @@ html[data-theme='dark'] {
   font-size: 0.7rem;
 }
 
-/* --- 18.12 Collins Brass Star Lollipop Funnel + Broken-Axis Pedestal --- */
+/* --- 18.12 Collins star ratings and separate unrated count --- */
 .collins-lollipop-card {
   display: flex;
   flex: 1;
@@ -2717,7 +2717,7 @@ html[data-theme='dark'] {
   padding: 7px 10px;
 }
 
-/* --- 18.13 Word-Length Morphological Ruler Spectrum --- */
+/* --- 18.13 Word-length distribution --- */
 .length-ruler-card {
   display: flex;
   flex: 1;
@@ -2843,7 +2843,7 @@ html[data-theme='dark'] {
   padding: 1px 6px;
 }
 
-/* --- 18.14 Responsive Rules for Multi-Chart Suite --- */
+/* --- 18.14 Responsive chart layout --- */
 @media (max-width: 1024px) {
   .stats-atlas-band.is-three-col {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2959,10 +2959,10 @@ html[data-theme='dark'] {
 
 
 /* ==========================================================================
-   19. Cross-Review Precision Overrides (Subgrid Alignment, De-boxing & Mobile)
+   19. Chart alignment, borders and mobile layout
    ========================================================================== */
 
-/* F-01: Transparent outer column button + 3-row subgrid 1:1 SVG ridge alignment */
+/* F-01: Transparent bar buttons and 3-row subgrid to align the SVG curve */
 .cefr-dist-grid {
   align-items: stretch;
   column-gap: 8px;
@@ -3013,7 +3013,7 @@ html[data-theme='dark'] {
   width: 100%;
 }
 
-/* F-02: Exam Skyline 3-row subgrid so CET-6 baseline shares exact 136px track with bar wells */
+/* F-02: Exam chart 3-row subgrid aligns CET-6 to the 136px bar track */
 .exam-stepped-grid {
   align-items: stretch;
   column-gap: 6px;
@@ -3058,7 +3058,7 @@ html[data-theme='dark'] {
   width: 100%;
 }
 
-/* F-03: Clean inline Donut toolbar (zero negative top:-36px overlap) + slice separator */
+/* F-03: Doughnut toolbar stays in flow to avoid overlap; add slice separators */
 .stats-donut-bar {
   align-items: center;
   display: flex;
@@ -3072,7 +3072,7 @@ html[data-theme='dark'] {
   stroke-width: 1.25px;
 }
 
-/* P1-2 & F-04: EndpointDomainChart 8+4 asymmetric layout + non-orphan toolbar */
+/* P1-2 & F-04: EndpointDomainChart 8+4 column layout with toolbar kept together */
 .endpoint-domain-toolbar {
   align-items: start;
   display: grid;
@@ -3153,7 +3153,7 @@ html[data-theme='dark'] {
   justify-content: space-between;
 }
 
-/* P1-3: Strip nested box-in-box borders for calmer editorial rhythm */
+/* P1-3: Remove borders from nested charts */
 .circadian-footer {
   background: transparent;
   border: 0;
@@ -3162,7 +3162,7 @@ html[data-theme='dark'] {
   padding: 9px 2px 0;
 }
 
-/* Responsive & Mobile F-05 Fixes */
+/* F-05: Responsive chart layout */
 @media (max-width: 900px) {
   .endpoint-domain-body {
     grid-template-columns: minmax(0, 1fr);
@@ -3219,7 +3219,7 @@ html[data-theme='dark'] {
 }
 
 /* ==========================================================================
-   20. Clean Minimalist Chrome, Layered Shadows, Ambient Glow & Motion Polish
+   20. Stats backgrounds, shadows and animations
    ========================================================================== */
 
 :root,
@@ -3294,7 +3294,7 @@ html[data-theme='dark'] {
     radial-gradient(560px 280px at 94% 4%, rgba(127, 179, 220, 0.075), transparent 72%);
 }
 
-/* Stage Ambient Backdrop */
+/* Stats page background */
 .stats-stage {
   position: relative;
 }
@@ -3318,7 +3318,7 @@ html[data-theme='dark'] {
   z-index: 1;
 }
 
-/* Floating Glassmorphic Command Capsule */
+/* Blurred sticky toolbar */
 .stats-command-bar {
   backdrop-filter: saturate(160%) blur(14px);
   -webkit-backdrop-filter: saturate(160%) blur(14px);
@@ -3330,7 +3330,7 @@ html[data-theme='dark'] {
   top: 66px;
 }
 
-/* Tighter Single-Line Panel Headers (Title Only) */
+/* Single-line panel headings */
 .stats-panel-head {
   align-items: center;
   display: flex;
@@ -3344,7 +3344,7 @@ html[data-theme='dark'] {
   min-height: 0;
 }
 
-/* Multi-Layered Card Elevation + Specular Rim + Hover Float */
+/* Card borders, shadows and hover lift */
 .stats-pulse-folio,
 .stats-specimen-board,
 .stats-filter-companion,
@@ -3377,7 +3377,7 @@ html[data-theme='dark'] {
   background: color-mix(in srgb, var(--accent-soft) 38%, transparent);
 }
 
-/* Keyframes: Entrance Cascade, Bar Growth & Stem Draw */
+/* Keyframes: Staggered entrance, bar and line animations */
 @keyframes stats-card-rise {
   from {
     opacity: 0;
@@ -3433,7 +3433,7 @@ html[data-theme='dark'] {
   animation: stats-card-rise 460ms cubic-bezier(0.16, 1, 0.3, 1) 240ms both;
 }
 
-/* Glossy Bars, Glowing Beads & Tactile Chart Micro-Interactions */
+/* Chart fills and hover styles */
 .cefr-dist-bar,
 .exam-col-fill {
   animation: stats-bar-grow 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
@@ -3534,10 +3534,10 @@ html[data-theme='dark'] {
 }
 
 /* ==========================================================================
-   21. Polar Rose POS Chart, Custom Range Popover & NGSL Help Tooltip
+   21. Part-of-speech chart, range picker and NGSL help
    ========================================================================== */
 
-/* --- 21.1 Custom Theme-Unified "More" Range Dropdown Popover --- */
+/* --- 21.1 "More" range picker --- */
 .stats-range-more {
   position: relative;
 }
@@ -3697,7 +3697,7 @@ html[data-theme='dark'] .stats-range-popover {
   transform: translateY(-4px) scale(0.97);
 }
 
-/* --- 21.2 Zero-Overlap Nightingale Polar Rose POS Chart --- */
+/* --- 21.2 Part-of-speech radial area chart with separate legend --- */
 .pos-rose-card {
   display: flex;
   flex: 1;
@@ -3879,7 +3879,7 @@ html[data-theme='dark'] .stats-range-popover {
   font-weight: 600;
 }
 
-/* --- 21.3 NGSL Title "?" Abbreviation Help Trigger & Floating Popover --- */
+/* --- 21.3 NGSL abbreviation help button and tooltip --- */
 .stats-atlas-card-overflow {
   overflow: visible;
   z-index: 5;

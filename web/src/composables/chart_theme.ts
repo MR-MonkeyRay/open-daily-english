@@ -1,5 +1,5 @@
 /**
- * @fileoverview Reactive Chart.js theme tokens synchronized with Lexicon Press
+ * @fileoverview Chart.js theme follows shared
  * CSS custom properties, active light/dark theme, and `prefers-reduced-motion`.
  * Loaded lazily only by Stats chart modules.
  */
@@ -20,7 +20,7 @@ import {
 } from 'vue';
 import type {EffectiveTheme} from './theme';
 
-/** Resolved Lexicon Press colors and typography for Chart.js canvases. */
+/** Resolved theme colours and fonts for Chart.js canvases. */
 export interface ChartThemeTokens {
   isDark: boolean;
   accentPrimary: string;

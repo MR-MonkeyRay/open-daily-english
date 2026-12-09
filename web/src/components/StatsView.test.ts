@@ -1,10 +1,6 @@
 /**
- * @fileoverview Component tests for redesigned `StatsView.vue`: full-width
- * Bento Almanac layout, hybrid quick-preset/select command bar, scoped dynamic
- * zone updating (leaving static corpus untouched), Lexicon Specimen Leaderboard,
- * specialized corpus micro-charts (Collins stars + quiet unrated footnote,
- * word-length histogram, NGSL core tiers + quiet unlisted footnote),
- * editorial colophon, edge states, and cross-view event emission.
+ * @fileoverview Tests for StatsView layout, range changes that leave corpus stats
+ * unchanged, top lookups, corpus charts, footer, edge states and cross-view events.
  */
 
 import {flushPromises, mount} from '@vue/test-utils';
@@ -224,14 +220,14 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('.stats-skeleton').exists()).toBe(true);
     await flushPromises();
 
-    // Clean masthead: "数据更新于 YYYY/MM/DD HH:mm", zero persistence chip, 2 zone jump pills, zero #stats-editions
+    // Header shows "数据更新于 YYYY/MM/DD HH:mm" and two section links, without a persistence badge or #stats-editions.
     expect(wrapper.find('.docs-toc').exists()).toBe(false);
     expect(wrapper.find('.stats-persistence-chip').exists()).toBe(false);
     expect(wrapper.find('#stats-editions').exists()).toBe(false);
     expect(wrapper.findAll('.stats-zone-pill')).toHaveLength(2);
     expect(wrapper.find('.stats-freshness').text()).toBe('数据更新于 2026/12/06 10:00');
 
-    // 4 KPI cells in top ribbon + positive delta with comparison window tooltip & accessible description
+    // Four KPI cards; positive change has a tooltip and accessible description for the comparison period.
     const kpis = wrapper.findAll('.stats-kpi-card');
     expect(kpis).toHaveLength(4);
     expect(kpis[0]!.text()).toContain('12,840');
@@ -246,14 +242,14 @@ describe('StatsView.vue', () => {
     expect(kpis[3]!.text()).toContain('27,616');
     expect(kpis[3]!.text()).toContain('1,200');
 
-    // Integrated dual charts & protocol ledger in Pulse Folio
+    // Traffic card includes charts and response formats.
     const traffic = wrapper.find('#stats-traffic');
     expect(traffic.text()).toContain('随机抽词');
     expect(traffic.text()).toContain('JSON');
     expect(traffic.findComponent({name: 'LineChartStub'}).exists()).toBe(true);
     expect(traffic.findComponent({name: 'BarChartStub'}).exists()).toBe(true);
 
-    // Lexicon Specimen Leaderboard: Top 3 podium + 4..5 index register + human-readable CEFR label
+    // Top three lookups use cards; ranks four and five use list rows. CEFR labels are readable.
     const popular = wrapper.find('#stats-popular');
     expect(popular.findAll('.specimen-podium-card')).toHaveLength(3);
     expect(popular.findAll('.specimen-register-row')).toHaveLength(2);
@@ -261,7 +257,7 @@ describe('StatsView.vue', () => {
     expect(popular.text()).toContain('eloquent');
     expect(popular.text()).toContain('B1');
 
-    // Clean title-only corpus cards (zero verbose subtitles, zero colophon/raw JSON clutter)
+    // Corpus cards have titles, without subtitles, a footer or raw JSON.
     const corpus = wrapper.find('#stats-corpus');
     expect(corpus.find('.stats-atlas-sub').exists()).toBe(false);
     expect(corpus.findAll('.collins-row')).toHaveLength(1);
@@ -768,11 +764,11 @@ describe('StatsView.vue', () => {
     const wrapper = mount(StatsView);
     await flushPromises();
 
-    // Specialized specimen podium/register renders for hot words
+    // Top lookups render cards and list rows.
     expect(wrapper.findAll('.specimen-podium-card')).toHaveLength(3);
     expect(wrapper.findAll('.specimen-register-row')).toHaveLength(2);
 
-    // KPI micro-visualizations, circadian matrix, format donut, endpoint domain funnel, polar rose, waffle, lollipop, ruler
+    // KPI charts, hourly heatmap, format and endpoint charts, and corpus charts
     expect(wrapper.find('.kpi-micro-sparkline').exists()).toBe(true);
     expect(wrapper.find('.kpi-micro-barcode').exists()).toBe(true);
     expect(wrapper.find('.kpi-micro-ring').exists()).toBe(true);

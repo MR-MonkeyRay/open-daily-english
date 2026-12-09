@@ -3,7 +3,7 @@
     <div v-if="allItems.length === 0" class="stats-empty-note" role="status">—</div>
 
     <div v-else class="exam-skyline-tracks">
-      <!-- Left Track: Domestic Academic Stepped Progression -->
+      <!-- Left: Domestic exams -->
       <div v-if="domesticSteps.length > 0" class="exam-track exam-track-domestic">
         <div class="exam-track-head">
           <span class="exam-track-label">{{ t('stats.corpus.trackDomestic') }}</span>
@@ -49,7 +49,7 @@
         </div>
       </div>
 
-      <!-- Right Track: International Exam Track -->
+      <!-- Right: International exams -->
       <div v-if="intlSteps.length > 0" class="exam-track exam-track-intl">
         <div class="exam-track-head">
           <span class="exam-track-label">{{ t('stats.corpus.trackInternational') }}</span>

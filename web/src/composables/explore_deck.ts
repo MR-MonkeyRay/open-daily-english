@@ -1,5 +1,5 @@
 /**
- * @fileoverview Persistent Explore state: random word prefetch deck, filter
+ * @fileoverview Persistent Explore state: prefetched random words, filter
  * drawer, exact dictionary lookup, debounced fuzzy suggestions, and quote
  * companion preserved across tab switches.
  */
@@ -114,7 +114,7 @@ export interface ExploreDeckController {
 
 /**
  * Creates persistent Explore state owned by the app shell so active filters,
- * word deck history, lookup state, and quotes survive tab switches while
+ * word history, lookup state, and quotes survive tab switches while
  * `ExploreView` mounts and unmounts cleanly.
  */
 export function useExploreDeck(): ExploreDeckController {
@@ -156,7 +156,7 @@ export function useExploreDeck(): ExploreDeckController {
     lookupNotFoundQuery.value ? t('explore.notFound', {query: lookupNotFoundQuery.value}) : '',
   );
 
-  /** Removable chips for the non-CEFR filters (CEFR stays visible on the level rail). */
+  /** Removable chips for the non-CEFR filters (CEFR stays visible in the level buttons). */
   const activeFilterChips = computed<Array<{key: FilterKey; label: string}>>(() => {
     const chips: Array<{key: FilterKey; label: string}> = [];
     if (filters.pos) {

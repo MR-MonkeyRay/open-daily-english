@@ -481,14 +481,14 @@ describe('App.vue integration', () => {
     const wrapper = mount(App);
     await flushPromises();
 
-    // Today view renders word, quote, redesigned date bar, and countdown
+    // Today view renders word, quote, date bar, and countdown
     expect(wrapper.text()).toContain('serendipity');
     expect(wrapper.text()).toContain('机缘巧合');
     expect(wrapper.text()).toContain('Fortune favors the prepared mind.');
     expect(wrapper.find('.edition-date-label').text()).toBe('2026年11月29日');
     expect(wrapper.find('.edition-rollover').text()).toContain('01:01:01');
 
-    // Minimalist footer shows ONLY version and GitHub link
+    // Footer shows only the version and GitHub link.
     const footer = wrapper.find('.site-footer');
     expect(footer.find('.footer-version').text()).toBe('v0.1.6');
     const footerLinks = footer.findAll('a');
@@ -622,7 +622,7 @@ describe('App.vue integration', () => {
     await filterToggle.trigger('click');
     await flushPromises();
 
-    // CEFR is shown on the level rail (and counted), not duplicated as a chip.
+    // CEFR is shown in the level buttons (and counted), not duplicated as a chip.
     await wrapper.find('#filter-cefr').setValue('C1');
     await flushPromises();
     expect(wrapper.find('.filter-count-dot').text()).toBe('1');

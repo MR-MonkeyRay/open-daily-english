@@ -1,15 +1,15 @@
 /**
- * @fileoverview Pure geometric and statistical algorithms for the multi-chart
- * Public Statistics & Corpus Atlas view:
+ * @fileoverview Chart calculations for the
+ * public stats page:
  * - Fritsch-Carlson monotone cubic spline SVG paths (KPI sparklines & CEFR density curves)
- * - Gap-aware moving average calculation for telemetry series
- * - Crack-free SVG doughnut ring arc geometry with Top-N + Other convergence
- * - Regular N-gon radar web and polygon projection
- * - Largest-Remainder (Hare-Niemeyer) exact 100-cell Waffle allocation
- * - 4×6 Circadian quadrant folding and perceptual 5-tier heat quantization
+ * - Gap-aware moving average for request counts
+ * - SVG doughnut arcs with top slices and an Other slice
+ * - Regular polygon radar grid and data projection
+ * - Largest-remainder (Hare-Niemeyer) allocation for the 100-cell grid
+ * - 4×6 hourly heatmap with five intensity levels
  */
 
-/** Output geometry for a monotone SVG sparkline or density envelope. */
+/** Output geometry for a monotone SVG sparkline or density curve. */
 export interface SparklineGeometry {
   linePath: string;
   areaPath: string;
@@ -249,8 +249,8 @@ function buildAnnularSectorPath(
 }
 
 /**
- * Computes SVG annular slices with automatic Top-(maxSlices-1) + Other convergence
- * and single-slice 360° crack prevention.
+ * Computes SVG annular slices with the top `maxSlices - 1` slices and an Other slice
+ * when needed. A single slice spans 360° without a seam.
  */
 export function computeDonutSlices(
   items: readonly DonutInputItem[],
@@ -485,7 +485,7 @@ export function computeRadarGeometry(
   return {rings, polygonPoints, vertices, maxCount, totalCount};
 }
 
-/** Input tier for a 10×10 Waffle chart. */
+/** Input tier for the 10×10 frequency grid. */
 export interface WaffleTierInput {
   id: string;
   label: string;
@@ -493,7 +493,7 @@ export interface WaffleTierInput {
   tone: string;
 }
 
-/** Allocated tier summary and 100-tile matrix for Waffle visualization. */
+/** Tier counts and 100-cell frequency grid. */
 export interface WaffleAllocation {
   coreTotal: number;
   tiers: ReadonlyArray<{
@@ -579,8 +579,8 @@ export function computeWaffleAllocation(
   return {coreTotal, tiers, cells};
 }
 
-/** Single hour cell inside the 4×6 Circadian Quadrant Matrix. */
-export interface CircadianHourCell {
+/** One hour in the 4×6 heatmap. */
+export interface HourCell {
   hour: number;
   label: string;
   rangeLabel: string;
@@ -592,21 +592,21 @@ export interface CircadianHourCell {
   isInProgress: boolean;
 }
 
-/** 6-hour human rhythm quadrant row. */
-export interface CircadianQuadrantRow {
+/** One six-hour row in the heatmap. */
+export interface HourQuadrantRow {
   id: 'night' | 'morning' | 'afternoon' | 'evening';
   startHour: number;
   endHour: number;
   total: number;
   shareOfDay: number;
-  cells: readonly CircadianHourCell[];
+  cells: readonly HourCell[];
 }
 
 /**
- * Folds 24 hourly counts (`0..23`) into 4 circadian 6-hour quadrants with
- * 5-tier perceptual heat levels (`0..4`).
+ * Groups 24 hourly counts (`0..23`) into four six-hour rows with
+ * five intensity levels (`0..4`).
  */
-export function computeCircadianMatrix(
+export function computeHourMatrix(
   hours: readonly number[],
   inProgressHour: number | null = null,
 ): {
@@ -614,7 +614,7 @@ export function computeCircadianMatrix(
   mean: number;
   peakHour: number;
   peakValue: number;
-  quadrants: readonly CircadianQuadrantRow[];
+  quadrants: readonly HourQuadrantRow[];
 } {
   const normalized = Array.from({length: 24}, (_, h) => {
     const raw = hours[h];
@@ -655,9 +655,9 @@ export function computeCircadianMatrix(
     {id: 'evening', start: 18},
   ];
 
-  const quadrants: CircadianQuadrantRow[] = defs.map((def) => {
+  const quadrants: HourQuadrantRow[] = defs.map((def) => {
     let qTotal = 0;
-    const cells: CircadianHourCell[] = [];
+    const cells: HourCell[] = [];
     for (let offset = 0; offset < 6; offset += 1) {
       const h = def.start + offset;
       const count = normalized[h]!;
@@ -688,7 +688,7 @@ export function computeCircadianMatrix(
   return {total, mean, peakHour, peakValue, quadrants};
 }
 
-/** Input datum for a Nightingale Polar Rose chart. */
+/** Input datum for a radial area chart. */
 export interface PolarRoseInput {
   id: string;
   label: string;
@@ -697,7 +697,7 @@ export interface PolarRoseInput {
   tone: string;
 }
 
-/** Output petal geometry for a Nightingale Polar Rose chart. */
+/** Output petal geometry for a radial area chart. */
 export interface PolarRosePetal {
   id: string;
   label: string;
@@ -710,8 +710,8 @@ export interface PolarRosePetal {
 }
 
 /**
- * Computes equal-angle area-proportional Nightingale Polar Rose petals
- * centered at `(cx, cy)` with crisp angular separation and zero text overlap.
+ * Computes equal-angle radial sectors with area proportional to count,
+ * centered at `(cx, cy)` with gaps between sectors.
  */
 export function computePolarRose(
   items: readonly PolarRoseInput[],
@@ -765,7 +765,7 @@ export function computePolarRose(
 
   const petals: PolarRosePetal[] = groups.map((g, idx) => {
     const share = g.count / total;
-    // Area of annular sector is proportional to (R^2 - rInner^2); add gentle floor so tail petals stay clickable.
+    // Area of annular sector is proportional to (R^2 - rInner^2); set a minimum area so small sectors stay clickable.
     const areaRatio = maxCount > 0 ? g.count / maxCount : 0;
     const radialNorm = Math.max(0.24, Math.pow(areaRatio, 0.46));
     const rOuter = roundCoord(rInner + (rMax - rInner) * radialNorm);

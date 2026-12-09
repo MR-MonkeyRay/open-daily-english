@@ -3,7 +3,7 @@
     <div v-if="rose.petals.length === 0" class="stats-empty-note" role="status">—</div>
 
     <div v-else class="pos-rose-body" @mouseleave="hoveredId = null">
-      <!-- Left: Pure SVG Nightingale Polar Rose + Center Serif Stamp -->
+      <!-- Left: SVG radial area chart with centre label -->
       <div class="pos-rose-stage" role="img" :aria-label="ariaSummary">
         <svg class="pos-rose-svg" viewBox="0 0 168 168" aria-hidden="true">
           <circle
@@ -37,7 +37,7 @@
         </div>
       </div>
 
-      <!-- Right: Deterministic Zero-Overlap POS Stamp Ledger -->
+      <!-- Right: Part-of-speech legend -->
       <ul class="pos-rose-ledger" :aria-label="ariaLabel">
         <li v-for="petal in rose.petals" :key="`row-${petal.id}`">
           <button

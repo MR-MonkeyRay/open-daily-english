@@ -49,13 +49,13 @@ describe('PosPolarRoseChart.vue', () => {
     expect(rows).toHaveLength(3);
     expect(petals).toHaveLength(3);
 
-    // Default active center stamp is the lead petal (n., 75%).
+    // The centre label defaults to the largest sector (n., 75%).
     expect(wrapper.find('.pos-rose-center-abbr').text()).toBe('n.');
     expect(wrapper.find('.pos-rose-center-pct').text()).toBe('75%');
     expect(rows[2]!.find('.pos-rose-abbr').text()).toBe('phr.');
     expect(rows[2]!.find('.pos-rose-pct').text()).toBe('<0.1%');
 
-    // Hovering verb row updates center readout and dims non-active petals.
+    // Hovering verb row updates the centre label and dims other sectors.
     await rows[1]!.trigger('mouseenter');
     expect(wrapper.find('.pos-rose-center-abbr').text()).toBe('v.');
     expect(wrapper.find('.pos-rose-center-pct').text()).toBe('25%');

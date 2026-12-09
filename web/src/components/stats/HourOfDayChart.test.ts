@@ -1,6 +1,6 @@
 /**
- * @fileoverview Unit tests for `HourOfDayChart.vue`: default 4×6 circadian quadrant
- * heatmap matrix, live hour readout, switching to 24-hour Chart.js vertical columns
+ * @fileoverview Unit tests for `HourOfDayChart.vue`: default 4×6 hourly
+ * heatmap, hour details, switching to 24-hour Chart.js vertical columns
  * with peak dot + in-progress dashed outline, and in-place data table toggle.
  */
 
@@ -65,7 +65,7 @@ describe('HourOfDayChart.vue', () => {
     expect(wrapper.find('.circadian-readout').text()).toContain('09:00–09:59');
     expect(wrapper.find('.circadian-readout').text()).toContain('41');
 
-    // Hovering hour 13 updates readout immediately
+    // Hovering hour 13 updates the hour details immediately.
     await wrapper.findAll('.circadian-cell')[13]!.trigger('mouseenter');
     expect(wrapper.find('.circadian-readout').text()).toContain('13:00–13:59');
     expect(wrapper.find('.circadian-readout').text()).toContain('40');

@@ -1,6 +1,6 @@
 /**
  * @fileoverview Unit tests for `CefrRadarChart.vue`: canonical 6-axis CEFR
- * normalization, empty polygon handling, vertex & capsule cross-filter toggle
+ * normalization, empty polygon handling, vertex and button filter toggle
  * emissions, selected visual state, and Explore jump emissions.
  */
 
@@ -40,7 +40,7 @@ describe('CefrRadarChart.vue', () => {
     expect(axisLabels).toEqual(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
     expect(wrapper.find('polygon.cefr-radar-area').exists()).toBe(true);
 
-    // Only positive levels render capsules, ordered by descending count (B1 then C1).
+    // Only positive levels render buttons, ordered by descending count (B1 then C1).
     const pills = wrapper.findAll('button.cefr-radar-pill');
     expect(pills).toHaveLength(2);
     expect(pills[0]!.text()).toContain('B1');
@@ -81,7 +81,7 @@ describe('CefrRadarChart.vue', () => {
       },
     });
 
-    // Clicking the B1 capsule selects B1.
+    // Clicking the B1 button selects B1.
     const b1Pill = wrapper.findAll('button.cefr-radar-pill')[0]!;
     await b1Pill.trigger('click');
     expect(wrapper.emitted('update:selectedCefr')).toEqual([['B1']]);

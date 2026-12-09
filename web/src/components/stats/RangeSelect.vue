@@ -53,7 +53,7 @@
         />
       </button>
 
-      <!-- Custom Theme-Unified Floating Popover Menu -->
+      <!-- Range picker -->
       <Transition name="range-popover">
         <div
           v-if="menuOpen"

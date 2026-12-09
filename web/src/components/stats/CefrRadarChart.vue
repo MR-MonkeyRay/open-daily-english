@@ -2,7 +2,7 @@
   <div class="cefr-radar-pod">
     <div class="cefr-radar-svg-wrap" role="img" :aria-label="ariaSummary">
       <svg class="cefr-radar-svg" viewBox="0 0 236 206" aria-hidden="true">
-        <!-- Concentric Regular Hexagonal Web -->
+        <!-- Concentric hexagon grid -->
         <polygon
           v-for="(pts, rIdx) in radar.rings"
           :key="rIdx"
@@ -19,7 +19,7 @@
           :x2="v.axisX"
           :y2="v.axisY"
         />
-        <!-- Filled Proficiency Polygon -->
+        <!-- Filled polygon of CEFR counts -->
         <polygon
           v-if="radar.totalCount > 0"
           class="cefr-radar-area"
@@ -52,7 +52,7 @@
       </svg>
     </div>
 
-    <!-- Interactive Level Capsules: Click to cross-filter hot words, action arrow jumps to Explore -->
+    <!-- Level buttons filter top lookups; arrows open Explore. -->
     <div class="cefr-radar-pills" role="group" :aria-label="ariaLabel">
       <div
         v-for="row in activeAxisRows"

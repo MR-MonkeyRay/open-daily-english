@@ -26,7 +26,7 @@
       </div>
 
       <div v-if="!showTable" class="stats-donut-layout" @mouseleave="clearHover">
-        <!-- Crack-Free SVG Annular Ring + Dynamic Center Readout -->
+        <!-- SVG doughnut chart with a centre summary -->
         <div class="stats-donut-ring-wrap" role="img" :aria-label="ariaSummary">
           <svg
             class="stats-donut-svg"
@@ -76,7 +76,7 @@
           </div>
         </div>
 
-        <!-- 2-Column Protocol / Category Chips -->
+        <!-- Two columns of format or category buttons -->
         <ul class="stats-donut-chips" :class="{'is-compact': positiveItems.length > 5}">
           <li v-for="chip in chipRows" :key="chip.id">
             <button

@@ -1,6 +1,6 @@
 /**
  * @fileoverview Unit tests for `StatsSkeleton.vue`: accessible busy state and
- * full-width Pulse Folio + dual-chart Bento skeleton structure.
+ * full-width traffic card and two-column chart placeholders.
  */
 
 import {mount} from '@vue/test-utils';

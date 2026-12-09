@@ -1,6 +1,6 @@
 /**
  * @fileoverview Unit tests for `EndpointDomainChart.vue`: empty states, domain
- * filter capsules & toggle reset, editorial funnel depth ratios (including
+ * filter buttons and reset, endpoint request ratios (including
  * zero-denominator edge cases), table toggle, tooltip formatting, and narrow
  * mobile horizontal bar orientation.
  */
@@ -93,7 +93,7 @@ describe('EndpointDomainChart.vue', () => {
       },
     });
 
-    // Editorial funnel ratios: lookup/search = 300/120 = 2.50×, archive/daily = (60+40)/400 = 25%.
+    // Endpoint request ratios: lookup/search = 300/120 = 2.50×, archive/daily = (60+40)/400 = 25%.
     const funnelValues = wrapper.findAll('.endpoint-funnel-card dd').map((el) => el.text());
     expect(funnelValues).toEqual(['2.50×', '25%']);
 

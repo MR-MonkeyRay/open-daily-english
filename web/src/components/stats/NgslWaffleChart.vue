@@ -3,7 +3,7 @@
     <div v-if="waffle.coreTotal <= 0" class="stats-empty-note" role="status">—</div>
 
     <template v-else>
-      <!-- Top Macro Context Bar: Core Pool Share vs Full 770k Corpus -->
+      <!-- Core vocabulary share of the 770k-word corpus -->
       <div class="ngsl-macro-bar tabular-nums">
         <div class="ngsl-macro-labels">
           <span>{{ coreShareText }}</span>
@@ -16,7 +16,7 @@
         </div>
       </div>
 
-      <!-- 10×10 Core Frequency Waffle Matrix + Interactive Tier Legend -->
+      <!-- 10×10 frequency grid and interactive legend -->
       <div class="ngsl-waffle-body" @mouseleave="hoveredTier = null">
         <div
           class="ngsl-waffle-grid"

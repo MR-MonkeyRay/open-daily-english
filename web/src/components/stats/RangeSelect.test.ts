@@ -1,5 +1,5 @@
 /**
- * @fileoverview Unit tests for `RangeSelect.vue`: hybrid 1-click quick preset
+ * @fileoverview Unit tests for `RangeSelect.vue`: one-click range preset
  * pills (`today`, `24h`, `7d`, `30d`), custom-range pill highlight, grouped
  * 12-option dialog popover in exact order, accessible labeling, keyboard focus
  * management, and `v-model` emission.
