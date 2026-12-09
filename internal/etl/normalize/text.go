@@ -17,7 +17,7 @@ import (
 
 // RulesRevision is part of the import fingerprint. Bump it whenever a
 // normalization rule changes, including changes in the underlying Unicode rules.
-const RulesRevision = "1"
+const RulesRevision = "2"
 
 func asciiLetter(c byte) bool {
 	c |= 0x20
@@ -44,6 +44,41 @@ func StripWord(word string) string {
 	return out.String()
 }
 
+// StripControls removes C0, DEL, and C1 from single-line fields.
+func StripControls(text string) string {
+	return stripControls(text, false)
+}
+
+// StripMultilineControls keeps LF and tab in prose. Translate legacy line
+// delimiters to LF, preserving the structure of glosses without storing them.
+func StripMultilineControls(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	return stripControls(text, true)
+}
+
+func stripControls(text string, multiline bool) string {
+	control := func(r rune) bool {
+		return (r < ' ' || (r >= 0x7f && r <= 0x9f)) && (!multiline || (r != '\n' && r != '\t'))
+	}
+	if !strings.ContainsFunc(text, control) {
+		return text
+	}
+	return strings.Map(func(r rune) rune {
+		if !control(r) {
+			return r
+		}
+		if multiline {
+			switch {
+			case pystr.IsLineBreak(r):
+				return '\n'
+			case pystr.IsSpace(r):
+				return ' '
+			}
+		}
+		return -1
+	}, text)
+}
+
 var lineEscapes = strings.NewReplacer("\\n", "\n", "\\r", "")
 
 // NormalizeText applies NFKC, decodes literal backslash-n/backslash-r sequences,
@@ -56,7 +91,12 @@ func NormalizeText(text string) string {
 	if strings.ContainsRune(normalized, '\\') {
 		normalized = lineEscapes.Replace(normalized)
 	}
-	return collapseSpace(stripTags(normalized))
+	return collapseSpace(StripMultilineControls(stripTags(normalized)))
+}
+
+// NormalizeSingleLine normalizes prose without merging words across line breaks.
+func NormalizeSingleLine(text string) string {
+	return strings.ReplaceAll(NormalizeText(text), "\n", " ")
 }
 
 func stripTags(s string) string {
@@ -138,9 +178,11 @@ func NormalizeTags(raw, tier string) *string {
 	for tag := range strings.FieldsFuncSeq(pystr.Lower(pystr.Strip(raw)), func(r rune) bool {
 		return r == ',' || r == '|' || pystr.IsSpace(r)
 	}) {
-		tags[tag] = struct{}{}
+		if tag := StripControls(tag); tag != "" {
+			tags[tag] = struct{}{}
+		}
 	}
-	if tier != "" {
+	if tier = StripControls(tier); tier != "" {
 		tags[pystr.Lower(tier)] = struct{}{}
 	}
 	if len(tags) == 0 {

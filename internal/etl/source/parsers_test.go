@@ -528,3 +528,44 @@ func TestKaikkiLexicalValueShapes(t *testing.T) {
 		t.Fatalf("word = %+v, error = %v", got, err)
 	}
 }
+
+func TestSourceTextStripsControlCharacters(t *testing.T) {
+	path := writeInput(t, "controls.jsonl", `{"lang_code":"en","word":"or\u0000bit\t", "sounds":[{"ipa":"\u001b"},{"ipa":"/o\u009br\u001bb/\n"}], "senses":[{"glosses":["go\u007f around"]}]}`)
+	word, err := firstResult(t, ParseKaikki(path, nil))
+	if err != nil || word.Word != "orbit" || word.IPAUK == nil || *word.IPAUK != "/orb/" ||
+		len(word.Senses) != 1 || word.Senses[0].EN == nil || *word.Senses[0].EN != "go around" {
+		t.Fatalf("Kaikki word = %+v, %v", word, err)
+	}
+	fields := map[string]string{
+		"word": "or\x00bit", "phonetic": "o\x1brb", "definition": "n. a pa\u009bth",
+		"exchange": "s:or\x7fbits", "tag": "i\u009belts",
+	}
+	word, err = ecdictWord(func(key string) string { return fields[key] }, nil, nil)
+	if err != nil || word.Word != "orbit" || word.IPAUK == nil || *word.IPAUK != "/orb/" ||
+		len(word.Exchange) != 1 || word.Exchange[0].Value != "orbits" ||
+		word.Tags == nil || *word.Tags != "ielts" || len(word.Senses) != 1 || *word.Senses[0].EN != "a path" {
+		t.Fatalf("ECDICT word = %+v, %v", word, err)
+	}
+}
+
+func TestManyThingsControlStripping(t *testing.T) {
+	path := writeInput(t, "controls.txt", "This is a \x1bvalid sentence.\t一\u009b句话。\tAuthor A\\nCC BY\nAnother good sample lives here.\t例句。\t\x00\n")
+	var rows []corpus.Example
+	for row, err := range ParseManyThings(path, nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, row)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("want two records, got %v", rows)
+	}
+	if rows[0].Attribution != "Author A CC BY" || rows[0].EN != "This is a valid sentence." ||
+		rows[0].ZH != "一句话。" || !strings.Contains(rows[1].Attribution, "ManyThings.org") {
+		t.Fatalf("unexpected records: %+v", rows)
+	}
+	lemmas, err := LoadLemmaLookup(writeInput(t, "lemma.txt", "or\x00bit->orb\u009bits\n"))
+	if err != nil || lemmas["orbits"] != "orbit" {
+		t.Fatalf("lemma lookup = %v, %v", lemmas, err)
+	}
+}

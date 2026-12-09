@@ -259,7 +259,7 @@ func kaikkiWord(raw []byte) (corpus.Word, error) {
 	if err != nil {
 		return corpus.Word{}, fmt.Errorf("word: %w", err)
 	}
-	word = pystr.Strip(word)
+	word = pystr.Strip(normalize.StripControls(word))
 	sw := normalize.StripWord(word)
 	if sw == "" || pystr.Len(word) > 96 {
 		return corpus.Word{}, nil
@@ -296,6 +296,7 @@ func kaikkiWord(raw []byte) (corpus.Word, error) {
 func kaikkiPronunciations(raw jsontext.Value) (uk, us *string, err error) {
 	err = visitObjects(raw, func(sound kaikkiSound) (bool, error) {
 		ipa, err := lexicalString(sound.IPA)
+		ipa = normalize.StripControls(ipa)
 		if err != nil || ipa == "" {
 			return true, err
 		}

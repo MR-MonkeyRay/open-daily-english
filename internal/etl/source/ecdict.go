@@ -71,7 +71,7 @@ func loadCEFRProfile(path, source string, levels map[string]CEFRLevel) error {
 			continue
 		}
 		for variant := range strings.SplitSeq(headword, "/") {
-			key := pystr.Lower(pystr.Strip(variant))
+			key := pystr.Lower(pystr.Strip(normalize.StripControls(variant)))
 			if existing := levels[key]; key != "" && (existing.Level == "" || level < existing.Level) {
 				levels[key] = CEFRLevel{Level: level, Source: source}
 			}
@@ -109,12 +109,12 @@ func LoadLemmaLookup(path string) (map[string]string, error) {
 			continue
 		}
 		left, _, _ = strings.Cut(left, "/")
-		stem := pystr.Lower(pystr.Strip(left))
+		stem := pystr.Lower(pystr.Strip(normalize.StripControls(left)))
 		if stem == "" {
 			continue
 		}
 		for variant := range strings.SplitSeq(right, ",") {
-			if key := pystr.Lower(pystr.Strip(variant)); key != "" {
+			if key := pystr.Lower(pystr.Strip(normalize.StripControls(variant))); key != "" {
 				lookup[key] = stem
 			}
 		}
@@ -157,7 +157,7 @@ func ParseECDICT(path string, cefr map[string]CEFRLevel, ngsl map[string]string,
 }
 
 func ecdictWord(get func(string) string, cefr map[string]CEFRLevel, ngsl map[string]string) (corpus.Word, error) {
-	word := pystr.Strip(get("word"))
+	word := pystr.Strip(normalize.StripControls(get("word")))
 	if word == "" || pystr.Len(word) > 96 {
 		return corpus.Word{}, nil
 	}
@@ -170,7 +170,7 @@ func ecdictWord(get func(string) string, cefr map[string]CEFRLevel, ngsl map[str
 		return corpus.Word{}, nil
 	}
 	w := corpus.Word{Word: word, SW: sw, Senses: senses}
-	if phonetic := normalize.NormalizeText(get("phonetic")); phonetic != "" {
+	if phonetic := normalize.NormalizeSingleLine(get("phonetic")); phonetic != "" {
 		w.IPAUK = new("/" + strings.Trim(phonetic, "/") + "/")
 	}
 	var bnc, frq int
@@ -198,8 +198,8 @@ func ecdictWord(get func(string) string, cefr map[string]CEFRLevel, ngsl map[str
 		w.Oxford3000 = 1
 	}
 	key := pystr.Lower(word)
-	tier, ok := ngsl[key]
-	if ok {
+	tier := normalize.StripControls(ngsl[key])
+	if tier != "" {
 		w.NGSLTier = &tier
 	}
 	w.Tags = normalize.NormalizeTags(get("tag"), tier)

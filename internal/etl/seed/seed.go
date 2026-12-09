@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"fmt"
+	"slices"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
@@ -108,22 +109,38 @@ type rawWord struct {
 	Senses     []rawSense      `json:"senses"`
 }
 
+func cleanOptional(value *string, clean func(string) string) *string {
+	if value == nil {
+		return nil
+	}
+	if cleaned := clean(*value); cleaned != "" {
+		return new(cleaned)
+	}
+	return nil
+}
+
 func (r rawWord) corpusRecord() corpus.Word {
-	sw := r.SW
+	r.Word = normalize.StripControls(r.Word)
+	sw := normalize.StripControls(r.SW)
 	if sw == "" {
 		sw = normalize.StripWord(r.Word)
 	}
-	tags := r.TagCSV
-	if tags == nil || *tags == "" {
-		tags = r.Tags
+	tags := cleanOptional(r.TagCSV, normalize.StripControls)
+	if tags == nil {
+		tags = cleanOptional(r.Tags, normalize.StripControls)
 	}
-	cefrSource := r.CEFRSource
-	if r.CEFR == nil {
+	cefr := cleanOptional(r.CEFR, normalize.StripControls)
+	cefrSource := cleanOptional(r.CEFRSource, normalize.StripControls)
+	if cefr == nil {
 		cefrSource = nil
 	}
 	senses := make([]normalize.Sense, len(r.Senses))
 	for i, sense := range r.Senses {
-		senses[i] = normalize.Sense(sense)
+		senses[i] = normalize.Sense{
+			POS: normalize.StripControls(sense.POS), Source: normalize.StripControls(sense.Source),
+			ZH: cleanOptional(sense.ZH, normalize.StripMultilineControls),
+			EN: cleanOptional(sense.EN, normalize.StripMultilineControls),
+		}
 	}
 	posMask := r.POSMask
 	if posMask == 0 {
@@ -134,8 +151,8 @@ func (r rawWord) corpusRecord() corpus.Word {
 		posMask = normalize.ComputePOSMask(positions)
 	}
 	return corpus.Word{
-		Word: r.Word, SW: sw, IPAUK: r.IPAUK, IPAUS: r.IPAUS,
-		CEFR: r.CEFR, CEFRSource: cefrSource, NGSLTier: r.NGSLTier,
+		Word: r.Word, SW: sw, IPAUK: cleanOptional(r.IPAUK, normalize.StripControls), IPAUS: cleanOptional(r.IPAUS, normalize.StripControls),
+		CEFR: cefr, CEFRSource: cefrSource, NGSLTier: cleanOptional(r.NGSLTier, normalize.StripControls),
 		Collins: r.Collins, Oxford3000: r.Oxford3000, POSMask: posMask,
 		Tags: tags, Exchange: normalize.Exchange(r.Exchange), Senses: senses,
 	}
@@ -183,7 +200,15 @@ func (e *orderedExchange) UnmarshalJSON(input []byte) error {
 		if err := decoder.Decode(&value); err != nil {
 			return err
 		}
-		*e = append(*e, normalize.ExchangePair{Key: key.(string), Value: value})
+		cleanKey := normalize.StripControls(key.(string))
+		value = normalize.StripControls(value)
+		if cleanKey != "" && value != "" {
+			if i := slices.IndexFunc(*e, func(pair normalize.ExchangePair) bool { return pair.Key == cleanKey }); i >= 0 {
+				(*e)[i].Value = value
+			} else {
+				*e = append(*e, normalize.ExchangePair{Key: cleanKey, Value: value})
+			}
+		}
 	}
 	_, err = decoder.Token()
 	return err
@@ -202,8 +227,10 @@ type rawExample struct {
 
 func (r rawExample) corpusRecord() corpus.Example {
 	return corpus.Example{
-		SourceKey: r.SourceKey, EN: r.EN, ZH: r.ZH, Source: r.Source, RefID: r.RefID,
-		Attribution: r.Attribution, License: r.License, AudioURL: r.AudioURL,
+		SourceKey: normalize.StripControls(r.SourceKey), Source: normalize.StripControls(r.Source),
+		EN: normalize.StripMultilineControls(r.EN), ZH: normalize.StripMultilineControls(r.ZH),
+		RefID: cleanOptional(r.RefID, normalize.StripControls), AudioURL: cleanOptional(r.AudioURL, normalize.StripControls),
+		Attribution: normalize.StripControls(r.Attribution), License: normalize.StripControls(r.License),
 	}
 }
 
@@ -218,5 +245,10 @@ type rawQuote struct {
 }
 
 func (r rawQuote) corpusRecord() corpus.Quote {
-	return corpus.Quote(r)
+	return corpus.Quote{
+		EN: normalize.StripMultilineControls(r.EN), ZH: normalize.StripMultilineControls(r.ZH),
+		Author: normalize.StripControls(r.Author), Category: normalize.StripControls(r.Category),
+		Source: normalize.StripControls(r.Source), Attribution: normalize.StripControls(r.Attribution),
+		License: normalize.StripControls(r.License),
+	}
 }

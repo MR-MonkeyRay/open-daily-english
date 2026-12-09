@@ -160,7 +160,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
   3. `collins`、`bnc`、`frq` 不去空白：非全 Unicode 数字字符（`!IsDigit`）取 `0`；通过 `IsDigit` 但含 `²` 等非 `Nd` 十进制字符或超过 `4,300` 位数字报错；`collins` 超出 Go `int` 报错，而超范围的 `bnc`/`frq` 钳制为 `math.MaxInt`。`oxford` 去空白等于 `"1"` 时 `oxford_3000 = 1`。
   4. 以 `Lower(word)` 查 `cefr_map`；未命中时调 `InferCEFRLevel`（命中则 `cefr_source = "inferred"`，否则双列 `NULL`）。标签经 `NormalizeTags` 归一，`exchange` 经 `ParseECDICTExchange` 解析，`pos_mask` 取各词义位掩码并集。
 - **4.4 Kaikki JSONL / `.gz`**：仅路径后缀恰好为 `.gz` 时启用 gzip 流式解压（兼容空 gzip 与多成员间零字节填充），单物理行上限 `64 MiB`（超限报错），管线无行数截断（`maxRows = nil`）。所有非 ASCII 空白物理行**先完整执行严格 UTF-8、UTF-16 代理项转义与顶层 JSON 对象校验（仅解码词条所需字段）**（重复键后值整替，坏行直接报错），再过滤 `lang_code == "en"`、非空 `sw` 及 `word <= 96` 码点：
-  - **音标填槽**：按 `sounds` 原顺序扫描非空 `ipa`（原样保留，不做文本归一化或 `/` 增删）；`tags` 含 `received-pronunciation`/`uk` 仅填 `ipa_uk`，否则含 `general-american`/`us` 仅填 `ipa_us`，无上述标签则同时填入仍为空的 `ipa_uk`/`ipa_us`（先到先得，不覆盖已有值）。
+  - **音标填槽**：按 `sounds` 原顺序扫描非空 `ipa`（删除控制字符，不做其他文本归一化或 `/` 增删）；`tags` 含 `received-pronunciation`/`uk` 仅填 `ipa_uk`，否则含 `general-american`/`us` 仅填 `ipa_us`，无上述标签则同时填入仍为空的 `ipa_uk`/`ipa_us`（先到先得，不覆盖已有值）。
   - **双语词义**：`translations` 中取 `code` 为 `zh`/`cmn` 的 `word` 归一化去重后取前 `5` 条以 `；` 连接；`senses` 中每条取 `glosses` 内首个归一化非空且未收录的释义，最多取 `3` 条以 `; ` 连接；中英皆空则跳过，否则产出单条 `(CanonicalizePOS(pos||'n'), zh, en, "kaikki")` 词义（其余分级/星级/标签/变形字段均为空或 `0`）。
 - **4.5 ManyThings `.zip` / TSV**：后缀恰好为 `.zip` 时在归档内（最多 `10,000` 项，支持 stored/deflate/bzip2）按序选取首个以小写 `.txt` 结尾且小写名不含 `about` 的成员（同名成员重复时取最后一项，解压上限 `128 MiB`，超限报错），否则按普通 TSV 读取。`max_upstream_examples` 在过滤前按原始物理行截断；按 `\t` 取前两列（可选第三列署名）经 `NormalizeText` 处理，`ScoreExampleSentence == 0` 或同次运行英文句子的 20 字节 SHA-1 摘要已出现则跳过。产出 `source_key = "manythings:" + sha1[:24]`、`ref_id = sha1[:12]`、`source = "manythings"`、`license = "CC-BY-2.0-FR"`、`attribution`（缺省 `"Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR"`，按 `255` 码点截断）。
 
@@ -189,7 +189,8 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 ### 5.2 词头、文本、标签、词形与键摘要
 
 - **`StripWord`**：仅保留 ASCII 字母与数字并转小写，上限 `128` 字符（如 `Co-operate! → cooperate`）。
-- **`NormalizeText`**：按序执行 ① NFKC → ② 字面量 `\n` 替换为换行、删除字面量 `\r` → ③ 剥除跨行 `<[^>]+>` HTML 标签（`<>` 不匹配）→ ④ 按行折叠行内连续空白为单个 ASCII 空格 → ⑤ 丢弃空行并以 `\n` 拼接。
+- **`NormalizeText`**：按序执行 ① NFKC → ② 字面量 `\n` 替换为换行、删除字面量 `\r` → ③ 剥除跨行 `<[^>]+>` HTML 标签（`<>` 不匹配）→ ④ 移除控制字符并保留段落分隔 → ⑤ 按行折叠行内连续空白为单个 ASCII 空格 → ⑥ 丢弃空行并以 `\n` 拼接。
+- **控制字符**：上游及内置种子的单行字段（词头、音标、标签、词形与署名等）移除 C0、DEL 和 C1；允许分行的释义、例句或名言保留 LF、TAB，并将原识别的分行控制符转换为 LF、其他空白控制符转换为空格。上游归一化还将 TAB 折叠为空格；音标与署名经归一化后的换行改为空格。规则版本递增，使下次导入重新读取语料。此规则清理输入，不是历史数据迁移：未重写的字段（包括合并时以旧值补齐的字段或保留的历史刊期词条）可能仍含控制字符。
 - **`NormalizeTags`**：将 `tag_raw` 去空白转小写后按空白、`,`、`|` 切分去重，并入小写 `ngsl_tier`（若有），按码点升序排序后以 `,` 拼接并截断至 `128` 码点（空集返回 `NULL`）。
 - **`ParseECDICTExchange`**：按 `/` 切段，取首个 `:` 分割键值并去空白；忽略空键/空值，重复键原地更新值并保留首次插入顺序。
 - **`SHA1Hex`**：计算 `SHA-1(UTF-8(Lower(Strip(text))))`，输出 40 位小写十六进制（用于 `quote_hash`）；`SHA1Digest` 返回同一摘要的 20 字节原始表示，用于 ManyThings 例句去重。

@@ -133,7 +133,7 @@ func streamManyThings(input io.Reader, maxRows *int, yield func(corpus.Example, 
 		zh, rest, _ := strings.Cut(rest, "\t")
 		attr, _, _ := strings.Cut(rest, "\t")
 		en, zh = normalize.NormalizeText(en), normalize.NormalizeText(zh)
-		attr = normalize.NormalizeText(attr)
+		attr = normalize.NormalizeSingleLine(attr)
 		if _, score := normalize.ScoreExampleSentence(en, zh); score == 0 {
 			continue
 		}
