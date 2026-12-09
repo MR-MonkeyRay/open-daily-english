@@ -580,12 +580,12 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     summaryKey: 'docs.ep.daily',
     params: [
       {name: 'date', type: 'YYYY-MM-DD', defaultVal: 'today', descKey: 'docs.p.date'},
-      SHARED_FORMAT_PARAM,
-      SHARED_IPA_PARAM,
-      SHARED_EXAMPLES_PARAM,
     ],
     commonParams: [
+      SHARED_FORMAT_PARAM,
       SHARED_INCLUDE_PARAM,
+      SHARED_EXAMPLES_PARAM,
+      SHARED_IPA_PARAM,
       SHARED_THEME_PARAM,
       SHARED_SELECT_PARAM,
     ],
@@ -601,7 +601,9 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "ipa": { "uk": "/ˌser.ənˈdɪp.ə.ti/", "us": "/ˌser.ənˈdɪp.ə.t̬i/" },
       "cefr": "C1",
       "cefr_source": "curated",
+      "collins": 2,
       "tags": ["ielts", "toefl", "gre"],
+      "exchange": { "s": "serendipities" },
       "senses": [{ "pos": "n", "zh": "意外发现珍奇事物的本领；机缘巧合", "en": "the occurrence and development of events by chance in a happy or beneficial way", "source": "kaikki+oewn" }],
       "examples": [{ "en": "Finding that rare bilingual edition in a tiny bookstore was pure serendipity.", "zh": "在一家小书店里淘到那本罕见的双语版纯属机缘巧合。", "source": "curated_cc0", "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0", "license": "CC0-1.0" }]
     },
@@ -634,27 +636,32 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     params: [
       {name: 'days', type: 'int 1–30', defaultVal: '7', descKey: 'docs.p.days'},
       {name: 'before', type: 'YYYY-MM-DD', defaultVal: 'today', descKey: 'docs.p.before'},
-      {name: 'format', type: 'json|csv|xml|yaml|md', defaultVal: 'json', descKey: 'docs.p.formatHistory'},
+      {name: 'format', type: 'json|csv|xml|yaml|markdown', defaultVal: 'json', descKey: 'docs.p.formatHistory'},
     ],
     commonParams: [],
     requestTemplate: (base) =>
-      `curl -sS "${base}/api/v1/daily/history?days=5"\ncurl -sS "${base}/api/v1/daily/history.csv?days=7"`,
+      `curl -sS "${base}/api/v1/daily/history?days=1"\ncurl -sS "${base}/api/v1/daily/history.csv?days=7"`,
     responseJson: `{
   "data": [
     {
       "date": "2026-12-06",
       "server_tz": "Asia/Shanghai",
-      "word": { "id": 1, "word": "serendipity", "cefr": "C1" },
+      "word": {
+        "id": 1,
+        "word": "serendipity",
+        "ipa": { "uk": "/ˌser.ənˈdɪp.ə.ti/", "us": "/ˌser.ənˈdɪp.ə.t̬i/" },
+        "cefr": "C1",
+        "cefr_source": "curated",
+        "collins": 2,
+        "tags": ["ielts", "toefl", "gre"],
+        "exchange": { "s": "serendipities" },
+        "senses": [{ "pos": "n", "zh": "意外发现珍奇事物的本领；机缘巧合", "en": "the occurrence and development of events by chance in a happy or beneficial way", "source": "kaikki+oewn" }],
+        "examples": [{ "en": "Finding that rare bilingual edition in a tiny bookstore was pure serendipity.", "zh": "在一家小书店里淘到那本罕见的双语版纯属机缘巧合。", "source": "curated_cc0", "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0", "license": "CC0-1.0" }]
+      },
       "quote": { "id": 1, "en": "Fortune favors the prepared mind.", "zh": "机遇偏爱有准备的头脑。", "author": "Louis Pasteur", "category": "wisdom", "source": "wikiquote", "attribution": "Wikiquote (Louis Pasteur) · CC BY-SA 4.0", "license": "CC-BY-SA-4.0" }
-    },
-    {
-      "date": "2026-12-05",
-      "server_tz": "Asia/Shanghai",
-      "word": { "id": 2, "word": "ephemeral", "cefr": "C2" },
-      "quote": { "id": 2, "en": "While we postpone, life speeds by.", "zh": "在我们拖延之际，生命飞逝而过。", "author": "Seneca", "category": "wisdom", "source": "wikiquote", "attribution": "Wikiquote (Seneca) · CC BY-SA 4.0", "license": "CC-BY-SA-4.0" }
     }
   ],
-  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
   },
   {
@@ -705,7 +712,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       SHARED_SELECT_PARAM,
     ],
     requestTemplate: (base) =>
-      `curl -sS "${base}/api/v1/words/random?count=3&cefr=C1,C2&pos=n,adj&tag=ielts&seed=study-01"`,
+      `curl -sS "${base}/api/v1/words/random?count=1&cefr=C1,C2&pos=n,adj&tag=ielts&seed=study-01"`,
     responseJson: `{
   "data": [
     {
@@ -713,7 +720,11 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "word": "pragmatic",
       "ipa": { "uk": "/præɡˈmæt.ɪk/", "us": "/præɡˈmæt̬.ɪk/" },
       "cefr": "C1",
-      "senses": [{ "pos": "adj", "zh": "务实的；实用的", "en": "dealing with things sensibly and realistically" }]
+      "cefr_source": "curated",
+      "ngsl_tier": "NAWL",
+      "collins": 3,
+      "tags": ["cet6", "kaoyan", "ielts", "toefl", "gre"],
+      "senses": [{ "pos": "adj", "zh": "务实的；讲究实效的；实用主义的", "en": "dealing with things sensibly and realistically based on practical considerations", "source": "kaikki+oewn" }]
     }
   ],
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "seed": "study-01", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
@@ -794,12 +805,12 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     noteKey: 'docs.ref.deprecatedAlias',
     params: [
       {name: 'word', type: 'string', defaultVal: '—', descKey: 'docs.p.wordPath', required: true, location: 'path'},
-      {name: 'format', type: 'json|text|md|xml|yaml|svg', defaultVal: 'json', descKey: 'docs.p.formatDict'},
-      SHARED_IPA_PARAM,
-      SHARED_EXAMPLES_PARAM,
     ],
     commonParams: [
+      {name: 'format', type: 'json|text|markdown|xml|yaml|svg', defaultVal: 'json', descKey: 'docs.p.formatDict'},
       SHARED_INCLUDE_PARAM,
+      SHARED_EXAMPLES_PARAM,
+      SHARED_IPA_PARAM,
       SHARED_THEME_PARAM,
     ],
     requestTemplate: (base) =>
@@ -811,7 +822,11 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "ipa": { "uk": "/ˌser.ənˈdɪp.ə.ti/", "us": "/ˌser.ənˈdɪp.ə.t̬i/" },
     "cefr": "C1",
     "cefr_source": "curated",
-    "senses": [{ "pos": "n", "zh": "意外发现珍奇事物的本领；机缘巧合", "en": "the occurrence and development of events by chance in a happy or beneficial way", "source": "kaikki+oewn" }]
+    "collins": 2,
+    "tags": ["ielts", "toefl", "gre"],
+    "exchange": { "s": "serendipities" },
+    "senses": [{ "pos": "n", "zh": "意外发现珍奇事物的本领；机缘巧合", "en": "the occurrence and development of events by chance in a happy or beneficial way", "source": "kaikki+oewn" }],
+    "examples": [{ "en": "Finding that rare bilingual edition in a tiny bookstore was pure serendipity.", "zh": "在一家小书店里淘到那本罕见的双语版纯属机缘巧合。", "source": "curated_cc0", "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0", "license": "CC0-1.0" }]
   },
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
@@ -843,7 +858,11 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "pos_list": [{ "name": "n", "count": 1420 }, { "name": "v", "count": 860 }],
     "tags": [{ "name": "ielts", "count": 980 }, { "name": "gre", "count": 540 }],
     "quote_categories": [{ "name": "wisdom", "count": 90 }],
-    "attributions": ["skywind3000/ECDICT (MIT License)", "English Wikiquote (CC BY-SA 4.0)"]
+    "attributions": [
+      "skywind3000/ECDICT (MIT License)", "Kaikki.org / Wiktionary via Wiktextract (CC BY-SA 4.0)", "Open English WordNet (CC BY 4.0)",
+      "CEFR-J Vocabulary Profile v1.5 (Tono Lab, TUFS; attribution required)", "Octanove Vocabulary Profile C1/C2 v1.0 (CC BY-SA 4.0)", "New General Service List 1.2 (CC BY-SA 4.0)",
+      "Tatoeba & ManyThings.org bilingual sentences (CC BY 2.0 FR)", "English Wikiquote (CC BY-SA 4.0)", "Open Daily English curated entries (CC0 1.0 / public domain where marked)"
+    ]
   },
   "meta": {
     "dataset_version": 1,
