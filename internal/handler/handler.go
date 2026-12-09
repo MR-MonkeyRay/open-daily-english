@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
@@ -642,6 +643,10 @@ func (a *API) handleWordSearch(w http.ResponseWriter, r *http.Request, snap *sam
 	setUsageRoute(r, "dictionary_search", format)
 
 	rawQ := strings.TrimSpace(query.Get("q"))
+	if utf8.RuneCountInString(rawQ) > 64 {
+		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", "q must contain at most 64 characters after trimming")
+		return
+	}
 	if countASCIILetters(rawQ) < 3 {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", "q must contain at least 3 letters")
 		return

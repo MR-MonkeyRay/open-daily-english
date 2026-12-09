@@ -305,7 +305,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 
 | 参数 | 类型 | 默认值 | 约束与说明 |
 | :--- | :--- | :--- | :--- |
-| `q` | `string` | **必填** | 去空白后须含**至少 3 个 ASCII 字母（`a-z`/`A-Z`）**，否则返回 `400 Invalid Query Parameter`。 |
+| `q` | `string` | **必填** | 去除首尾空白后最多 **64 个 Unicode 码点**，且须含**至少 3 个 ASCII 字母（`a-z`/`A-Z`）**，否则返回 `400 Invalid Query Parameter`。 |
 | `limit` | `int` | `8` | 最大返回条数 `1–20`（越界或非整数返回 `400 Invalid Query Parameter`）。 |
 | `ipa_variant` | `string` | `both` | `both` \| `us` \| `uk`（非法值返回 `400 Invalid Projection Parameter`）。 |
 
@@ -518,7 +518,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 
 | HTTP 状态码 | 稳定 `title` 字面量 | 触发条件 |
 | :--- | :--- | :--- |
-| `400` | `Invalid Query Parameter` | 传入端点白名单外的查询参数名（含 `/api/v1/dictionary` 传 `format`），或 `q`（ASCII 字母 `< 3`）/ `limit`（非 `1–20` 整数）不合法。 |
+| `400` | `Invalid Query Parameter` | 传入端点白名单外的查询参数名（含 `/api/v1/dictionary` 传 `format`），或 `q`（去除首尾空白后字符数 `> 64` 或 ASCII 字母数 `< 3`）/ `limit`（非 `1–20` 整数）不合法。 |
 | `400` | `Unsupported Format` | 路径后缀或非空 `?format=` 无法识别，或不被当前端点支持（如对 `/api/v1/stats` 请求 `csv`）。 |
 | `400` | `Invalid Projection Parameter` | `include` 含未知字段名、`ipa_variant` 非 `us\|uk\|both`，或 `examples` 非布尔/`0`/`1`。 |
 | `400` | `Invalid Date Format` | `/api/v1/daily` 的 `date` 不符合 `YYYY-MM-DD`。 |

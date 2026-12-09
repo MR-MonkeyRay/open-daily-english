@@ -550,7 +550,7 @@ paths:
       parameters:
         - name: q
           in: query
-          description: Search query; trimmed value must contain at least 3 ASCII letters (a-z, A-Z).
+          description: Search query; after trimming whitespace, at most 64 Unicode code points with at least 3 ASCII letters (a-z, A-Z).
           required: true
           schema:
             type: string
