@@ -322,6 +322,50 @@ func liveInsertEdition(t *testing.T, conn *sql.Conn, day string, wordID, quoteID
 		VALUES (?, ?, ?, 'UTC')`, day, wordID, quoteID)
 }
 
+func TestLiveFullAlignmentUsesSurvivingWords(t *testing.T) {
+	rw := liveWriter(t)
+	quote := liveQuote("Practice makes perfect.")
+	example := liveExample("test:orbit", "The moons orbit planets alongside other stars.")
+	history := liveWord("planet")
+	retired := liveWord("orbit")
+	retired.Exchange = normalize.Exchange{{Key: "s", Value: "moons"}}
+	orbit := liveWord("Orbit")
+	orbit.Collins = 1 // It needs an example link to qualify.
+	words := []corpus.Word{retired, orbit, liveWord("moon"), history, liveWord("planets")}
+	livePublish(t, rw, liveInput("seed", words, []corpus.Example{example}, []corpus.Quote{quote}))
+	quoteID := liveInt(t, rw, "SELECT id FROM daily_quotes")
+	historyID := liveInt(t, rw, "SELECT id FROM words WHERE word='planet'")
+	liveInsertEdition(t, liveConn(t, "RO", false), "2038-01-02", historyID, quoteID)
+
+	input := liveInput("full", words[1:3], []corpus.Example{example}, []corpus.Quote{quote})
+	input.LemmaLookup = map[string]string{"moons": "moon"}
+	full := livePublish(t, rw, input)
+	liveWantInt(t, rw, 3, "SELECT COUNT(*) FROM words")
+	liveWantInt(t, rw, 3, "SELECT COUNT(*) FROM word_example_map")
+	liveWantInt(t, rw, 1, "SELECT is_daily_eligible FROM words WHERE word='Orbit'")
+	for _, word := range []string{"Orbit", "moon", "planet"} {
+		liveWantInt(t, rw, 1, `SELECT COUNT(*) FROM word_example_map m
+			JOIN words w ON w.id=m.word_id JOIN examples e ON e.id=m.example_id
+			WHERE w.word=? AND e.source_key=?`, word, example.SourceKey)
+	}
+	liveVerify(t, rw, full)
+}
+
+func TestLiveFullRejectsLosingAllLinksToPrunedWords(t *testing.T) {
+	rw := liveWriter(t)
+	words := []corpus.Word{liveWord("retire"), liveWord("keep"), liveWord("stay")}
+	examples := []corpus.Example{liveExample("test:retire", "Please retire the old plan.")}
+	quotes := []corpus.Quote{liveQuote("Practice makes perfect.")}
+	prior := livePublish(t, rw, liveInput("seed", words, examples, quotes))
+
+	_, err := Publish(t.Context(), rw, liveInput("full", words[1:], examples, quotes))
+	if err == nil || !strings.Contains(err.Error(), "a full import cannot empty word_example_map_staging") {
+		t.Fatalf("Publish = %v, want empty alignment guard", err)
+	}
+	liveWantInt(t, rw, 1, "SELECT COUNT(*) FROM word_example_map")
+	liveVerify(t, rw, prior)
+}
+
 func TestLiveFullPrunePreservesEditionReferences(t *testing.T) {
 	rw := liveWriter(t)
 	history := liveQuote("History remembers.")
@@ -730,7 +774,7 @@ func BenchmarkLoadAlignment200K(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		got, err := loadAlignment(b.Context(), conn, lemmas)
+		got, err := loadAlignment(b.Context(), conn, lemmas, nil)
 		if err != nil || len(got.ids) != 200_000 {
 			b.Fatalf("loadAlignment returned %d headwords: %v", len(got.ids), err)
 		}

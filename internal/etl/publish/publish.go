@@ -98,7 +98,7 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 		return Summary{}, fmt.Errorf("stage words and senses: %w", err)
 	}
 	logStage(ctx, start, "Staging examples and alignments")
-	examples, links, err := upsertExamples(ctx, conn, input.Examples, input.LemmaLookup, written.examples, budget)
+	examples, links, err := upsertExamples(ctx, conn, input.Examples, input.LemmaLookup, written, budget)
 	if err != nil {
 		return Summary{}, fmt.Errorf("stage examples and alignments: %w", err)
 	}

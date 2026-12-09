@@ -241,7 +241,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 1. **前次恢复与复制暂存（`recoverEditions` → `createStaging`）**：先检查是否残留 `_old` 表并补齐 `daily_editions` 缺失引用；随后单条 `DROP TABLE IF EXISTS` 清理全部 10 张 `_staging`/`_old` 表，按序对五张表执行 `CREATE TABLE <staging> LIKE <live>` 并 `INSERT INTO <staging> SELECT * FROM <live>`（**`full` 模式下 `word_senses_staging` 保持空表不复制**）。每张表复制后立即在不可取消上下文中 `COMMIT`（防止取消时大事务回滚卡死会话），并通过 `SHOW CREATE TABLE` 匹配 `\bAUTO_INCREMENT=([0-9]+)` 同步自增高水位，避免复用已删 ID。
 2. **词条与释义（`upsertWords`，每 `1,000` 条一事务）**：`word_len = min(码点数, 255)`；`cefr` 为 `NULL` 时强制清空 `cefr_source`；非空 `exchange` 按首次插入键序序列化为 `: ` / `, ` 分隔且直出非 ASCII 字符的 JSON（空则写 `NULL`）。`words` 冲突时 `ipa_uk`/`ipa_us`/`cefr`/`ngsl_tier`/`tag_csv`/`exchange_json` 以非 `NULL` 新值优先（`COALESCE(VALUES(col), col)`），`cefr_source` 在新 `cefr` 非 `NULL` 时同步更新，`collins` 与 `oxford_3000` 取 `GREATEST`，`pos_mask` 按位或；反查本批 `word_id` 后写入 `word_senses_staging`，`(word_id, pos, sort_order)` 冲突时非 `NULL` 释义覆盖且 `source` 恒更新为新值。
-3. **例句与词例对齐（`upsertExamples`，每 `1,000` 条一事务）**：首条合格例句触发扫描 `words_staging` 构建内存对齐表——精确全小写词头优先绑定 ID，无全小写词头时仅唯一大小写变体可绑定 ID（2 个及以上变体置空防误配）；`exchange_json`（非法 JSON 忽略，但数组/`null` 等合法非对象 JSON 直接报错中止）中键属于 `{'p','d','i','3','r','t','s'}` 的字符串词形覆盖上游 `lemma_lookup`（同词形多词头声称时大 ID 胜出）。`examples` 按 `source_key` 冲突时全量覆盖非键列（缺失的 `source_ref_id`/`audio_url` 清为 `NULL`），随后先删除本批 `example_id` 的全部旧 `word_example_map_staging` 行，再批量写入新 `(word_id, example_id, rank_score)`。
+3. **例句与词例对齐（`upsertExamples`，每 `1,000` 条一事务）**：首条合格例句触发扫描 `words_staging` 构建内存对齐表（`full` 仅索引本次写入或已有刊期引用的词条）——精确全小写词头优先绑定 ID，无全小写词头时仅唯一大小写变体可绑定 ID（2 个及以上变体置空防误配）；`exchange_json`（非法 JSON 忽略，但数组/`null` 等合法非对象 JSON 直接报错中止）中键属于 `{'p','d','i','3','r','t','s'}` 的字符串词形覆盖上游 `lemma_lookup`（同词形多词头声称时大 ID 胜出）。`examples` 按 `source_key` 冲突时全量覆盖非键列（缺失的 `source_ref_id`/`audio_url` 清为 `NULL`），随后先删除本批 `example_id` 的全部旧 `word_example_map_staging` 行，再批量写入新 `(word_id, example_id, rank_score)`。
 4. **名言（`upsertQuotes`，单事务一次提交）**：去空白后中英任一为空则跳过，`author` 缺省 `Anonymous`，`category` 缺省 `wisdom`，`char_len = min(英文码点数, 65535)`；`quote_hash` 冲突时更新 `zh_quote`, `author`, `category`, `attribution`, `license`，保留原 `en_quote`, `char_len`, `source`。
 
 ### 6.4 `full` 模式缩减保护与裁剪
@@ -252,7 +252,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
    - 本轮写入词条或名言数为 `0` 时立即报 `a full import must write at least one word and one quote`。
    - 按 `id > after ORDER BY id LIMIT 10000` 分页删除未写入行：`words` 与 `daily_quotes` 自动豁免被 `daily_editions` 引用的 ID；`examples` 无刊期豁免，但若存在待删行且本轮未写入任何例句，报 `a full import cannot remove every example`。
    - **回填保护词释义（`preserveEditionSenses`）**：将保留在暂存表但本轮未写入的刊期保护词的旧 `word_senses`（保留原 `id`）从 live 表拷入 `word_senses_staging`；若原 live 表有释义而此时 `word_senses_staging` 为空，报 `a full import cannot empty word_senses_staging`。
-   - **孤立关联清理（`pruneOrphanLinks`）**：按复合主键 `(word_id, example_id)` 每页 `10,000` 行删除缺失词头或例句的关联；若发生了删除且清理后关联表为空，报 `a full import cannot empty word_example_map_staging`。
+   - **孤立关联清理（`pruneOrphanLinks`）**：按复合主键 `(word_id, example_id)` 每页 `10,000` 行删除缺失词头或例句的关联；若原 live 表非空或清理删除过关联，且最终暂存关联表为空，报 `a full import cannot empty word_example_map_staging`。
 
 ### 6.5 每日候选重算与原子换表
 
@@ -294,6 +294,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 - **管线版本（`pipelineRevision`）**：按大端长度前缀帧对所有内嵌 SQL（按相对 POSIX 路径排序）、`seed_corpus.json`、`normalize.RulesRevision` 以及构建 `Version` 与 `GitCommit` 计算 SHA-256。修改任何归一化规则或底层 Unicode 行为时须递增 `RulesRevision`。
 - **输入指纹（`etl_fingerprint`）**：对按字典序排列键的紧凑 ASCII JSON `{kaikki, max_upstream_examples, max_upstream_words, mode, pipeline_revision, source_tag, upstream_sha256}` 计算 SHA-256（其中 `kaikki` 仅在 `full` 且配置路径时记录解析符号链接后的 `{mtime_ns, path, size}`，不哈希大文件内容）。
 - **跳过与升级行为**：在完成上游下载探读、加锁与迁移后，若未传 `--force`、`dataset_meta.version >= 1`、`etl_fingerprint` 精确匹配且库内无任何五张语料表的 `_staging` / `_old` 残留，则跳过解析与换表（返回 `"skipped": true`）。升级服务版本、内嵌 SQL 或归一化规则会改变 `pipeline_revision`，使升级后的**首次上游导入自动重发一次**，随后恢复指纹跳过；已有词库在容器启动引导时仅执行增量迁移，不会自动触发重导。
+- **修复现有例句关联**：升级后运行一次 `full` 导入，按本次写入和历史日历引用保留的词条重建例句关联。若自行构建且版本与提交标识未更新，使用 `--force` 跳过指纹检查。
 
 ### 8.3 并发与运行资源基线
 
