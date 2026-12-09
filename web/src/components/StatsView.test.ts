@@ -9,6 +9,7 @@
 
 import {flushPromises, mount} from '@vue/test-utils';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {nextTick} from 'vue';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composables/i18n';
 import {clearStatsCache} from '../composables/stats';
 import type {ApiEnvelope, StatsPayload, StatsRange} from '../types';
@@ -281,33 +282,120 @@ describe('StatsView.vue', () => {
     wrapper.unmount();
   });
 
-  it('toggles NGSL abbreviation explanation popover via the title ? button in zh-CN and en', async () => {
+  it('toggles NGSL abbreviation explanation popover consistently across keyboard and pointer interactions with a resolving description reference', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => jsonResp(makeStatsEnvelope())),
     );
-    const wrapper = mount(StatsView);
-    await flushPromises();
+    const outsideBtn = document.createElement('button');
+    outsideBtn.type = 'button';
+    outsideBtn.textContent = 'Outside';
+    document.body.appendChild(outsideBtn);
 
-    const helpBtn = wrapper.find('button.stats-help-btn');
-    expect(helpBtn.exists()).toBe(true);
-    expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+    const wrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
 
-    await helpBtn.trigger('click');
-    const pop = wrapper.find('.stats-help-popover');
-    expect(pop.exists()).toBe(true);
-    expect(pop.text()).toContain('New General Service List');
-    expect(pop.text()).toContain('Business Service List');
-    expect(pop.text()).toContain('TOEIC Service List');
-    expect(pop.text()).toContain('New Academic Word List');
+      const helpWrap = wrapper.find('.stats-title-with-help');
+      const helpBtn = wrapper.find<HTMLButtonElement>('button.stats-help-btn');
+      expect(helpBtn.exists()).toBe(true);
+      expect(helpBtn.attributes('aria-expanded')).toBe('false');
+      expect(helpBtn.attributes('aria-describedby')).toBeUndefined();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
 
-    setLocale('en');
-    await flushPromises();
-    expect(wrapper.find('.stats-help-popover').text()).toContain('core business');
+      // Keyboard focus opens the tooltip and links aria-describedby to the rendered element.
+      helpBtn.element.focus();
+      await nextTick();
+      const pop = wrapper.find('.stats-help-popover');
+      expect(pop.exists()).toBe(true);
+      expect(pop.attributes('role')).toBe('tooltip');
+      expect(helpBtn.attributes('aria-expanded')).toBe('true');
+      const descId = helpBtn.attributes('aria-describedby');
+      expect(descId).toBeTruthy();
+      expect(document.getElementById(descId!)).toBe(pop.element);
+      expect(pop.text()).toContain('New General Service List');
+      expect(pop.text()).toContain('Business Service List');
+      expect(pop.text()).toContain('TOEIC Service List');
+      expect(pop.text()).toContain('New Academic Word List');
 
-    await helpBtn.trigger('click');
-    expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
-    wrapper.unmount();
+      setLocale('en');
+      await flushPromises();
+      expect(wrapper.find('.stats-help-popover').text()).toContain('core business');
+
+      // Moving focus outside closes the popover and drops aria-describedby.
+      outsideBtn.focus();
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+      expect(helpBtn.attributes('aria-expanded')).toBe('false');
+      expect(helpBtn.attributes('aria-describedby')).toBeUndefined();
+
+      // Blurring directly also dismisses the popover via focusout.
+      helpBtn.element.focus();
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      helpBtn.element.blur();
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+
+      // Escape dismisses while focused, and Enter/click re-opens and closes cleanly.
+      helpBtn.element.focus();
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      await helpBtn.trigger('keydown.esc');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+      await helpBtn.trigger('click');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      await helpBtn.trigger('click');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+      helpBtn.element.blur();
+      await nextTick();
+
+      // Hover opens and mouseleave closes when not pinned/focused.
+      await helpWrap.trigger('mouseenter');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      await helpWrap.trigger('mouseleave');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+
+      // Realistic pointer click (pointerdown -> focus -> click) keeps popover open instead of immediately toggling shut,
+      // and a second pointer click dismisses it.
+      await helpBtn.trigger('pointerdown');
+      helpBtn.element.focus();
+      await helpBtn.trigger('click');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      await helpWrap.trigger('mouseleave');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+
+      await helpBtn.trigger('pointerdown');
+      await helpBtn.trigger('click');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+      helpBtn.element.blur();
+      await nextTick();
+
+      // Touch-scroll cancellation (pointerdown -> pointercancel without click) clears stored pointer state
+      // so subsequent keyboard focus + click still toggles closed cleanly.
+      await helpBtn.trigger('pointerdown', {pointerType: 'touch'});
+      await helpBtn.trigger('pointercancel', {pointerType: 'touch'});
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+
+      helpBtn.element.focus();
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      await helpBtn.trigger('click');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+      outsideBtn.remove();
+    }
   });
 
   it('renders KPI delta cleanly when an older API omits previous_start and previous_end', async () => {
@@ -373,7 +461,7 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('#stats-zone-usage').classes()).toContain('is-updating');
     expect(wrapper.find('#stats-zone-usage').attributes('aria-busy')).toBe('true');
     expect(wrapper.find('#stats-corpus').classes()).not.toContain('is-updating');
-    expect(wrapper.find('select.stats-range-control').attributes('disabled')).toBeUndefined();
+    expect(wrapper.find('button.stats-range-more-btn').attributes('disabled')).toBeUndefined();
     expect(wrapper.find('.stats-kpi-value').text()).toBe('700');
     expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 7 天');
 
@@ -384,7 +472,8 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 30 天');
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    await wrapper.find('select.stats-range-control').setValue('7d');
+    await wrapper.find('button.stats-range-more-btn').trigger('click');
+    await wrapper.find('button.stats-range-option[data-range="7d"]').trigger('click');
     await flushPromises();
     expect(wrapper.emitted('range-change')).toEqual([['30d'], ['7d']]);
     expect(wrapper.find('.stats-kpi-value').text()).toBe('700');
@@ -411,8 +500,8 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('.empty-state-card[role="alert"]').exists()).toBe(false);
     expect(wrapper.find('.stats-kpi-value').text()).toBe('1,200');
 
-    const select = wrapper.find('select.stats-range-control');
-    await select.setValue('30d');
+    await wrapper.find('button.stats-range-more-btn').trigger('click');
+    await wrapper.find('button.stats-range-option[data-range="30d"]').trigger('click');
     await flushPromises();
     const banner = wrapper.find('.alert-banner[role="alert"]');
     expect(banner.exists()).toBe(true);
@@ -420,7 +509,7 @@ describe('StatsView.vue', () => {
     expect(banner.text()).toContain('无法连接至后端 API 服务');
     expect(wrapper.find('.stats-kpi-value').text()).toBe('1,200');
     expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 7 天');
-    expect((select.element as HTMLSelectElement).value).toBe('7d');
+    expect(wrapper.find('button.stats-range-pill[data-range="7d"]').attributes('aria-pressed')).toBe('true');
     expect(wrapper.emitted('range-change')).toEqual([['30d'], ['7d']]);
 
     await banner.find('button').trigger('click');
@@ -428,7 +517,7 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('.alert-banner').exists()).toBe(false);
     expect(wrapper.find('.stats-kpi-value').text()).toBe('4,500');
     expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 30 天');
-    expect((select.element as HTMLSelectElement).value).toBe('30d');
+    expect(wrapper.find('button.stats-range-pill[data-range="30d"]').attributes('aria-pressed')).toBe('true');
     expect(wrapper.emitted('range-change')).toEqual([['30d'], ['7d'], ['30d']]);
 
     wrapper.unmount();
@@ -606,6 +695,41 @@ describe('StatsView.vue', () => {
     expect(wrapper.findAll('.ngsl-waffle-tile')).toHaveLength(100);
     expect(wrapper.find('.collins-lollipop-bead').exists()).toBe(true);
     expect(wrapper.find('.length-spectrum-track').exists()).toBe(true);
+
+    // Accessible chart wrappers and sr-only placement
+    const spectrumWrap = wrapper.find('.length-spectrum-wrap');
+    expect(spectrumWrap.attributes('role')).toBe('group');
+    expect(spectrumWrap.attributes('aria-label')).toContain('词长区间直方分布');
+    const spectrumSegs = wrapper.findAll('button.length-spectrum-seg');
+    expect(spectrumSegs).toHaveLength(4);
+    for (const seg of spectrumSegs) {
+      expect(seg.attributes('aria-label')).toBeTruthy();
+      expect(seg.attributes('aria-label')).toBe(seg.attributes('title'));
+    }
+
+    const endpointCanvas = wrapper.find('.endpoint-canvas-wrap');
+    expect(endpointCanvas.attributes('role')).toBe('img');
+    expect(endpointCanvas.find('.sr-only').exists()).toBe(false);
+    const endpointSrOnly = wrapper.find('.endpoint-domain-body > .sr-only');
+    expect(endpointSrOnly.exists()).toBe(true);
+    expect(endpointSrOnly.text()).toContain('随机抽词: 6,200');
+
+    // Donut table toggles use a consistent stable label + aria-pressed pattern
+    const donutToggles = [
+      wrapper.find('#stats-traffic .stats-bento-cell.is-span-5 button.stats-table-toggle'),
+      wrapper.find('#stats-corpus .stats-atlas-band.is-asymmetric-7-5 button.stats-table-toggle'),
+    ];
+    for (const toggle of donutToggles) {
+      expect(toggle.exists()).toBe(true);
+      expect(toggle.attributes('aria-label')).toBe('查看数据表');
+      expect(toggle.attributes('aria-pressed')).toBe('false');
+      await toggle.trigger('click');
+      expect(toggle.attributes('aria-label')).toBe('查看数据表');
+      expect(toggle.attributes('aria-pressed')).toBe('true');
+      await toggle.trigger('click');
+      expect(toggle.attributes('aria-label')).toBe('查看数据表');
+      expect(toggle.attributes('aria-pressed')).toBe('false');
+    }
 
     // Cross-filtering hot words via CEFR hexagonal radar pill
     const radarPill = wrapper.find('.cefr-radar-pill');

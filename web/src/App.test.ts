@@ -2143,7 +2143,7 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.stats-stage').exists()).toBe(true);
 
       // Changing the range in StatsView updates the URL via replaceState.
-      await wrapper.find('select.stats-range-control').setValue('30d');
+      await wrapper.find('button.stats-range-pill[data-range="30d"]').trigger('click');
       await settle();
       expect(window.location.search).toBe('?view=stats&range=30d');
       expect(fetchedUrls()).toContain('/api/v1/stats?range=30d');
@@ -2266,13 +2266,12 @@ describe('App.vue integration', () => {
       const wrapper = mount(App);
       await settle();
 
-      const select = wrapper.find('select.stats-range-control');
-      await select.setValue('30d');
+      await wrapper.find('button.stats-range-pill[data-range="30d"]').trigger('click');
       await settle();
 
       // Failed switch reverts URL range, selector, and keeps 7d labels/data.
       expect(window.location.search).toBe('?view=stats');
-      expect((select.element as HTMLSelectElement).value).toBe('7d');
+      expect(wrapper.find('button.stats-range-pill[data-range="7d"]').attributes('aria-pressed')).toBe('true');
       expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 7 天');
       expect(wrapper.find('.alert-banner').text()).toContain('近 30 天');
 
@@ -2280,7 +2279,7 @@ describe('App.vue integration', () => {
       await wrapper.find('.alert-banner .alert-retry').trigger('click');
       await settle();
       expect(window.location.search).toBe('?view=stats&range=30d');
-      expect((select.element as HTMLSelectElement).value).toBe('30d');
+      expect(wrapper.find('button.stats-range-pill[data-range="30d"]').attributes('aria-pressed')).toBe('true');
       expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 30 天');
       expect(wrapper.find('.stats-kpi-value').text()).toBe('42,000');
 
@@ -2324,7 +2323,7 @@ describe('App.vue integration', () => {
         // 3. Range switch inside Stats uses replaceState (not pushState).
         pushSpy.mockClear();
         replaceSpy.mockClear();
-        await wrapper.find('select.stats-range-control').setValue('30d');
+        await wrapper.find('button.stats-range-pill[data-range="30d"]').trigger('click');
         await settle();
         expect(window.location.search).toBe('?view=stats&range=30d');
         expect(pushSpy).not.toHaveBeenCalled();
@@ -2348,7 +2347,7 @@ describe('App.vue integration', () => {
         await settle();
         expect(pushSpy).not.toHaveBeenCalled();
         expect(wrapper.find('.stats-stage').exists()).toBe(true);
-        expect((wrapper.find('select.stats-range-control').element as HTMLSelectElement).value).toBe('30d');
+        expect(wrapper.find('button.stats-range-pill[data-range="30d"]').attributes('aria-pressed')).toBe('true');
         expect(wrapper.find('.stats-kpi-value').text()).toBe('42,000');
 
         // 6. Browser Back to Today (root), then Forward back to Stats 30d.
@@ -2369,7 +2368,7 @@ describe('App.vue integration', () => {
         expect(pushSpy).not.toHaveBeenCalled();
         expect(replaceSpy).toHaveBeenCalled();
         expect(window.location.search).toBe('?view=stats');
-        expect((wrapper.find('select.stats-range-control').element as HTMLSelectElement).value).toBe('7d');
+        expect(wrapper.find('button.stats-range-pill[data-range="7d"]').attributes('aria-pressed')).toBe('true');
 
         // 9. Cross-view filter click from Stats pushes Explore.
         pushSpy.mockClear();

@@ -56,8 +56,12 @@ describe('HourOfDayChart.vue', () => {
     const wrapper = mountHourChart(hours);
 
     expect(wrapper.find('.stats-chart-toolbar').text()).toContain('高峰 09:00（41）');
+    const matrixStage = wrapper.find('.circadian-matrix-stage');
+    expect(matrixStage.attributes('role')).toBe('group');
+    expect(matrixStage.attributes('aria-label')).toContain('09:00');
     expect(wrapper.findAll('.circadian-row')).toHaveLength(4);
     expect(wrapper.findAll('.circadian-cell')).toHaveLength(24);
+    expect(wrapper.findAll('.circadian-cell')[9]!.attributes('aria-label')).toContain('09:00');
     expect(wrapper.find('.circadian-readout').text()).toContain('09:00–09:59');
     expect(wrapper.find('.circadian-readout').text()).toContain('41');
 

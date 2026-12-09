@@ -48,12 +48,14 @@
 
       <!-- 8 + 4 Asymmetric Split: Grouped Bar Canvas + Editorial Funnel Sidebar -->
       <div class="endpoint-domain-body">
-        <div v-if="!showTable" class="endpoint-canvas-wrap" :class="{'is-mobile-horiz': isNarrowMobile}" role="img" :aria-label="ariaSummary">
-          <Bar :data="chartData" :options="chartOptions" />
+        <template v-if="!showTable">
+          <div class="endpoint-canvas-wrap" :class="{'is-mobile-horiz': isNarrowMobile}" role="img" :aria-label="ariaSummary">
+            <Bar :data="chartData" :options="chartOptions" />
+          </div>
           <span class="sr-only">
             {{ visibleRows.map((r) => `${r.label}: ${r.formattedCount}`).join(' · ') }}
           </span>
-        </div>
+        </template>
 
         <div
           v-else

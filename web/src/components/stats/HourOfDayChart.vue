@@ -55,7 +55,7 @@
       <div
         v-if="viewMode === 'matrix'"
         class="circadian-matrix-stage"
-        role="img"
+        role="group"
         :aria-label="ariaSummary"
       >
         <div class="circadian-grid" @mouseleave="hoveredHour = null">

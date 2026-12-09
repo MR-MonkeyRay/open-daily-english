@@ -1,10 +1,9 @@
 <template>
   <div
-    ref="rootRef"
     class="stats-range-bar"
     role="group"
     :aria-label="t('stats.rangeAria')"
-    @keydown.esc="closeMenu"
+    @keydown.esc="onEscape"
   >
     <div class="stats-range-presets">
       <button
@@ -13,6 +12,7 @@
         type="button"
         class="stats-range-pill"
         :class="{'is-active': modelValue === preset}"
+        :data-range="preset"
         :aria-pressed="modelValue === preset"
         :disabled="disabled"
         :title="t(RANGE_LABEL_KEYS[preset])"
@@ -25,15 +25,20 @@
     <span class="stats-range-sep" aria-hidden="true" />
 
     <div
+      ref="moreWrapRef"
       class="stats-range-more"
       :class="{'is-active': isCustomRange, 'is-open': menuOpen, 'is-disabled': disabled}"
+      @focusout="onMenuFocusOut"
     >
       <button
+        :id="id"
+        ref="triggerRef"
         type="button"
         class="stats-range-more-btn"
         :disabled="disabled"
         aria-haspopup="dialog"
         :aria-expanded="menuOpen"
+        :aria-controls="menuOpen ? popoverId : undefined"
         :aria-label="t('stats.rangeAria')"
         @click="toggleMenu"
       >
@@ -48,40 +53,12 @@
         />
       </button>
 
-      <!-- Programmatic / assistive native select kept synchronized in background -->
-      <select
-        :id="id"
-        class="sr-only control-select stats-range-control"
-        tabindex="-1"
-        :aria-label="t('stats.rangeAria')"
-        :value="modelValue"
-        :disabled="disabled"
-        @change="onChange"
-      >
-        <optgroup :label="t('stats.rangeGroup.rolling')">
-          <option
-            v-for="range in STATS_RANGE_GROUPS.rolling"
-            :key="range"
-            :value="range"
-          >
-            {{ t(RANGE_LABEL_KEYS[range]) }}
-          </option>
-        </optgroup>
-        <optgroup :label="t('stats.rangeGroup.calendar')">
-          <option
-            v-for="range in STATS_RANGE_GROUPS.calendar"
-            :key="range"
-            :value="range"
-          >
-            {{ t(RANGE_LABEL_KEYS[range]) }}
-          </option>
-        </optgroup>
-      </select>
-
       <!-- Custom Theme-Unified Floating Popover Menu -->
       <Transition name="range-popover">
         <div
           v-if="menuOpen"
+          :id="popoverId"
+          ref="popoverRef"
           class="stats-range-popover"
           role="dialog"
           :aria-label="t('stats.rangeAria')"
@@ -97,8 +74,9 @@
                 type="button"
                 class="stats-range-option"
                 :class="{'is-selected': modelValue === range}"
+                :data-range="range"
                 :aria-pressed="modelValue === range"
-                @click="selectRange(range)"
+                @click="selectRangeFromMenu(range)"
               >
                 <span>{{ t(RANGE_LABEL_KEYS[range]) }}</span>
                 <AppIcon v-if="modelValue === range" name="check" :size="13" class="stats-range-check" />
@@ -119,8 +97,9 @@
                 type="button"
                 class="stats-range-option"
                 :class="{'is-selected': modelValue === range}"
+                :data-range="range"
                 :aria-pressed="modelValue === range"
-                @click="selectRange(range)"
+                @click="selectRangeFromMenu(range)"
               >
                 <span>{{ t(RANGE_LABEL_KEYS[range]) }}</span>
                 <AppIcon v-if="modelValue === range" name="check" :size="13" class="stats-range-check" />
@@ -135,9 +114,8 @@
 
 <script setup lang="ts">
 import {onClickOutside} from '@vueuse/core';
-import {computed, ref} from 'vue';
+import {computed, nextTick, ref, watch} from 'vue';
 import {useI18n, type MessageKey} from '../../composables/i18n';
-import {isStatsRange} from '../../composables/stats';
 import {
   DEFAULT_STATS_RANGE,
   STATS_RANGE_GROUPS,
@@ -190,41 +168,97 @@ const emit = defineEmits<{
 }>();
 
 const {t} = useI18n();
-const rootRef = ref<HTMLElement | null>(null);
+const moreWrapRef = ref<HTMLElement | null>(null);
+const triggerRef = ref<HTMLButtonElement | null>(null);
+const popoverRef = ref<HTMLElement | null>(null);
 const menuOpen = ref<boolean>(false);
 
-onClickOutside(rootRef, () => {
-  menuOpen.value = false;
+const popoverId = computed<string>(() => `${props.id}-popover`);
+
+onClickOutside(moreWrapRef, () => {
+  closeMenu();
 });
+
+watch(
+  () => props.disabled,
+  (disabled) => {
+    if (disabled) {
+      closeMenu();
+    }
+  },
+);
 
 const isCustomRange = computed<boolean>(
   () => !QUICK_PRESET_SET.has(props.modelValue),
 );
 
+function openMenu(): void {
+  if (props.disabled) {
+    return;
+  }
+  menuOpen.value = true;
+  void nextTick(() => {
+    if (!menuOpen.value) {
+      return;
+    }
+    const root = popoverRef.value;
+    const target =
+      root?.querySelector<HTMLElement>('.stats-range-option.is-selected') ??
+      root?.querySelector<HTMLElement>('button');
+    target?.focus();
+  });
+}
+
+function closeMenu(options: {restoreFocus?: boolean} = {}): void {
+  if (!menuOpen.value) {
+    return;
+  }
+  menuOpen.value = false;
+  if (options.restoreFocus) {
+    void nextTick(() => triggerRef.value?.focus());
+  }
+}
+
 function toggleMenu(): void {
   if (props.disabled) {
     return;
   }
-  menuOpen.value = !menuOpen.value;
+  if (menuOpen.value) {
+    closeMenu();
+  } else {
+    openMenu();
+  }
 }
 
-function closeMenu(): void {
-  menuOpen.value = false;
+function onEscape(event: KeyboardEvent): void {
+  if (!menuOpen.value) {
+    return;
+  }
+  event.stopPropagation();
+  closeMenu({restoreFocus: true});
+}
+
+function onMenuFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget as Node | null;
+  if (next && moreWrapRef.value?.contains(next)) {
+    return;
+  }
+  closeMenu();
 }
 
 function selectRange(next: StatsRange): void {
-  menuOpen.value = false;
+  closeMenu();
   if (props.disabled || next === props.modelValue) {
     return;
   }
   emit('update:modelValue', next);
 }
 
-function onChange(event: Event): void {
-  menuOpen.value = false;
-  const next = (event.target as HTMLSelectElement | null)?.value;
-  if (isStatsRange(next)) {
-    emit('update:modelValue', next);
+function selectRangeFromMenu(next: StatsRange): void {
+  closeMenu({restoreFocus: true});
+  if (props.disabled || next === props.modelValue) {
+    return;
   }
+  emit('update:modelValue', next);
 }
 </script>

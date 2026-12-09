@@ -295,6 +295,7 @@
                       type="button"
                       class="icon-btn stats-table-toggle"
                       :class="{'is-active': formatDonutRef?.showTable}"
+                      :aria-pressed="Boolean(formatDonutRef?.showTable)"
                       :aria-label="t('stats.chart.tableToggle')"
                       :title="t('stats.chart.tableToggle')"
                       @click="formatDonutRef?.toggleTable()"
@@ -590,24 +591,30 @@
               <div
                 ref="ngslHelpRef"
                 class="stats-title-with-help"
-                @mouseenter="ngslHelpOpen = true"
-                @mouseleave="ngslHelpOpen = false"
-                @keydown.esc="ngslHelpOpen = false"
+                @mouseenter="onNgslHelpMouseEnter"
+                @mouseleave="onNgslHelpMouseLeave"
+                @focusout="onNgslHelpFocusOut"
+                @keydown.esc="onNgslHelpEscape"
               >
                 <h3 class="stats-panel-title">{{ t('stats.panel.ngslTiers') }}</h3>
                 <button
                   type="button"
                   class="stats-help-btn"
                   :aria-expanded="ngslHelpOpen"
+                  :aria-controls="ngslHelpOpen ? NGSL_HELP_POPOVER_ID : undefined"
+                  :aria-describedby="ngslHelpOpen ? NGSL_HELP_POPOVER_ID : undefined"
                   :aria-label="t('stats.ngsl.helpAria')"
-                  @click="ngslHelpOpen = !ngslHelpOpen"
-                  @focus="ngslHelpOpen = true"
+                  @pointerdown="onNgslHelpPointerDown"
+                  @pointercancel="onNgslHelpPointerCancel"
+                  @click="onNgslHelpClick"
+                  @focus="onNgslHelpFocus"
                 >
                   ?
                 </button>
                 <Transition name="range-popover">
                   <div
                     v-if="ngslHelpOpen"
+                    :id="NGSL_HELP_POPOVER_ID"
                     class="stats-help-popover"
                     role="tooltip"
                   >
@@ -669,6 +676,7 @@
                 type="button"
                 class="icon-btn stats-table-toggle"
                 :class="{'is-active': quoteDonutRef?.showTable}"
+                :aria-pressed="Boolean(quoteDonutRef?.showTable)"
                 :aria-label="t('stats.chart.tableToggle')"
                 :title="t('stats.chart.tableToggle')"
                 @click="quoteDonutRef?.toggleTable()"
@@ -828,10 +836,79 @@ const formatDonutRef = ref<InstanceType<typeof InteractiveDonutChart> | null>(nu
 const quoteDonutRef = ref<InstanceType<typeof InteractiveDonutChart> | null>(null);
 const selectedRadarCefr = ref<string | null>(null);
 const usageZoneRef = ref<HTMLElement | null>(null);
+const NGSL_HELP_POPOVER_ID = 'stats-ngsl-help-popover';
 const ngslHelpRef = ref<HTMLElement | null>(null);
 const ngslHelpOpen = ref<boolean>(false);
-onClickOutside(ngslHelpRef, () => {
+let ngslHelpPinned = false;
+let ngslHelpFocused = false;
+let ngslHelpPointerHandled = false;
+
+function closeNgslHelp(): void {
   ngslHelpOpen.value = false;
+  ngslHelpPinned = false;
+  ngslHelpFocused = false;
+  ngslHelpPointerHandled = false;
+}
+
+function onNgslHelpMouseEnter(): void {
+  ngslHelpOpen.value = true;
+}
+
+function onNgslHelpMouseLeave(): void {
+  ngslHelpPointerHandled = false;
+  if (!ngslHelpPinned && !ngslHelpFocused) {
+    ngslHelpOpen.value = false;
+  }
+}
+
+function onNgslHelpPointerDown(): void {
+  if (!ngslHelpOpen.value || (!ngslHelpPinned && !ngslHelpFocused)) {
+    ngslHelpPointerHandled = true;
+  }
+}
+
+function onNgslHelpPointerCancel(): void {
+  ngslHelpPointerHandled = false;
+}
+
+function onNgslHelpFocus(): void {
+  ngslHelpFocused = true;
+  ngslHelpOpen.value = true;
+}
+
+function onNgslHelpClick(): void {
+  if (ngslHelpPointerHandled) {
+    ngslHelpPointerHandled = false;
+    ngslHelpPinned = true;
+    ngslHelpOpen.value = true;
+    return;
+  }
+  if (ngslHelpOpen.value) {
+    closeNgslHelp();
+  } else {
+    ngslHelpPinned = true;
+    ngslHelpOpen.value = true;
+  }
+}
+
+function onNgslHelpEscape(event: KeyboardEvent): void {
+  if (!ngslHelpOpen.value) {
+    return;
+  }
+  event.stopPropagation();
+  closeNgslHelp();
+}
+
+function onNgslHelpFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget as Node | null;
+  if (next && ngslHelpRef.value?.contains(next)) {
+    return;
+  }
+  closeNgslHelp();
+}
+
+onClickOutside(ngslHelpRef, () => {
+  closeNgslHelp();
 });
 const corpusZoneRef = ref<HTMLElement | null>(null);
 

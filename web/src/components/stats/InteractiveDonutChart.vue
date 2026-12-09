@@ -11,8 +11,8 @@
           class="icon-btn stats-table-toggle"
           :class="{'is-active': showTable}"
           :aria-pressed="showTable"
-          :aria-label="showTable ? t('stats.chart.chartToggle') : t('stats.chart.tableToggle')"
-          :title="showTable ? t('stats.chart.chartToggle') : t('stats.chart.tableToggle')"
+          :aria-label="t('stats.chart.tableToggle')"
+          :title="t('stats.chart.tableToggle')"
           @click="showTable = !showTable"
         >
           <AppIcon :name="showTable ? 'chart-pie' : 'table'" :size="13" />
