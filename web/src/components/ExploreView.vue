@@ -191,7 +191,7 @@
                 :key="tagItem.name"
                 :value="tagItem.name"
               >
-                {{ tagItem.name }} ({{ tagItem.count }})
+                {{ tagLabel(tagItem.name) }} ({{ tagItem.count }})
               </option>
             </select>
           </label>
@@ -225,10 +225,10 @@
         :key="chip.key"
         type="button"
         class="filter-chip"
-        :aria-label="t('explore.removeFilterAria', {label: chip.label})"
+        :aria-label="t('explore.removeFilterAria', {label: filterChipLabel(chip)})"
         @click="explore.removeFilter(chip.key)"
       >
-        <span>{{ chip.label }}</span>
+        <span>{{ filterChipLabel(chip) }}</span>
         <AppIcon name="x" :size="12" />
       </button>
     </div>
@@ -363,6 +363,7 @@
 
 <script setup lang="ts">
 import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
+import {examTagCodeSuffix, examTagLabel} from '../composables/exam_tags';
 import {CEFR_LEVELS, type ExploreDeckController} from '../composables/explore_deck';
 import {useI18n} from '../composables/i18n';
 import type {LexicalWord, RandomFilterOptions, TagStat} from '../types';
@@ -378,6 +379,15 @@ const props = defineProps<{
 
 const i18n = useI18n();
 const {t} = i18n;
+const codeSuffix = computed(() => examTagCodeSuffix(props.availableTags.map(({name}) => name)));
+
+function tagLabel(tag: string): string {
+  return (examTagLabel(tag) ?? tag.toUpperCase()) + codeSuffix.value(tag);
+}
+
+function filterChipLabel(chip: {key: string; label: string}): string {
+  return chip.key === 'tag' ? tagLabel(chip.label) : chip.label;
+}
 
 const lookupInputRef = ref<HTMLInputElement | null>(null);
 const searchBoxRef = ref<HTMLElement | null>(null);

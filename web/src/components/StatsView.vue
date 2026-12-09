@@ -704,6 +704,7 @@ import '../styles/stats.css';
 import {Activity, ChartPie, Flame, Info, Table2} from '@lucide/vue';
 import {onClickOutside, useIntersectionObserver} from '@vueuse/core';
 import {computed, ref, watch} from 'vue';
+import {canonicalExamTag, examTagCodeSuffix} from '../composables/exam_tags';
 import {
   computePercentChange,
   extractLocalHour,
@@ -812,6 +813,8 @@ const QUOTE_CAT_KEYS: Readonly<Record<string, MessageKey>> = {
   life: 'stats.quoteCat.life',
   time: 'stats.quoteCat.time',
   courage: 'stats.quoteCat.courage',
+  proverb: 'stats.quoteCat.proverb',
+  science: 'stats.quoteCat.science',
 };
 
 const {locale, t} = useI18n();
@@ -1189,18 +1192,21 @@ const hotTagCapsules = computed(() => {
     .filter((item) => item.count > 0)
     .sort((a, b) => b.count - a.count);
   const max = list.reduce((m, item) => (item.count > m ? item.count : m), 0);
+  const codeSuffix = examTagCodeSuffix(list.map(({name}) => name));
   return list.map((item) => {
-    const key = item.name.trim().toLowerCase();
-    const labelKey = TAG_FULL_LABEL_KEYS[key];
+    const key = canonicalExamTag(item.name);
+    const label = (Object.hasOwn(TAG_FULL_LABEL_KEYS, key)
+      ? t(TAG_FULL_LABEL_KEYS[key])
+      : item.name.toUpperCase()) + codeSuffix(item.name);
     const ratio = max > 0 ? item.count / max : 0;
     const heatTier: 1 | 2 | 3 = ratio >= 0.72 ? 3 : ratio >= 0.38 ? 2 : 1;
     return {
       name: item.name,
-      label: labelKey ? t(labelKey) : item.name.toUpperCase(),
+      label,
       count: item.count,
       heatTier,
       formattedCount: formatInteger(item.count, locale.value),
-      hint: t('stats.action.filterBy', {label: item.name.toUpperCase()}),
+      hint: t('stats.action.filterBy', {label}),
     };
   });
 });

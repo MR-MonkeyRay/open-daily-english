@@ -8,7 +8,7 @@
 import {mount} from '@vue/test-utils';
 import type {ChartData, ChartOptions, TooltipItem} from 'chart.js';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {initLocalePreference, LOCALE_STORAGE_KEY} from '../../composables/i18n';
+import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../../composables/i18n';
 import EndpointDomainChart, {type EndpointDatum} from './EndpointDomainChart.vue';
 
 vi.mock('vue-chartjs', async () => {
@@ -68,6 +68,20 @@ describe('EndpointDomainChart.vue', () => {
 
     expect(wrapper.find('.stats-empty-note').text()).toBe('No traffic yet');
     expect(wrapper.find('.endpoint-domain-toolbar').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('uses short lookup and random labels in both languages', async () => {
+    const wrapper = mount(EndpointDomainChart, {props: {items: SAMPLE_ITEMS}});
+    const lookup = wrapper.get('[data-domain="lookup"]');
+    const random = wrapper.get('[data-domain="random"]');
+    expect(lookup.text()).toContain('Lookup');
+    expect(random.text()).toContain('Random');
+    setLocale('zh-CN');
+    await wrapper.vm.$nextTick();
+    expect(lookup.text()).toContain('查词');
+    expect(random.text()).toContain('随机');
+    expect(random.text()).not.toContain('随机探索');
     wrapper.unmount();
   });
 

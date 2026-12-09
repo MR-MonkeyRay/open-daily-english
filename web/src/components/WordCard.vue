@@ -103,6 +103,7 @@
 
 <script setup lang="ts">
 import {computed, onUnmounted, ref} from 'vue';
+import {examTagLabel} from '../composables/exam_tags';
 import {useI18n, type MessageKey} from '../composables/i18n';
 import type {CefrSource, ExampleSentence, LexicalWord} from '../types';
 import AppIcon from './AppIcon.vue';
@@ -161,7 +162,10 @@ const secondaryMetaItems = computed<string[]>(() => {
     items.push(props.word.ngsl_tier);
   }
   for (const tag of displayTags.value) {
-    items.push(tag.toUpperCase());
+    const label = examTagLabel(tag) ?? tag.toUpperCase();
+    if (!items.includes(label)) {
+      items.push(label);
+    }
   }
   return items;
 });

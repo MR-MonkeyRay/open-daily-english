@@ -4,7 +4,7 @@
 
 import {mount} from '@vue/test-utils';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {initLocalePreference, LOCALE_STORAGE_KEY} from '../composables/i18n';
+import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composables/i18n';
 import type {LexicalWord} from '../types';
 import WordCard from './WordCard.vue';
 
@@ -64,6 +64,18 @@ describe('WordCard.vue', () => {
       expect(badge.find('.sr-only').exists()).toBe(false);
       wrapper.unmount();
     }
+  });
+
+  it('localizes exam chips, including both Kaoyan codes, and keeps unknown tags uppercase', async () => {
+    const wrapper = mount(WordCard, {
+      props: {word: makeWord({tags: ['zk', 'gk', 'cet4', 'cet6', 'kaoyan', 'ky', 'ielts', 'custom']})},
+    });
+    const labels = () => wrapper.findAll('.meta-stamp').map((stamp) => stamp.text());
+    expect(labels()).toEqual(['中考', '高考', '四级', '六级', '考研', 'IELTS', 'CUSTOM']);
+    setLocale('en');
+    await wrapper.vm.$nextTick();
+    expect(labels()).toEqual(['Zhongkao', 'Gaokao', 'CET-4', 'CET-6', 'Kaoyan', 'IELTS', 'CUSTOM']);
+    wrapper.unmount();
   });
 
   describe('pronunciation', () => {

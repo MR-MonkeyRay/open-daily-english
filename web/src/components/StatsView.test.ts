@@ -14,6 +14,7 @@ import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composable
 import {clearStatsCache} from '../composables/stats';
 import type {ApiEnvelope, StatsPayload, StatsRange} from '../types';
 import StatsView from './StatsView.vue';
+import ExamSkylineChart from './stats/ExamSkylineChart.vue';
 
 vi.mock('vue-chartjs', async () => {
   const {defineComponent, h} = await import('vue');
@@ -103,7 +104,7 @@ function makeStatsEnvelope(overrides: FixtureOverrides = {}): ApiEnvelope<StatsP
           ],
           hot_filters: {
             cefr: [{name: 'B1', count: 150}],
-            tags: [{name: 'cet4', count: 90}],
+            tags: [{name: 'cet4', count: 90}, {name: 'kaoyan', count: 40}],
           },
           hot_words: overrides.hotWords ?? [
             {name: 'serendipity', count: 57, cefr: 'C1'},
@@ -138,8 +139,14 @@ function makeStatsEnvelope(overrides: FixtureOverrides = {}): ApiEnvelope<StatsP
         tags: [
           {name: 'cet4', count: 180},
           {name: 'ielts', count: 220},
+          {name: 'kaoyan', count: 200},
+          {name: 'ngsl', count: 300},
         ],
-        quote_categories: [{name: 'learning', count: 120}],
+        quote_categories: [
+          {name: 'learning', count: 120},
+          {name: 'proverb', count: 90},
+          {name: 'science', count: 60},
+        ],
         ngsl_tiers: [
           {name: 'NGSL', count: 300},
           {name: 'unlisted', count: 700},
@@ -641,10 +648,82 @@ describe('StatsView.vue', () => {
     const emptyPopular = mount(StatsView);
     await flushPromises();
     const ctaBtn = emptyPopular.find('.stats-specimen-empty button');
-    expect(ctaBtn.exists()).toBe(true);
+    expect(ctaBtn.text()).toBe('去词库看看');
+    setLocale('en');
+    await nextTick();
+    expect(ctaBtn.text()).toBe('Browse words');
     await ctaBtn.trigger('click');
     expect(emptyPopular.emitted('explore-filter')).toEqual([[{}]]);
     emptyPopular.unmount();
+  });
+
+  it('localizes Kaoyan in the domestic track and hot filters while keeping the source tag', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResp(makeStatsEnvelope())));
+    const wrapper = mount(StatsView);
+    await flushPromises();
+
+    const domestic = wrapper.get('.exam-track-domestic');
+    expect(domestic.findAll('.exam-col-tag').map((tag) => tag.text())).toEqual(['四级', '考研']);
+    const international = wrapper.get('.exam-track-intl');
+    expect(international.findAll('.exam-col-tag').map((tag) => tag.text())).toEqual(['IELTS']);
+    expect(international.get('.exam-col-fill').attributes('style')).toBe('height: 100%;');
+
+    const kaoyan = domestic.findAll('button').find((button) => button.text().includes('考研'))!;
+    await kaoyan.trigger('click');
+    const hotTag = wrapper.findAll('.hot-tag-capsule').find((button) => button.text().includes('考研'))!;
+    expect(hotTag.attributes('title')).toContain('考研');
+    await hotTag.trigger('click');
+    expect(wrapper.emitted('explore-filter')).toEqual([[{tag: 'kaoyan'}], [{tag: 'kaoyan'}]]);
+    wrapper.unmount();
+  });
+
+  it('distinguishes Kaoyan lists when both raw codes appear without merging their counts or filters', async () => {
+    const fixture = makeStatsEnvelope();
+    fixture.data.corpus.tags.push({name: 'ky', count: 190});
+    fixture.data.usage.summary?.hot_filters.tags.push({name: 'ky', count: 15});
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResp(fixture)));
+    const wrapper = mount(StatsView);
+    await flushPromises();
+
+    const exams = wrapper.get('.exam-track-domestic').findAll('button');
+    expect(exams.map((button) => button.attributes('title')))
+      .toEqual(['四级: 180', '考研 (kaoyan): 200', '考研 (ky): 190']);
+    const hotTags = wrapper.findAll('.hot-tag-capsule').slice(1);
+    expect(hotTags.map((button) => button.get('.hot-tag-name').text()))
+      .toEqual(['考研 (kaoyan)', '考研 (ky)']);
+    expect(hotTags.map((button) => button.get('.hot-tag-count').text())).toEqual(['40', '15']);
+
+    setLocale('en');
+    await nextTick();
+    expect(exams[1]!.attributes('title')).toBe('Kaoyan (kaoyan): 200');
+    for (const button of [...exams.slice(1), ...hotTags]) {
+      await button.trigger('click');
+    }
+    expect(wrapper.emitted('explore-filter')).toEqual([
+      [{tag: 'kaoyan'}], [{tag: 'ky'}], [{tag: 'kaoyan'}], [{tag: 'ky'}],
+    ]);
+    wrapper.unmount();
+  });
+
+  it('shows the exam empty state when the corpus only contains non-exam tags', () => {
+    const wrapper = mount(ExamSkylineChart, {props: {items: [{name: 'ngsl', count: 300}]}});
+    expect(wrapper.get('[role="status"]').text()).toBe('—');
+    expect(wrapper.find('.exam-skyline-tracks').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('localizes proverb and science quote categories in both languages', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResp(makeStatsEnvelope())));
+    const wrapper = mount(StatsView);
+    await flushPromises();
+
+    const labels = () => wrapper.get('#stats-corpus')
+      .findAll('.stats-donut-chip-name').map((label) => label.text());
+    expect(labels()).toEqual(['学习', '谚语', '科学']);
+    setLocale('en');
+    await nextTick();
+    expect(labels()).toEqual(['Learning', 'Proverb', 'Science']);
+    wrapper.unmount();
   });
 
   it('emits lookup-word and explore-filter on item clicks', async () => {

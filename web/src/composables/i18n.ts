@@ -245,7 +245,7 @@ const MESSAGES = {
     'docs.limits.searchRateLabel': '搜索速率 · 突发',
     'docs.limits.statusLabel': '超限状态码',
     'docs.limits.headerLabel': '重试等待头',
-    'docs.limits.desc': '精确路径 /api/v1/dictionary 适用搜索限速，其余 /api/*（含 /api/v1/dictionary/{word}）与探针适用常规限速（均 nodelay）。超限返回 429（application/problem+json），附带跨域可读的 Retry-After: 1 与 X-Request-ID。',
+    'docs.limits.desc': '搜索限速只用于 /api/v1/dictionary；查词 /api/v1/dictionary/{word}、其他接口和探针按常规限速。超限返回 429，带 Retry-After 与 X-Request-ID。',
     'docs.limits.sampleToggle': '查看 429 Too Many Requests 响应样例',
 
     // Error Handling
@@ -358,7 +358,7 @@ const MESSAGES = {
     'stats.action.lookupWord': '在词库中查询 {word}',
     'stats.action.lookupCount': '{count} 次查询',
     'stats.action.filterBy': '按 {label} 浏览词库',
-    'stats.action.exploreWords': '前往词库探索单词',
+    'stats.action.exploreWords': '去词库看看',
 
     'stats.loadingAria': '正在加载统计数据',
     'stats.emptyUsage': '暂无调用记录',
@@ -417,8 +417,8 @@ const MESSAGES = {
 
     'stats.domain.all': '全部',
     'stats.domain.daily': '每日一词',
-    'stats.domain.lookup': '词典检索',
-    'stats.domain.random': '随机探索',
+    'stats.domain.lookup': '查词',
+    'stats.domain.random': '随机',
     'stats.domain.lookupDepth': '查词/搜索',
     'stats.domain.archiveDepth': '往期/今日',
 
@@ -469,6 +469,8 @@ const MESSAGES = {
     'stats.quoteCat.life': '人生',
     'stats.quoteCat.time': '时间',
     'stats.quoteCat.courage': '勇气',
+    'stats.quoteCat.proverb': '谚语',
+    'stats.quoteCat.science': '科学',
 
     // Async View Loading & Recovery
     'asyncView.loadFailedTitle': '无法加载「{view}」视图',
@@ -712,7 +714,7 @@ const MESSAGES = {
     'docs.limits.searchRateLabel': 'Search rate · burst',
     'docs.limits.statusLabel': 'Exceeded status',
     'docs.limits.headerLabel': 'Backoff header',
-    'docs.limits.desc': 'Exact /api/v1/dictionary uses the search limit; other /api/* routes (including /api/v1/dictionary/{word}) and probes use the API limit (both nodelay). Excess requests return 429 (application/problem+json) with Retry-After: 1 and X-Request-ID exposed cross-origin.',
+    'docs.limits.desc': 'The search limit applies only to /api/v1/dictionary; lookups (/api/v1/dictionary/{word}), other endpoints and probes use the standard limit. Over the limit you get 429 with Retry-After and X-Request-ID.',
     'docs.limits.sampleToggle': 'View 429 Too Many Requests response example',
 
     // Error Handling
@@ -825,7 +827,7 @@ const MESSAGES = {
     'stats.action.lookupWord': 'Look up {word} in Explorer',
     'stats.action.lookupCount': '{count} lookups',
     'stats.action.filterBy': 'Explore words matching {label}',
-    'stats.action.exploreWords': 'Explore words in Dictionary',
+    'stats.action.exploreWords': 'Browse words',
 
     'stats.loadingAria': 'Loading statistics',
     'stats.emptyUsage': 'No requests in this period',
@@ -884,7 +886,7 @@ const MESSAGES = {
 
     'stats.domain.all': 'All',
     'stats.domain.daily': 'Daily',
-    'stats.domain.lookup': 'Dictionary',
+    'stats.domain.lookup': 'Lookup',
     'stats.domain.random': 'Random',
     'stats.domain.lookupDepth': 'Lookup / Search',
     'stats.domain.archiveDepth': 'History / Daily',
@@ -909,11 +911,11 @@ const MESSAGES = {
     'stats.pos.pron': 'Pronoun',
     'stats.pos.interj': 'Interjection',
 
-    'stats.tag.zk': 'ZK',
-    'stats.tag.gk': 'GK',
+    'stats.tag.zk': 'Zhongkao',
+    'stats.tag.gk': 'Gaokao',
     'stats.tag.cet4': 'CET-4',
     'stats.tag.cet6': 'CET-6',
-    'stats.tag.ky': 'KY',
+    'stats.tag.ky': 'Kaoyan',
     'stats.tag.ielts': 'IELTS',
     'stats.tag.toefl': 'TOEFL',
     'stats.tag.gre': 'GRE',
@@ -936,6 +938,8 @@ const MESSAGES = {
     'stats.quoteCat.life': 'Life',
     'stats.quoteCat.time': 'Time',
     'stats.quoteCat.courage': 'Courage',
+    'stats.quoteCat.proverb': 'Proverb',
+    'stats.quoteCat.science': 'Science',
 
     // Async View Loading & Recovery
     'asyncView.loadFailedTitle': 'Unable to load the {view} view',

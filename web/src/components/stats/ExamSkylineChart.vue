@@ -35,19 +35,21 @@
             type="button"
             class="exam-col-btn is-domestic tabular-nums"
             :style="{gridColumn: idx + 1}"
-            :title="`${step.displayLabel}: ${step.formattedCount}`"
+            :title="`${step.displayLabel}${step.codeSuffix}: ${step.formattedCount}`"
             @click="emit('select', step.name)"
           >
             <span class="exam-col-val">{{ step.formattedCompact }}</span>
             <span class="exam-col-well" aria-hidden="true">
               <span class="exam-col-fill is-domestic" :style="{height: `${step.heightPct}%`}" />
             </span>
-            <span class="exam-col-tag">{{ step.displayLabel }}</span>
+            <span class="exam-col-tag">
+              {{ step.displayLabel }}<small v-if="step.codeSuffix" class="exam-col-code">{{ step.codeSuffix.trim() }}</small>
+            </span>
           </button>
         </div>
       </div>
 
-      <!-- Right Track: International & Benchmark Monuments -->
+      <!-- Right Track: International Exam Track -->
       <div v-if="intlSteps.length > 0" class="exam-track exam-track-intl">
         <div class="exam-track-head">
           <span class="exam-track-label">{{ t('stats.corpus.trackInternational') }}</span>
@@ -77,7 +79,7 @@
             class="exam-col-btn is-intl tabular-nums"
             :class="{'is-peak': step.isPeak}"
             :style="{gridColumn: idx + 1}"
-            :title="`${step.displayLabel}: ${step.formattedCount}`"
+            :title="`${step.displayLabel}${step.codeSuffix}: ${step.formattedCount}`"
             @click="emit('select', step.name)"
           >
             <span class="exam-col-val">{{ step.formattedCompact }}</span>
@@ -88,7 +90,9 @@
                 :style="{height: `${step.heightPct}%`}"
               />
             </span>
-            <span class="exam-col-tag">{{ step.displayLabel }}</span>
+            <span class="exam-col-tag">
+              {{ step.displayLabel }}<small v-if="step.codeSuffix" class="exam-col-code">{{ step.codeSuffix.trim() }}</small>
+            </span>
           </button>
         </div>
       </div>
@@ -98,8 +102,9 @@
 
 <script setup lang="ts">
 import {computed} from 'vue';
+import {canonicalExamTag, examTagCodeSuffix, examTagLabel} from '../../composables/exam_tags';
 import {formatCompact, formatInteger} from '../../composables/format';
-import {useI18n, type MessageKey} from '../../composables/i18n';
+import {useI18n} from '../../composables/i18n';
 
 export interface ExamTagDatum {
   name: string;
@@ -121,18 +126,6 @@ const INTL_ORDER: Readonly<Record<string, number>> = {
   gre: 3,
 };
 
-const TAG_LABEL_KEYS: Readonly<Record<string, MessageKey>> = {
-  zk: 'stats.tag.zk',
-  gk: 'stats.tag.gk',
-  cet4: 'stats.tag.cet4',
-  cet6: 'stats.tag.cet6',
-  ky: 'stats.tag.ky',
-  ielts: 'stats.tag.ielts',
-  toefl: 'stats.tag.toefl',
-  gre: 'stats.tag.gre',
-  oxford: 'stats.tag.oxford',
-};
-
 const props = defineProps<{
   items: readonly ExamTagDatum[];
 }>();
@@ -144,23 +137,27 @@ const emit = defineEmits<{
 const {locale, t} = useI18n();
 
 const allItems = computed(() =>
-  [...props.items].filter((item) => item.count > 0),
+  props.items
+    .map((item) => ({...item, key: canonicalExamTag(item.name)}))
+    .filter(({count, key}) =>
+      count > 0 && (Object.hasOwn(DOMESTIC_ORDER, key) || Object.hasOwn(INTL_ORDER, key)),
+    ),
 );
 
 const globalMax = computed<number>(() =>
   allItems.value.reduce((m, item) => (item.count > m ? item.count : m), 0),
 );
 
+const codeSuffix = computed(() => examTagCodeSuffix(allItems.value.map(({name}) => name)));
+
 function mapStep(item: ExamTagDatum) {
-  const key = item.name.trim().toLowerCase();
-  const labelKey = TAG_LABEL_KEYS[key];
   const max = globalMax.value;
   return {
     name: item.name,
-    key,
     count: item.count,
     isPeak: max > 0 && item.count === max,
-    displayLabel: labelKey ? t(labelKey) : item.name.toUpperCase(),
+    displayLabel: examTagLabel(item.name) ?? item.name.toUpperCase(),
+    codeSuffix: codeSuffix.value(item.name),
     heightPct: max > 0 ? Math.max(10, Math.round((item.count / max) * 1000) / 10) : 0,
     formattedCount: formatInteger(item.count, locale.value),
     formattedCompact:
@@ -170,41 +167,45 @@ function mapStep(item: ExamTagDatum) {
   };
 }
 
-const domesticSteps = computed(() =>
-  allItems.value
-    .filter((item) => item.name.trim().toLowerCase() in DOMESTIC_ORDER)
-    .sort(
-      (a, b) =>
-        (DOMESTIC_ORDER[a.name.trim().toLowerCase()] ?? 99) -
-        (DOMESTIC_ORDER[b.name.trim().toLowerCase()] ?? 99),
-    )
-    .map(mapStep),
-);
+function orderedSteps(order: Readonly<Record<string, number>>) {
+  return computed(() =>
+    allItems.value
+      .filter(({key}) => Object.hasOwn(order, key))
+      .sort((a, b) => (order[a.key] ?? 0) - (order[b.key] ?? 0))
+      .map(mapStep),
+  );
+}
 
-const intlSteps = computed(() =>
-  allItems.value
-    .filter((item) => !(item.name.trim().toLowerCase() in DOMESTIC_ORDER))
-    .sort((a, b) => {
-      const ka = a.name.trim().toLowerCase();
-      const kb = b.name.trim().toLowerCase();
-      const oa = INTL_ORDER[ka];
-      const ob = INTL_ORDER[kb];
-      if (oa !== undefined && ob !== undefined) {
-        return oa - ob;
-      }
-      if (oa !== undefined) return -1;
-      if (ob !== undefined) return 1;
-      return b.count - a.count;
-    })
-    .slice(0, 5)
-    .map(mapStep),
-);
+const domesticSteps = orderedSteps(DOMESTIC_ORDER);
+const intlSteps = orderedSteps(INTL_ORDER);
 
 const cet6BaselinePct = computed<number | null>(() => {
-  const cet6 = allItems.value.find((i) => i.name.trim().toLowerCase() === 'cet6');
+  const cet6 = allItems.value.find(({key}) => key === 'cet6');
   if (!cet6 || globalMax.value <= 0) {
     return null;
   }
   return Math.max(10, Math.round((cet6.count / globalMax.value) * 1000) / 10);
 });
 </script>
+
+<style scoped>
+.exam-track-domestic .exam-stepped-grid {
+  column-gap: 2px;
+}
+
+.exam-track-domestic .exam-col-btn {
+  padding-inline: 0;
+}
+
+.exam-col-tag {
+  overflow-wrap: anywhere;
+  text-align: center;
+  white-space: normal;
+}
+
+.exam-col-code {
+  display: block;
+  font-size: inherit;
+  font-weight: 400;
+}
+</style>

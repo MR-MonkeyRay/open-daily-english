@@ -80,7 +80,12 @@ const MOCK_META = {
     quote_count: 12,
     server_date: '2026-11-29',
     server_timezone: 'Asia/Shanghai',
-    tags: [{name: 'ielts', count: 14}],
+    tags: [
+      {name: 'ielts', count: 14},
+      {name: 'kaoyan', count: 10},
+      {name: 'ky', count: 10},
+      {name: 'ngsl', count: 8},
+    ],
     attributions: [
       'skywind3000/ECDICT (MIT License)',
       'Tatoeba & ManyThings.org bilingual sentences (CC BY 2.0 FR)',
@@ -636,6 +641,15 @@ describe('App.vue integration', () => {
     await wrapper.find('.filter-chip').trigger('click');
     await flushPromises();
     expect(wrapper.find('.filter-count-dot').exists()).toBe(false);
+
+    const tagFilter = wrapper.get('#filter-tag');
+    expect(tagFilter.get('option[value="kaoyan"]').text()).toBe('考研 (kaoyan) (10)');
+    expect(tagFilter.get('option[value="ky"]').text()).toBe('考研 (ky) (10)');
+    expect(tagFilter.get('option[value="ngsl"]').text()).toBe('NGSL (8)');
+    await tagFilter.setValue('kaoyan');
+    await flushPromises();
+    expect(wrapper.get('.filter-chip').text()).toBe('考研 (kaoyan)');
+    expect(fetchedUrls().some((url) => url.startsWith('/api/v1/words/random?') && url.includes('tag=kaoyan'))).toBe(true);
 
     // Refresh quote
     const quoteBtn = wrapper.findAll('button').find((b) => b.text().includes('换句名言'))!;

@@ -200,13 +200,7 @@ describe('DocsView.vue', () => {
       ['重试等待头', 'Retry-After'],
     ]);
     const desc = limits.find('.limit-card-desc');
-    expect(desc.text()).toContain('精确路径 /api/v1/dictionary 适用搜索限速');
-    expect(desc.text()).toContain('其余 /api/*（含 /api/v1/dictionary/{word}）与探针适用常规限速');
-    expect(desc.text()).toContain('nodelay');
-    expect(desc.text()).toContain('application/problem+json');
-    expect(desc.text()).toContain('Retry-After: 1');
-    expect(desc.text()).toContain('X-Request-ID');
-    expect(desc.text()).toContain('跨域');
+    expect(desc.text()).toBe('搜索限速只用于 /api/v1/dictionary；查词 /api/v1/dictionary/{word}、其他接口和探针按常规限速。超限返回 429，带 Retry-After 与 X-Request-ID。');
 
     // 429 sample remains RFC 9457 with Retry-After: 1
     const sample429 = limits.find('.limit-sample-details .code-viewer-card').text();
@@ -225,13 +219,7 @@ describe('DocsView.vue', () => {
       ['Exceeded status', 'HTTP 429'],
       ['Backoff header', 'Retry-After'],
     ]);
-    expect(desc.text()).toContain('Exact /api/v1/dictionary uses the search limit');
-    expect(desc.text()).toContain('other /api/* routes (including /api/v1/dictionary/{word}) and probes use the API limit');
-    expect(desc.text()).toContain('nodelay');
-    expect(desc.text()).toContain('application/problem+json');
-    expect(desc.text()).toContain('Retry-After: 1');
-    expect(desc.text()).toContain('X-Request-ID');
-    expect(desc.text()).toContain('cross-origin');
+    expect(desc.text()).toBe('The search limit applies only to /api/v1/dictionary; lookups (/api/v1/dictionary/{word}), other endpoints and probes use the standard limit. Over the limit you get 429 with Retry-After and X-Request-ID.');
 
     // Consumer-focused docs omit probe paths and server config keys
     expect(wrapper.text()).not.toContain('/livez');
