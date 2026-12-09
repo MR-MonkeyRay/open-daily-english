@@ -21,7 +21,7 @@
           :title="t('stats.chart.modeMatrix')"
           @click="setMode('matrix')"
         >
-          <AppIcon name="layout-grid" :size="13" />
+          <LayoutGrid class="app-icon" :size="13" :stroke-width="1.85" aria-hidden="true" />
           <span class="stats-mode-btn-text">{{ t('stats.chart.modeMatrix') }}</span>
         </button>
         <button
@@ -45,7 +45,7 @@
           :title="showTable ? t('stats.chart.chartToggle') : t('stats.chart.tableToggle')"
           @click="toggleTable"
         >
-          <AppIcon name="table" :size="13" />
+          <Table2 class="app-icon" :size="13" :stroke-width="1.85" aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -55,7 +55,7 @@
       <div
         v-if="viewMode === 'matrix'"
         class="circadian-matrix-stage"
-        role="img"
+        role="group"
         :aria-label="ariaSummary"
       >
         <div class="circadian-grid" @mouseleave="hoveredHour = null">
@@ -171,6 +171,7 @@
 </template>
 
 <script setup lang="ts">
+import {LayoutGrid, Table2} from '@lucide/vue';
 import {
   BarController,
   BarElement,

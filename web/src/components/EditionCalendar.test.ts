@@ -75,12 +75,18 @@ describe('EditionCalendar.vue', () => {
   it('lays out a Monday-first month with stored words, today, future days, and the viewed date', async () => {
     const wrapper = mountCalendar({selectedDate: '2026-11-28'});
     expect(wrapper.find('.cal-grid-skeleton').exists()).toBe(true);
+    expect(wrapper.find('section.edition-calendar').attributes('aria-label')).toBe('日历');
+    expect(wrapper.find('section.edition-calendar').attributes('aria-labelledby')).toBeUndefined();
+    expect(wrapper.find('.cal-eyebrow').exists()).toBe(false);
+    expect(wrapper.find('.cal-legend-note').exists()).toBe(false);
+    expect(wrapper.find('#edition-calendar-heading').text()).toBe('日历');
+    expect(wrapper.find('.cal-summary').exists()).toBe(false);
     await flushPromises();
 
     expect(calendarUrls()).toEqual(['/api/v1/daily/calendar?month=2026-11']);
-    expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
-    expect(wrapper.find('.cal-summary').text()).toContain('本月收录 3 个单词');
-    expect(wrapper.find('.cal-summary').text()).toContain('自 2026年10月20日 起每日一词');
+    expect(wrapper.find('section.edition-calendar').attributes('aria-label')).toBe('日历');
+    expect(wrapper.find('#edition-calendar-heading').text()).toBe('2026年11月');
+    expect(wrapper.find('.cal-summary').text()).toBe('本月 3 词');
     expect(wrapper.findAll('.cal-weekday').map((w) => w.text())).toEqual(['一', '二', '三', '四', '五', '六', '日']);
 
     // 2026-11-01 is a Sunday: six leading pads, then 30 days, padded to six weeks.
@@ -119,15 +125,18 @@ describe('EditionCalendar.vue', () => {
   it('uses Sunday-first weeks and English labels in English', async () => {
     setLocale('en');
     const wrapper = mountCalendar();
+    expect(wrapper.find('section.edition-calendar').attributes('aria-label')).toBe('Calendar');
+    expect(wrapper.find('#edition-calendar-heading').text()).toBe('Calendar');
     await flushPromises();
 
+    expect(wrapper.find('section.edition-calendar').attributes('aria-label')).toBe('Calendar');
     expect(wrapper.find('.cal-title').text()).toBe('November 2026');
     expect(wrapper.findAll('.cal-weekday').map((w) => w.text())).toEqual([
       'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat',
     ]);
     expect(wrapper.findAll('.cal-cell')).toHaveLength(35);
     expect(wrapper.findAll('.cal-cell')[0]!.text()).toBe('1');
-    expect(wrapper.find('.cal-summary').text()).toContain('3 words this month');
+    expect(wrapper.find('.cal-summary').text()).toBe('3 words this month');
     expect(wrapper.find('.cal-cell.is-today .cal-day').attributes('aria-label')).toBe(
       'Sunday, November 29, 2026: serendipity (C1), today, now viewing',
     );
@@ -147,7 +156,7 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.findAll('.cal-cell.has-edition').map((c) => c.find('.cal-word').text())).toEqual(['nostalgia']);
     expect(prev!.attributes('disabled')).toBeDefined();
     expect(next!.attributes('disabled')).toBeUndefined();
-    expect(wrapper.find('.cal-summary').text()).toContain('本月收录 1 个单词');
+    expect(wrapper.find('.cal-summary').text()).toBe('本月 1 词');
 
     await current!.trigger('click');
     await flushPromises();
@@ -229,8 +238,8 @@ describe('EditionCalendar.vue', () => {
     );
     const empty = mountCalendar();
     await flushPromises();
-    expect(empty.find('.cal-empty-note').text()).toBe('还没有已生成的刊期');
-    expect(empty.find('.cal-summary').text()).toContain('本月暂无已生成的刊期');
+    expect(empty.find('.cal-empty-note').text()).toBe('暂无内容');
+    expect(empty.find('.cal-summary').text()).toBe('本月暂无');
   });
 
   it('shows a retryable error, keeping a loaded grid in place when a later month fails', async () => {
@@ -240,6 +249,15 @@ describe('EditionCalendar.vue', () => {
     const wrapper = mountCalendar();
     await flushPromises();
     expect(wrapper.find('.cal-state[role="alert"]').text()).toContain('Calendar backend exploded');
+    expect(wrapper.find('.cal-title').text()).toBe('日历');
+    expect(wrapper.find('.cal-title').text()).not.toContain('加载');
+
+    setLocale('en');
+    await flushPromises();
+    expect(wrapper.find('.cal-title').text()).toBe('Calendar');
+    expect(wrapper.find('.cal-title').text()).not.toContain('Loading');
+    setLocale('zh-CN');
+    await flushPromises();
 
     await wrapper.find('.cal-state button').trigger('click');
     await flushPromises();
@@ -251,7 +269,7 @@ describe('EditionCalendar.vue', () => {
     });
     await wrapper.findAll('.cal-nav button')[0]!.trigger('click');
     await flushPromises();
-    expect(wrapper.find('.cal-inline-alert').text()).toContain('无法连接至后端 API 服务，日历暂不可用');
+    expect(wrapper.find('.cal-inline-alert').text()).toContain('无法连接服务器');
     expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
 
     await wrapper.find('.cal-inline-alert button').trigger('click');
@@ -281,5 +299,37 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
     expect(wrapper.find('.cal-viewport').classes()).not.toContain('is-loading');
     expect(wrapper.findAll('.cal-cell.has-edition')).toHaveLength(3);
+  });
+
+  it('does not abort or duplicate the implicit cold-load request when serverDate and selectedDate arrive first', async () => {
+    let resolveInitial!: (resp: Response) => void;
+    let initialSignal: AbortSignal | null | undefined;
+    fetchMock.mockImplementationOnce(
+      (_input, init) =>
+        new Promise<Response>((resolve, reject) => {
+          initialSignal = init?.signal;
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+          resolveInitial = resolve;
+        }),
+    );
+
+    const wrapper = mountCalendar({serverDate: '', selectedDate: ''});
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+    expect(initialSignal?.aborted).toBe(false);
+
+    // Server date and selected date arrive (e.g. from /api/v1/meta) while calendar is still pending.
+    await wrapper.setProps({serverDate: '2026-11-29', selectedDate: '2026-11-29'});
+    await flushPromises();
+
+    expect(initialSignal?.aborted).toBe(false);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+
+    resolveInitial(calendarResponse('2026-11'));
+    await flushPromises();
+
+    expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
+    expect(wrapper.find('.cal-cell.is-today .cal-word').text()).toBe('serendipity');
+    expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('serendipity');
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
   });
 });

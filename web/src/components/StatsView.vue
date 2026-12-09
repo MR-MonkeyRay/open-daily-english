@@ -65,7 +65,7 @@
         class="notice-banner stats-degraded-notice"
         role="status"
       >
-        <AppIcon name="info" :size="15" />
+        <Info class="app-icon" :size="15" :stroke-width="1.85" aria-hidden="true" />
         <span>{{ t('stats.notice.degraded') }}</span>
       </div>
       <div
@@ -73,7 +73,7 @@
         class="notice-banner stats-memory-notice"
         role="status"
       >
-        <AppIcon name="info" :size="15" />
+        <Info class="app-icon" :size="15" :stroke-width="1.85" aria-hidden="true" />
         <span>{{ t('stats.notice.memory') }}</span>
       </div>
 
@@ -255,7 +255,7 @@
               role="status"
             >
               <span class="empty-state-medallion" aria-hidden="true">
-                <AppIcon name="activity" :size="20" class="empty-state-icon" />
+                <Activity class="app-icon empty-state-icon" :size="20" :stroke-width="1.85" aria-hidden="true" />
               </span>
               <p class="stats-unavailable-title">{{ usageUnavailableTitle }}</p>
               <p class="empty-state-text">{{ usageUnavailableBody }}</p>
@@ -295,11 +295,18 @@
                       type="button"
                       class="icon-btn stats-table-toggle"
                       :class="{'is-active': formatDonutRef?.showTable}"
+                      :aria-pressed="Boolean(formatDonutRef?.showTable)"
                       :aria-label="t('stats.chart.tableToggle')"
                       :title="t('stats.chart.tableToggle')"
                       @click="formatDonutRef?.toggleTable()"
                     >
-                      <AppIcon :name="formatDonutRef?.showTable ? 'chart-pie' : 'table'" :size="13" />
+                      <component
+                        :is="formatDonutRef?.showTable ? ChartPie : Table2"
+                        class="app-icon"
+                        :size="13"
+                        :stroke-width="1.85"
+                        aria-hidden="true"
+                      />
                     </button>
                   </div>
                   <InteractiveDonutChart
@@ -349,7 +356,7 @@
             role="status"
           >
             <span class="empty-state-medallion" aria-hidden="true">
-              <AppIcon name="flame" :size="20" class="empty-state-icon" />
+              <Flame class="app-icon empty-state-icon" :size="20" :stroke-width="1.85" aria-hidden="true" />
             </span>
             <p class="stats-unavailable-title">{{ usageUnavailableTitle }}</p>
             <p class="empty-state-text">{{ usageUnavailableBody }}</p>
@@ -579,7 +586,7 @@
             <div class="stats-atlas-head">
               <h3 class="stats-panel-title">{{ t('stats.panel.posDist') }}</h3>
             </div>
-            <PosTreemapChart
+            <PosPolarRoseChart
               :items="payload.corpus.pos_list"
               :aria-label="t('stats.panel.posDist')"
             />
@@ -590,45 +597,39 @@
               <div
                 ref="ngslHelpRef"
                 class="stats-title-with-help"
-                @mouseenter="ngslHelpOpen = true"
-                @mouseleave="ngslHelpOpen = false"
-                @keydown.esc="ngslHelpOpen = false"
+                @mouseenter="onNgslHelpMouseEnter"
+                @mouseleave="onNgslHelpMouseLeave"
+                @focusout="onNgslHelpFocusOut"
+                @keydown.esc="onNgslHelpEscape"
               >
                 <h3 class="stats-panel-title">{{ t('stats.panel.ngslTiers') }}</h3>
                 <button
                   type="button"
                   class="stats-help-btn"
                   :aria-expanded="ngslHelpOpen"
+                  :aria-controls="ngslHelpOpen ? NGSL_HELP_POPOVER_ID : undefined"
+                  :aria-describedby="ngslHelpOpen ? NGSL_HELP_POPOVER_ID : undefined"
                   :aria-label="t('stats.ngsl.helpAria')"
-                  @click="ngslHelpOpen = !ngslHelpOpen"
-                  @focus="ngslHelpOpen = true"
+                  @pointerdown="onNgslHelpPointerDown"
+                  @pointercancel="onNgslHelpPointerCancel"
+                  @click="onNgslHelpClick"
+                  @focus="onNgslHelpFocus"
                 >
                   ?
                 </button>
                 <Transition name="range-popover">
                   <div
                     v-if="ngslHelpOpen"
+                    :id="NGSL_HELP_POPOVER_ID"
                     class="stats-help-popover"
                     role="tooltip"
                   >
-                    <dl class="stats-help-list">
-                      <div class="stats-help-item">
-                        <dt>NGSL</dt>
-                        <dd>{{ t('stats.ngsl.helpNgsl') }}</dd>
-                      </div>
-                      <div class="stats-help-item">
-                        <dt>BSL</dt>
-                        <dd>{{ t('stats.ngsl.helpBsl') }}</dd>
-                      </div>
-                      <div class="stats-help-item">
-                        <dt>TSL</dt>
-                        <dd>{{ t('stats.ngsl.helpTsl') }}</dd>
-                      </div>
-                      <div class="stats-help-item">
-                        <dt>NAWL</dt>
-                        <dd>{{ t('stats.ngsl.helpNawl') }}</dd>
-                      </div>
-                    </dl>
+                    <ul class="stats-help-list">
+                      <li class="stats-help-item">{{ t('stats.ngsl.helpNgsl') }}</li>
+                      <li class="stats-help-item">{{ t('stats.ngsl.helpBsl') }}</li>
+                      <li class="stats-help-item">{{ t('stats.ngsl.helpTsl') }}</li>
+                      <li class="stats-help-item">{{ t('stats.ngsl.helpNawl') }}</li>
+                    </ul>
                   </div>
                 </Transition>
               </div>
@@ -669,11 +670,18 @@
                 type="button"
                 class="icon-btn stats-table-toggle"
                 :class="{'is-active': quoteDonutRef?.showTable}"
+                :aria-pressed="Boolean(quoteDonutRef?.showTable)"
                 :aria-label="t('stats.chart.tableToggle')"
                 :title="t('stats.chart.tableToggle')"
                 @click="quoteDonutRef?.toggleTable()"
               >
-                <AppIcon :name="quoteDonutRef?.showTable ? 'chart-pie' : 'table'" :size="13" />
+                <component
+                  :is="quoteDonutRef?.showTable ? ChartPie : Table2"
+                  class="app-icon"
+                  :size="13"
+                  :stroke-width="1.85"
+                  aria-hidden="true"
+                />
               </button>
             </div>
             <InteractiveDonutChart
@@ -693,6 +701,7 @@
 <script setup lang="ts">
 import '../styles/stats.css';
 
+import {Activity, ChartPie, Flame, Info, Table2} from '@lucide/vue';
 import {onClickOutside, useIntersectionObserver} from '@vueuse/core';
 import {computed, ref, watch} from 'vue';
 import {
@@ -704,7 +713,8 @@ import {
   formatUpdatedYmdHm,
 } from '../composables/format';
 import {useI18n, type MessageKey} from '../composables/i18n';
-import {useStats} from '../composables/stats';
+import {scrollToElementById} from '../composables/motion';
+import {STATS_RANGE_LABEL_KEYS, useStats} from '../composables/stats';
 import {
   computeSparklineGeometry,
   type SparklineGeometry,
@@ -724,7 +734,7 @@ import ExamSkylineChart from './stats/ExamSkylineChart.vue';
 import HourOfDayChart from './stats/HourOfDayChart.vue';
 import InteractiveDonutChart, {type DonutChartDatum} from './stats/InteractiveDonutChart.vue';
 import NgslWaffleChart from './stats/NgslWaffleChart.vue';
-import PosTreemapChart from './stats/PosTreemapChart.vue';
+import PosPolarRoseChart from './stats/PosPolarRoseChart.vue';
 import RangeSelect from './stats/RangeSelect.vue';
 import StatsSkeleton from './stats/StatsSkeleton.vue';
 import TrendChart from './stats/TrendChart.vue';
@@ -743,7 +753,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   'range-change': [range: StatsRange];
   'lookup-word': [word: string];
-  'open-edition': [date: string];
   'explore-filter': [filter: {cefr?: string; tag?: string}];
 }>();
 
@@ -751,21 +760,6 @@ const ZONE_NAV_ITEMS: ReadonlyArray<{id: string; labelKey: MessageKey}> = [
   {id: 'stats-zone-usage', labelKey: 'stats.zone.telemetry'},
   {id: 'stats-corpus', labelKey: 'stats.zone.corpus'},
 ];
-
-const RANGE_LABEL_KEYS: Record<StatsRange, MessageKey> = {
-  '24h': 'stats.range.24h',
-  '3d': 'stats.range.3d',
-  '7d': 'stats.range.7d',
-  '14d': 'stats.range.14d',
-  '30d': 'stats.range.30d',
-  '90d': 'stats.range.90d',
-  '180d': 'stats.range.180d',
-  '1y': 'stats.range.1y',
-  today: 'stats.range.today',
-  week: 'stats.range.week',
-  month: 'stats.range.month',
-  year: 'stats.range.year',
-};
 
 const ENDPOINT_LABEL_KEYS: Record<StatsEndpointName, MessageKey> = {
   daily: 'stats.endpoint.daily',
@@ -828,10 +822,79 @@ const formatDonutRef = ref<InstanceType<typeof InteractiveDonutChart> | null>(nu
 const quoteDonutRef = ref<InstanceType<typeof InteractiveDonutChart> | null>(null);
 const selectedRadarCefr = ref<string | null>(null);
 const usageZoneRef = ref<HTMLElement | null>(null);
+const NGSL_HELP_POPOVER_ID = 'stats-ngsl-help-popover';
 const ngslHelpRef = ref<HTMLElement | null>(null);
 const ngslHelpOpen = ref<boolean>(false);
-onClickOutside(ngslHelpRef, () => {
+let ngslHelpPinned = false;
+let ngslHelpFocused = false;
+let ngslHelpPointerHandled = false;
+
+function closeNgslHelp(): void {
   ngslHelpOpen.value = false;
+  ngslHelpPinned = false;
+  ngslHelpFocused = false;
+  ngslHelpPointerHandled = false;
+}
+
+function onNgslHelpMouseEnter(): void {
+  ngslHelpOpen.value = true;
+}
+
+function onNgslHelpMouseLeave(): void {
+  ngslHelpPointerHandled = false;
+  if (!ngslHelpPinned && !ngslHelpFocused) {
+    ngslHelpOpen.value = false;
+  }
+}
+
+function onNgslHelpPointerDown(): void {
+  if (!ngslHelpOpen.value || (!ngslHelpPinned && !ngslHelpFocused)) {
+    ngslHelpPointerHandled = true;
+  }
+}
+
+function onNgslHelpPointerCancel(): void {
+  ngslHelpPointerHandled = false;
+}
+
+function onNgslHelpFocus(): void {
+  ngslHelpFocused = true;
+  ngslHelpOpen.value = true;
+}
+
+function onNgslHelpClick(): void {
+  if (ngslHelpPointerHandled) {
+    ngslHelpPointerHandled = false;
+    ngslHelpPinned = true;
+    ngslHelpOpen.value = true;
+    return;
+  }
+  if (ngslHelpOpen.value) {
+    closeNgslHelp();
+  } else {
+    ngslHelpPinned = true;
+    ngslHelpOpen.value = true;
+  }
+}
+
+function onNgslHelpEscape(event: KeyboardEvent): void {
+  if (!ngslHelpOpen.value) {
+    return;
+  }
+  event.stopPropagation();
+  closeNgslHelp();
+}
+
+function onNgslHelpFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget as Node | null;
+  if (next && ngslHelpRef.value?.contains(next)) {
+    return;
+  }
+  closeNgslHelp();
+}
+
+onClickOutside(ngslHelpRef, () => {
+  closeNgslHelp();
 });
 const corpusZoneRef = ref<HTMLElement | null>(null);
 
@@ -881,7 +944,7 @@ const displayedRange = computed<StatsRange>(
 );
 
 const activeRangeLabel = computed<string>(() =>
-  t(RANGE_LABEL_KEYS[displayedRange.value]),
+  t(STATS_RANGE_LABEL_KEYS[displayedRange.value]),
 );
 
 // KPI Micro-Visualizations
@@ -938,7 +1001,7 @@ const switchErrorText = computed<string>(() => {
   const failed = stats.failedRange.value;
   if (failed && payload.value) {
     return t('stats.error.rangeSwitchFailed', {
-      range: t(RANGE_LABEL_KEYS[failed]),
+      range: t(STATS_RANGE_LABEL_KEYS[failed]),
       detail,
     });
   }
@@ -1190,22 +1253,8 @@ async function onRetry(): Promise<void> {
   }
 }
 
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
-
 function scrollToSection(id: string): void {
   activeZone.value = id;
-  const el = document.getElementById(id);
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      block: 'start',
-    });
-  }
+  scrollToElementById(id, {block: 'start'});
 }
 </script>

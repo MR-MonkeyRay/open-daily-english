@@ -42,18 +42,21 @@
           :title="showTable ? t('stats.chart.chartToggle') : t('stats.chart.tableToggle')"
           @click="showTable = !showTable"
         >
-          <AppIcon :name="showTable ? 'chart-column' : 'table'" :size="14" />
+          <AppIcon v-if="showTable" name="chart-column" :size="14" />
+          <Table2 v-else class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
         </button>
       </div>
 
       <!-- 8 + 4 Asymmetric Split: Grouped Bar Canvas + Editorial Funnel Sidebar -->
       <div class="endpoint-domain-body">
-        <div v-if="!showTable" class="endpoint-canvas-wrap" :class="{'is-mobile-horiz': isNarrowMobile}" role="img" :aria-label="ariaSummary">
-          <Bar :data="chartData" :options="chartOptions" />
+        <template v-if="!showTable">
+          <div class="endpoint-canvas-wrap" :class="{'is-mobile-horiz': isNarrowMobile}" role="img" :aria-label="ariaSummary">
+            <Bar :data="chartData" :options="chartOptions" />
+          </div>
           <span class="sr-only">
             {{ visibleRows.map((r) => `${r.label}: ${r.formattedCount}`).join(' · ') }}
           </span>
-        </div>
+        </template>
 
         <div
           v-else
@@ -99,6 +102,7 @@
 </template>
 
 <script setup lang="ts">
+import {Table2} from '@lucide/vue';
 import {useMediaQuery} from '@vueuse/core';
 import {
   BarController,

@@ -8,6 +8,7 @@ import {
   extractLocalHour,
   formatCompact,
   formatComparisonWindow,
+  formatHonestPercent,
   formatHourLabel,
   formatInteger,
   formatPercent,
@@ -15,7 +16,6 @@ import {
   formatSeriesAxisLabel,
   formatSeriesLabels,
   formatSeriesTableLabel,
-  formatTimestamp,
 } from './format';
 
 describe('format composable', () => {
@@ -51,6 +51,17 @@ describe('format composable', () => {
     expect(formatPercent(Number.NaN, 'en')).toBe('—');
   });
 
+  it('formats honest percentages with <0.1% floor for tiny positive shares', () => {
+    expect(formatHonestPercent(0, 'en')).toBe('0%');
+    expect(formatHonestPercent(-0.05, 'zh-CN')).toBe('0%');
+    expect(formatHonestPercent(0.0004, 'en')).toBe('<0.1%');
+    expect(formatHonestPercent(0.0009, 'zh-CN')).toBe('<0.1%');
+    expect(formatHonestPercent(0.001, 'en')).toBe('0.1%');
+    expect(formatHonestPercent(0.254, 'zh-CN')).toBe('25.4%');
+    expect(formatHonestPercent(Number.NaN, 'en')).toBe('—');
+    expect(formatHonestPercent(Number.POSITIVE_INFINITY, 'zh-CN')).toBe('—');
+  });
+
   it('computes and formats signed percent changes, returning null when previous is null or 0', () => {
     expect(computePercentChange(100, null)).toBeNull();
     expect(computePercentChange(100, undefined)).toBeNull();
@@ -63,28 +74,6 @@ describe('format composable', () => {
     expect(formatPercentChange(12840, 11020, 'en')).toBe('+16.5%');
     expect(formatPercentChange(958, 1000, 'en')).toBe('-4.2%');
     expect(formatPercentChange(500, 500, 'zh-CN')).toBe('0%');
-  });
-
-  it('formats timestamps with an explicit timeZone and falls back safely on invalid input', () => {
-    const ts = '2026-12-06T02:05:00Z';
-    const zhShanghai = formatTimestamp(ts, 'zh-CN', 'Asia/Shanghai');
-    expect(zhShanghai).toContain('2026');
-    expect(zhShanghai).toContain('10:05');
-
-    const enShanghai = formatTimestamp(ts, 'en', 'Asia/Shanghai');
-    expect(enShanghai).toContain('2026');
-    expect(enShanghai).toContain('10:05');
-
-    const enUtc = formatTimestamp(ts, 'en', 'UTC');
-    expect(enUtc).toContain('02:05');
-
-    // Invalid timezone does not throw and still produces a formatted timestamp.
-    const fallbackTz = formatTimestamp(ts, 'en', 'Invalid/Timezone');
-    expect(fallbackTz).toContain('2026');
-
-    // Unparseable timestamp returns raw input; empty string stays empty.
-    expect(formatTimestamp('not-a-date', 'en', 'UTC')).toBe('not-a-date');
-    expect(formatTimestamp('   ', 'zh-CN', 'UTC')).toBe('');
   });
 
   it('formats axis and table labels for hour and day granularities', () => {

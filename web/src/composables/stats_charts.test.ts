@@ -10,7 +10,6 @@ import {
   computeMovingAverage,
   computeRadarGeometry,
   computeSparklineGeometry,
-  computeSquarifiedTreemap,
   computeWaffleAllocation,
 } from './stats_charts';
 
@@ -78,26 +77,6 @@ describe('stats_charts geometry & math engine', () => {
     expect(radar.vertices).toHaveLength(6);
     expect(radar.maxCount).toBe(240);
     expect(radar.polygonPoints.split(' ')).toHaveLength(6);
-  });
-
-  it('partitions Squarified Treemap cells covering 100% of total area', () => {
-    const cells = computeSquarifiedTreemap(
-      [
-        {id: 'n', label: 'n.', count: 4000, tone: 'accent'},
-        {id: 'adj', label: 'adj.', count: 2200, tone: 'tech'},
-        {id: 'v', label: 'v.', count: 1800, tone: 'brass'},
-        {id: 'adv', label: 'adv.', count: 600, tone: 'literary'},
-        {id: 'prep', label: 'prep.', count: 80, tone: 'slate'},
-      ],
-      100,
-      100,
-    );
-    expect(cells).toHaveLength(5);
-    const totalArea = cells.reduce((sum, c) => sum + c.w * c.h, 0);
-    expect(totalArea).toBeGreaterThan(9950);
-    expect(totalArea).toBeLessThan(10050);
-    expect(cells[0]!.tier).toBe('lg');
-    expect(cells[4]!.tier).toBe('sm');
   });
 
   it('allocates exact 100 waffle tiles with a 1-tile floor for small positive tiers', () => {

@@ -37,12 +37,8 @@ describe('WordCard.vue', () => {
     expect(badge.exists()).toBe(true);
     expect(wrapper.find('.meta-badge-cefr').exists()).toBe(false);
     expect(badge.text()).toContain('CEFR B1 · 推断');
-    expect(badge.attributes('title')).toBe(
-      '等级根据词频、柯林斯星级和考试标签推断，非官方标注',
-    );
-    expect(badge.find('.sr-only').text()).toContain(
-      '等级根据词频、柯林斯星级和考试标签推断，非官方标注',
-    );
+    expect(badge.attributes('title')).toBe('推断等级，非官方标注');
+    expect(badge.find('.sr-only').text()).toContain('推断等级，非官方标注');
     wrapper.unmount();
   });
 
