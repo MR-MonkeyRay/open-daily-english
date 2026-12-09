@@ -157,6 +157,11 @@ func NormalizeTags(raw, tier string) *string {
 
 // SHA1Hex returns the stable corpus key for the trimmed, lowercased input.
 func SHA1Hex(text string) string {
-	digest := sha1.Sum([]byte(pystr.Lower(pystr.Strip(text))))
+	digest := SHA1Digest(text)
 	return hex.EncodeToString(digest[:])
+}
+
+// SHA1Digest returns the binary form of the stable corpus key.
+func SHA1Digest(text string) [20]byte {
+	return sha1.Sum([]byte(pystr.Lower(pystr.Strip(text))))
 }

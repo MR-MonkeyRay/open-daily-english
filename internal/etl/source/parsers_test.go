@@ -389,7 +389,10 @@ func TestTextParsersRejectOversizedPhysicalLines(t *testing.T) {
 }
 
 func TestKaikkiPhysicalLineLimit(t *testing.T) {
-	t.Cleanup(func() { kaikkiLineLimit = 256 << 20 })
+	if kaikkiLineLimit != 64<<20 {
+		t.Fatalf("default Kaikki line limit = %d, want 64 MiB", kaikkiLineLimit)
+	}
+	t.Cleanup(func() { kaikkiLineLimit = 64 << 20 })
 	kaikkiLineLimit = 8192
 	// A blank line at the limit must pass; a larger one must fail even
 	// though it would otherwise be skipped without attempting to decode it.
@@ -418,9 +421,12 @@ func TestKaikkiPhysicalLineLimit(t *testing.T) {
 }
 
 func TestManyThingsZIPLimits(t *testing.T) {
+	if manyThingsZIPBytes != 128<<20 {
+		t.Fatalf("default ManyThings ZIP limit = %d, want 128 MiB", manyThingsZIPBytes)
+	}
 	t.Cleanup(func() {
 		manyThingsZIPEntries = 10_000
-		manyThingsZIPBytes = 1 << 30
+		manyThingsZIPBytes = 128 << 20
 	})
 	const line = "This is a useful example.\t这是个有用的例子。\n"
 	manyThingsZIPEntries = 1
@@ -470,21 +476,12 @@ func TestManyThingsZIPLimits(t *testing.T) {
 }
 
 func TestKaikkiDuplicateKeysReplacePreviousValues(t *testing.T) {
-	for _, tc := range []struct {
-		name, input string
-		want        map[string]any
-	}{
-		{"replace object", `{"a":{"x":1},"a":{"y":2}}`, map[string]any{"a": map[string]any{"y": float64(2)}}},
-		{"array to object", `{"a":[1],"a":{"y":2}}`, map[string]any{"a": map[string]any{"y": float64(2)}}},
-		{"string to number", `{"a":"s","a":5}`, map[string]any{"a": float64(5)}},
-		{"nested object to array", `{"s":[{"k":{"x":1},"k":[2]}]}`, map[string]any{"s": []any{map[string]any{"k": []any{float64(2)}}}}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := decodeKaikkiObject([]byte(tc.input))
-			if err != nil || !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("decoded = %#v, error = %v, want %#v", got, err, tc.want)
-			}
-		})
+	got, err := kaikkiWord([]byte(`{"lang_code":"en","word":123,"word":"orbit","WORD":"other",
+		"sounds":[{"ipa":"/old/"}],"sounds":[{"ipa":"/first/","ipa":null},{"ipa":"/last/"}],
+		"senses":[{"glosses":["old"],"glosses":["new"]}]}`))
+	if err != nil || got.Word != "orbit" || got.IPAUK == nil || *got.IPAUK != "/last/" ||
+		len(got.Senses) != 1 || got.Senses[0].EN == nil || *got.Senses[0].EN != "new" {
+		t.Fatalf("word = %+v, error = %v", got, err)
 	}
 }
 
@@ -507,9 +504,27 @@ func TestKaikkiJSONDecodingCompatibility(t *testing.T) {
 			}
 		})
 	}
-	got, err := decodeKaikkiObject([]byte(`{"paired":"\ud83d\ude00","rounded":9007199254740993,"tiny":1e-400}   `))
-	want := map[string]any{"paired": "😀", "rounded": float64(9007199254740992), "tiny": float64(0)}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("decoded = %#v, error = %v, want %#v", got, err, want)
+	got, err := kaikkiWord([]byte(`{"lang_code":"en","word":"orbit","rounded":9007199254740993,
+		"sounds":[{"ipa":1e-400}],"senses":[{"glosses":["\ud83d\ude00"]}]}   `))
+	if err != nil || got.IPAUK != nil || len(got.Senses) != 1 || got.Senses[0].EN == nil || *got.Senses[0].EN != "😀" {
+		t.Fatalf("word = %+v, error = %v", got, err)
+	}
+}
+
+func TestKaikkiLexicalValueShapes(t *testing.T) {
+	const prefix = `{"lang_code":"en","word":"orbit",`
+	for _, body := range []string{
+		`"sounds":{},"sounds": {"ipa":"/new/"},"senses":[{"glosses":["ok"]}]}`,
+		`"sounds":[{"ipa":"/orb/","tags":[null]}],"senses":[{"glosses":["ok"]}]}`,
+		`"sounds":[null],"senses":[{"glosses":["ok"]}]}`,
+		`"translations":[{"code":{}}],"senses":[{"glosses":["ok"]}]}`,
+	} {
+		if _, err := kaikkiWord([]byte(prefix + body)); err == nil {
+			t.Errorf("invalid lexical shape accepted: %s", body)
+		}
+	}
+	got, err := kaikkiWord([]byte(prefix + `"senses":{"glosses":["old"]},"senses":[{"glosses":"🌍x"}]}`))
+	if err != nil || len(got.Senses) != 1 || got.Senses[0].EN == nil || *got.Senses[0].EN != "🌍" {
+		t.Fatalf("word = %+v, error = %v", got, err)
 	}
 }
