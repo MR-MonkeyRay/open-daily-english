@@ -498,7 +498,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 
 - **强 `ETag` 与 `304 Not Modified`**：所有非 `no-store` 的成功响应均对 `Content-Type + "\x00" + 渲染字节流` 计算 SHA-256 强 `ETag`（不同格式、投影或 `theme` 各自独立）。`If-None-Match`（支持多标签列表、剥离 `W/` 弱前缀比较及 `*`）命中时返回无消息体的 `304 Not Modified`，保留 `ETag`、`Cache-Control`、`Vary: Accept, Accept-Encoding` 并移除 `Content-Type`，且不计入 `/api/v1/stats`。
 - **双层单 IP 速率限制**：
-  1. **前置 Nginx 网关（默认启用）**：对 `/api/*` 与 `/livez`、`/readyz`、`/healthz` 执行单 IP `25 req/s`、突发 `50`（`nodelay`）限流；超限返回 `429`（`Retry-After: 1`，`detail: "rate limit exceeded at gateway; respect Retry-After"`）。
+  1. **前置 Nginx 网关（默认启用）**：词典模糊搜索（精确路径 `/api/v1/dictionary`）单 IP `5 req/s`、突发 `10`；精确查词 `/api/v1/dictionary/{word}` 与其余 `/api/*`、`/livez`、`/readyz`、`/healthz` 共用单 IP `25 req/s`、突发 `50`。两档均使用 `nodelay`；超限返回 `429`（`Retry-After: 1`，`detail: "rate limit exceeded at gateway; respect Retry-After"`）。
   2. **Go 应用层令牌桶（默认关闭）**：直连暴露 `api-server` 时可设 `security.rate_limit.enabled: true`（默认 `25 req/s`、突发 `50`，探针与 `/metrics` 豁免）；超限返回 `Retry-After` 与 `detail: "rate limit exceeded; respect Retry-After"`。
 
 ## 6. 错误处理（RFC 9457）

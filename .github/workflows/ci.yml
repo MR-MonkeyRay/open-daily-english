@@ -3,9 +3,8 @@ name: CI & Release
 on:
   push:
     branches:
-      - '**'
-    tags-ignore:
-      - '**'
+      - main
+      - develop
   pull_request:
     branches:
       - main
@@ -94,34 +93,52 @@ jobs:
           YAML
           )
 
-      - name: Run Go unit and live database integration tests
+      - name: Run API live database integration tests
         env:
           TEST_MYSQL_PORT: '3306'
-        run: |
-          go test -v -race -coverprofile=coverage.out ./...
-          go tool cover -func=coverage.out | tail -n 5
+        run: go test -v -race -count=1 ./cmd/api-server ./internal/handler ./internal/store
 
       - name: Run Go ETL tests on a disposable database
         env:
           TEST_MYSQL_PORT: '3306'
           TEST_MYSQL_DB: ode_go_test
         # Live ETL packages reset tables in this shared schema; run serially.
-        run: go test -race -p 1 -count=1 ./internal/etl/... ./cmd/ode-etl/...
+        run: go test -race -p 1 -count=1 ./internal/etl/publish ./internal/etl/pipeline ./cmd/ode-etl
+
+  go-unit:
+    name: Go Unit Tests & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test Go packages and report coverage
+        run: |
+          go test -race -coverprofile=coverage.out ./cmd/... ./internal/...
+          go tool cover -func=coverage.out | tail -n 5
 
       - name: Build Go binaries
         run: |
           ./build/build.sh api
           ./build/build.sh etl
-          ./bin/api-server --version
+          ./bin/api-server -version
           ./bin/ode-etl --version
 
   version-check:
-    name: Release Version Consistency
+    name: Release Checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
       - run: build/check-version.sh
+      - run: bash build/check-version.test.sh
+      - run: bash build/release-image.test.sh
 
   go-lint:
     name: Go Formatting, Vet & Lint
@@ -203,6 +220,7 @@ jobs:
     name: Compose Stack Smoke Test
     needs:
       - backend-ci
+      - go-unit
       - frontend-ci
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -227,12 +245,80 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Build local Compose images
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build local api-server image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: build/package/Dockerfile.api
+          load: true
+          tags: ghcr.io/mr-monkeyray/open-daily-english/api-server:${{ env.ODE_VERSION }}
+          cache-from: type=gha,scope=compose-api-server
+          cache-to: type=gha,mode=max,scope=compose-api-server
+
+      - name: Build local web-gateway image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: build/package/Dockerfile.web
+          load: true
+          tags: ghcr.io/mr-monkeyray/open-daily-english/web-gateway:${{ env.ODE_VERSION }}
+          cache-from: type=gha,scope=compose-web-gateway
+          cache-to: type=gha,mode=max,scope=compose-web-gateway
+
+      - name: Set up Trivy once for both images
+        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with:
+          version: v0.70.0
+
+      - name: Scan api-server image for fixable high and critical vulnerabilities
+        id: scan-api
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/mr-monkeyray/open-daily-english/api-server:${{ env.ODE_VERSION }}
+          scan-type: image
+          scanners: vuln
+          ignore-unfixed: 'true'
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          skip-setup-trivy: 'true'
+
+      - name: Scan web-gateway image for fixable high and critical vulnerabilities
+        if: success() || steps.scan-api.outcome == 'failure'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/mr-monkeyray/open-daily-english/web-gateway:${{ env.ODE_VERSION }}
+          scan-type: image
+          scanners: vuln
+          ignore-unfixed: 'true'
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          skip-setup-trivy: 'true'
+          cache: 'false'
+
+      - name: Verify gateway image files, ownership and permissions
         working-directory: .
         run: |
-          registry=ghcr.io/mr-monkeyray/open-daily-english
-          docker build -f build/package/Dockerfile.api -t "$registry/api-server:$ODE_VERSION" .
-          docker build -f build/package/Dockerfile.web -t "$registry/web-gateway:$ODE_VERSION" .
+          docker run --rm --entrypoint sh "ghcr.io/mr-monkeyray/open-daily-english/web-gateway:$ODE_VERSION" -eu -c '
+            # Check the entire served and configuration trees, not just entrypoints.
+            bad="$(find /usr/share/nginx/html /etc/nginx \
+              \( -type d ! -perm 0755 -o -type f ! -perm 0644 -o ! -user root -o ! -group root \) -print)"
+            if [ -n "$bad" ]; then
+              printf "%s\n" "$bad" >&2
+              exit 1
+            fi
+            for file in /usr/share/nginx/html/index.html /usr/share/nginx/html/openapi.yaml /etc/nginx/nginx.conf; do
+              test -r "$file"
+              test ! -w "$file"
+            done
+            for dir in /var/cache/nginx /var/log/nginx; do
+              test "$(stat -c "%u:%g" "$dir")" = "1000:1000"
+              test -w "$dir"
+            done
+            test -w /tmp
+          '
 
       - name: Verify ETL image files, ownership and permissions
         working-directory: .
@@ -328,6 +414,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json
+          from urllib.error import HTTPError
           from urllib.request import Request, urlopen
 
           def get(path):
@@ -337,6 +424,15 @@ jobs:
                   assert response.status == 200, f'{path}: HTTP {response.status}'
                   assert response.geturl() == url, f'{path}: unexpected redirect to {response.geturl()}'
                   return response.headers, response.read()
+
+          headers, _ = get('/openapi.yaml')
+          assert headers.get_content_type() == 'application/yaml', headers
+          try:
+              get('/metrics')
+          except HTTPError as err:
+              assert err.code == 404, err.code
+          else:
+              raise AssertionError('/metrics: expected 404')
 
           _, body = get('/livez')
           assert json.loads(body)['status'] == 'ok', 'livez: expected ok'
@@ -379,6 +475,13 @@ jobs:
           assert second["dataset_version"] == first_version, (first, second)
           PY
 
+      - name: Verify final usage statistics flush
+        run: |
+          set -euo pipefail
+          docker compose stop api-server
+          docker compose run --rm --no-deps --entrypoint cat api-server /var/lib/open-daily-english/stats.json |
+            python3 -c 'import json, sys; data = json.load(sys.stdin); assert data["schema_version"] == 1 and sum(hour["requests"][0][0] for hour in data["hours"].values()) >= 1'
+
       - name: Print Compose logs
         if: failure()
         run: docker compose logs --no-color
@@ -391,6 +494,7 @@ jobs:
     name: Release Packages & Push GHCR Images (main only)
     needs:
       - backend-ci
+      - go-unit
       - frontend-ci
       - version-check
       - go-lint
@@ -439,64 +543,78 @@ jobs:
           commit_short="$(git rev-parse --short=12 HEAD)"
           build_time="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 
+          is_prerelease=false
+          if [[ "${ver}" == *-* ]]; then
+            is_prerelease=true
+          fi
+
           tag_exists=false
           tag_sha=""
-          if git ls-remote --exit-code --tags origin "refs/tags/${ver}" >/dev/null 2>&1; then
+          # No matching ref is a successful empty result. Transport failures are fatal.
+          tag_ref="$(git ls-remote --tags origin "refs/tags/${ver}")"
+          if [[ -n "${tag_ref}" ]]; then
             tag_exists=true
             git fetch --quiet --force origin "refs/tags/${ver}:refs/tags/${ver}"
             tag_sha="$(git rev-parse "refs/tags/${ver}^{commit}")"
           fi
 
-          release_exists=false
-          if gh release view "${ver}" >/dev/null 2>&1; then
-            release_exists=true
+          release_exists=true
+          if ! result="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${ver}" --silent 2>&1)"; then
+            case "${result}" in
+              *'(HTTP 404)'*) release_exists=false ;;
+              *) echo "${result}" >&2; exit 1 ;;
+            esac
           fi
 
-          images_exist=true
-          for svc in api-server web-gateway; do
-            if ! docker buildx imagetools inspect "ghcr.io/${image_ns}/${svc}:${ver}" >/dev/null 2>&1; then
-              images_exist=false
-              break
-            fi
-          done
+          source build/release-image.sh
+          api_image_exists=false
+          web_image_exists=false
+          api_digest="$(image_digest "ghcr.io/${image_ns}/api-server:${ver}")"
+          web_digest="$(image_digest "ghcr.io/${image_ns}/web-gateway:${ver}")"
+          if [[ -n "${api_digest}" ]]; then
+            api_image_exists=true
+          fi
+          if [[ -n "${web_digest}" ]]; then
+            web_image_exists=true
+          fi
 
           {
             echo "version=${ver}"
             echo "image_ns=${image_ns}"
             echo "commit_short=${commit_short}"
             echo "build_time=${build_time}"
+            echo "is_prerelease=${is_prerelease}"
+            echo "tag_exists=${tag_exists}"
+            echo "release_exists=${release_exists}"
+            echo "api_image_exists=${api_image_exists}"
+            echo "web_image_exists=${web_image_exists}"
           } >> "${GITHUB_OUTPUT}"
 
-          if [[ "${tag_exists}" == "true" && "${release_exists}" == "true" && "${images_exist}" == "true" ]]; then
+          echo "Release ${ver}: prerelease=${is_prerelease}, tag=${tag_exists}, release=${release_exists}, api_image=${api_image_exists}, web_image=${web_image_exists}"
+          echo "tag_matches_head=$([[ "${tag_sha}" == "${head_sha}" ]] && echo true || echo false)" >> "${GITHUB_OUTPUT}"
+
+          if [[ "${tag_exists}" == true && "${release_exists}" == true && "${api_image_exists}" == true && "${web_image_exists}" == true ]]; then
             echo "should_publish=false" >> "${GITHUB_OUTPUT}"
-            echo "Version ${ver} is already tagged, released, and pushed to GHCR; passing."
-            {
-              echo "### Release Check Passed (No-Op)"
-              echo "- Version \`${ver}\` already has Git tag, GitHub Release packages, and GHCR images (\`ghcr.io/${image_ns}/*:${ver}\`)."
-            } >> "${GITHUB_STEP_SUMMARY}"
-          elif [[ "${tag_exists}" == "true" && "${tag_sha}" != "${head_sha}" ]]; then
-            # Never rebuild or overwrite artifacts of a released version from another commit.
-            echo "::error::Tag ${ver} points to ${tag_sha}, but this run is at ${head_sha}; artifacts are incomplete (release_exists=${release_exists}, images_exist=${images_exist}). Bump VERSION, or repair the release from the tagged commit."
-            {
-              echo "### Release Check Failed"
-              echo "- Tag \`${ver}\` points to \`${tag_sha}\`, but this run is at \`${head_sha}\`."
-              echo "- Missing artifacts were not rebuilt from a different commit (release_exists=${release_exists}, images_exist=${images_exist})."
-            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "Version ${ver} is already tagged, released, and pushed to GHCR; passing." >> "${GITHUB_STEP_SUMMARY}"
+          elif [[ "${tag_exists}" == true && "${tag_sha}" != "${head_sha}" ]]; then
+            echo "::error::Tag ${ver} points to ${tag_sha}, but this run is at ${head_sha} and artifacts are incomplete. Bump VERSION, or repair the release from the tagged commit."
+            exit 1
+          elif [[ "${tag_exists}" == false && ( "${release_exists}" == true || "${api_image_exists}" == true || "${web_image_exists}" == true ) ]]; then
+            echo "::error::Version ${ver} has published artifacts but no Git tag. Verify their source commit and restore the tag before retrying."
             exit 1
           else
             echo "should_publish=true" >> "${GITHUB_OUTPUT}"
-            echo "Publishing version ${ver} (tag_exists=${tag_exists}, release_exists=${release_exists}, images_exist=${images_exist})."
           fi
 
       - name: Set up Go for release packaging
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.release_exists == 'false'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node.js 26 LTS for release packaging
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.release_exists == 'false'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
@@ -504,14 +622,15 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Build release distribution archives
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.release_exists == 'false'
         env:
           VERSION: ${{ steps.check.outputs.version }}
           GIT_COMMIT: ${{ steps.check.outputs.commit_short }}
+          BUILD_TIME: ${{ steps.check.outputs.build_time }}
         run: ./build/build.sh package
 
       - name: Verify the schema and migrations in both Linux release archives
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.release_exists == 'false'
         env:
           VERSION: ${{ steps.check.outputs.version }}
         run: |
@@ -525,15 +644,32 @@ jobs:
           done
 
       - name: Set up QEMU for multi-platform builds
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && (steps.check.outputs.api_image_exists == 'false' || steps.check.outputs.web_image_exists == 'false')
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        if: steps.check.outputs.should_publish == 'true'
+        if: >-
+          (steps.check.outputs.should_publish == 'true' &&
+           (steps.check.outputs.api_image_exists == 'false' || steps.check.outputs.web_image_exists == 'false')) ||
+          (steps.check.outputs.is_prerelease == 'false' &&
+           (steps.check.outputs.should_publish == 'true' || steps.check.outputs.tag_matches_head == 'true'))
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      # Reserve the source commit before pushing either version image so
+      # an interrupted release cannot be completed from a different commit.
+      - name: Create Git tag
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.tag_exists == 'false'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${VERSION}" -m "Release ${VERSION}"
+          git push origin "refs/tags/${VERSION}"
+
       - name: Build and push api-server image to GHCR
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.api_image_exists == 'false'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -546,12 +682,11 @@ jobs:
             BUILD_TIME=${{ steps.check.outputs.build_time }}
           tags: |
             ghcr.io/${{ steps.check.outputs.image_ns }}/api-server:${{ steps.check.outputs.version }}
-            ghcr.io/${{ steps.check.outputs.image_ns }}/api-server:latest
           cache-from: type=gha,scope=api-server
           cache-to: type=gha,mode=max,scope=api-server
 
       - name: Build and push web-gateway image to GHCR
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.web_image_exists == 'false'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -563,30 +698,78 @@ jobs:
             GIT_COMMIT=${{ steps.check.outputs.commit_short }}
           tags: |
             ghcr.io/${{ steps.check.outputs.image_ns }}/web-gateway:${{ steps.check.outputs.version }}
-            ghcr.io/${{ steps.check.outputs.image_ns }}/web-gateway:latest
           cache-from: type=gha,scope=web-gateway
           cache-to: type=gha,mode=max,scope=web-gateway
 
-      - name: Create Git tag and publish GitHub Release packages
-        if: steps.check.outputs.should_publish == 'true'
+      - name: Promote both stable version images to latest
+        id: promote
+        if: >-
+          steps.check.outputs.is_prerelease == 'false' &&
+          (steps.check.outputs.should_publish == 'true' || steps.check.outputs.tag_matches_head == 'true')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_EXISTS: ${{ steps.check.outputs.release_exists }}
+          VERSION: ${{ steps.check.outputs.version }}
+          IMAGE_NS: ${{ steps.check.outputs.image_ns }}
+        run: |
+          set -euo pipefail
+          # A historical retry may repair versioned artifacts but must not move
+          # latest backwards. A completed release may reconcile its floating tags
+          # only while it is the latest stable GitHub Release.
+          stable=""
+          if ! result="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name 2>&1)"; then
+            case "${result}" in
+              *'(HTTP 404)'*) ;;
+              *) echo "${result}" >&2; exit 1 ;;
+            esac
+          else
+            stable="${result}"
+          fi
+          if [[ "${RELEASE_EXISTS}" == true && "${stable}" != "${VERSION}" ]]; then
+            echo "Leaving latest unchanged; ${VERSION} is not the latest stable release."
+            exit 0
+          fi
+          if [[ "${stable}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+             [[ "${stable}" != "${VERSION}" && "$(printf '%s\n' "${stable}" "${VERSION}" | sort -V | tail -n1)" == "${stable}" ]]; then
+            echo "historical=true" >> "${GITHUB_OUTPUT}"
+            echo "Leaving latest unchanged; ${stable} is newer than ${VERSION}."
+            exit 0
+          fi
+
+          api="ghcr.io/${IMAGE_NS}/api-server"
+          web="ghcr.io/${IMAGE_NS}/web-gateway"
+          source build/release-image.sh
+          # Resolve both manifests before moving either latest tag. The two
+          # repositories still require separate, retryable tag updates.
+          api_digest="$(docker buildx imagetools inspect "${api}:${VERSION}" --format '{{.Manifest.Digest}}')"
+          web_digest="$(docker buildx imagetools inspect "${web}:${VERSION}" --format '{{.Manifest.Digest}}')"
+          api_latest="$(image_digest "${api}:latest")"
+          web_latest="$(image_digest "${web}:latest")"
+          if [[ "${api_latest}" != "${api_digest}" ]]; then
+            docker buildx imagetools create --tag "${api}:latest" "${api}@${api_digest}"
+          fi
+          if [[ "${web_latest}" != "${web_digest}" ]]; then
+            docker buildx imagetools create --tag "${web}:latest" "${web}@${web_digest}"
+          fi
+
+      # Publish the release last, so retries after a partial stable promotion
+      # still run the promotion step without rebuilding either version image.
+      - name: Publish GitHub Release packages
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.release_exists == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.check.outputs.version }}
+          IS_PRERELEASE: ${{ steps.check.outputs.is_prerelease }}
+          IS_HISTORICAL: ${{ steps.promote.outputs.historical }}
         run: |
           set -euo pipefail
-          if ! git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" >/dev/null 2>&1; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -a "${VERSION}" -m "Release ${VERSION}"
-            git push origin "refs/tags/${VERSION}"
+          flags=()
+          if [[ "${IS_PRERELEASE}" == true ]]; then
+            flags+=(--prerelease)
+          elif [[ "${IS_HISTORICAL}" == true ]]; then
+            flags+=(--latest=false)
           fi
-
-          if gh release view "${VERSION}" >/dev/null 2>&1; then
-            gh release edit "${VERSION}" --title "${VERSION}"
-            gh release upload "${VERSION}" dist/* --clobber
-          else
-            gh release create "${VERSION}" dist/* \
-              --verify-tag \
-              --title "${VERSION}" \
-              --generate-notes
-          fi
+          gh release create "${VERSION}" dist/* \
+            --verify-tag \
+            --title "${VERSION}" \
+            --generate-notes "${flags[@]}"

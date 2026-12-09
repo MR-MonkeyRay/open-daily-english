@@ -13,9 +13,11 @@ name: open-daily-english
 #   例如 `ODE_VERSION=v0.2.0 docker compose up -d`；升级到最新版本执行 `docker compose pull` 后再 `docker compose up -d`
 #
 # 快速启动步骤（先按 README 执行数据库授权，再在 deployments/ 目录下执行）：
-#   cp configs/api.example.yaml configs/api.yaml
-#   cp configs/etl.example.yaml configs/etl.yaml
-#   # 修改两个配置文件中的数据库连接信息与密码
+#   install -m 600 configs/api.example.yaml configs/api.yaml
+#   install -m 600 configs/etl.example.yaml configs/etl.yaml
+#   # 修改两个配置文件中的数据库连接信息与密码，再限制配置文件权限：
+#   sudo chown 1000:1000 configs/api.yaml configs/etl.yaml
+#   sudo chmod 600 configs/api.yaml configs/etl.yaml
 #   mkdir -p data/api data/etl
 #   sudo chown -R 1000:1000 data/api data/etl
 #   docker compose up -d
@@ -33,6 +35,16 @@ services:
     user: "1000:1000"
     # 重启策略（可选值：unless-stopped | always | on-failure | "no"）
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    # 可按部署规模设置 mem_limit；需为常驻 API 与 ETL 子进程预留足够内存，默认不设上限。
     # HTTP 排空（默认 8s）与 ETL 中断清理（最多 15s）并行开始，排空后另有最多 3s 的统计刷盘
     stop_grace_period: 30s
     network_mode: host
@@ -50,6 +62,15 @@ services:
     container_name: open-daily-english-web-gateway
     user: "1000:1000"
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
     network_mode: host
     depends_on:
       api-server:

@@ -3,7 +3,7 @@
 # Copyright 2026 Open Daily English Authors
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# Checks OpenAPI and package.json against VERSION, and that every Compose image
+# Checks OpenAPI, web manifests, and API docs against VERSION, and that every Compose image
 # defaults to the latest tag while staying overridable through ODE_VERSION.
 
 set -euo pipefail
@@ -31,11 +31,35 @@ check_version() {
   fi
 }
 
-openapi_version="$(sed -n '/^info:[[:space:]]*$/,/^[^[:space:]#]/ s/^  version:[[:space:]]*//p' api/openapi.yaml)"
+openapi_version="$(sed -n '/^info:[[:space:]]*$/,/^[^[:space:]#]/ {
+  /^  version:[[:space:]]*/ {
+    s/^  version:[[:space:]]*//
+    s/[[:space:]]*$//
+    p
+  }
+}' api/openapi.yaml)"
+case "${openapi_version}" in
+  \"*\")
+    openapi_version="${openapi_version#\"}"
+    openapi_version="${openapi_version%\"}"
+    ;;
+  \'*\')
+    openapi_version="${openapi_version#\'}"
+    openapi_version="${openapi_version%\'}"
+    ;;
+esac
 check_version 'api/openapi.yaml info.version' "${openapi_version}"
 
-web_version="$(python3 -c 'import json, sys; print(json.load(sys.stdin).get("version", ""))' < web/package.json)"
+web_version="$(node -p 'require("./web/package.json").version ?? ""')"
 check_version 'web/package.json version' "${web_version}"
+lock_version="$(node -p 'require("./web/package-lock.json").version ?? ""')"
+check_version 'web/package-lock.json version' "${lock_version}"
+lock_root_version="$(node -p 'require("./web/package-lock.json").packages?.[""]?.version ?? ""')"
+check_version 'web/package-lock.json packages[""].version' "${lock_root_version}"
+
+# shellcheck disable=SC2016  # Match the Markdown backticks literally.
+docs_version="$(sed -n 's/^本文档定义 Open Daily English \*\*`v\([^`]*\)`\*\*.*/\1/p' docs/api.md)"
+check_version 'docs/api.md public API version' "${docs_version}"
 
 # Every Compose image tracks the latest release by default; ODE_VERSION pins one.
 # shellcheck disable=SC2016  # The pattern matches a literal ${ODE_VERSION:-latest} in the Compose file.
@@ -47,4 +71,4 @@ if [[ "${compose_latest}" -ne "${compose_images}" ]]; then
   exit 1
 fi
 
-printf 'Release version %s matches OpenAPI and web/package.json; Compose images default to latest.\n' "${release_version}"
+printf 'Release version %s matches OpenAPI, web manifests, and API docs; Compose images default to latest.\n' "${release_version}"

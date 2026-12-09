@@ -33,7 +33,11 @@ paths:
       responses:
         '200':
           description: API process is serving requests
-          headers: &noStoreHeaders
+          headers: &probeHeaders
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
             Cache-Control:
               schema:
                 type: string
@@ -47,7 +51,7 @@ paths:
                   status:
                     const: ok
         '429':
-          $ref: '#/components/responses/RateLimitedResponse'
+          $ref: '#/components/responses/GatewayRateLimitedResponse'
           description: Liveness probe throttled by Nginx; Go does not rate-limit probes.
 
   /readyz:
@@ -60,7 +64,7 @@ paths:
       responses: &readinessResponses
         '200':
           description: Healthy API server and active dataset version
-          headers: *noStoreHeaders
+          headers: *probeHeaders
           content:
             application/json:
               schema:
@@ -79,10 +83,10 @@ paths:
                     type: string
                     example: Asia/Shanghai
         '429':
-          $ref: '#/components/responses/RateLimitedResponse'
+          $ref: '#/components/responses/GatewayRateLimitedResponse'
           description: Readiness probe throttled by Nginx; Go does not rate-limit probes.
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/ProbeProblemResponse'
           description: Dataset Not Ready (no snapshot, version zero, no words, or no quotes) or Database Unavailable.
 
   /healthz:
@@ -106,6 +110,13 @@ paths:
         '200':
           description: Service capability metadata (Cache-Control is public, max-age=60)
           headers:
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
             Cache-Control:
               schema:
                 type: string
@@ -162,6 +173,13 @@ paths:
         '200':
           description: Public statistics (Cache-Control is public, max-age=300)
           headers: &shortCacheHeaders
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
             Cache-Control:
               schema:
                 type: string
@@ -209,6 +227,13 @@ paths:
         '200':
           description: Daily edition rendered in negotiated format
           headers:
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
             Cache-Control:
               description: >-
                 public, max-age=<rollover> for today; public, max-age=86400, immutable
@@ -419,6 +444,13 @@ paths:
         '200':
           description: Sampled lexical entries
           headers: &randomHeaders
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
             Cache-Control:
               description: no-store when unseeded; public, max-age=86400 when a nonempty trimmed seed is supplied.
               schema:
@@ -617,6 +649,13 @@ paths:
         '200':
           description: Matched lexical card (Cache-Control is public, max-age=86400)
           headers:
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
             Cache-Control:
               schema:
                 type: string
@@ -719,10 +758,51 @@ components:
       schema:
         type: string
 
+  headers:
+    X-Request-ID:
+      description: Request correlation ID set by Go or by the gateway for a gateway-generated 429.
+      schema:
+        type: string
+    X-Service-Version:
+      description: Running Go API service version (vMAJOR.MINOR.PATCH).
+      schema:
+        type: string
+    X-Dataset-Version:
+      description: Active in-memory dataset version. Omitted before a snapshot is initialized.
+      schema:
+        type: integer
+        minimum: 0
+    X-Server-Timezone:
+      description: IANA name of the timezone used by the Go API.
+      schema:
+        type: string
+    RateLimit-Limit:
+      description: Token bucket capacity. Present only on business-route responses from Go when its rate limiter is enabled (off by default).
+      schema:
+        type: integer
+        minimum: 1
+    RateLimit-Remaining:
+      description: Remaining whole tokens. Present only on business-route responses from Go when its rate limiter is enabled (off by default).
+      schema:
+        type: integer
+        minimum: 0
+    RateLimit-Reset:
+      description: Seconds until a token is available, with a minimum of 1. Present only on business-route responses from Go when its rate limiter is enabled (off by default).
+      schema:
+        type: integer
+        minimum: 1
+
   responses:
     NotModifiedResponse:
       description: Selected representation is unchanged (no response body).
       headers:
+        X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+        X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+        X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+        X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+        RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+        RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+        RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
         ETag:
           schema:
             type: string
@@ -740,7 +820,14 @@ components:
         X-Request-ID, both exposed to cross-origin scripts, but not the other
         API response headers.
       headers:
-        Retry-After:
+        X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+        X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+        X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+        X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+        RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+        RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+        RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
+        Retry-After: &retryAfterHeader
           description: Seconds to wait. Nginx always sets this to 1.
           schema:
             type: integer
@@ -749,9 +836,36 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
+    GatewayRateLimitedResponse:
+      description: Probe throttled by Nginx; Go does not rate-limit probes.
+      headers:
+        X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+        Retry-After: *retryAfterHeader
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProbeProblemResponse:
+      description: Readiness probe failed
+      headers: *probeHeaders
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
     DatasetNotReadyResponse:
       description: Dataset Not Ready (no snapshot, version zero, no words, or no quotes).
-      headers: *noStoreHeaders
+      headers: &noStoreHeaders
+        X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+        X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+        X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+        X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+        RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+        RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+        RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
       content:
         application/problem+json:
           schema:

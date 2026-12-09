@@ -20,6 +20,10 @@ bin/
 dist/
 coverage.out
 
+# Go test sources and fixtures
+**/*_test.go
+internal/etl/testdata/
+
 # Frontend local node_modules, test suites, and Vite output
 web/node_modules
 web/dist
