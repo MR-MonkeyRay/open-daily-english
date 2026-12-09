@@ -3,9 +3,8 @@ name: CI & Release
 on:
   push:
     branches:
-      - '**'
-    tags-ignore:
-      - '**'
+      - main
+      - develop
   pull_request:
     branches:
       - main
@@ -94,34 +93,52 @@ jobs:
           YAML
           )
 
-      - name: Run Go unit and live database integration tests
+      - name: Run API live database integration tests
         env:
           TEST_MYSQL_PORT: '3306'
-        run: |
-          go test -v -race -coverprofile=coverage.out ./...
-          go tool cover -func=coverage.out | tail -n 5
+        run: go test -v -race -count=1 ./cmd/api-server ./internal/handler ./internal/store
 
       - name: Run Go ETL tests on a disposable database
         env:
           TEST_MYSQL_PORT: '3306'
           TEST_MYSQL_DB: ode_go_test
         # Live ETL packages reset tables in this shared schema; run serially.
-        run: go test -race -p 1 -count=1 ./internal/etl/... ./cmd/ode-etl/...
+        run: go test -race -p 1 -count=1 ./internal/etl/publish ./internal/etl/pipeline ./cmd/ode-etl
+
+  go-unit:
+    name: Go Unit Tests & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test Go packages and report coverage
+        run: |
+          go test -race -coverprofile=coverage.out ./cmd/... ./internal/...
+          go tool cover -func=coverage.out | tail -n 5
 
       - name: Build Go binaries
         run: |
           ./build/build.sh api
           ./build/build.sh etl
-          ./bin/api-server --version
+          ./bin/api-server -version
           ./bin/ode-etl --version
 
   version-check:
-    name: Release Version Consistency
+    name: Release Checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
       - run: build/check-version.sh
+      - run: bash build/check-version.test.sh
+      - run: bash build/release-image.test.sh
 
   go-lint:
     name: Go Formatting, Vet & Lint
@@ -203,6 +220,7 @@ jobs:
     name: Compose Stack Smoke Test
     needs:
       - backend-ci
+      - go-unit
       - frontend-ci
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -227,12 +245,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Build local Compose images
-        working-directory: .
-        run: |
-          registry=ghcr.io/mr-monkeyray/open-daily-english
-          docker build -f build/package/Dockerfile.api -t "$registry/api-server:$ODE_VERSION" .
-          docker build -f build/package/Dockerfile.web -t "$registry/web-gateway:$ODE_VERSION" .
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build local api-server image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: build/package/Dockerfile.api
+          load: true
+          tags: ghcr.io/mr-monkeyray/open-daily-english/api-server:${{ env.ODE_VERSION }}
+          cache-from: type=gha,scope=compose-api-server
+          cache-to: type=gha,mode=max,scope=compose-api-server
+
+      - name: Build local web-gateway image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: build/package/Dockerfile.web
+          load: true
+          tags: ghcr.io/mr-monkeyray/open-daily-english/web-gateway:${{ env.ODE_VERSION }}
+          cache-from: type=gha,scope=compose-web-gateway
+          cache-to: type=gha,mode=max,scope=compose-web-gateway
 
       - name: Set up Trivy once for both images
         uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
@@ -380,6 +414,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json
+          from urllib.error import HTTPError
           from urllib.request import Request, urlopen
 
           def get(path):
@@ -389,6 +424,15 @@ jobs:
                   assert response.status == 200, f'{path}: HTTP {response.status}'
                   assert response.geturl() == url, f'{path}: unexpected redirect to {response.geturl()}'
                   return response.headers, response.read()
+
+          headers, _ = get('/openapi.yaml')
+          assert headers.get_content_type() == 'application/yaml', headers
+          try:
+              get('/metrics')
+          except HTTPError as err:
+              assert err.code == 404, err.code
+          else:
+              raise AssertionError('/metrics: expected 404')
 
           _, body = get('/livez')
           assert json.loads(body)['status'] == 'ok', 'livez: expected ok'
@@ -450,6 +494,7 @@ jobs:
     name: Release Packages & Push GHCR Images (main only)
     needs:
       - backend-ci
+      - go-unit
       - frontend-ci
       - version-check
       - go-lint
@@ -581,6 +626,7 @@ jobs:
         env:
           VERSION: ${{ steps.check.outputs.version }}
           GIT_COMMIT: ${{ steps.check.outputs.commit_short }}
+          BUILD_TIME: ${{ steps.check.outputs.build_time }}
         run: ./build/build.sh package
 
       - name: Verify the schema and migrations in both Linux release archives

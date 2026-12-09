@@ -67,16 +67,20 @@ mysql -h 127.0.0.1 -u root -p < scripts/grants.example.sql
 
 ```bash
 cd deployments
-cp configs/api.example.yaml configs/api.yaml
-cp configs/etl.example.yaml configs/etl.yaml
-chmod 600 configs/api.yaml configs/etl.yaml
+install -m 600 configs/api.example.yaml configs/api.yaml
+install -m 600 configs/etl.example.yaml configs/etl.yaml
 
 # 容器以 UID:GID 1000:1000 运行，预先创建统计落盘与语料缓存目录并授权
 mkdir -p data/api data/etl
 sudo chown -R 1000:1000 data/api data/etl
 ```
 
-按实际环境修改 `configs/api.yaml`（数据库地址、`ode_api_ro` 密码、随机 `daily_secret_salt`）与 `configs/etl.yaml`（数据库地址、`ode_etl_rw` 密码），并确保容器内 `UID 1000` 可读。
+按实际环境修改 `configs/api.yaml`（数据库地址、`ode_api_ro` 密码、随机 `daily_secret_salt`）与 `configs/etl.yaml`（数据库地址、`ode_etl_rw` 密码）。启动前将两个文件的所有者设为容器用户，并只允许该用户读写：
+
+```bash
+sudo chown 1000:1000 configs/api.yaml configs/etl.yaml
+sudo chmod 600 configs/api.yaml configs/etl.yaml
+```
 
 > **挂载注意**：保留 Compose 默认的 `etl.yaml` 挂载时，必须在 `docker compose up` 前创建 `configs/etl.yaml` 普通文件；否则 Docker 会在该路径自动生成空目录，导致空库跳过自动引导并使 `/readyz` 持续返回 `503 Dataset Not Ready`（阻塞 `web-gateway` 启动）。如需禁用自动引导，请移除该挂载行或在 `api.yaml` 中设置 `bootstrap.enabled: false`。
 
@@ -84,6 +88,8 @@ sudo chown -R 1000:1000 data/api data/etl
 docker compose up -d
 docker compose logs -f api-server
 ```
+
+使用 Makefile 时，先显式运行 `make deploy-init` 创建配置，再按上述步骤编辑并授权；`make compose-up` 和 `make compose-etl` 不会补建配置文件。
 
 首次连接空库时，`api-server` 调用 `ode-etl` 秒级导入内置种子词库并立即对外就绪；随后在后台按 `bootstrap.mode`（默认 `full`）拉取并导入完整上游语料，完成后立即热重载内存快照（仅需种子词库时可将 `bootstrap.mode` 设为 `seed`）。
 
@@ -223,7 +229,7 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 | :--- | :--- | :--- |
 | `database.*` | `127.0.0.1:3306` / `open_daily_english` | 使用具备建表、迁移与 `RENAME TABLE` 权限的 `ode_etl_rw` 账号。 |
 | `etl.mode` | `"seed"` | `"seed"` \| `"incremental"` \| `"full"`（可被命令行 `--mode` 覆盖）。 |
-| `etl.data_dir` | `"/work/data"` | 上游语料下载与 `.etag.json` 缓存目录（宿主机本地运行可改为 `"./data/etl"`）。 |
+| `etl.data_dir` | `"/work/data"` | 上游语料下载与 `.etag.json` 缓存目录（从仓库根目录运行时可改为 `"./deployments/data/etl"`）。 |
 | `etl.init_schema` / `verify_after_import` | `true` / `true` | 导入前自动建表并应用 `001`–`006` 迁移；发布后执行数据完整性校验。 |
 | `etl.max_upstream_words` / `max_upstream_examples` | 未启用 | 调试用正整数上限，限制读取的 ECDICT 原始记录数与 ManyThings 原始行数（`full` 模式禁止设置）。 |
 | `etl.kaikki_jsonl_path` / `manythings_sha256` / `http_user_agent` | 未启用 | 离线 Kaikki `.jsonl[.gz]` 路径（仅 `full` 模式生效）、ManyThings 64 位小写 SHA-256 固定值与自定义抓取 `User-Agent`。 |
@@ -232,11 +238,12 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 
 ## 本地开发与测试
 
-需要 **Go `1.27+`**、**Node.js `26+`** 与 `npm`。本地启动前先按[快速开始](#快速开始docker-compose)初始化数据库与账号，执行 `make deploy-init` 并修改 `deployments/configs/{api,etl}.yaml`（宿主机非容器运行 `api-server` 时，请将 `api.yaml` 中的 `stats.data_file` 改为 `"./deployments/data/api/stats.json"` 或 `""`）：
+需要 **Go `1.27+`**、**Node.js `26+`** 与 `npm`；`make lint` 另需 `golangci-lint`。本地启动前先按[快速开始](#快速开始docker-compose)初始化数据库与账号，执行 `make deploy-init` 并修改 `deployments/configs/{api,etl}.yaml`（宿主机非容器运行 `api-server` 时，请将 `api.yaml` 中的 `stats.data_file` 改为 `"./deployments/data/api/stats.json"` 或 `""`；同时将 `etl.yaml` 中的 `etl.data_dir` 改为 `"./deployments/data/etl"`）：
 
 ```bash
 # 全量测试（Go race 单测 + 前端 ESLint / Vitest / vue-tsc）与完整构建
 make test
+make lint check-version
 make all
 
 # 本地导入种子词库、运行 ETL 专项测试或只读巡检
@@ -254,14 +261,16 @@ make package
 make images
 ```
 
+本地构建会复用 `web/node_modules`；更新依赖锁文件后可用 `CLEAN_NPM=true make build-web` 按锁文件重装。
+
 API 容器镜像内置 `/usr/local/bin/api-server` 与 `/usr/local/bin/ode-etl`（通过 `nice -n 10` 调用 `/usr/local/libexec/open-daily-english/ode-etl`）。若将 `etl.init_schema` 设为 `false`，需提前由 DBA 手动执行发行包 `sql/`（或 API 镜像 `/usr/local/share/open-daily-english/sql/`）下的 `schema.sql` 与 `migrations/*.sql`。
 
 提交 Pull Request 前请确保通过本地校验：
 
 ```bash
-./build/check-version.sh
-test -z "$(gofmt -l .)"
-go vet ./...
+make check-version lint
+test -z "$(gofmt -l cmd internal)"
+go vet ./cmd/... ./internal/...
 make test && make build-web
 ```
 
@@ -277,7 +286,7 @@ open-daily-english/
 │   └── etl.md                     # Go ETL 行为、Schema、解析归一化与原子发布参考
 ├── build/
 │   ├── build.sh                   # Go 二进制、Web 产物、发行归档包与多架构镜像统一构建脚本
-│   ├── check-version.sh           # 校验 VERSION、OpenAPI、Web package.json 与 Compose 镜像标签一致性
+│   ├── check-version.sh           # 校验 VERSION、OpenAPI、Web 清单、API 文档与 Compose 镜像标签
 │   └── package/                   # Dockerfile.{api,web} 与容器内 ode-etl 低优先级包装脚本
 ├── cmd/
 │   ├── api-server/                # Go API 服务启动、后台协程编排与优雅停机刷盘入口

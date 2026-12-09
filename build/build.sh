@@ -67,7 +67,7 @@ build_go_binaries() {
 
   ver="$(resolve_version)"
   commit="$(resolve_commit)"
-  build_time="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+  build_time="${BUILD_TIME:-$(date -u +'%Y-%m-%dT%H:%M:%SZ')}"
 
   local ldflags="-s -w"
   ldflags+=" -X ${MODULE_PATH}/internal/version.version=${ver}"
@@ -90,10 +90,8 @@ build_web_assets() {
   echo "[build] Building frontend SPA in web/..."
   (
     cd "${REPO_ROOT}/web"
-    if [[ -f package-lock.json ]]; then
+    if [[ ! -d node_modules || "${CI:-}" == true || "${CLEAN_NPM:-}" == true ]]; then
       npm ci --no-audit --no-fund
-    else
-      npm install --no-audit --no-fund
     fi
     npm run build
   )
@@ -105,6 +103,8 @@ build_web_assets() {
 build_release_packages() {
   local ver
   ver="$(resolve_version)"
+  # Keep both architectures on the same timestamp even without a caller override.
+  local BUILD_TIME="${BUILD_TIME:-$(date -u +'%Y-%m-%dT%H:%M:%SZ')}"
   local dist_dir="${REPO_ROOT}/dist"
   local sql_dir="${REPO_ROOT}/internal/etl/publish/sql"
 
@@ -166,7 +166,7 @@ build_container_images() {
 
   ver="$(resolve_version)"
   commit="$(resolve_commit)"
-  build_time="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+  build_time="${BUILD_TIME:-$(date -u +'%Y-%m-%dT%H:%M:%SZ')}"
 
   local -a output_args=(--load)
   if [[ "${push_flag}" == "true" ]]; then
@@ -184,6 +184,10 @@ build_container_images() {
     local svc="${entry%%:*}"
     local df="${entry##*:}"
     local img_ver="${registry}/${svc}:${ver}"
+    local -a build_args=(--build-arg "VERSION=${ver}" --build-arg "GIT_COMMIT=${commit}")
+    if [[ "${svc}" == api-server ]]; then
+      build_args+=(--build-arg "BUILD_TIME=${build_time}")
+    fi
     local -a tag_args=(-t "${img_ver}")
     if [[ "${ver}" != *-* ]]; then
       tag_args+=(-t "${registry}/${svc}:latest")
@@ -195,9 +199,7 @@ build_container_images() {
       ${platform_args[@]+"${platform_args[@]}"} \
       "${output_args[@]}" \
       -f "${REPO_ROOT}/build/package/${df}" \
-      --build-arg "VERSION=${ver}" \
-      --build-arg "GIT_COMMIT=${commit}" \
-      --build-arg "BUILD_TIME=${build_time}" \
+      "${build_args[@]}" \
       "${tag_args[@]}" \
       "${REPO_ROOT}"
   done
