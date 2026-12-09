@@ -184,7 +184,10 @@ build_container_images() {
     local svc="${entry%%:*}"
     local df="${entry##*:}"
     local img_ver="${registry}/${svc}:${ver}"
-    local img_latest="${registry}/${svc}:latest"
+    local -a tag_args=(-t "${img_ver}")
+    if [[ "${ver}" != *-* ]]; then
+      tag_args+=(-t "${registry}/${svc}:latest")
+    fi
 
     echo "[build] Building container image ${img_ver} (${platforms:-host platform}) via build/package/${df}..."
     # The ${arr[@]+...} form keeps an empty array safe under `set -u` in Bash 3.2.
@@ -195,8 +198,7 @@ build_container_images() {
       --build-arg "VERSION=${ver}" \
       --build-arg "GIT_COMMIT=${commit}" \
       --build-arg "BUILD_TIME=${build_time}" \
-      -t "${img_ver}" \
-      -t "${img_latest}" \
+      "${tag_args[@]}" \
       "${REPO_ROOT}"
   done
 }

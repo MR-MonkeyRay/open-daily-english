@@ -439,64 +439,78 @@ jobs:
           commit_short="$(git rev-parse --short=12 HEAD)"
           build_time="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 
+          is_prerelease=false
+          if [[ "${ver}" == *-* ]]; then
+            is_prerelease=true
+          fi
+
           tag_exists=false
           tag_sha=""
-          if git ls-remote --exit-code --tags origin "refs/tags/${ver}" >/dev/null 2>&1; then
+          # No matching ref is a successful empty result. Transport failures are fatal.
+          tag_ref="$(git ls-remote --tags origin "refs/tags/${ver}")"
+          if [[ -n "${tag_ref}" ]]; then
             tag_exists=true
             git fetch --quiet --force origin "refs/tags/${ver}:refs/tags/${ver}"
             tag_sha="$(git rev-parse "refs/tags/${ver}^{commit}")"
           fi
 
-          release_exists=false
-          if gh release view "${ver}" >/dev/null 2>&1; then
-            release_exists=true
+          release_exists=true
+          if ! result="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${ver}" --silent 2>&1)"; then
+            case "${result}" in
+              *'(HTTP 404)'*) release_exists=false ;;
+              *) echo "${result}" >&2; exit 1 ;;
+            esac
           fi
 
-          images_exist=true
-          for svc in api-server web-gateway; do
-            if ! docker buildx imagetools inspect "ghcr.io/${image_ns}/${svc}:${ver}" >/dev/null 2>&1; then
-              images_exist=false
-              break
-            fi
-          done
+          source build/release-image.sh
+          api_image_exists=false
+          web_image_exists=false
+          api_digest="$(image_digest "ghcr.io/${image_ns}/api-server:${ver}")"
+          web_digest="$(image_digest "ghcr.io/${image_ns}/web-gateway:${ver}")"
+          if [[ -n "${api_digest}" ]]; then
+            api_image_exists=true
+          fi
+          if [[ -n "${web_digest}" ]]; then
+            web_image_exists=true
+          fi
 
           {
             echo "version=${ver}"
             echo "image_ns=${image_ns}"
             echo "commit_short=${commit_short}"
             echo "build_time=${build_time}"
+            echo "is_prerelease=${is_prerelease}"
+            echo "tag_exists=${tag_exists}"
+            echo "release_exists=${release_exists}"
+            echo "api_image_exists=${api_image_exists}"
+            echo "web_image_exists=${web_image_exists}"
           } >> "${GITHUB_OUTPUT}"
 
-          if [[ "${tag_exists}" == "true" && "${release_exists}" == "true" && "${images_exist}" == "true" ]]; then
+          echo "Release ${ver}: prerelease=${is_prerelease}, tag=${tag_exists}, release=${release_exists}, api_image=${api_image_exists}, web_image=${web_image_exists}"
+          echo "tag_matches_head=$([[ "${tag_sha}" == "${head_sha}" ]] && echo true || echo false)" >> "${GITHUB_OUTPUT}"
+
+          if [[ "${tag_exists}" == true && "${release_exists}" == true && "${api_image_exists}" == true && "${web_image_exists}" == true ]]; then
             echo "should_publish=false" >> "${GITHUB_OUTPUT}"
-            echo "Version ${ver} is already tagged, released, and pushed to GHCR; passing."
-            {
-              echo "### Release Check Passed (No-Op)"
-              echo "- Version \`${ver}\` already has Git tag, GitHub Release packages, and GHCR images (\`ghcr.io/${image_ns}/*:${ver}\`)."
-            } >> "${GITHUB_STEP_SUMMARY}"
-          elif [[ "${tag_exists}" == "true" && "${tag_sha}" != "${head_sha}" ]]; then
-            # Never rebuild or overwrite artifacts of a released version from another commit.
-            echo "::error::Tag ${ver} points to ${tag_sha}, but this run is at ${head_sha}; artifacts are incomplete (release_exists=${release_exists}, images_exist=${images_exist}). Bump VERSION, or repair the release from the tagged commit."
-            {
-              echo "### Release Check Failed"
-              echo "- Tag \`${ver}\` points to \`${tag_sha}\`, but this run is at \`${head_sha}\`."
-              echo "- Missing artifacts were not rebuilt from a different commit (release_exists=${release_exists}, images_exist=${images_exist})."
-            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "Version ${ver} is already tagged, released, and pushed to GHCR; passing." >> "${GITHUB_STEP_SUMMARY}"
+          elif [[ "${tag_exists}" == true && "${tag_sha}" != "${head_sha}" ]]; then
+            echo "::error::Tag ${ver} points to ${tag_sha}, but this run is at ${head_sha} and artifacts are incomplete. Bump VERSION, or repair the release from the tagged commit."
+            exit 1
+          elif [[ "${tag_exists}" == false && ( "${release_exists}" == true || "${api_image_exists}" == true || "${web_image_exists}" == true ) ]]; then
+            echo "::error::Version ${ver} has published artifacts but no Git tag. Verify their source commit and restore the tag before retrying."
             exit 1
           else
             echo "should_publish=true" >> "${GITHUB_OUTPUT}"
-            echo "Publishing version ${ver} (tag_exists=${tag_exists}, release_exists=${release_exists}, images_exist=${images_exist})."
           fi
 
       - name: Set up Go for release packaging
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.release_exists == 'false'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node.js 26 LTS for release packaging
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.release_exists == 'false'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
@@ -504,14 +518,14 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Build release distribution archives
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.release_exists == 'false'
         env:
           VERSION: ${{ steps.check.outputs.version }}
           GIT_COMMIT: ${{ steps.check.outputs.commit_short }}
         run: ./build/build.sh package
 
       - name: Verify the schema and migrations in both Linux release archives
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.release_exists == 'false'
         env:
           VERSION: ${{ steps.check.outputs.version }}
         run: |
@@ -525,15 +539,32 @@ jobs:
           done
 
       - name: Set up QEMU for multi-platform builds
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && (steps.check.outputs.api_image_exists == 'false' || steps.check.outputs.web_image_exists == 'false')
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        if: steps.check.outputs.should_publish == 'true'
+        if: >-
+          (steps.check.outputs.should_publish == 'true' &&
+           (steps.check.outputs.api_image_exists == 'false' || steps.check.outputs.web_image_exists == 'false')) ||
+          (steps.check.outputs.is_prerelease == 'false' &&
+           (steps.check.outputs.should_publish == 'true' || steps.check.outputs.tag_matches_head == 'true'))
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      # Reserve the source commit before pushing either version image so
+      # an interrupted release cannot be completed from a different commit.
+      - name: Create Git tag
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.tag_exists == 'false'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${VERSION}" -m "Release ${VERSION}"
+          git push origin "refs/tags/${VERSION}"
+
       - name: Build and push api-server image to GHCR
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.api_image_exists == 'false'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -546,12 +577,11 @@ jobs:
             BUILD_TIME=${{ steps.check.outputs.build_time }}
           tags: |
             ghcr.io/${{ steps.check.outputs.image_ns }}/api-server:${{ steps.check.outputs.version }}
-            ghcr.io/${{ steps.check.outputs.image_ns }}/api-server:latest
           cache-from: type=gha,scope=api-server
           cache-to: type=gha,mode=max,scope=api-server
 
       - name: Build and push web-gateway image to GHCR
-        if: steps.check.outputs.should_publish == 'true'
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.web_image_exists == 'false'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -563,30 +593,78 @@ jobs:
             GIT_COMMIT=${{ steps.check.outputs.commit_short }}
           tags: |
             ghcr.io/${{ steps.check.outputs.image_ns }}/web-gateway:${{ steps.check.outputs.version }}
-            ghcr.io/${{ steps.check.outputs.image_ns }}/web-gateway:latest
           cache-from: type=gha,scope=web-gateway
           cache-to: type=gha,mode=max,scope=web-gateway
 
-      - name: Create Git tag and publish GitHub Release packages
-        if: steps.check.outputs.should_publish == 'true'
+      - name: Promote both stable version images to latest
+        id: promote
+        if: >-
+          steps.check.outputs.is_prerelease == 'false' &&
+          (steps.check.outputs.should_publish == 'true' || steps.check.outputs.tag_matches_head == 'true')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_EXISTS: ${{ steps.check.outputs.release_exists }}
+          VERSION: ${{ steps.check.outputs.version }}
+          IMAGE_NS: ${{ steps.check.outputs.image_ns }}
+        run: |
+          set -euo pipefail
+          # A historical retry may repair versioned artifacts but must not move
+          # latest backwards. A completed release may reconcile its floating tags
+          # only while it is the latest stable GitHub Release.
+          stable=""
+          if ! result="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name 2>&1)"; then
+            case "${result}" in
+              *'(HTTP 404)'*) ;;
+              *) echo "${result}" >&2; exit 1 ;;
+            esac
+          else
+            stable="${result}"
+          fi
+          if [[ "${RELEASE_EXISTS}" == true && "${stable}" != "${VERSION}" ]]; then
+            echo "Leaving latest unchanged; ${VERSION} is not the latest stable release."
+            exit 0
+          fi
+          if [[ "${stable}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+             [[ "${stable}" != "${VERSION}" && "$(printf '%s\n' "${stable}" "${VERSION}" | sort -V | tail -n1)" == "${stable}" ]]; then
+            echo "historical=true" >> "${GITHUB_OUTPUT}"
+            echo "Leaving latest unchanged; ${stable} is newer than ${VERSION}."
+            exit 0
+          fi
+
+          api="ghcr.io/${IMAGE_NS}/api-server"
+          web="ghcr.io/${IMAGE_NS}/web-gateway"
+          source build/release-image.sh
+          # Resolve both manifests before moving either latest tag. The two
+          # repositories still require separate, retryable tag updates.
+          api_digest="$(docker buildx imagetools inspect "${api}:${VERSION}" --format '{{.Manifest.Digest}}')"
+          web_digest="$(docker buildx imagetools inspect "${web}:${VERSION}" --format '{{.Manifest.Digest}}')"
+          api_latest="$(image_digest "${api}:latest")"
+          web_latest="$(image_digest "${web}:latest")"
+          if [[ "${api_latest}" != "${api_digest}" ]]; then
+            docker buildx imagetools create --tag "${api}:latest" "${api}@${api_digest}"
+          fi
+          if [[ "${web_latest}" != "${web_digest}" ]]; then
+            docker buildx imagetools create --tag "${web}:latest" "${web}@${web_digest}"
+          fi
+
+      # Publish the release last, so retries after a partial stable promotion
+      # still run the promotion step without rebuilding either version image.
+      - name: Publish GitHub Release packages
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.release_exists == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.check.outputs.version }}
+          IS_PRERELEASE: ${{ steps.check.outputs.is_prerelease }}
+          IS_HISTORICAL: ${{ steps.promote.outputs.historical }}
         run: |
           set -euo pipefail
-          if ! git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" >/dev/null 2>&1; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -a "${VERSION}" -m "Release ${VERSION}"
-            git push origin "refs/tags/${VERSION}"
+          flags=()
+          if [[ "${IS_PRERELEASE}" == true ]]; then
+            flags+=(--prerelease)
+          elif [[ "${IS_HISTORICAL}" == true ]]; then
+            flags+=(--latest=false)
           fi
-
-          if gh release view "${VERSION}" >/dev/null 2>&1; then
-            gh release edit "${VERSION}" --title "${VERSION}"
-            gh release upload "${VERSION}" dist/* --clobber
-          else
-            gh release create "${VERSION}" dist/* \
-              --verify-tag \
-              --title "${VERSION}" \
-              --generate-notes
-          fi
+          gh release create "${VERSION}" dist/* \
+            --verify-tag \
+            --title "${VERSION}" \
+            --generate-notes "${flags[@]}"
