@@ -469,7 +469,7 @@ func TestLiveLateEditionRestoredAtSwap(t *testing.T) {
 
 func TestLiveRecoverHalfFinishedSwap(t *testing.T) {
 	rw := liveWriter(t)
-	input, wordID, quoteID := livePrunedStaging(t, rw)
+	_, wordID, quoteID := livePrunedStaging(t, rw)
 	ro := liveConn(t, "RO", false)
 	liveInsertEdition(t, ro, "2038-01-04", wordID, quoteID)
 
@@ -481,13 +481,22 @@ func TestLiveRecoverHalfFinishedSwap(t *testing.T) {
 		daily_quotes TO daily_quotes_old, daily_quotes_staging TO daily_quotes`)
 	liveWantInt(t, rw, 1, "SELECT version FROM dataset_meta WHERE id=1")
 	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM words WHERE id=?", wordID)
+	// Force a count difference independent of the missing edition references.
+	liveExec(t, rw, "UPDATE dataset_meta SET word_count=99, example_count=99, quote_count=99, etl_fingerprint=?", strings.Repeat("a", 64))
 
-	got := livePublish(t, rw, input)
-	if want := (Summary{Version: 2, WordCount: 2, ExampleCount: 1, QuoteCount: 2}); got != want {
-		t.Fatalf("recovery Publish = %+v, want %+v", got, want)
+	if err := RecoverSwap(t.Context(), rw); err != nil {
+		t.Fatal(err)
 	}
+	meta, err := DatasetMeta(t.Context(), rw)
+	if want := (Summary{Version: 2, WordCount: 2, ExampleCount: 1, QuoteCount: 2}); err != nil || meta.Summary != want || meta.Fingerprint != nil {
+		t.Fatalf("recovery metadata = %+v, %v; want %+v and no fingerprint", meta, err, want)
+	}
+	if err := RecoverSwap(t.Context(), rw); err != nil {
+		t.Fatal(err)
+	}
+	liveWantInt(t, rw, 2, "SELECT version FROM dataset_meta")
 	liveWantInt(t, rw, 1, "SELECT COUNT(*) FROM word_senses WHERE word_id=?", wordID)
-	liveVerify(t, rw, got)
+	liveVerify(t, rw, meta.Summary)
 }
 
 func TestLiveRecoverPartialOldTables(t *testing.T) {
@@ -509,7 +518,7 @@ func TestLiveRecoverPartialOldTables(t *testing.T) {
 			if tc.words != 0 {
 				liveExec(t, rw, "ALTER TABLE words_old ADD COLUMN legacy_rank INT NOT NULL DEFAULT 0 AFTER word")
 			}
-			if err := recoverEditions(t.Context(), rw); err != nil {
+			if err := RecoverSwap(t.Context(), rw); err != nil {
 				t.Fatal(err)
 			}
 			liveWantInt(t, rw, tc.words, "SELECT COUNT(*) FROM words WHERE id=?", wordID)

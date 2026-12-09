@@ -54,8 +54,9 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `--config PATH` | 指定 `etl.yaml` 路径（显式传空串按 `.` 处理）。缺省探测顺序：若 `/etc/open-daily-english` 为目录则固定取其下 `etl.yaml`（不存在也不回退）；否则取工作目录下的 `deployments/configs/etl.yaml`，不存在则回退 `deployments/configs/etl.example.yaml`。所有相对路径均相对于进程工作目录，不展开 `~` 或环境变量。 |
 | `--mode seed\|incremental\|full` | 覆盖 `etl.mode`（区分大小写、不去空白；在 YAML 完整校验通过后生效）。 |
 | `--verify-only` | 仅连接数据库执行只读完整性校验（`publish.Verify`），不加锁、不迁移、不导入。 |
-| `--migrate-only` | 获取 ETL 锁并探测迁移；`init_schema: true` 时执行待定迁移与幂等建表后退出（不恢复换表、不校验数据）。 |
-| `--bootstrap` | 获取 ETL 锁、执行迁移/建表，仅当 `dataset_meta.version == 0` 时强制发布内置种子（见第 8.1 节）。 |
+| `--migrate-only` | 获取 ETL 锁并探测迁移；`init_schema: true` 时执行待定迁移与幂等建表后退出（恢复已换表的残留状态，不运行只读数据校验）。 |
+| `--bootstrap` | 获取 ETL 锁、执行迁移/建表，恢复已换表的残留状态后，仅在 `dataset_meta.version == 0` 时发布内置种子（见第 8.1 节）。 |
+| `--pending-only` | 仅用于导入：持有写锁且恢复后，目标模式不是 `seed` 且来源仍为 `bootstrap:seed` 或 `recovery:unconfirmed` 才继续，否则以 `"skipped": true` 退出。 |
 | `--force` | 普通导入时跳过输入指纹一致判定强制重发（不跳过下载校验、模式保护或数据库锁；其他子命令忽略）。 |
 | `--allow-shrink` | 允许 `full` 模式裁掉超过现有表行数 50% 的词条或例句（不跳过空源检查或整表清空保护）。 |
 | `--lock-timeout SECONDS` | `GET_LOCK` 等待秒数（默认 `0` 立即返回；接受非负十进制整数及位间单下划线，负数或超 Go `int` 报用法错误）。 |
@@ -86,7 +87,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `mode` | 字符串 / `"seed"` | 去空白后须精确匹配 `seed`、`incremental` 或 `full`，否则报 `Unsupported etl.mode ...`。 |
 | `data_dir` | 字符串 / `"/work/data"` | 经 POSIX 路径清理（`cleanPath`：折叠连续 `/`、移除 `.` 段与尾 `/`、保留 `..` 及恰好两个前导斜杠 `//`，空串或 `.` 归一为 `"."`）；下载时递归创建。 |
 | `init_schema` | 布尔 / `true` | 导入前是否自动应用迁移与 `schema.sql`；设为 `false` 时仍执行待迁移探测，发现未迁移项即报错中止。 |
-| `verify_after_import` | 布尔 / `true` | 普通导入（含跳过）后，以及 `--bootstrap` 实际写入种子后执行只读校验。 |
+| `verify_after_import` | 布尔 / `true` | 普通导入（含指纹跳过，不含 `--pending-only` 主动退出）后，以及 `--bootstrap` 实际写入种子后执行只读校验。 |
 | `max_upstream_words` / `max_upstream_examples` | 整数 / 未设置 | 须为正整数（`<= 0` 报 `must be a positive integer`，超出 Go `int` 报 `etl.<name> exceeds the Go integer range`）；分别限制 ECDICT 原始数据行数与 ManyThings 过滤前原始行数。**最终模式为 `full` 时禁止设置**（报 `debug row limits would prune the corpus in full mode`）。 |
 | `kaikki_jsonl_path` | 字符串 / 未设置 | 非空时同样经 `cleanPath` 归一化（空串视为未设置）；仅 `full` 模式读取，连库前校验必须为现有普通文件（允许符号链接指向普通文件）。 |
 | `http_user_agent` | 字符串 / 未设置 | 去空白后非空则覆盖默认抓取 `User-Agent`，否则使用内置默认值。 |
@@ -240,7 +241,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 ### 6.3 暂存表构建与三类实体 Upsert
 
-1. **前次恢复与复制暂存（`recoverEditions` → `createStaging`）**：先检查是否残留 `_old` 表并补齐 `daily_editions` 缺失引用；随后单条 `DROP TABLE IF EXISTS` 清理全部 10 张 `_staging`/`_old` 表，按序对五张表执行 `CREATE TABLE <staging> LIKE <live>` 并 `INSERT INTO <staging> SELECT * FROM <live>`（**`full` 模式下 `word_senses_staging` 保持空表不复制**）。每张表复制后立即在不可取消上下文中 `COMMIT`（防止取消时大事务回滚卡死会话），并通过 `SHOW CREATE TABLE` 匹配 `\bAUTO_INCREMENT=([0-9]+)` 同步自增高水位，避免复用已删 ID。
+1. **前次恢复与复制暂存（`RecoverSwap` → `createStaging`）**：先恢复残留 `_old` 表（见第 7.1 节）；随后单条 `DROP TABLE IF EXISTS` 清理全部 10 张 `_staging`/`_old` 表，按序对五张表执行 `CREATE TABLE <staging> LIKE <live>` 并 `INSERT INTO <staging> SELECT * FROM <live>`（**`full` 模式下 `word_senses_staging` 保持空表不复制**）。每张表复制后立即在不可取消上下文中 `COMMIT`（防止取消时大事务回滚卡死会话），并通过 `SHOW CREATE TABLE` 匹配 `\bAUTO_INCREMENT=([0-9]+)` 同步自增高水位，避免复用已删 ID。
 2. **词条与释义（`upsertWords`，每 `1,000` 条一事务）**：`word_len = min(码点数, 255)`；`cefr` 为 `NULL` 时强制清空 `cefr_source`；非空 `exchange` 按首次插入键序序列化为 `: ` / `, ` 分隔且直出非 ASCII 字符的 JSON（空则写 `NULL`）。`words` 冲突时 `ipa_uk`/`ipa_us`/`cefr`/`ngsl_tier`/`tag_csv`/`exchange_json` 以非 `NULL` 新值优先（`COALESCE(VALUES(col), col)`），`cefr_source` 在新 `cefr` 非 `NULL` 时同步更新，`collins` 与 `oxford_3000` 取 `GREATEST`，`pos_mask` 按位或；反查本批 `word_id` 后写入 `word_senses_staging`，`(word_id, pos, sort_order)` 冲突时非 `NULL` 释义覆盖且 `source` 恒更新为新值。
 3. **例句与词例对齐（`upsertExamples`，每 `1,000` 条一事务）**：首条合格例句触发扫描 `words_staging` 构建内存对齐表（`full` 仅索引本次写入或已有刊期引用的词条）——精确全小写词头优先绑定 ID，无全小写词头时仅唯一大小写变体可绑定 ID（2 个及以上变体置空防误配）；`exchange_json`（非法 JSON 忽略，但数组/`null` 等合法非对象 JSON 直接报错中止）中键属于 `{'p','d','i','3','r','t','s'}` 的字符串词形覆盖上游 `lemma_lookup`（同词形多词头声称时大 ID 胜出）。`examples` 按 `source_key` 冲突时全量覆盖非键列（缺失的 `source_ref_id`/`audio_url` 清为 `NULL`），随后先删除本批 `example_id` 的全部旧 `word_example_map_staging` 行，再批量写入新 `(word_id, example_id, rank_score)`。
 4. **名言（`upsertQuotes`，单事务一次提交）**：去空白后中英任一为空则跳过，`author` 缺省 `Anonymous`，`category` 缺省 `wisdom`，`char_len = min(英文码点数, 65535)`；`quote_hash` 冲突时更新 `zh_quote`, `author`, `category`, `attribution`, `license`，保留原 `en_quote`, `char_len`, `source`。
@@ -270,8 +271,8 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 发布中途报错或取消时，在持锁连接上用独立 `30s` 上下文执行 `ROLLBACK` 并 `DROP TABLE IF EXISTS` 清理五张 `_staging` 表，**绝不删除 `_old` 表**。
 
 - **换表前中断**：线上 live 表毫发无损；下次运行自动清理残留 `_staging` 重建。
-- **`RENAME` 后、刊期引用修复/元数据提交前崩溃**：新表已上线且 `_old` 保留；下次运行进入 `Publish` 时首先由 `recoverEditions` 从 `_old` 补齐缺失的刊期词条、释义与名言，再重建暂存表并完成版本递增。
-- **元数据已提交、`_old` 删除前崩溃**：新版本已生效；残留的 `_old` 会阻止后续导入走指纹跳过分支（第 8.2 节），从而在下次导入时自动触发恢复与清理。
+- **`RENAME` 后、刊期引用修复/元数据提交前崩溃**：新表已上线且 `_old` 保留；下次 `--bootstrap`、`--migrate-only` 或导入持有写锁后，从 `_old` 补齐引用，重新统计 live 行数、递增版本并清除旧指纹，提交后删除 `_old`。保留最后一次提交的来源标记；若从未提交元数据，记为 `recovery:unconfirmed` 并允许后台补做上游导入。下一次导入会重算指纹。
+- **元数据已提交、`_old` 删除前崩溃**：新版本已生效；同一恢复流程可能再递增一次版本并清除指纹；`--verify-only` 仍保持只读，不执行恢复。
 
 ### 7.2 发布后只读校验（`publish.Verify`）
 
@@ -287,14 +288,14 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 ### 8.1 `--bootstrap` 与 `api-server` 子进程监督
 
-1. **`ode-etl --bootstrap` 契约**：获取 ETL 锁并执行迁移/建表后，**仅凭 `dataset_meta.version == 0` 判断是否首次灌库**——为 `0` 时强制写入内置种子（`etl_source_ts = "bootstrap:seed"`）并返回 `"bootstrap": "seeded"`；已 `>= 1` 时不导入、不恢复残留表，直接返回 `"initialized"`。当且仅当目标 `--mode` 非 `seed` 且库内标记仍为 `"bootstrap:seed"` 时，返回 `"upstream_pending": true`。
-2. **`api-server` 监督与锁超时保护（`internal/bootstrap`）**：当 `bootstrap.enabled: true`、`etl_config` 为现有普通文件且 `etl_command` 可执行时，API 启动阶段同步运行 `ode-etl --bootstrap`（将 `--lock-timeout` **封顶为 `min(lock_timeout, 30s)`** 并按整秒向上取整，防止锁竞争拖垮容器启动健康检查；若退出码为 `75` 且库内已有就绪词库则继续启动，否则报错退出）。若返回 `upstream_pending: true`，API 在后台以完整 `lock_timeout` 启动目标模式 `ode-etl`（容器内 `/usr/local/bin/ode-etl` 通过 `nice -n 10` 低优先级运行），成功后立即调用 `CheckAndReloadOnce` 无锁热切换内存词库快照；停机取消时先发 `SIGINT` 并预留 `15s` `WaitDelay` 供子进程清理暂存表。
+1. **`ode-etl --bootstrap` 契约**：获取 ETL 锁并执行迁移/建表后，**仅凭 `dataset_meta.version == 0` 判断是否首次灌库**——为 `0` 时强制写入内置种子（`etl_source_ts = "bootstrap:seed"`）并返回 `"bootstrap": "seeded"`；恢复残留换表后，版本已 `>= 1` 时不导入，直接返回 `"initialized"`。当且仅当目标 `--mode` 非 `seed` 且库内标记为 `"bootstrap:seed"` 或 `"recovery:unconfirmed"` 时，返回 `"upstream_pending": true`。
+2. **`api-server` 监督与锁超时保护（`internal/bootstrap`）**：当 `bootstrap.enabled: true`、`etl_config` 为现有普通文件且 `etl_command` 可执行时，API 启动阶段同步运行 `ode-etl --bootstrap`（将 `--lock-timeout` **封顶为 `min(lock_timeout, 30s)`** 并按整秒向上取整，防止锁竞争拖垮容器启动健康检查；若退出码为 `75` 且库内已有就绪词库则继续启动，否则报错退出）。若返回 `upstream_pending: true`、或非 `seed` 模式因锁竞争而从就绪词库启动，API 在后台以完整 `lock_timeout` 启动目标模式 `ode-etl --pending-only`（容器内 `/usr/local/bin/ode-etl` 通过 `nice -n 10` 低优先级运行）。子进程先在写锁下检查 `etl_source_ts`；无待同步标记则成功退出。否则释放写锁拉取语料，导入前再获取写锁并复查，若其他实例已完成则不发布；锁竞争或失败后依次等待 1、5、15 分钟，之后至多每小时重试，直到完成或停机。成功后立即调用 `CheckAndReloadOnce` 无锁热切换内存词库快照；停机取消时先发 `SIGINT` 并预留 `15s` `WaitDelay` 供子进程清理暂存表。
 
 ### 8.2 管线指纹、跳过条件与升级重发
 
 - **管线版本（`pipelineRevision`）**：按大端长度前缀帧对所有内嵌 SQL（按相对 POSIX 路径排序）、`seed_corpus.json`、`normalize.RulesRevision` 以及构建 `Version` 与 `GitCommit` 计算 SHA-256。修改任何归一化规则或底层 Unicode 行为时须递增 `RulesRevision`。
 - **输入指纹（`etl_fingerprint`）**：对按字典序排列键的紧凑 ASCII JSON `{kaikki, max_upstream_examples, max_upstream_words, mode, pipeline_revision, source_tag, upstream_sha256}` 计算 SHA-256（其中 `kaikki` 仅在 `full` 且配置路径时记录解析符号链接后的 `{mtime_ns, path, size}`，不哈希大文件内容）。
-- **跳过与升级行为**：在完成上游下载探读、加锁与迁移后，若未传 `--force`、`dataset_meta.version >= 1`、`etl_fingerprint` 精确匹配且库内无任何五张语料表的 `_staging` / `_old` 残留，则跳过解析与换表（返回 `"skipped": true`）。升级服务版本、内嵌 SQL 或归一化规则会改变 `pipeline_revision`，使升级后的**首次上游导入自动重发一次**，随后恢复指纹跳过；已有词库在容器启动引导时仅执行增量迁移，不会自动触发重导。
+- **跳过与升级行为**：在完成上游下载探读、加锁与迁移后，若未传 `--force`、`dataset_meta.version >= 1`、`etl_fingerprint` 精确匹配且库内无任何五张语料表的 `_staging` / `_old` 残留，则跳过解析与换表（返回 `"skipped": true`）。升级服务版本、内嵌 SQL 或归一化规则会改变 `pipeline_revision`，使升级后的**首次上游导入自动重发一次**，随后恢复指纹跳过；已有词库在容器启动引导时只执行增量迁移与换表恢复，不会因指纹差异自动重导。
 - **修复现有例句关联**：升级后运行一次 `full` 导入，按本次写入和历史日历引用保留的词条重建例句关联。若自行构建且版本与提交标识未更新，使用 `--force` 跳过指纹检查。
 
 ### 8.3 并发与运行资源基线

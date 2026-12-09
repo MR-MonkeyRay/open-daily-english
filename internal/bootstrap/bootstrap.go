@@ -46,6 +46,8 @@ func (e CommandExecutor) Run(ctx context.Context, cfg config.BootstrapConfig, bo
 	args := []string{"--config", cfg.ETLConfig}
 	if bootstrap {
 		args = append(args, "--bootstrap")
+	} else {
+		args = append(args, "--pending-only")
 	}
 	// ode-etl takes whole seconds; round a fractional timeout up, not down to "fail fast".
 	wholeSeconds := int64(cfg.LockTimeout / time.Second)
@@ -143,24 +145,33 @@ func StartUpstream(ctx context.Context, cfg config.BootstrapConfig, executor Exe
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, err := executor.Run(ctx, cfg, false)
-		if err == nil {
-			slog.InfoContext(ctx, "Background upstream import completed", "mode", cfg.Mode)
-			reloader.CheckAndReloadOnce(ctx)
-			return
+		delays := [...]time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour}
+		for attempt := 0; ctx.Err() == nil; attempt = min(attempt+1, len(delays)-1) {
+			_, err := executor.Run(ctx, cfg, false)
+			if ctx.Err() != nil {
+				return
+			}
+			if err == nil {
+				slog.InfoContext(ctx, "Background upstream import finished", "mode", cfg.Mode)
+				reloader.CheckAndReloadOnce(ctx)
+				return
+			}
+			delay := delays[attempt]
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) && exitErr.ExitCode() == 75 {
+				slog.WarnContext(ctx, "Retrying background upstream import because another ETL run holds the lock", "retry_in", delay)
+			} else {
+				slog.ErrorContext(ctx, "Background upstream import failed; will retry",
+					"error", err, "retry_in", delay, "command", manualCommand(cfg.Mode))
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 		}
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 75 {
-			slog.WarnContext(ctx, "Background upstream import skipped because another ETL run holds the lock",
-				"command", manualCommand(cfg.Mode))
-			return
-		}
-		if ctx.Err() != nil {
-			slog.InfoContext(ctx, "Background upstream import stopped", "error", err)
-			return
-		}
-		slog.ErrorContext(ctx, "Background upstream import failed; run the ETL manually",
-			"error", err, "command", manualCommand(cfg.Mode))
 	}()
 	return done
 }

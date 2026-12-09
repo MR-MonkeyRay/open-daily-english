@@ -57,9 +57,10 @@ etl:
 #   -h, --help                   显示命令行帮助并退出，不读配置
 #   --config PATH                指定配置文件；容器内默认使用 /etc/open-daily-english/etl.yaml
 #   --mode seed|incremental|full 覆盖 etl.mode
-#   --bootstrap                  启动引导：先执行建表与迁移，数据版本为 0 时导入种子并返回是否待同步上游
+#   --bootstrap                  启动引导：先执行建表、迁移及换表恢复，数据版本为 0 时导入种子并返回是否待同步上游
 #   --verify-only                仅只读校验已发布数据（与 --bootstrap、--migrate-only 互斥）
-#   --migrate-only               仅应用建表与迁移（与 --bootstrap、--verify-only 互斥）
+#   --migrate-only               应用建表、迁移及换表恢复（与 --bootstrap、--verify-only 互斥）
+#   --pending-only               只在启动引导仍待同步上游时导入
 #   --force                      普通导入时即使输入指纹未变也强制重新发布
 #   --allow-shrink               允许 full 模式裁掉超过现有表行数 50% 的词条或例句
 #   --lock-timeout SECONDS       等待 ETL 数据库锁的秒数；默认 0 表示立即失败
