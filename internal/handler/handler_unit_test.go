@@ -643,7 +643,7 @@ func TestRateLimitMiddlewareRejectsNewClientsAtCapacity(t *testing.T) {
 		}).Routes()
 		request := func(i int) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodGet, "/missing", nil)
-			req.RemoteAddr = fmt.Sprintf("[2001:db8::%x]:1234", i)
+			req.RemoteAddr = fmt.Sprintf("[2001:db8:0:%x::1]:1234", i)
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
 			return rec

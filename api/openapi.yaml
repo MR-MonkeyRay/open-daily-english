@@ -1280,7 +1280,7 @@ components:
         hot_words:
           type: array
           maxItems: 10
-          description: Ranked only among core words in the lexicon snapshot at stats refresh, so a reload may take one refresh interval to affect the list.
+          description: Ranked only among core words in the lexicon snapshot at stats refresh, so a reload may take one refresh interval to affect the list. Counts omit hits evicted from bounded time buckets.
           items:
             $ref: '#/components/schemas/StatsHotWord'
 

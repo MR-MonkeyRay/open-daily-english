@@ -216,7 +216,7 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 | `stats.retention_days` / `hourly_retention_hours` | `400` / `168` | 天桶保留天数（`366–3660`）与小时桶保留小时数（`144–744`）。 |
 | `security.cors_allow_origin` | `"*"` | `Access-Control-Allow-Origin` 响应头；修改时须同步调整 `deployments/nginx/nginx.conf` `@rate_limited` 中的同名头。 |
 | `security.trusted_proxy_cidrs` | `[]` | 可信反代 CIDR（禁止 `/0`、主机位非零或 IPv4-mapped IPv6）；仅直连对端命中时才采信 `X-Forwarded-For` 与合法单值 `X-Request-ID`。 |
-| `security.rate_limit.*` | `enabled: false`（`25` rps / 突发 `50`） | 应用层单 IP 令牌桶（默认交由前置 Nginx 限流）；启用时要求 `requests_per_second > 0` 且 `burst >= 1`。 |
+| `security.rate_limit.*` | `enabled: false`（`25` rps / 突发 `50`） | 应用层令牌桶（IPv4 按地址，IPv6 按 `/64`；最多 8192 个桶，活动桶不驱逐；默认交由前置 Nginx 限流）；启用时要求 `requests_per_second > 0` 且 `burst >= 1`。 |
 
 ### `etl.yaml` 关键配置项
 

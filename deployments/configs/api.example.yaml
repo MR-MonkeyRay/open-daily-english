@@ -95,11 +95,12 @@ security:
   # 留空时不信任任何转发头。仅当直连 TCP 对端 IP 命中此处的无主机位 CIDR（禁止 /0 与 IPv4-mapped IPv6）时，
   # 才采信 X-Forwarded-For 转发链及单值合法 X-Request-ID（本机 Nginx 反代可填 ["127.0.0.1/32"]）；切勿加入公网网段。
   trusted_proxy_cidrs: []
-  # 应用层单 IP 令牌桶限流（默认交由前置 Nginx 网关处理；若直接对外暴露 10621 则必须启用）
+  # 应用层令牌桶限流：IPv4 按地址、IPv6 按 /64，最多 8192 个桶，活动桶不驱逐。
+  # 默认交由前置 Nginx 网关处理；若直接对外暴露 10621 则必须启用。
   rate_limit:
     # 是否启用应用层限流（可选值：false | true）
     enabled: false
-    # 单 IP 每秒允许的平均请求数（正数，enabled 为 true 时生效，示例：10、25、50）
+    # 每个令牌桶每秒允许的平均请求数（正数，enabled 为 true 时生效，示例：10、25、50）
     requests_per_second: 25
-    # 单 IP 允许的瞬时突发请求上限（正整数 >= 1，enabled 为 true 时生效，示例：20、50、100）
+    # 每个令牌桶允许的瞬时突发请求上限（正整数 >= 1，enabled 为 true 时生效，示例：20、50、100）
     burst: 50

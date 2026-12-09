@@ -32,7 +32,7 @@ func TestCollectorBounds(t *testing.T) {
 		t.Errorf("today = %d, want 255", got)
 	}
 	for _, h := range s.hours {
-		if h.Words["cat"] != (wordCount{50, "A1"}) {
+		if h.Words["cat"].Count != 50 || h.Words["cat"].CEFR != "A1" {
 			t.Errorf("hour cat = %+v", h.Words["cat"])
 		}
 	}
@@ -48,7 +48,7 @@ func TestCollectorBounds(t *testing.T) {
 	if len(hour.Words) != hourWordCountForSize(3) || len(c.today.Words) != dayWords {
 		t.Fatalf("distinct words = %d hourly, %d daily", len(hour.Words), len(c.today.Words))
 	}
-	if got, want := c.Metrics().Dropped, uint64(60+dayWords+1-len(hour.Words)+2); got != want {
+	if got, want := c.Metrics().Dropped, uint64(60); got != want {
 		t.Errorf("dropped = %d, want %d", got, want)
 	}
 }
@@ -86,7 +86,7 @@ func TestCollectorByteBudget(t *testing.T) {
 	if got := len(c.today.Words); got != dayWordBytes/size {
 		t.Fatalf("daily distinct words = %d, want %d", got, dayWordBytes/size)
 	}
-	if got, want := c.Metrics().Dropped, uint64(2*n-hourWordBytes/size-dayWordBytes/size); got != want {
+	if got, want := c.Metrics().Dropped, uint64(0); got != want {
 		t.Errorf("dropped = %d, want %d", got, want)
 	}
 }
@@ -114,5 +114,30 @@ func TestNilCollector(t *testing.T) {
 		if snapshot.Enabled() || snapshot.Persistence() != PersistenceMemory || snapshot.Summarize("7d", time.Now()) != nil {
 			t.Errorf("nil collector %s did not produce a disabled memory-mode snapshot", name)
 		}
+	}
+}
+
+func TestRecordSaturatedBucketAdmitsNewWordsWithoutInventingHits(t *testing.T) {
+	b := &bucket{}
+	record := func(word string) {
+		t.Helper()
+		if got := b.record(Event{Endpoint: "dictionary_lookup", Word: &WordHit{Headword: word, CEFR: "A1"}}, 0, 0, 0, 0, 4, 140, 50); got != 0 {
+			t.Fatalf("record(%q) dropped a hit", word)
+		}
+	}
+	for range 10 {
+		record("hot")
+	}
+	for _, word := range []string{"ant", "ant", "bee", "bee", "cat", "cat", "dog", "elk", "dog"} {
+		record(word)
+	}
+	if b.Words["dog"].Count != 2 || b.Words["dog"].CEFR != "A1" || b.Words["hot"].Count != 10 ||
+		b.Words["ant"].Count != 0 || b.Words["bee"].Count != 0 || len(b.Words) != 4 || b.wordBytes != 140 {
+		t.Fatalf("after interleaved replacement: words=%v bytes=%d", b.Words, b.wordBytes)
+	}
+	record("longerword")
+	if b.Words["longerword"].Count != 1 || b.Words["hot"].Count != 10 ||
+		b.Words["cat"].Count != 0 || b.Words["elk"].Count != 0 || b.wordBytes > 140 {
+		t.Fatalf("after multiple evictions: words=%v bytes=%d", b.Words, b.wordBytes)
 	}
 }

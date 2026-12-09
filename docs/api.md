@@ -359,6 +359,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 - **采集范围与隐私**：仅统计到达 Go 的 `2xx` `GET` 业务响应，归入 7 个端点名（`daily`, `daily_history`, `daily_calendar`, `random_words`, `random_quotes`, `dictionary_search`, `dictionary_lookup`）。`HEAD`、`304`、`4xx`/`5xx`、探针、`/metrics`、`/api/v1/meta` 与 `/api/v1/stats` 自身均不计入；不存储 IP、User-Agent、请求 ID、原始路径或搜索词 `q`。
 - **未覆盖（`null`）与零流量（`0`）**：早于首次采集时间 `usage.since` 或保留下界（默认天桶 `400` 天、小时桶 `168` 小时）的桶 `count` 为 `null`，覆盖起点之后无请求的时段为 `0`；若对比周期起点早于有效覆盖起点，`previous_total_requests`、`previous_start`、`previous_end` 均为 `null`。
 - **持久化状态（`usage.persistence`）**：`"file"` 表示 `stats.data_file` 读写正常（启动遇到损坏或旧版 schema 文件时自动重命名隔离并保持 `"file"`）；`"memory"` 表示未配置持久化文件；`"degraded"` 表示文件不可读、隔离失败、高版本 schema 不兼容或原子刷盘失败而暂退回内存运行（后续刷盘成功后恢复 `"file"`）。`stats.enabled: false` 时 `usage.since` 与 `usage.summary` 均为 `null`。
+- **热门词容量**：单桶满时，按最低淘汰评分替换旧词，直到新词可放入桶中。新词承接淘汰评分，但公开计数从 1 次计起；榜单不计已淘汰的历史命中。
 - **热门榜门槛与确定性排序**：`hot_words`（仅统计命中真实核心池 `is_daily_eligible = 1` 的查词，核心池为空回退全库时不采集，且后台统计刷新时按当前快照核心池二次过滤，热重载后最多延迟一个 `refresh_interval` 生效）与 `hot_filters.{cefr,tags}`（结果非空的 `random_words` 筛选）均须在窗口内**跨 `>= 2` 个时间桶**且累计达到 **`hour` 窗口 `>= 3` 次、`day` 窗口 `>= 5` 次**，最多返回前 `10` 条。本接口所有分布数组（含 `corpus.cefr_levels`，区别于 `/api/v1/meta`）统一按 **`count` 降序、`name` 字典序升序**排列。
 
 响应示例（`200 OK`，`application/json`）：
@@ -492,16 +493,16 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 | `ode_snapshot_reload_failures_total` | `counter` | 后台轮询或重载内存词库快照失败的累计次数。 |
 | `ode_usage_stats_save_failures_total` | `counter` | 公开统计文件原子保存失败的累计次数。 |
 | `ode_usage_stats_load_failures_total` | `counter` | 启动加载公开统计文件失败的累计次数。 |
-| `ode_usage_stats_dropped_total` | `counter` | 超出单桶词条保护上限（小时桶 `200` 词 / `8 KiB` / 单词 `50` 次；天桶 `800` 词 / `36 KiB` / 单词 `200` 次）被丢弃的计数增量。 |
+| `ode_usage_stats_dropped_total` | `counter` | 因无效值或保护上限而被拒绝的计数增量（小时桶单词最多 `50` 次，天桶最多 `200` 次）；不计已接受的新词所替换的旧记录。 |
 | `go_goroutines` | `gauge` | Go 进程当前活跃 Goroutine 数。 |
 | `go_memstats_heap_inuse_bytes` | `gauge` | Go 运行时活跃堆内存跨度（in-use heap spans）占用字节数。 |
 
 ## 5. 缓存、条件请求与限流
 
 - **强 `ETag` 与 `304 Not Modified`**：所有非 `no-store` 的成功响应均对 `Content-Type + "\x00" + 渲染字节流` 计算 SHA-256 强 `ETag`（不同格式、投影或 `theme` 各自独立）。`If-None-Match`（支持多标签列表、剥离 `W/` 弱前缀比较及 `*`）命中时返回无消息体的 `304 Not Modified`，保留 `ETag`、`Cache-Control`、`Vary: Accept, Accept-Encoding` 并移除 `Content-Type`，且不计入 `/api/v1/stats`。
-- **双层单 IP 速率限制**：
+- **双层客户端速率限制**：
   1. **前置 Nginx 网关（默认启用）**：对 `/api/*` 与 `/livez`、`/readyz`、`/healthz` 执行单 IP `25 req/s`、突发 `50`（`nodelay`）限流；超限返回 `429`（`Retry-After: 1`，`detail: "rate limit exceeded at gateway; respect Retry-After"`）。
-  2. **Go 应用层令牌桶（默认关闭）**：直连暴露 `api-server` 时可设 `security.rate_limit.enabled: true`（默认 `25 req/s`、突发 `50`，探针与 `/metrics` 豁免）；超限返回 `Retry-After` 与 `detail: "rate limit exceeded; respect Retry-After"`。
+  2. **Go 应用层令牌桶（默认关闭）**：直连暴露 `api-server` 时可设 `security.rate_limit.enabled: true`（默认 `25 req/s`、突发 `50`，探针与 `/metrics` 豁免）。IPv4 按地址、IPv6 按 `/64` 共享令牌桶；最多存放 8192 个桶，桶满时仅在最久未使用的桶已完全回满后接受新客户端。信任代理的 `X-Forwarded-For` 从右往左检查最多 4 KiB、32 个完整跳点；超限返回 `Retry-After` 与 `detail: "rate limit exceeded; respect Retry-After"`。
 
 ## 6. 错误处理（RFC 9457）
 
@@ -540,7 +541,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 | `404` | `Word Not Found` | `/api/v1/dictionary/{word}`（及 `/api/v1/words/{word}`）未匹配到任何词条。 |
 | `405` | `Method Not Allowed` | 使用了 `GET`、`HEAD`、`OPTIONS` 以外的 HTTP 方法。 |
 | `406` | `Not Acceptable` | 未指定路径后缀与非空 `?format=`，且 `Accept` 请求头与端点支持格式无交集。 |
-| `429` | `Too Many Requests` | 触发 Nginx 网关或 Go 应用层单 IP 速率限制（请按 `Retry-After` 秒数退避重试）。 |
+| `429` | `Too Many Requests` | 触发 Nginx 网关或 Go 应用层客户端速率限制（请按 `Retry-After` 秒数退避重试）。 |
 | `500` | `Daily Resolution Error` | `/api/v1/daily` 解析或查询每日刊期失败。 |
 | `500` | `History Query Error` | `/api/v1/daily/history` 查询历史刊期失败。 |
 | `500` | `Calendar Query Error` | `/api/v1/daily/calendar` 查询月度刊期日历失败。 |

@@ -44,7 +44,7 @@ func TestExtractClientIP(t *testing.T) {
 		{
 			name: "too many entries across header lines", peer: "10.0.0.1:1234",
 			forwardedFor: []string{strings.Repeat("10.0.0.2,", 30) + "10.0.0.2", "198.51.100.2, 10.0.0.3"},
-			want:         "10.0.0.1",
+			want:         "198.51.100.2",
 		},
 		{
 			name: "32 entries accepted", peer: "10.0.0.1:1234",
@@ -53,7 +53,19 @@ func TestExtractClientIP(t *testing.T) {
 		},
 		{
 			name: "oversized combined header", peer: "10.0.0.1:1234",
-			forwardedFor: []string{strings.Repeat(" ", 4084) + "10.0.0.2", "10.0.0.3"}, want: "10.0.0.1",
+			forwardedFor: []string{strings.Repeat(" ", 4084) + "10.0.0.2", "10.0.0.3"}, want: "10.0.0.3",
+		},
+		{
+			name: "do not walk a 33rd hop", peer: "10.0.0.1:1234",
+			forwardedFor: []string{"198.51.100.2," + strings.Repeat("10.0.0.2,", 31) + "10.0.0.3"}, want: "10.0.0.2",
+		},
+		{
+			name: "oversized line retains rightmost client", peer: "10.0.0.1:1234",
+			forwardedFor: []string{strings.Repeat("x", 5000) + ", 198.51.100.2"}, want: "198.51.100.2",
+		},
+		{
+			name: "do not parse clipped address", peer: "10.0.0.1:1234",
+			forwardedFor: []string{"198.51.100.2," + strings.Repeat(" ", 4076) + "10.0.0.3"}, want: "10.0.0.3",
 		},
 		{
 			name: "4 KiB accepted", peer: "10.0.0.1:1234",
@@ -174,4 +186,25 @@ func TestNewIPLimiterDefaults(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestIPLimiterBucketsIPv6By64(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lim := newIPLimiter(1, 1)
+		for _, tc := range []struct {
+			ip   string
+			want bool
+		}{
+			{"2001:db8:abcd:1234::1", true},
+			{"2001:db8:abcd:1234:8000::1", false},
+			{"2001:db8:abcd:1235::1", true},
+			{"198.51.100.1", true},
+			{"::ffff:198.51.100.1", false},
+			{"198.51.100.2", true},
+		} {
+			if got, _, _ := lim.allow(tc.ip); got != tc.want {
+				t.Errorf("allow(%s) = %t, want %t", tc.ip, got, tc.want)
+			}
+		}
+	})
 }
