@@ -98,6 +98,11 @@ jobs:
           TEST_MYSQL_PORT: '3306'
         run: go test -v -race -count=1 ./cmd/api-server ./internal/handler ./internal/store
 
+      - name: Verify corpus reads block atomic renames
+        env:
+          TEST_MYSQL_PORT: '3306'
+        run: TEST_CORPUS_RENAME=1 TEST_MYSQL_DB=ode_go_test go test -count=1 -run '^TestReadCorpusLiveBlocksAtomicRename$' ./internal/store
+
       - name: Run Go ETL tests on a disposable database
         env:
           TEST_MYSQL_PORT: '3306'
