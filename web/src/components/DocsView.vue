@@ -591,7 +591,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       SHARED_SELECT_PARAM,
     ],
     requestTemplate: (base) =>
-      `# Today's edition (JSON)\ncurl -sS "${base}/api/v1/daily"\n\n# Historical date in Markdown\ncurl -sS "${base}/api/v1/daily.md?date=2026-12-01"`,
+      `# Today's word (JSON)\ncurl -sS "${base}/api/v1/daily"\n\n# Historical date in Markdown\ncurl -sS "${base}/api/v1/daily.md?date=2026-12-01"`,
     responseJson: `{
   "data": {
     "date": "2026-12-06",

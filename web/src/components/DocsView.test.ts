@@ -37,13 +37,13 @@ describe('DocsView.vue', () => {
     const wrapper = mount(DocsView);
 
     expect(wrapper.findAll('.endpoint-card')).toHaveLength(9);
-    expect(wrapper.text()).toContain('共 9 个只读业务端点');
+    expect(wrapper.text()).toContain('9 个只读接口，点击查看参数和示例。');
     expect(wrapper.find('#ep-calendar').text()).toContain('/api/v1/daily/calendar');
     expect(wrapper.find('#ep-stats').text()).toContain('/api/v1/stats');
 
     setLocale('en');
     await flushPromises();
-    expect(wrapper.text()).toContain('All 9 read-only endpoints');
+    expect(wrapper.text()).toContain('9 read-only endpoints. Click one for parameters and examples.');
 
     // Expand fuzzy search endpoint
     const searchCard = wrapper.find('#ep-dictionary-search');
@@ -88,8 +88,9 @@ describe('DocsView.vue', () => {
     expect(statsCard.text()).toContain('range');
     expect(statsCard.text()).toContain('7d');
     expect(statsCard.text()).toContain('format');
-    expect(statsCard.text()).toContain('Cache-Control: public, max-age=300');
-    expect(statsCard.text()).toContain('ETag');
+    expect(statsCard.text()).toContain('cached 5 min');
+    expect(statsCard.text()).toContain('ETag/304');
+    expect(statsCard.text()).toContain('not counted itself');
     expect(statsCard.find('.code-viewer-sample').text()).toContain('/api/v1/stats.yaml?range=30d');
 
     await statsCard.find('#ep-stats-tab-response').trigger('click');
@@ -173,14 +174,10 @@ describe('DocsView.vue', () => {
     expect(summary.hot_filters.cefr.every((c) => c.count >= 5)).toBe(true);
     expect(summary.hot_filters.tags.every((t) => t.count >= 5)).toBe(true);
 
-    expect(statsCard.text()).toContain('previous_start / previous_end');
-    expect(statsCard.text()).toContain('hot_filters');
-
     setLocale('zh-CN');
     await flushPromises();
-    expect(statsCard.text()).toContain('公开调用统计');
-    expect(statsCard.text()).toContain('Cache-Control: public, max-age=300');
-    expect(statsCard.text()).toContain('previous_start / previous_end');
+    expect(statsCard.text()).toContain('公开统计（缓存 5 分钟）');
+    expect(statsCard.text()).toContain('仅接受 range 与 format；缓存 5 分钟并支持 ETag/304，自身不计入统计。');
     expect(quotesCard.find('.common-params-summary').text()).not.toContain('条件请求');
 
     wrapper.unmount();

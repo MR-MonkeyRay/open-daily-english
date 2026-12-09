@@ -584,12 +584,12 @@ describe('useStats composable', () => {
     // 3. Malformed 200 payload maps to keyed badResponse message.
     await stats.retry();
     expect(stats.error.value).toEqual({key: 'stats.error.badResponse'});
-    expect(stats.errorMessage.value).toBe('Unexpected statistics response; please retry');
+    expect(stats.errorMessage.value).toBe('Stats data is invalid');
 
     // 4. Network error maps to keyed network message.
     await stats.retry();
     expect(stats.error.value).toEqual({key: 'stats.error.network'});
-    expect(stats.errorMessage.value).toBe('Unable to reach the API server; statistics are unavailable');
+    expect(stats.errorMessage.value).toBe("Can't reach the server");
 
     // 5. Retry succeeds and clears error.
     await stats.retry();

@@ -318,7 +318,7 @@ describe('useWordPrefetchQueue', () => {
     await pendingNext;
 
     expect(pq.errorMessage.value).toContain('HTTP 500');
-    expect(pq.errorMessage.value).not.toContain('暂无匹配词条');
+    expect(pq.errorMessage.value).not.toContain('没有更多符合条件的单词');
     expect(pq.isLoading.value).toBe(false);
 
     // Going back to an earlier card dismisses the failed-refill error.

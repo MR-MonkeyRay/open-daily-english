@@ -624,24 +624,12 @@
                     class="stats-help-popover"
                     role="tooltip"
                   >
-                    <dl class="stats-help-list">
-                      <div class="stats-help-item">
-                        <dt>NGSL</dt>
-                        <dd>{{ t('stats.ngsl.helpNgsl') }}</dd>
-                      </div>
-                      <div class="stats-help-item">
-                        <dt>BSL</dt>
-                        <dd>{{ t('stats.ngsl.helpBsl') }}</dd>
-                      </div>
-                      <div class="stats-help-item">
-                        <dt>TSL</dt>
-                        <dd>{{ t('stats.ngsl.helpTsl') }}</dd>
-                      </div>
-                      <div class="stats-help-item">
-                        <dt>NAWL</dt>
-                        <dd>{{ t('stats.ngsl.helpNawl') }}</dd>
-                      </div>
-                    </dl>
+                    <ul class="stats-help-list">
+                      <li class="stats-help-item">{{ t('stats.ngsl.helpNgsl') }}</li>
+                      <li class="stats-help-item">{{ t('stats.ngsl.helpBsl') }}</li>
+                      <li class="stats-help-item">{{ t('stats.ngsl.helpTsl') }}</li>
+                      <li class="stats-help-item">{{ t('stats.ngsl.helpNawl') }}</li>
+                    </ul>
                   </div>
                 </Transition>
               </div>

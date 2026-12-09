@@ -3846,17 +3846,6 @@ html[data-theme='dark'] .sample-switch-btn-response.is-active {
   min-width: 0;
 }
 
-.cal-eyebrow {
-  align-items: center;
-  color: var(--accent-text);
-  display: inline-flex;
-  font-size: 0.72rem;
-  font-weight: 600;
-  gap: 6px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 .cal-title {
   color: var(--ink-primary);
   font-family: var(--font-serif);
@@ -3882,18 +3871,10 @@ html[data-theme='dark'] .sample-switch-btn-response.is-active {
 }
 
 .cal-summary {
-  align-items: center;
-  color: var(--ink-muted);
-  display: flex;
-  flex-wrap: wrap;
-  font-size: 0.8rem;
-  gap: 6px;
-  margin: 2px 0 0;
-}
-
-.cal-summary-count {
   color: var(--ink-secondary);
+  font-size: 0.8rem;
   font-weight: 500;
+  margin: 2px 0 0;
 }
 
 .cal-nav {
@@ -4327,10 +4308,6 @@ button.cal-day:hover .cal-word {
   align-items: center;
   display: inline-flex;
   gap: 6px;
-}
-
-.cal-legend-note {
-  margin: 0;
 }
 
 .cal-swatch {

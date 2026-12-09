@@ -1,23 +1,13 @@
 <template>
-  <section ref="rootRef" class="edition-calendar" :aria-labelledby="HEADING_ID">
+  <section ref="rootRef" class="edition-calendar" :aria-label="t('calendar.eyebrow')">
     <header class="cal-head">
       <div class="cal-heading">
-        <span class="cal-eyebrow">
-          <AppIcon name="calendar" :size="13" />
-          <span>{{ t('calendar.eyebrow') }}</span>
-        </span>
         <h2 :id="HEADING_ID" ref="headingRef" class="cal-title" tabindex="-1">
           <Transition :name="`cal-title-${direction}`" mode="out-in">
             <span :key="displayMonth || 'pending'" class="cal-title-text">{{ monthTitle }}</span>
           </Transition>
         </h2>
-        <p class="cal-summary">
-          <span class="cal-summary-count">{{ summaryText }}</span>
-          <template v-if="sinceText">
-            <span class="cal-summary-sep" aria-hidden="true">·</span>
-            <span>{{ sinceText }}</span>
-          </template>
-        </p>
+        <p v-if="summaryText" class="cal-summary">{{ summaryText }}</p>
       </div>
 
       <div class="cal-nav" role="group" :aria-label="t('calendar.navAria')">
@@ -164,7 +154,6 @@
           <span>{{ t('calendar.legendEmpty') }}</span>
         </li>
       </ul>
-      <p class="cal-legend-note">{{ t('calendar.legendNote') }}</p>
     </footer>
   </section>
 </template>
@@ -344,7 +333,7 @@ function formatDate(isoDate: string, options: Intl.DateTimeFormatOptions): strin
 const monthTitle = computed<string>(() => {
   const month = displayMonth.value;
   if (!month) {
-    return t('calendar.eyebrow');
+    return t('calendar.title');
   }
   const [y, m] = month.split('-').map(Number);
   if (i18n.locale.value === 'zh-CN') {
@@ -356,7 +345,7 @@ const monthTitle = computed<string>(() => {
 const summaryText = computed<string>(() => {
   const data = monthData.value;
   if (!data) {
-    return t('calendar.loadingAria');
+    return '';
   }
   const count = data.days.length;
   if (count === 0) {
@@ -364,12 +353,6 @@ const summaryText = computed<string>(() => {
   }
   return count === 1 ? t('calendar.monthCountOne') : t('calendar.monthCount', {n: count});
 });
-
-const sinceText = computed<string>(() =>
-  firstDate.value
-    ? t('calendar.since', {date: formatDate(firstDate.value, {year: 'numeric', month: 'short', day: 'numeric'})})
-    : '',
-);
 
 const errorText = computed<string>(() => renderUiMessage(loadError.value));
 

@@ -313,14 +313,22 @@ describe('StatsView.vue', () => {
       const descId = helpBtn.attributes('aria-describedby');
       expect(descId).toBeTruthy();
       expect(document.getElementById(descId!)).toBe(pop.element);
-      expect(pop.text()).toContain('New General Service List');
-      expect(pop.text()).toContain('Business Service List');
-      expect(pop.text()).toContain('TOEIC Service List');
-      expect(pop.text()).toContain('New Academic Word List');
+      expect(pop.find('dt').exists()).toBe(false);
+      expect(pop.findAll('.stats-help-item').map((el) => el.text())).toEqual([
+        'NGSL：通用高频词',
+        'BSL：商务高频词',
+        'TSL：托业高频词',
+        'NAWL：学术高频词',
+      ]);
 
       setLocale('en');
       await flushPromises();
-      expect(wrapper.find('.stats-help-popover').text()).toContain('core business');
+      expect(wrapper.findAll('.stats-help-popover .stats-help-item').map((el) => el.text())).toEqual([
+        'NGSL: general high-frequency words',
+        'BSL: business words',
+        'TSL: TOEIC words',
+        'NAWL: academic words',
+      ]);
 
       // Moving focus outside closes the popover and drops aria-describedby.
       outsideBtn.focus();
@@ -421,7 +429,7 @@ describe('StatsView.vue', () => {
     const wNull = mount(StatsView, {props: {initialRange: '1y'}});
     await flushPromises();
     expect(wNull.find('.stats-kpi-delta').exists()).toBe(false);
-    expect(wNull.find('.stats-kpi-card').text()).toContain('暂无上期基线');
+    expect(wNull.find('.stats-kpi-card').text()).toContain('无对比数据');
     wNull.unmount();
 
     clearStatsCache();
@@ -506,7 +514,7 @@ describe('StatsView.vue', () => {
     const banner = wrapper.find('.alert-banner[role="alert"]');
     expect(banner.exists()).toBe(true);
     expect(banner.text()).toContain('近 30 天');
-    expect(banner.text()).toContain('无法连接至后端 API 服务');
+    expect(banner.text()).toContain('无法连接服务器');
     expect(wrapper.find('.stats-kpi-value').text()).toBe('1,200');
     expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 7 天');
     expect(wrapper.find('button.stats-range-pill[data-range="7d"]').attributes('aria-pressed')).toBe('true');
@@ -539,13 +547,13 @@ describe('StatsView.vue', () => {
     await flushPromises();
 
     expect(wrapper.find('.stats-degraded-notice').exists()).toBe(false);
-    expect(wrapper.find('.stats-memory-notice').text()).toContain('统计目前仅保存在内存中');
+    expect(wrapper.find('.stats-memory-notice').text()).toContain('统计仅存于内存，重启后清零');
 
     expect(wrapper.find('#stats-corpus .stats-section-sub').exists()).toBe(false);
 
     setLocale('en');
     await flushPromises();
-    expect(wrapper.find('.stats-memory-notice').text()).toContain('kept in memory only');
+    expect(wrapper.find('.stats-memory-notice').text()).toContain('Stats live in memory and reset on restart');
     expect(wrapper.find('#stats-corpus .stats-section-sub').exists()).toBe(false);
 
     wrapper.unmount();
@@ -607,10 +615,10 @@ describe('StatsView.vue', () => {
     );
     const disabled = mount(StatsView);
     await flushPromises();
-    expect(disabled.find('.stats-degraded-notice').text()).toContain('统计数据暂时仅保存在内存中');
+    expect(disabled.find('.stats-degraded-notice').text()).toContain('统计暂存于内存，历史可能不完整');
     expect(disabled.find('#stats-traffic .stats-unavailable-card').text()).toContain('调用统计未启用');
     expect(disabled.find('#stats-popular .stats-unavailable-card').text()).toContain('调用统计未启用');
-    expect(disabled.find('#stats-corpus').text()).toContain('馆藏语料快照');
+    expect(disabled.find('#stats-corpus').text()).toContain('词库');
     disabled.unmount();
 
     clearStatsCache();
@@ -701,7 +709,7 @@ describe('StatsView.vue', () => {
     // Accessible chart wrappers and sr-only placement
     const spectrumWrap = wrapper.find('.length-spectrum-wrap');
     expect(spectrumWrap.attributes('role')).toBe('group');
-    expect(spectrumWrap.attributes('aria-label')).toContain('词长区间直方分布');
+    expect(spectrumWrap.attributes('aria-label')).toContain('词长');
     const spectrumSegs = wrapper.findAll('button.length-spectrum-seg');
     expect(spectrumSegs).toHaveLength(4);
     for (const seg of spectrumSegs) {

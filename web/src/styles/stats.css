@@ -3962,28 +3962,15 @@ html[data-theme='dark'] .stats-help-popover {
   display: flex;
   flex-direction: column;
   gap: 7px;
+  list-style: none;
   margin: 0;
+  padding: 0;
 }
 
 .stats-help-item {
-  display: grid;
-  gap: 8px;
-  grid-template-columns: 44px minmax(0, 1fr);
-}
-
-.stats-help-item dt {
-  color: var(--accent-text);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 700;
-  line-height: 1.4;
-}
-
-.stats-help-item dd {
   color: var(--ink-secondary);
   font-size: 0.72rem;
   line-height: 1.4;
-  margin: 0;
 }
 
 @media (max-width: 640px) {
