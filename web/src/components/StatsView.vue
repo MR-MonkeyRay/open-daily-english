@@ -65,7 +65,7 @@
         class="notice-banner stats-degraded-notice"
         role="status"
       >
-        <AppIcon name="info" :size="15" />
+        <Info class="app-icon" :size="15" :stroke-width="1.85" aria-hidden="true" />
         <span>{{ t('stats.notice.degraded') }}</span>
       </div>
       <div
@@ -73,7 +73,7 @@
         class="notice-banner stats-memory-notice"
         role="status"
       >
-        <AppIcon name="info" :size="15" />
+        <Info class="app-icon" :size="15" :stroke-width="1.85" aria-hidden="true" />
         <span>{{ t('stats.notice.memory') }}</span>
       </div>
 
@@ -255,7 +255,7 @@
               role="status"
             >
               <span class="empty-state-medallion" aria-hidden="true">
-                <AppIcon name="activity" :size="20" class="empty-state-icon" />
+                <Activity class="app-icon empty-state-icon" :size="20" :stroke-width="1.85" aria-hidden="true" />
               </span>
               <p class="stats-unavailable-title">{{ usageUnavailableTitle }}</p>
               <p class="empty-state-text">{{ usageUnavailableBody }}</p>
@@ -300,7 +300,13 @@
                       :title="t('stats.chart.tableToggle')"
                       @click="formatDonutRef?.toggleTable()"
                     >
-                      <AppIcon :name="formatDonutRef?.showTable ? 'chart-pie' : 'table'" :size="13" />
+                      <component
+                        :is="formatDonutRef?.showTable ? ChartPie : Table2"
+                        class="app-icon"
+                        :size="13"
+                        :stroke-width="1.85"
+                        aria-hidden="true"
+                      />
                     </button>
                   </div>
                   <InteractiveDonutChart
@@ -350,7 +356,7 @@
             role="status"
           >
             <span class="empty-state-medallion" aria-hidden="true">
-              <AppIcon name="flame" :size="20" class="empty-state-icon" />
+              <Flame class="app-icon empty-state-icon" :size="20" :stroke-width="1.85" aria-hidden="true" />
             </span>
             <p class="stats-unavailable-title">{{ usageUnavailableTitle }}</p>
             <p class="empty-state-text">{{ usageUnavailableBody }}</p>
@@ -580,7 +586,7 @@
             <div class="stats-atlas-head">
               <h3 class="stats-panel-title">{{ t('stats.panel.posDist') }}</h3>
             </div>
-            <PosTreemapChart
+            <PosPolarRoseChart
               :items="payload.corpus.pos_list"
               :aria-label="t('stats.panel.posDist')"
             />
@@ -681,7 +687,13 @@
                 :title="t('stats.chart.tableToggle')"
                 @click="quoteDonutRef?.toggleTable()"
               >
-                <AppIcon :name="quoteDonutRef?.showTable ? 'chart-pie' : 'table'" :size="13" />
+                <component
+                  :is="quoteDonutRef?.showTable ? ChartPie : Table2"
+                  class="app-icon"
+                  :size="13"
+                  :stroke-width="1.85"
+                  aria-hidden="true"
+                />
               </button>
             </div>
             <InteractiveDonutChart
@@ -701,6 +713,7 @@
 <script setup lang="ts">
 import '../styles/stats.css';
 
+import {Activity, ChartPie, Flame, Info, Table2} from '@lucide/vue';
 import {onClickOutside, useIntersectionObserver} from '@vueuse/core';
 import {computed, ref, watch} from 'vue';
 import {
@@ -732,7 +745,7 @@ import ExamSkylineChart from './stats/ExamSkylineChart.vue';
 import HourOfDayChart from './stats/HourOfDayChart.vue';
 import InteractiveDonutChart, {type DonutChartDatum} from './stats/InteractiveDonutChart.vue';
 import NgslWaffleChart from './stats/NgslWaffleChart.vue';
-import PosTreemapChart from './stats/PosTreemapChart.vue';
+import PosPolarRoseChart from './stats/PosPolarRoseChart.vue';
 import RangeSelect from './stats/RangeSelect.vue';
 import StatsSkeleton from './stats/StatsSkeleton.vue';
 import TrendChart from './stats/TrendChart.vue';
@@ -751,7 +764,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   'range-change': [range: StatsRange];
   'lookup-word': [word: string];
-  'open-edition': [date: string];
   'explore-filter': [filter: {cefr?: string; tag?: string}];
 }>();
 

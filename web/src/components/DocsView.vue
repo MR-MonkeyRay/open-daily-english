@@ -26,7 +26,7 @@
         >
           <AppIcon name="file-code" :size="13" />
           <span>OpenAPI 3.1</span>
-          <AppIcon name="external" :size="11" />
+          <ExternalLink class="app-icon" :size="11" :stroke-width="1.85" aria-hidden="true" />
         </a>
       </div>
     </aside>
@@ -42,7 +42,7 @@
             </div>
             <div class="doc-pills">
               <span class="doc-pill">
-                <AppIcon name="shield" :size="12" />
+                <ShieldCheck class="app-icon" :size="12" :stroke-width="1.85" aria-hidden="true" />
                 <span>{{ t('docs.pill.noAuth') }}</span>
               </span>
               <span class="doc-pill">
@@ -57,7 +57,7 @@
                 :title="t('docs.openapiLink')"
               >
                 <span>{{ t('docs.pill.openapi') }}</span>
-                <AppIcon name="external" :size="12" />
+                <ExternalLink class="app-icon" :size="12" :stroke-width="1.85" aria-hidden="true" />
               </a>
             </div>
           </div>
@@ -75,9 +75,9 @@
               @click="copyText('base', apiOrigin)"
             >
               <Transition name="icon-swap" mode="out-in">
-                <AppIcon v-if="copiedKey === 'base'" key="ok" name="check" :size="14" class="icon-success" />
+                <Check v-if="copiedKey === 'base'" key="ok" class="app-icon icon-success" :size="14" :stroke-width="1.85" aria-hidden="true" />
                 <AppIcon v-else-if="copyFailedKey === 'base'" key="err" name="alert" :size="14" class="icon-danger" />
-                <AppIcon v-else key="copy" name="copy" :size="14" />
+                <Copy v-else key="copy" class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
               </Transition>
               <span>{{ copyLabel('base') }}</span>
             </button>
@@ -112,9 +112,9 @@
               @click="copyText('quick', quickstartCode)"
             >
               <Transition name="icon-swap" mode="out-in">
-                <AppIcon v-if="copiedKey === 'quick'" key="ok" name="check" :size="14" class="icon-success" />
+                <Check v-if="copiedKey === 'quick'" key="ok" class="app-icon icon-success" :size="14" :stroke-width="1.85" aria-hidden="true" />
                 <AppIcon v-else-if="copyFailedKey === 'quick'" key="err" name="alert" :size="14" class="icon-danger" />
-                <AppIcon v-else key="copy" name="copy" :size="14" />
+                <Copy v-else key="copy" class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
               </Transition>
               <span>{{ copyLabel('quick') }}</span>
             </button>
@@ -151,7 +151,7 @@
         </div>
 
         <div class="doc-callout doc-callout-neutral">
-          <AppIcon name="shield" :size="15" class="callout-icon" />
+          <ShieldCheck class="app-icon callout-icon" :size="15" :stroke-width="1.85" aria-hidden="true" />
           <span>{{ t('docs.ref.whitelistNote') }}</span>
         </div>
 
@@ -292,7 +292,7 @@
                       @click="selectSampleTab(ep.id, 'request')"
                       @keydown="onSampleTabKeydown($event, ep.id, 0)"
                     >
-                      <AppIcon name="send" :size="14" />
+                      <Send class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
                       <span>{{ t('docs.ref.tabRequest') }}</span>
                     </button>
                     <button
@@ -308,7 +308,7 @@
                       @click="selectSampleTab(ep.id, 'response')"
                       @keydown="onSampleTabKeydown($event, ep.id, 1)"
                     >
-                      <AppIcon name="code" :size="14" />
+                      <Braces class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
                       <span>{{ t('docs.ref.tabResponse') }}</span>
                     </button>
                   </div>
@@ -336,9 +336,9 @@
                         @click="copyText(`ep-${ep.id}`, getActiveSampleCode(ep))"
                       >
                         <Transition name="icon-swap" mode="out-in">
-                          <AppIcon v-if="copiedKey === `ep-${ep.id}`" key="ok" name="check" :size="13" class="icon-success" />
+                          <Check v-if="copiedKey === `ep-${ep.id}`" key="ok" class="app-icon icon-success" :size="13" :stroke-width="1.85" aria-hidden="true" />
                           <AppIcon v-else-if="copyFailedKey === `ep-${ep.id}`" key="err" name="alert" :size="13" class="icon-danger" />
-                          <AppIcon v-else key="copy" name="copy" :size="13" />
+                          <Copy v-else key="copy" class="app-icon" :size="13" :stroke-width="1.85" aria-hidden="true" />
                         </Transition>
                         <span>{{ copyLabel(`ep-${ep.id}`) }}</span>
                       </button>
@@ -376,7 +376,7 @@
               <dd class="tabular-nums">25 req/s</dd>
             </div>
             <div class="limit-metric">
-              <dt><AppIcon name="sparkles" :size="13" /><span>{{ t('docs.limits.burstLabel') }}</span></dt>
+              <dt><Sparkles class="app-icon" :size="13" :stroke-width="1.85" aria-hidden="true" /><span>{{ t('docs.limits.burstLabel') }}</span></dt>
               <dd class="tabular-nums">50</dd>
             </div>
             <div class="limit-metric">
@@ -406,9 +406,9 @@
                 @click="copyText('429', RATE_LIMIT_429_SAMPLE)"
               >
                 <Transition name="icon-swap" mode="out-in">
-                  <AppIcon v-if="copiedKey === '429'" key="ok" name="check" :size="14" class="icon-success" />
+                  <Check v-if="copiedKey === '429'" key="ok" class="app-icon icon-success" :size="14" :stroke-width="1.85" aria-hidden="true" />
                   <AppIcon v-else-if="copyFailedKey === '429'" key="err" name="alert" :size="14" class="icon-danger" />
-                  <AppIcon v-else key="copy" name="copy" :size="14" />
+                  <Copy v-else key="copy" class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
                 </Transition>
                 <span>{{ copyLabel('429') }}</span>
               </button>
@@ -437,9 +437,9 @@
               @click="copyText('err400', PROBLEM_DETAILS_SAMPLE)"
             >
               <Transition name="icon-swap" mode="out-in">
-                <AppIcon v-if="copiedKey === 'err400'" key="ok" name="check" :size="14" class="icon-success" />
+                <Check v-if="copiedKey === 'err400'" key="ok" class="app-icon icon-success" :size="14" :stroke-width="1.85" aria-hidden="true" />
                 <AppIcon v-else-if="copyFailedKey === 'err400'" key="err" name="alert" :size="14" class="icon-danger" />
-                <AppIcon v-else key="copy" name="copy" :size="14" />
+                <Copy v-else key="copy" class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
               </Transition>
               <span>{{ copyLabel('err400') }}</span>
             </button>
@@ -477,6 +477,15 @@
 </template>
 
 <script setup lang="ts">
+import {
+  Braces,
+  Check,
+  Copy,
+  ExternalLink,
+  Send,
+  ShieldCheck,
+  Sparkles,
+} from '@lucide/vue';
 import {computed, onMounted, onUnmounted, reactive, ref, type ComponentPublicInstance} from 'vue';
 import {useI18n, type MessageKey} from '../composables/i18n';
 import AppIcon from './AppIcon.vue';

@@ -79,7 +79,7 @@
                 @click="selectRangeFromMenu(range)"
               >
                 <span>{{ t(RANGE_LABEL_KEYS[range]) }}</span>
-                <AppIcon v-if="modelValue === range" name="check" :size="13" class="stats-range-check" />
+                <Check v-if="modelValue === range" class="app-icon stats-range-check" :size="13" :stroke-width="1.85" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -102,7 +102,7 @@
                 @click="selectRangeFromMenu(range)"
               >
                 <span>{{ t(RANGE_LABEL_KEYS[range]) }}</span>
-                <AppIcon v-if="modelValue === range" name="check" :size="13" class="stats-range-check" />
+                <Check v-if="modelValue === range" class="app-icon stats-range-check" :size="13" :stroke-width="1.85" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -113,6 +113,7 @@
 </template>
 
 <script setup lang="ts">
+import {Check} from '@lucide/vue';
 import {onClickOutside} from '@vueuse/core';
 import {computed, nextTick, ref, watch} from 'vue';
 import {useI18n, type MessageKey} from '../../composables/i18n';

@@ -639,7 +639,7 @@ describe('StatsView.vue', () => {
     emptyPopular.unmount();
   });
 
-  it('emits lookup-word, open-edition, and explore-filter on item clicks', async () => {
+  it('emits lookup-word and explore-filter on item clicks', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => jsonResp(makeStatsEnvelope())),

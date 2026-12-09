@@ -129,45 +129,6 @@ export function formatPercentChange(
   return getSignedPercentFormatter(locale).format(delta);
 }
 
-/**
- * Formats an RFC 3339 / ISO timestamp in `locale` using an explicit `timeZone`
- * when valid, falling back safely if `timeZone` is invalid or `iso` cannot be parsed.
- */
-export function formatTimestamp(
-  iso: string,
-  locale: Locale,
-  timeZone?: string,
-): string {
-  const trimmed = iso.trim();
-  if (!trimmed) {
-    return '';
-  }
-  const dt = new Date(trimmed);
-  if (Number.isNaN(dt.getTime())) {
-    return iso;
-  }
-  const baseOptions: Intl.DateTimeFormatOptions = {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  };
-  if (timeZone) {
-    try {
-      return new Intl.DateTimeFormat(locale, {...baseOptions, timeZone}).format(dt);
-    } catch {
-      // Invalid or unsupported IANA timeZone: fall back to runtime timezone.
-    }
-  }
-  try {
-    return new Intl.DateTimeFormat(locale, baseOptions).format(dt);
-  } catch {
-    return iso;
-  }
-}
-
 interface ResolvedDateParts {
   year: string;
   month: string;

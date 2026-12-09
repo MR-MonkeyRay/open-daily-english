@@ -626,7 +626,6 @@
           :initial-range="statsRange"
           @range-change="onStatsRangeChange"
           @lookup-word="onStatsLookupWord"
-          @open-edition="onStatsOpenEdition"
           @explore-filter="onStatsExploreFilter"
         />
 
@@ -1401,23 +1400,6 @@ function onStatsLookupWord(word: string): void {
   setView('explore');
   lookupQuery.value = trimmed;
   void lookupExactWord();
-}
-
-function onStatsOpenEdition(dateStr: string): void {
-  if (!isValidIsoDate(dateStr)) {
-    return;
-  }
-  const isToday = Boolean(maxSelectableDate.value && dateStr === maxSelectableDate.value);
-  setView('today', {
-    historyMode: 'push',
-    dateParam: isToday ? null : dateStr,
-    skipTodayEdition: true,
-  });
-  if (isToday) {
-    resetToToday();
-  } else {
-    selectHistoryDate(dateStr);
-  }
 }
 
 function onStatsExploreFilter(filter: {cefr?: string; tag?: string}): void {

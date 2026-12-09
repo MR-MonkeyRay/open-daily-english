@@ -78,7 +78,7 @@
           :title="t('stats.radar.exploreCefr', {cefr: row.id})"
           @click="emit('explore', row.id)"
         >
-          <AppIcon name="arrow-up-right" :size="12" />
+          <ArrowUpRight class="app-icon" :size="12" :stroke-width="1.85" aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -86,11 +86,11 @@
 </template>
 
 <script setup lang="ts">
+import {ArrowUpRight} from '@lucide/vue';
 import {computed} from 'vue';
 import {formatInteger} from '../../composables/format';
 import {useI18n} from '../../composables/i18n';
 import {computeRadarGeometry} from '../../composables/stats_charts';
-import AppIcon from '../AppIcon.vue';
 
 export interface CefrRadarItem {
   id: string;

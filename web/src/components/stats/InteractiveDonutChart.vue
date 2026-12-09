@@ -15,7 +15,13 @@
           :title="t('stats.chart.tableToggle')"
           @click="showTable = !showTable"
         >
-          <AppIcon :name="showTable ? 'chart-pie' : 'table'" :size="13" />
+          <component
+            :is="showTable ? ChartPie : Table2"
+            class="app-icon"
+            :size="13"
+            :stroke-width="1.85"
+            aria-hidden="true"
+          />
         </button>
       </div>
 
@@ -125,6 +131,7 @@
 </template>
 
 <script setup lang="ts">
+import {ChartPie, Table2} from '@lucide/vue';
 import {computed, ref} from 'vue';
 import {formatCompact, formatInteger, formatPercent} from '../../composables/format';
 import {useI18n} from '../../composables/i18n';
@@ -133,7 +140,6 @@ import {
   type DonutArcSlice,
   type DonutInputItem,
 } from '../../composables/stats_charts';
-import AppIcon from '../AppIcon.vue';
 
 export interface DonutChartDatum {
   id: string;
