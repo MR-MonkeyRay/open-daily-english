@@ -282,4 +282,36 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.find('.cal-viewport').classes()).not.toContain('is-loading');
     expect(wrapper.findAll('.cal-cell.has-edition')).toHaveLength(3);
   });
+
+  it('does not abort or duplicate the implicit cold-load request when serverDate and selectedDate arrive first', async () => {
+    let resolveInitial!: (resp: Response) => void;
+    let initialSignal: AbortSignal | null | undefined;
+    fetchMock.mockImplementationOnce(
+      (_input, init) =>
+        new Promise<Response>((resolve, reject) => {
+          initialSignal = init?.signal;
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+          resolveInitial = resolve;
+        }),
+    );
+
+    const wrapper = mountCalendar({serverDate: '', selectedDate: ''});
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+    expect(initialSignal?.aborted).toBe(false);
+
+    // Server date and selected date arrive (e.g. from /api/v1/meta) while calendar is still pending.
+    await wrapper.setProps({serverDate: '2026-11-29', selectedDate: '2026-11-29'});
+    await flushPromises();
+
+    expect(initialSignal?.aborted).toBe(false);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+
+    resolveInitial(calendarResponse('2026-11'));
+    await flushPromises();
+
+    expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
+    expect(wrapper.find('.cal-cell.is-today .cal-word').text()).toBe('serendipity');
+    expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('serendipity');
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+  });
 });

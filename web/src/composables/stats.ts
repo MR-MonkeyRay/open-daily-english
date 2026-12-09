@@ -229,10 +229,9 @@ export function useStats(
     activeRange = targetRange;
 
     const isBackground = Boolean(fetchOptions.background && data.value !== null);
-    if (isBackground) {
-      revalidating.value = true;
-    } else {
-      loading.value = true;
+    loading.value = !isBackground;
+    revalidating.value = isBackground;
+    if (!isBackground) {
       error.value = null;
       failedRange.value = null;
     }

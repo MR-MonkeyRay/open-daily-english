@@ -297,8 +297,10 @@ const today = computed<string>(
 );
 const currentMonth = computed<string>(() => monthOf(today.value));
 const minMonth = computed<string>(() => monthOf(firstDate.value));
-/** Where navigation continues from: the month being fetched, else the one shown. */
-const targetMonth = computed<string>(() => (isLoading.value && pendingMonth.value) || displayMonth.value);
+/** Where navigation continues from: the month being fetched (treating `''` as `currentMonth`), else the one shown. */
+const targetMonth = computed<string>(() =>
+  isLoading.value ? (pendingMonth.value || currentMonth.value || displayMonth.value) : displayMonth.value,
+);
 const monthData = computed<DailyCalendar | null>(() => months.value[displayMonth.value] ?? null);
 
 const canPrev = computed<boolean>(

@@ -831,19 +831,25 @@ function readInitialRouteFromUrl(): InitialRouteState {
   };
 }
 
-function readInitialDateFromUrl(): {date: string; hadInvalid: boolean} {
+interface InitialDateState {
+  date: string;
+  hadInvalid: boolean;
+  hasDateParam: boolean;
+}
+
+function readInitialDateFromUrl(): InitialDateState {
   if (typeof window === 'undefined') {
-    return {date: '', hadInvalid: false};
+    return {date: '', hadInvalid: false, hasDateParam: false};
   }
   const raw = new URLSearchParams(window.location.search).get('date');
   if (raw === null) {
-    return {date: '', hadInvalid: false};
+    return {date: '', hadInvalid: false, hasDateParam: false};
   }
   const trimmed = raw.trim();
   if (!isValidIsoDate(trimmed)) {
-    return {date: '', hadInvalid: true};
+    return {date: '', hadInvalid: true, hasDateParam: true};
   }
-  return {date: trimmed, hadInvalid: false};
+  return {date: trimmed, hadInvalid: false, hasDateParam: true};
 }
 
 const i18n = useI18n();
@@ -926,7 +932,7 @@ const dailyServerTimezone = ref<string>('');
  * when the server answers a gap with an earlier edition, so stepping forward
  * from a gap moves past it instead of looping back.
  */
-const selectedDate = ref<string>(initialDate.date);
+const selectedDate = ref<string>(initialRoute.view === 'today' ? initialDate.date : '');
 const historyEditions = ref<HistoryEditionItem[]>([]);
 const rolloverRemainingSec = ref<number>(0);
 const dateMenuOpen = ref<boolean>(false);
@@ -967,7 +973,11 @@ let rolloverDeadlineMs: number | null = null;
 let rolloverRefreshInFlight = false;
 let rolloverRefreshPending = false;
 let clockRefreshInFlight = false;
+let serverClockVerified = false;
 let dailySeq = 0;
+let dailyAbort: AbortController | null = null;
+let pendingDailyDate: string | null = null;
+let dailyHistorySeq = 0;
 /** Arguments of the latest daily load, so "retry" repeats exactly that request. */
 let lastDailyRequest: {dateParam: string; options: DailyLoadOptions} = {dateParam: '', options: {}};
 let lookupSeq = 0;
@@ -1174,7 +1184,25 @@ function updateHistoryParams(
 }
 
 function syncDateQueryParam(dateStr: string | null): void {
+  if (activeView.value !== 'today') {
+    return;
+  }
   updateHistoryParams({date: dateStr}, 'replace');
+}
+
+function getTodayUrlDateParam(): string | null {
+  if (pendingDailyDate !== null) {
+    return pendingDailyDate && pendingDailyDate !== maxSelectableDate.value
+      ? pendingDailyDate
+      : null;
+  }
+  if (!selectedDate.value) {
+    return null;
+  }
+  if (maxSelectableDate.value && selectedDate.value === maxSelectableDate.value) {
+    return null;
+  }
+  return selectedDate.value;
 }
 
 function syncStatsRangeQueryParam(range: StatsRange | null): void {
@@ -1184,17 +1212,22 @@ function syncStatsRangeQueryParam(range: StatsRange | null): void {
   );
 }
 
-function normalizeStatsUrl(route: InitialRouteState): void {
-  if (typeof window === 'undefined' || !window.history?.replaceState) {
-    return;
-  }
+function normalizeRouteUrl(route: InitialRouteState, dateInfo: InitialDateState): void {
+  const stripDate = dateInfo.hadInvalid || (route.view !== 'today' && dateInfo.hasDateParam);
   if (route.fromStatsPathname) {
+    if (typeof window === 'undefined' || !window.history?.replaceState) {
+      return;
+    }
     const url = new URL(window.location.href);
     url.pathname = '/';
     const normalized = new URLSearchParams();
     normalized.set('view', 'stats');
     for (const [key, value] of url.searchParams.entries()) {
-      if (key === 'view' || (key === 'range' && route.hadInvalidRange)) {
+      if (
+        key === 'view' ||
+        (key === 'date' && stripDate) ||
+        (key === 'range' && route.hadInvalidRange)
+      ) {
         continue;
       }
       normalized.append(key, value);
@@ -1207,8 +1240,15 @@ function normalizeStatsUrl(route: InitialRouteState): void {
     }
     return;
   }
+  const updates: Record<string, string | null> = {};
+  if (stripDate) {
+    updates.date = null;
+  }
   if (route.hadInvalidRange) {
-    updateHistoryParams({range: null}, 'replace');
+    updates.range = null;
+  }
+  if (Object.keys(updates).length > 0) {
+    updateHistoryParams(updates, 'replace');
   }
 }
 
@@ -1274,10 +1314,13 @@ function setView(view: ActiveView, options: SetViewOptions = {}): void {
         view === 'stats' && statsRange.value !== DEFAULT_STATS_RANGE
           ? statsRange.value
           : null,
+      date:
+        view === 'today'
+          ? ('dateParam' in options
+            ? (options.dateParam ?? null)
+            : getTodayUrlDateParam())
+          : null,
     };
-    if ('dateParam' in options) {
-      updates.date = options.dateParam ?? null;
-    }
     updateHistoryParams(updates, historyMode);
   }
 
@@ -1292,10 +1335,7 @@ function handlePopState(): void {
   const route = readInitialRouteFromUrl();
   const dateInfo = readInitialDateFromUrl();
 
-  if (dateInfo.hadInvalid) {
-    syncDateQueryParam(null);
-  }
-  normalizeStatsUrl(route);
+  normalizeRouteUrl(route, dateInfo);
 
   statsRange.value = route.statsRange;
 
@@ -1312,18 +1352,28 @@ function handlePopState(): void {
         (Boolean(maxSelectableDate.value) && targetDate === maxSelectableDate.value);
       const currentIsToday =
         !isViewingHistoryDate.value &&
+        (!selectedDate.value || selectedDate.value === maxSelectableDate.value) &&
         dailyEdition.value !== null &&
-        !dailyError.value;
+        !dailyError.value &&
+        pendingDailyDate === null;
       if (targetIsToday) {
-        if (!currentIsToday) {
+        if (targetDate) {
+          syncDateQueryParam(null);
+        }
+        if (pendingDailyDate === '') {
+          selectedDate.value = maxSelectableDate.value;
+        } else if (!currentIsToday) {
           dailyTransitionName.value = 'card-fade';
           selectedDate.value = maxSelectableDate.value;
           void loadDailyEdition('');
         }
+      } else if (pendingDailyDate === targetDate) {
+        selectedDate.value = targetDate;
       } else if (
         selectedDate.value !== targetDate ||
         dailyError.value !== null ||
-        dailyEdition.value === null
+        dailyEdition.value === null ||
+        pendingDailyDate !== null
       ) {
         dailyTransitionName.value = 'card-fade';
         selectedDate.value = targetDate;
@@ -1375,6 +1425,7 @@ function onStatsExploreFilter(filter: {cefr?: string; tag?: string}): void {
   filters.pos = '';
   filters.tag = filter.tag ?? '';
   filters.ipaVariant = 'both';
+  clearLookup();
   setView('explore', {skipExploreWords: true});
   void applyRandomFilters();
 }
@@ -1419,13 +1470,20 @@ async function loadServiceMeta(): Promise<void> {
   }
 }
 
-async function loadDailyHistory(): Promise<void> {
+async function loadDailyHistory(options: {revalidate?: boolean} = {}): Promise<void> {
+  const reqSeq = ++dailyHistorySeq;
   try {
-    const resp = await fetch('/api/v1/daily/history?days=5', {headers: JSON_HEADERS});
-    if (!resp.ok) {
+    const resp = await fetch('/api/v1/daily/history?days=5', {
+      headers: JSON_HEADERS,
+      ...(options.revalidate ? {cache: 'no-cache' as RequestCache} : {}),
+    });
+    if (reqSeq !== dailyHistorySeq || !resp.ok) {
       return;
     }
     const env = (await resp.json()) as ApiEnvelope<DailyEdition[]>;
+    if (reqSeq !== dailyHistorySeq) {
+      return;
+    }
     if (Array.isArray(env.data)) {
       historyEditions.value = env.data.map((item) => ({
         date: item.date,
@@ -1455,6 +1513,7 @@ function applyServerClock(meta: ResponseMeta, options: {countdown?: boolean} = {
     typeof meta.next_rollover_in_sec === 'number' &&
     Number.isFinite(meta.next_rollover_in_sec)
   ) {
+    serverClockVerified = true;
     const remaining = Math.max(1, Math.floor(meta.next_rollover_in_sec));
     rolloverDeadlineMs = Date.now() + remaining * 1000;
     rolloverRemainingSec.value = remaining;
@@ -1475,6 +1534,13 @@ function showDailyFailure(message: UiMessage, keepEdition = false): void {
   }
 }
 
+function abortDailyRequest(): void {
+  dailySeq += 1;
+  dailyAbort?.abort();
+  dailyAbort = null;
+  pendingDailyDate = null;
+}
+
 async function reloadTodayFromInitialUrl(): Promise<void> {
   syncDateQueryParam(null);
   selectedDate.value = '';
@@ -1486,6 +1552,10 @@ async function loadDailyEdition(
   options: DailyLoadOptions = {},
 ): Promise<void> {
   const reqSeq = ++dailySeq;
+  dailyAbort?.abort();
+  const controller = new AbortController();
+  dailyAbort = controller;
+  pendingDailyDate = dateParam;
   lastDailyRequest = {dateParam, options};
   dailyError.value = null;
   if (
@@ -1503,6 +1573,7 @@ async function loadDailyEdition(
   try {
     const resp = await fetch(`/api/v1/daily${query}`, {
       headers: JSON_HEADERS,
+      signal: controller.signal,
       // Today's response carries the live countdown; revalidate rather than reuse a cached copy.
       ...(dateParam ? {} : {cache: 'no-cache' as RequestCache}),
     });
@@ -1534,8 +1605,8 @@ async function loadDailyEdition(
     if (
       options.fromInitialUrl &&
       dateParam &&
-      env.meta.server_date &&
-      dateParam > env.meta.server_date
+      maxSelectableDate.value &&
+      dateParam > maxSelectableDate.value
     ) {
       await reloadTodayFromInitialUrl();
       return;
@@ -1543,13 +1614,22 @@ async function loadDailyEdition(
     dailyEdition.value = env.data;
     dailyFallbackFrom.value = env.meta.fallback_from_date ?? '';
     selectedDate.value = dateParam || env.data.date;
-    syncDateQueryParam(!dateParam || dateParam === env.meta.server_date ? null : dateParam);
+    syncDateQueryParam(
+      !dateParam || (maxSelectableDate.value && dateParam === maxSelectableDate.value)
+        ? null
+        : dateParam,
+    );
     if (dateParam) {
       ensureServerClock();
     }
   } catch {
     if (reqSeq === dailySeq) {
       showDailyFailure(keyedMessage('today.networkError'), options.keepEditionOnFailure);
+    }
+  } finally {
+    if (reqSeq === dailySeq) {
+      dailyAbort = null;
+      pendingDailyDate = null;
     }
   }
 }
@@ -1586,7 +1666,12 @@ function selectHistoryDate(dateStr: string): void {
     dailyTransitionName.value = 'card-fade';
   }
   selectedDate.value = dateStr;
-  void loadDailyEdition(dateStr);
+  if (maxSelectableDate.value && dateStr === maxSelectableDate.value) {
+    syncDateQueryParam(null);
+    void loadDailyEdition('');
+  } else {
+    void loadDailyEdition(dateStr);
+  }
 }
 
 function prefersReducedMotion(): boolean {
@@ -2044,7 +2129,11 @@ function triggerRolloverRefresh(): void {
   }
   // Readers on today's edition move to the new day; readers browsing an older
   // date keep their page and only get a fresh server clock and history list.
-  const followToday = !isViewingHistoryDate.value;
+  const followToday =
+    !selectedDate.value ||
+    (serverClockVerified &&
+      Boolean(maxSelectableDate.value) &&
+      selectedDate.value === maxSelectableDate.value);
   rolloverDeadlineMs = null;
   rolloverRemainingSec.value = 0;
   rolloverRefreshInFlight = true;
@@ -2052,7 +2141,7 @@ function triggerRolloverRefresh(): void {
   const editionTask = followToday
     ? loadDailyEdition('', {keepEditionOnFailure: true})
     : refreshServerClock();
-  void Promise.all([editionTask, loadDailyHistory()]).finally(() => {
+  void Promise.all([editionTask, loadDailyHistory({revalidate: true})]).finally(() => {
     rolloverRefreshInFlight = false;
     if (rolloverDeadlineMs === null) {
       rolloverRefreshPending = true;
@@ -2125,10 +2214,7 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
-  if (initialDate.hadInvalid) {
-    syncDateQueryParam(null);
-  }
-  normalizeStatsUrl(initialRoute);
+  normalizeRouteUrl(initialRoute, initialDate);
   void loadServiceMeta();
   if (activeView.value === 'today') {
     ensureTodayLoaded({
@@ -2147,6 +2233,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  abortDailyRequest();
   cancelPendingSuggestionSearch();
   cancelLookupRequest();
   if (countdownTimer !== null) {

@@ -2,6 +2,7 @@
  * @fileoverview Unit tests for the sliding prefetch queue composable.
  */
 
+import {effectScope} from 'vue';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {ApiEnvelope, LexicalWord, RandomFilterOptions} from '../types';
 import {initLocalePreference, LOCALE_STORAGE_KEY} from './i18n';
@@ -93,10 +94,12 @@ describe('useWordPrefetchQueue', () => {
 
   it('discards stale in-flight batch when filters change concurrently', async () => {
     let resolveSlow: ((resp: Response) => void) | null = null;
+    let slowSignal: AbortSignal | null | undefined;
 
-    const fetchMock = vi.fn((input: string | URL | Request) => {
+    const fetchMock = vi.fn((input: string | URL | Request, init?: RequestInit) => {
       const urlStr = String(input);
       if (urlStr.includes('cefr=A1')) {
+        slowSignal = init?.signal;
         return new Promise<Response>((resolve) => {
           resolveSlow = resolve;
         });
@@ -112,12 +115,14 @@ describe('useWordPrefetchQueue', () => {
 
     const pq = useWordPrefetchQueue(DEFAULT_FILTERS);
     const slowReset = pq.resetWithFilters({...DEFAULT_FILTERS, cefr: 'A1'});
+    expect(slowSignal?.aborted).toBe(false);
     const fastReset = pq.resetWithFilters({
       cefr: 'C2',
       pos: 'v',
       tag: 'gre',
       ipaVariant: 'us',
     });
+    expect(slowSignal?.aborted).toBe(true);
 
     await fastReset;
     expect(pq.currentWord.value?.word).toBe('c2-mastery');
@@ -319,6 +324,56 @@ describe('useWordPrefetchQueue', () => {
     // Going back to an earlier card dismisses the failed-refill error.
     pq.previousWord();
     expect(pq.currentWord.value?.word).toBe('word-5');
+    expect(pq.errorMessage.value).toBe('');
+  });
+
+  it('aborts an in-flight background refill on filter reset and on scope disposal without surfacing errors', async () => {
+    const batch1 = [1, 2, 3, 4, 5, 6].map((n) => makeWord(n, `a-${n}`));
+    const batch2 = [50, 51].map((n) => makeWord(n, `b-${n}`));
+    const pendingSignals: Array<AbortSignal | null | undefined> = [];
+    let callCount = 0;
+
+    const fetchMock = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+      callCount += 1;
+      const urlStr = String(input);
+      if (callCount === 1) {
+        return Promise.resolve(new Response(JSON.stringify(makeEnvelope(batch1)), {status: 200}));
+      }
+      if (urlStr.includes('cefr=C1') && callCount === 3) {
+        return Promise.resolve(new Response(JSON.stringify(makeEnvelope(batch2)), {status: 200}));
+      }
+      pendingSignals.push(init?.signal);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const scope = effectScope();
+    const pq = scope.run(() => useWordPrefetchQueue(DEFAULT_FILTERS))!;
+    await pq.resetWithFilters(DEFAULT_FILTERS);
+
+    // Reach LOW_WATERMARK to trigger background refill #2.
+    await pq.nextWord();
+    await pq.nextWord();
+    await pq.nextWord();
+    expect(pendingSignals).toHaveLength(1);
+    expect(pendingSignals[0]?.aborted).toBe(false);
+
+    // Filter reset aborts the in-flight refill and loads the new filter cleanly.
+    await pq.resetWithFilters({...DEFAULT_FILTERS, cefr: 'C1'});
+    expect(pendingSignals[0]?.aborted).toBe(true);
+    expect(pq.currentWord.value?.word).toBe('b-50');
+    expect(pq.errorMessage.value).toBe('');
+    expect(pq.isLoading.value).toBe(false);
+
+    // Starting another pending reset and disposing the scope aborts it cleanly.
+    const pendingReset = pq.resetWithFilters({...DEFAULT_FILTERS, cefr: 'B2'});
+    expect(pendingSignals).toHaveLength(2);
+    expect(pendingSignals[1]?.aborted).toBe(false);
+    scope.stop();
+    await pendingReset;
+    expect(pendingSignals[1]?.aborted).toBe(true);
     expect(pq.errorMessage.value).toBe('');
   });
 });
