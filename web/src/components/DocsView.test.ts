@@ -51,6 +51,8 @@ describe('DocsView.vue', () => {
     await searchCard.find('.endpoint-card-trigger').trigger('click');
     await flushPromises();
     expect(searchCard.text()).toContain('q');
+    expect(searchCard.text()).toContain('string (≥3 ASCII letters, ≤64 code points)');
+    expect(searchCard.text()).toContain('at least 3 ASCII letters and at most 64 Unicode code points after trimming, otherwise 400');
     expect(searchCard.text()).toContain('limit');
     expect(searchCard.text()).toContain('ipa_variant');
     expect(searchCard.find('.code-viewer-sample code.hljs.language-bash').exists()).toBe(true);
@@ -176,9 +178,66 @@ describe('DocsView.vue', () => {
 
     setLocale('zh-CN');
     await flushPromises();
+    expect(searchCard.text()).toContain('去首尾空白后至少含 3 个 ASCII 字母、至多 64 个 Unicode 码点，否则返回 400');
     expect(statsCard.text()).toContain('公开统计（缓存 5 分钟）');
     expect(statsCard.text()).toContain('仅接受 range 与 format；缓存 5 分钟并支持 ETag/304，自身不计入统计。');
     expect(quotesCard.find('.common-params-summary').text()).not.toContain('条件请求');
+
+    wrapper.unmount();
+  });
+
+  it('documents both gateway rate-limit tiers and RFC 9457 429 sample in zh-CN and en', async () => {
+    const wrapper = mount(DocsView);
+    const limits = wrapper.find('#limits');
+    const cardPairs = () =>
+      limits.findAll('.limit-metric').map((tile) => [tile.find('dt').text(), tile.find('dd').text()]);
+
+    // zh-CN cards pair each label with its exact limit value
+    expect(cardPairs()).toEqual([
+      ['常规速率 · 突发', '25/s · 50'],
+      ['搜索速率 · 突发', '5/s · 10'],
+      ['超限状态码', 'HTTP 429'],
+      ['重试等待头', 'Retry-After'],
+    ]);
+    const desc = limits.find('.limit-card-desc');
+    expect(desc.text()).toContain('精确路径 /api/v1/dictionary 适用搜索限速');
+    expect(desc.text()).toContain('其余 /api/*（含 /api/v1/dictionary/{word}）与探针适用常规限速');
+    expect(desc.text()).toContain('nodelay');
+    expect(desc.text()).toContain('application/problem+json');
+    expect(desc.text()).toContain('Retry-After: 1');
+    expect(desc.text()).toContain('X-Request-ID');
+    expect(desc.text()).toContain('跨域');
+
+    // 429 sample remains RFC 9457 with Retry-After: 1
+    const sample429 = limits.find('.limit-sample-details .code-viewer-card').text();
+    expect(sample429).toContain('HTTP/1.1 429 Too Many Requests');
+    expect(sample429).toContain('Content-Type: application/problem+json');
+    expect(sample429).toContain('Retry-After: 1');
+    expect(sample429).toContain('"status": 429');
+    expect(sample429).toContain('"title": "Too Many Requests"');
+
+    // en cards pair each label with its exact limit value
+    setLocale('en');
+    await flushPromises();
+    expect(cardPairs()).toEqual([
+      ['API rate · burst', '25/s · 50'],
+      ['Search rate · burst', '5/s · 10'],
+      ['Exceeded status', 'HTTP 429'],
+      ['Backoff header', 'Retry-After'],
+    ]);
+    expect(desc.text()).toContain('Exact /api/v1/dictionary uses the search limit');
+    expect(desc.text()).toContain('other /api/* routes (including /api/v1/dictionary/{word}) and probes use the API limit');
+    expect(desc.text()).toContain('nodelay');
+    expect(desc.text()).toContain('application/problem+json');
+    expect(desc.text()).toContain('Retry-After: 1');
+    expect(desc.text()).toContain('X-Request-ID');
+    expect(desc.text()).toContain('cross-origin');
+
+    // Consumer-focused docs omit probe paths and server config keys
+    expect(wrapper.text()).not.toContain('/livez');
+    expect(wrapper.text()).not.toContain('/readyz');
+    expect(wrapper.text()).not.toContain('server.host');
+    expect(wrapper.text()).not.toContain('query_timeout');
 
     wrapper.unmount();
   });

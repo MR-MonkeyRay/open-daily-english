@@ -373,11 +373,11 @@
           <dl class="limit-metrics limit-metrics-four">
             <div class="limit-metric">
               <dt><AppIcon name="clock" :size="13" /><span>{{ t('docs.limits.rateLabel') }}</span></dt>
-              <dd class="tabular-nums">25 req/s</dd>
+              <dd class="tabular-nums">25/s · 50</dd>
             </div>
             <div class="limit-metric">
-              <dt><Sparkles class="app-icon" :size="13" :stroke-width="1.85" aria-hidden="true" /><span>{{ t('docs.limits.burstLabel') }}</span></dt>
-              <dd class="tabular-nums">50</dd>
+              <dt><AppIcon name="search" :size="13" /><span>{{ t('docs.limits.searchRateLabel') }}</span></dt>
+              <dd class="tabular-nums">5/s · 10</dd>
             </div>
             <div class="limit-metric">
               <dt><AppIcon name="alert" :size="13" /><span>{{ t('docs.limits.statusLabel') }}</span></dt>
@@ -484,7 +484,6 @@ import {
   ExternalLink,
   Send,
   ShieldCheck,
-  Sparkles,
 } from '@lucide/vue';
 import {computed, onMounted, onUnmounted, reactive, ref, type ComponentPublicInstance} from 'vue';
 import {useI18n, type MessageKey} from '../composables/i18n';
@@ -760,7 +759,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     summaryKey: 'docs.ep.dictionarySearch',
     noteKey: 'docs.ref.searchNote',
     params: [
-      {name: 'q', type: 'string (≥3 letters)', defaultVal: '—', descKey: 'docs.p.q', required: true},
+      {name: 'q', type: 'string (≥3 ASCII letters, ≤64 code points)', defaultVal: '—', descKey: 'docs.p.q', required: true},
       {name: 'limit', type: 'int 1–20', defaultVal: '8', descKey: 'docs.p.limit'},
       SHARED_IPA_PARAM,
     ],

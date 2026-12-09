@@ -543,7 +543,8 @@ describe('App.vue integration', () => {
     expect(wrapper.text()).toContain('API 快速上手');
     expect(wrapper.text()).toContain('接口与参数样例');
     expect(wrapper.text()).toContain('速率限制');
-    expect(wrapper.text()).toContain('25 req/s');
+    expect(wrapper.text()).toContain('25/s · 50');
+    expect(wrapper.text()).toContain('5/s · 10');
     expect(wrapper.text()).toContain('Retry-After');
     expect(wrapper.text()).not.toContain('/livez');
     expect(wrapper.text()).not.toContain('/readyz');
@@ -1972,6 +1973,65 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.search-suggestions').exists()).toBe(false);
       expect(input.attributes('aria-activedescendant')).toBeUndefined();
       expect(wrapper.find('.headword').text()).toBe('serendipity');
+      wrapper.unmount();
+    });
+
+    it('guards fuzzy suggestions at 64 trimmed Unicode code points while preserving exact submit', async () => {
+      const suggestQueries: string[] = [];
+      overrideFetch((url) => {
+        if (url.startsWith('/api/v1/dictionary?')) {
+          const parsedUrl = new URL(url, 'http://localhost');
+          suggestQueries.push(parsedUrl.searchParams.get('q') ?? '');
+          return jsonResponse({data: [MOCK_DAILY.data.word], meta: {count: 1}});
+        }
+        return undefined;
+      });
+
+      const query64 = `ser${'😀'.repeat(61)}`;
+      const query65 = `ser${'😀'.repeat(62)}`;
+      expect(Array.from(query64)).toHaveLength(64);
+      expect(query64.length).toBe(125);
+      expect(Array.from(query65)).toHaveLength(65);
+
+      const wrapper = mount(App);
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      const input = wrapper.find('.search-input');
+
+      // 64 trimmed Unicode code points (with astral chars & outer spaces) fires fuzzy search.
+      await input.setValue(`  ${query64}  `);
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      expect(suggestQueries).toEqual([query64]);
+      expect(wrapper.find('.search-suggestions').exists()).toBe(true);
+
+      // 65 trimmed Unicode code points suppresses fuzzy search and closes prior suggestions.
+      await input.setValue(`  ${query65}  `);
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      expect(suggestQueries).toEqual([query64]);
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      // Re-focusing does not reopen suggestions while over the 64-code-point limit.
+      await input.trigger('focus');
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      // Exact word lookup on submit still works when suggestions are suppressed.
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(fetchedUrls()).toContain(`/api/v1/dictionary/${encodeURIComponent(query65)}`);
+      expect(wrapper.find('.headword').text()).toBe(query65);
+      expect(suggestQueries).toEqual([query64]);
+
+      // Exceeding 64 code points during the debounce window cancels the pending fuzzy search.
+      await input.setValue(query64);
+      vi.advanceTimersByTime(100);
+      await input.setValue(query65);
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      expect(suggestQueries).toEqual([query64]);
+
       wrapper.unmount();
     });
 

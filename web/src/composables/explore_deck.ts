@@ -34,6 +34,7 @@ export const CEFR_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
 const JSON_HEADERS = {Accept: 'application/json'} as const;
 const SUGGESTION_DEBOUNCE_MS = 180;
 const MIN_SUGGESTION_LETTERS = 3;
+const MAX_SUGGESTION_CODE_POINTS = 64;
 
 function isLexicalWord(value: unknown): value is LexicalWord {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -52,6 +53,14 @@ function countAsciiLetters(text: string): number {
     }
   }
   return count;
+}
+
+function isEligibleSuggestionQuery(query: string): boolean {
+  const trimmed = query.trim();
+  return (
+    countAsciiLetters(trimmed) >= MIN_SUGGESTION_LETTERS &&
+    Array.from(trimmed).length <= MAX_SUGGESTION_CODE_POINTS
+  );
 }
 
 export interface ExploreDeckController {
@@ -374,12 +383,12 @@ export function useExploreDeck(): ExploreDeckController {
     // The in-flight result would answer a query the reader has already changed.
     cancelLookupRequest();
     cancelPendingSuggestionSearch();
-    if (countAsciiLetters(lookupQuery.value) < MIN_SUGGESTION_LETTERS) {
+    if (!isEligibleSuggestionQuery(lookupQuery.value)) {
       searchSuggestions.value = [];
       closeSuggestions();
       return;
     }
-    const snapshotQuery = lookupQuery.value;
+    const snapshotQuery = lookupQuery.value.trim();
     searchDebounceTimer = window.setTimeout(() => {
       searchDebounceTimer = null;
       void fetchFuzzySuggestions(snapshotQuery);
@@ -387,10 +396,7 @@ export function useExploreDeck(): ExploreDeckController {
   }
 
   function onLookupFocus(): void {
-    if (
-      countAsciiLetters(lookupQuery.value) >= MIN_SUGGESTION_LETTERS &&
-      searchSuggestions.value.length > 0
-    ) {
+    if (isEligibleSuggestionQuery(lookupQuery.value) && searchSuggestions.value.length > 0) {
       suggestionsOpen.value = true;
     }
   }

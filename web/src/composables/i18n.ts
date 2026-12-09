@@ -222,7 +222,7 @@ const MESSAGES = {
     'docs.p.category': '逗号分隔（OR），如 wisdom, learning；可用值见 /api/v1/meta。',
     'docs.p.minLenQuote': '英文名言最小长度，0 不限。',
     'docs.p.maxLenQuote': '英文名言最大长度，0 不限；非零时须 ≥ min_len。',
-    'docs.p.q': '搜索关键词（去空白后至少含 3 个 ASCII 字母）；规范化后优先匹配前缀，不足再以子串补足。',
+    'docs.p.q': '搜索关键词（去首尾空白后至少含 3 个 ASCII 字母、至多 64 个 Unicode 码点，否则返回 400）；规范化后优先匹配前缀，不足再以子串补足。',
     'docs.p.limit': '最多返回词条数。',
     'docs.p.wordPath': 'URL 编码单词；精确匹配优先，未命中时按规范化拼写回退。',
     'docs.p.format': '覆盖 Accept，优先级低于路径后缀；不区分大小写，允许前导点（如 .yml）。',
@@ -241,11 +241,11 @@ const MESSAGES = {
     // Rate Limiting & Caching
     'docs.limits.title': '速率限制',
     'docs.limits.lead': '按 IP 限速；收到 429 时按 Retry-After 等待。',
-    'docs.limits.rateLabel': '单 IP 平均速率',
-    'docs.limits.burstLabel': '瞬时突发额度',
+    'docs.limits.rateLabel': '常规速率 · 突发',
+    'docs.limits.searchRateLabel': '搜索速率 · 突发',
     'docs.limits.statusLabel': '超限状态码',
     'docs.limits.headerLabel': '重试等待头',
-    'docs.limits.desc': '默认单 IP 限制为每秒 25 次请求，允许最多 50 次瞬时突发。超限时返回 HTTP 429（application/problem+json），并附带 Retry-After 与 X-Request-ID 响应头（浏览器跨域脚本可直接读取）。',
+    'docs.limits.desc': '精确路径 /api/v1/dictionary 适用搜索限速，其余 /api/*（含 /api/v1/dictionary/{word}）与探针适用常规限速（均 nodelay）。超限返回 429（application/problem+json），附带跨域可读的 Retry-After: 1 与 X-Request-ID。',
     'docs.limits.sampleToggle': '查看 429 Too Many Requests 响应样例',
 
     // Error Handling
@@ -689,7 +689,7 @@ const MESSAGES = {
     'docs.p.category': 'Comma-separated (OR), e.g. wisdom, learning; values in /api/v1/meta.',
     'docs.p.minLenQuote': 'Min English quote length; 0 = unlimited.',
     'docs.p.maxLenQuote': 'Max English quote length; 0 = unlimited, must be ≥ min_len when set.',
-    'docs.p.q': 'Search query (at least 3 ASCII letters after trimming); normalized prefix hits first, then substring matches.',
+    'docs.p.q': 'Search query (at least 3 ASCII letters and at most 64 Unicode code points after trimming, otherwise 400); normalized prefix hits first, then substring matches.',
     'docs.p.limit': 'Max matching words to return.',
     'docs.p.wordPath': 'URL-encoded word; exact match first, normalized spelling fallback.',
     'docs.p.format': 'Overrides Accept; loses to a path extension. Case-insensitive, leading dot allowed (e.g. .yml).',
@@ -708,11 +708,11 @@ const MESSAGES = {
     // Rate Limiting & Caching
     'docs.limits.title': 'Rate Limiting',
     'docs.limits.lead': 'Rate-limited per IP; on 429, wait for Retry-After.',
-    'docs.limits.rateLabel': 'Sustained per IP',
-    'docs.limits.burstLabel': 'Burst allowance',
+    'docs.limits.rateLabel': 'API rate · burst',
+    'docs.limits.searchRateLabel': 'Search rate · burst',
     'docs.limits.statusLabel': 'Exceeded status',
     'docs.limits.headerLabel': 'Backoff header',
-    'docs.limits.desc': 'Each client IP is allowed 25 requests/sec sustained with bursts up to 50 requests. Exceeding the limit returns HTTP 429 (application/problem+json) with Retry-After and X-Request-ID headers exposed to cross-origin scripts.',
+    'docs.limits.desc': 'Exact /api/v1/dictionary uses the search limit; other /api/* routes (including /api/v1/dictionary/{word}) and probes use the API limit (both nodelay). Excess requests return 429 (application/problem+json) with Retry-After: 1 and X-Request-ID exposed cross-origin.',
     'docs.limits.sampleToggle': 'View 429 Too Many Requests response example',
 
     // Error Handling
