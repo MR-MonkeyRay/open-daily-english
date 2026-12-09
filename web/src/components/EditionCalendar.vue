@@ -173,6 +173,7 @@
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue';
 import AppIcon from './AppIcon.vue';
 import {useI18n} from '../composables/i18n';
+import {scrollElementIntoView} from '../composables/motion';
 import {
   keyedMessage,
   rawMessage,
@@ -536,14 +537,7 @@ function retry(): void {
 
 /** Scrolls the calendar into view and moves focus to its heading. */
 function reveal(): void {
-  const reduceMotion =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const root = rootRef.value;
-  if (root && typeof root.scrollIntoView === 'function') {
-    root.scrollIntoView({behavior: reduceMotion ? 'auto' : 'smooth', block: 'start'});
-  }
+  scrollElementIntoView(rootRef.value, {block: 'start'});
   headingRef.value?.focus({preventScroll: true});
 }
 

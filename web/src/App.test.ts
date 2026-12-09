@@ -2208,7 +2208,7 @@ describe('App.vue integration', () => {
       wBarePath.unmount();
     });
 
-    it('routes hot word, edition, and explore-filter events from StatsView to Explore and Today', async () => {
+    it('routes hot word and explore-filter events from StatsView to Explore', async () => {
       window.history.replaceState(null, '', '/?view=stats&range=30d');
       const wrapper = mount(App);
       await settle();
@@ -2226,7 +2226,7 @@ describe('App.vue integration', () => {
       expect(fetchedUrls()).toContain('/api/v1/dictionary/serendipity');
       expect(wrapper.find('.headword').text()).toBe('serendipity');
 
-      // 3. CEFR segment click -> switches to Explore, drops range, clears stale search box, and requests random words with cefr=B1.
+      // 2. CEFR segment click -> switches to Explore, drops range, clears stale search box, and requests random words with cefr=B1.
       expect((wrapper.find('.search-input').element as HTMLInputElement).value).toBe('serendipity');
       await switchView(wrapper, '统计');
       vi.mocked(fetch).mockClear();

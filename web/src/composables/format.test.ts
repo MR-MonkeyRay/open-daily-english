@@ -8,6 +8,7 @@ import {
   extractLocalHour,
   formatCompact,
   formatComparisonWindow,
+  formatHonestPercent,
   formatHourLabel,
   formatInteger,
   formatPercent,
@@ -48,6 +49,17 @@ describe('format composable', () => {
     expect(formatPercent(1, 'en')).toBe('100%');
     expect(formatPercent(0.1234, 'en', 2)).toBe('12.34%');
     expect(formatPercent(Number.NaN, 'en')).toBe('—');
+  });
+
+  it('formats honest percentages with <0.1% floor for tiny positive shares', () => {
+    expect(formatHonestPercent(0, 'en')).toBe('0%');
+    expect(formatHonestPercent(-0.05, 'zh-CN')).toBe('0%');
+    expect(formatHonestPercent(0.0004, 'en')).toBe('<0.1%');
+    expect(formatHonestPercent(0.0009, 'zh-CN')).toBe('<0.1%');
+    expect(formatHonestPercent(0.001, 'en')).toBe('0.1%');
+    expect(formatHonestPercent(0.254, 'zh-CN')).toBe('25.4%');
+    expect(formatHonestPercent(Number.NaN, 'en')).toBe('—');
+    expect(formatHonestPercent(Number.POSITIVE_INFINITY, 'zh-CN')).toBe('—');
   });
 
   it('computes and formats signed percent changes, returning null when previous is null or 0', () => {

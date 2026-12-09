@@ -133,7 +133,7 @@
 <script setup lang="ts">
 import {ChartPie, Table2} from '@lucide/vue';
 import {computed, ref} from 'vue';
-import {formatCompact, formatInteger, formatPercent} from '../../composables/format';
+import {formatCompact, formatHonestPercent, formatInteger} from '../../composables/format';
 import {useI18n} from '../../composables/i18n';
 import {
   computeDonutSlices,
@@ -182,16 +182,6 @@ defineExpose({
   },
 });
 
-function formatHonestShare(ratio: number): string {
-  if (ratio <= 0) {
-    return '0%';
-  }
-  if (ratio < 0.001) {
-    return '<0.1%';
-  }
-  return formatPercent(ratio, locale.value);
-}
-
 const positiveItems = computed<DonutInputItem[]>(() => {
   const sorted = [...props.items]
     .filter((item) => item.count > 0)
@@ -230,7 +220,7 @@ const chipRows = computed(() => {
     ...item,
     inOther: otherMemberSet.value.has(item.id),
     formattedCount: formatInteger(item.count, locale.value),
-    formattedShare: total > 0 ? formatHonestShare(item.count / total) : '0%',
+    formattedShare: total > 0 ? formatHonestPercent(item.count / total, locale.value) : '0%',
   }));
 });
 
@@ -275,7 +265,7 @@ const centerReadout = computed<{
       return {
         label: otherSlice.label,
         value: formatCompact(otherSlice.count, locale.value),
-        sub: formatHonestShare(otherSlice.share),
+        sub: formatHonestPercent(otherSlice.share, locale.value),
         tone: 'slate',
       };
     }
@@ -290,7 +280,7 @@ const centerReadout = computed<{
           item.count >= 100_000
             ? formatCompact(item.count, locale.value)
             : formatInteger(item.count, locale.value),
-        sub: formatHonestShare(item.count / total),
+        sub: formatHonestPercent(item.count / total, locale.value),
         tone: item.tone,
       };
     }
@@ -304,7 +294,7 @@ const centerReadout = computed<{
         ? formatCompact(total, locale.value)
         : formatInteger(total, locale.value),
     sub: lead && total > 0
-      ? `${lead.label} ${formatHonestShare(lead.count / total)}`
+      ? `${lead.label} ${formatHonestPercent(lead.count / total, locale.value)}`
       : props.unitLabel,
     tone: 'accent',
   };

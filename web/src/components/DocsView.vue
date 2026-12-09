@@ -488,6 +488,7 @@ import {
 } from '@lucide/vue';
 import {computed, onMounted, onUnmounted, reactive, ref, type ComponentPublicInstance} from 'vue';
 import {useI18n, type MessageKey} from '../composables/i18n';
+import {scrollToElementById} from '../composables/motion';
 import AppIcon from './AppIcon.vue';
 import CodeBlock, {type CodeLanguage} from './CodeBlock.vue';
 
@@ -1113,23 +1114,9 @@ function getActiveSampleCode(ep: EndpointSpec): string {
     : ep.requestTemplate(apiOrigin.value);
 }
 
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
-
 function scrollToSection(id: string): void {
   activeSection.value = id;
-  const el = document.getElementById(id);
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      block: 'start',
-    });
-  }
+  scrollToElementById(id, {block: 'start'});
 }
 
 function setQuickTabRef(

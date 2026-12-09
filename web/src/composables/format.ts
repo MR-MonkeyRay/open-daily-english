@@ -94,6 +94,23 @@ export function formatPercent(
 }
 
 /**
+ * Formats a non-negative share ratio as a localized percentage while showing tiny
+ * positive shares (`0 < ratio < 0.001`) honestly as `'<0.1%'` instead of `'0%'`.
+ */
+export function formatHonestPercent(ratio: number, locale: Locale): string {
+  if (!Number.isFinite(ratio)) {
+    return '—';
+  }
+  if (ratio <= 0) {
+    return '0%';
+  }
+  if (ratio < 0.001) {
+    return '<0.1%';
+  }
+  return formatPercent(ratio, locale);
+}
+
+/**
  * Computes the relative change `(current - previous) / previous`.
  * Returns `null` when `previous` is `null`, `undefined`, `0`, or non-finite.
  */

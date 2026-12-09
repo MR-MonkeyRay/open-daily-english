@@ -725,7 +725,8 @@ import {
   formatUpdatedYmdHm,
 } from '../composables/format';
 import {useI18n, type MessageKey} from '../composables/i18n';
-import {useStats} from '../composables/stats';
+import {scrollToElementById} from '../composables/motion';
+import {STATS_RANGE_LABEL_KEYS, useStats} from '../composables/stats';
 import {
   computeSparklineGeometry,
   type SparklineGeometry,
@@ -771,21 +772,6 @@ const ZONE_NAV_ITEMS: ReadonlyArray<{id: string; labelKey: MessageKey}> = [
   {id: 'stats-zone-usage', labelKey: 'stats.zone.telemetry'},
   {id: 'stats-corpus', labelKey: 'stats.zone.corpus'},
 ];
-
-const RANGE_LABEL_KEYS: Record<StatsRange, MessageKey> = {
-  '24h': 'stats.range.24h',
-  '3d': 'stats.range.3d',
-  '7d': 'stats.range.7d',
-  '14d': 'stats.range.14d',
-  '30d': 'stats.range.30d',
-  '90d': 'stats.range.90d',
-  '180d': 'stats.range.180d',
-  '1y': 'stats.range.1y',
-  today: 'stats.range.today',
-  week: 'stats.range.week',
-  month: 'stats.range.month',
-  year: 'stats.range.year',
-};
 
 const ENDPOINT_LABEL_KEYS: Record<StatsEndpointName, MessageKey> = {
   daily: 'stats.endpoint.daily',
@@ -970,7 +956,7 @@ const displayedRange = computed<StatsRange>(
 );
 
 const activeRangeLabel = computed<string>(() =>
-  t(RANGE_LABEL_KEYS[displayedRange.value]),
+  t(STATS_RANGE_LABEL_KEYS[displayedRange.value]),
 );
 
 // KPI Micro-Visualizations
@@ -1027,7 +1013,7 @@ const switchErrorText = computed<string>(() => {
   const failed = stats.failedRange.value;
   if (failed && payload.value) {
     return t('stats.error.rangeSwitchFailed', {
-      range: t(RANGE_LABEL_KEYS[failed]),
+      range: t(STATS_RANGE_LABEL_KEYS[failed]),
       detail,
     });
   }
@@ -1279,22 +1265,8 @@ async function onRetry(): Promise<void> {
   }
 }
 
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
-
 function scrollToSection(id: string): void {
   activeZone.value = id;
-  const el = document.getElementById(id);
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      block: 'start',
-    });
-  }
+  scrollToElementById(id, {block: 'start'});
 }
 </script>

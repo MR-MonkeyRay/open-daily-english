@@ -5,6 +5,7 @@
  */
 
 import {
+  createSharedComposable,
   useMutationObserver,
   usePreferredDark,
   usePreferredReducedMotion,
@@ -201,12 +202,7 @@ function readTokensFromRoot(fallbackDark: boolean, preferDomAttr: boolean): Char
   };
 }
 
-/**
- * Tracks active light/dark theme (`effectiveTheme` + `html[data-theme]` mutations)
- * and `prefers-reduced-motion`, exposing reactive Chart.js colors, fonts, and
- * animation settings after `nextTick`.
- */
-export function useChartTheme(
+function createChartThemeState(
   externalTheme?: Readonly<Ref<EffectiveTheme>>,
 ): ChartThemeState {
   const preferDomAttr = externalTheme === undefined;
@@ -253,4 +249,23 @@ export function useChartTheme(
     animation,
     refresh,
   };
+}
+
+const useSharedChartTheme = createSharedComposable(() => createChartThemeState());
+
+/**
+ * Tracks active light/dark theme (`effectiveTheme` + `html[data-theme]` mutations)
+ * and `prefers-reduced-motion`, exposing reactive Chart.js colors, fonts, and
+ * animation settings after `nextTick`.
+ *
+ * Callers without an `externalTheme` share a single observer set via
+ * `createSharedComposable` until the last subscriber scope disposes.
+ */
+export function useChartTheme(
+  externalTheme?: Readonly<Ref<EffectiveTheme>>,
+): ChartThemeState {
+  if (externalTheme !== undefined) {
+    return createChartThemeState(externalTheme);
+  }
+  return useSharedChartTheme();
 }

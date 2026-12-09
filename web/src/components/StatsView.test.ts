@@ -673,7 +673,7 @@ describe('StatsView.vue', () => {
     wrapper.unmount();
   });
 
-  it('renders orthogonal multi-chart suite (zero RankedBarList) with CEFR radar cross-filtering, treemap, waffle, donut, and sparkline', async () => {
+  it('renders orthogonal multi-chart suite with specimen leaderboard, CEFR radar cross-filtering, polar rose, waffle, donut, and sparkline', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => jsonResp(makeStatsEnvelope())),
@@ -681,17 +681,19 @@ describe('StatsView.vue', () => {
     const wrapper = mount(StatsView);
     await flushPromises();
 
-    // Zero generic horizontal RankedBarList components anywhere on StatsView
-    expect(wrapper.find('.ranked-bar-list').exists()).toBe(false);
+    // Specialized specimen podium/register renders for hot words
+    expect(wrapper.findAll('.specimen-podium-card')).toHaveLength(3);
+    expect(wrapper.findAll('.specimen-register-row')).toHaveLength(2);
 
-    // KPI micro-visualizations, circadian matrix, format donut, endpoint domain funnel, treemap, waffle, lollipop, ruler
+    // KPI micro-visualizations, circadian matrix, format donut, endpoint domain funnel, polar rose, waffle, lollipop, ruler
     expect(wrapper.find('.kpi-micro-sparkline').exists()).toBe(true);
     expect(wrapper.find('.kpi-micro-barcode').exists()).toBe(true);
     expect(wrapper.find('.kpi-micro-ring').exists()).toBe(true);
     expect(wrapper.findAll('.circadian-cell')).toHaveLength(24);
     expect(wrapper.findAll('.stats-donut-card')).toHaveLength(2);
     expect(wrapper.find('.endpoint-funnel-aside').exists()).toBe(true);
-    expect(wrapper.findAll('.pos-treemap-cell')).toHaveLength(2);
+    expect(wrapper.findAll('.pos-rose-row.pos-treemap-cell')).toHaveLength(2);
+    expect(wrapper.findAll('.pos-rose-petal')).toHaveLength(2);
     expect(wrapper.findAll('.ngsl-waffle-tile')).toHaveLength(100);
     expect(wrapper.find('.collins-lollipop-bead').exists()).toBe(true);
     expect(wrapper.find('.length-spectrum-track').exists()).toBe(true);

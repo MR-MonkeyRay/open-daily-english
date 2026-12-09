@@ -15,7 +15,7 @@
         :data-range="preset"
         :aria-pressed="modelValue === preset"
         :disabled="disabled"
-        :title="t(RANGE_LABEL_KEYS[preset])"
+        :title="t(STATS_RANGE_LABEL_KEYS[preset])"
         @click="selectRange(preset)"
       >
         {{ t(QUICK_LABEL_KEYS[preset]) }}
@@ -43,7 +43,7 @@
         @click="toggleMenu"
       >
         <span class="stats-range-more-text">
-          {{ isCustomRange ? t(RANGE_LABEL_KEYS[modelValue]) : t('stats.rangeMore') }}
+          {{ isCustomRange ? t(STATS_RANGE_LABEL_KEYS[modelValue]) : t('stats.rangeMore') }}
         </span>
         <AppIcon
           name="chevron-down"
@@ -78,7 +78,7 @@
                 :aria-pressed="modelValue === range"
                 @click="selectRangeFromMenu(range)"
               >
-                <span>{{ t(RANGE_LABEL_KEYS[range]) }}</span>
+                <span>{{ t(STATS_RANGE_LABEL_KEYS[range]) }}</span>
                 <Check v-if="modelValue === range" class="app-icon stats-range-check" :size="13" :stroke-width="1.85" aria-hidden="true" />
               </button>
             </div>
@@ -101,7 +101,7 @@
                 :aria-pressed="modelValue === range"
                 @click="selectRangeFromMenu(range)"
               >
-                <span>{{ t(RANGE_LABEL_KEYS[range]) }}</span>
+                <span>{{ t(STATS_RANGE_LABEL_KEYS[range]) }}</span>
                 <Check v-if="modelValue === range" class="app-icon stats-range-check" :size="13" :stroke-width="1.85" aria-hidden="true" />
               </button>
             </div>
@@ -117,6 +117,7 @@ import {Check} from '@lucide/vue';
 import {onClickOutside} from '@vueuse/core';
 import {computed, nextTick, ref, watch} from 'vue';
 import {useI18n, type MessageKey} from '../../composables/i18n';
+import {STATS_RANGE_LABEL_KEYS} from '../../composables/stats';
 import {
   DEFAULT_STATS_RANGE,
   STATS_RANGE_GROUPS,
@@ -133,21 +134,6 @@ const QUICK_LABEL_KEYS: Record<QuickPreset, MessageKey> = {
   '24h': 'stats.rangeQuick.24h',
   '7d': 'stats.rangeQuick.7d',
   '30d': 'stats.rangeQuick.30d',
-};
-
-const RANGE_LABEL_KEYS: Record<StatsRange, MessageKey> = {
-  '24h': 'stats.range.24h',
-  '3d': 'stats.range.3d',
-  '7d': 'stats.range.7d',
-  '14d': 'stats.range.14d',
-  '30d': 'stats.range.30d',
-  '90d': 'stats.range.90d',
-  '180d': 'stats.range.180d',
-  '1y': 'stats.range.1y',
-  today: 'stats.range.today',
-  week: 'stats.range.week',
-  month: 'stats.range.month',
-  year: 'stats.range.year',
 };
 
 const props = withDefaults(

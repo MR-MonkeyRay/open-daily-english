@@ -20,6 +20,7 @@ import {
   type StatsPayload,
   type StatsRange,
 } from '../types';
+import type {MessageKey} from './i18n';
 import {
   keyedMessage,
   rawMessage,
@@ -32,6 +33,22 @@ const EXPIRY_GRACE_MS = 30_000;
 const MIN_CACHE_TTL_MS = 30_000;
 const JSON_HEADERS = {Accept: 'application/json'} as const;
 const VALID_RANGE_SET: ReadonlySet<string> = new Set<string>(STATS_RANGES);
+
+/** Localized display label keys for every supported `StatsRange`. */
+export const STATS_RANGE_LABEL_KEYS: Readonly<Record<StatsRange, MessageKey>> = {
+  '24h': 'stats.range.24h',
+  '3d': 'stats.range.3d',
+  '7d': 'stats.range.7d',
+  '14d': 'stats.range.14d',
+  '30d': 'stats.range.30d',
+  '90d': 'stats.range.90d',
+  '180d': 'stats.range.180d',
+  '1y': 'stats.range.1y',
+  today: 'stats.range.today',
+  week: 'stats.range.week',
+  month: 'stats.range.month',
+  year: 'stats.range.year',
+};
 
 interface StatsCacheEntry {
   data: StatsPayload;
