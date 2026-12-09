@@ -25,7 +25,7 @@ Open Daily English 是面向自托管场景的只读双语词典、每日刊期�
 - **无锁内存抽样与确定性每日一词**：通过 `atomic.Pointer` 持有紧凑词库索引，微秒级完成多维过滤与主键回表；每日刊期由 `HMAC-SHA256(salt, "daily:" + date)` 结合近 365 天去重策略确定性选出，写入 `daily_editions` 永久固化。
 - **隐私优先的公开统计**：`GET /api/v1/stats` 仅按小时桶与天桶聚合 `2xx` `GET` 业务调用，不记录 IP、User-Agent、请求 ID 或搜索词；热词严格限定于核心候选池且须跨多个时间桶达标，支持 `0600` 原子落盘、同进度环比与零数据库查询预计算。
 - **语料溯源与原子发布**：`JSON`、`YAML`、`XML` 完整保留例句与名言的 `source`、`attribution`、`license`。`ode-etl` 支持 `seed`、`incremental`、`full` 三种模式，通过 `_staging` 暂存表与单条 `RENAME TABLE` 原子切换五张语料表。
-- **生产级安全基线**：容器均以非特权 `UID:GID 1000:1000` 运行；数据库拆分只读/单表追加账号 `ode_api_ro` 与导入账号 `ode_etl_rw`；Nginx 网关内置 `25 req/s` 单 IP 限流、Gzip 压缩与严格 CSP 头，并屏蔽外部访问 `/metrics`。
+- **生产级安全基线**：容器均以非特权 `UID:GID 1000:1000` 运行；数据库拆分只读/单表追加账号 `ode_api_ro` 与导入账号 `ode_etl_rw`；Nginx 网关内置分路由单 IP 限流、Gzip 压缩与严格 CSP 头，并屏蔽外部访问 `/metrics`。
 
 ## 架构概览
 
@@ -43,7 +43,7 @@ flowchart LR
 
 | 组件 | 技术栈 | 默认端口 / 运行形态 | 核心职责 |
 | :--- | :--- | :--- | :--- |
-| `web-gateway` | Vue 3.5 + TypeScript 6 + Nginx 1.31 | `:10620`（常驻容器） | 托管 SPA 与 `/openapi.yaml`，反代 API/探针，执行 `25 req/s`（突发 `50`）单 IP 限流与 Gzip 压缩，拦截外部 `/metrics`。 |
+| `web-gateway` | Vue 3.5 + TypeScript 6 + Nginx 1.31 | `:10620`（常驻容器） | 托管 SPA 与 `/openapi.yaml`，反代 API/探针，执行单 IP 限流（模糊搜索 `5 req/s`、突发 `10`；其他 API 与探针 `25 req/s`、突发 `50`）与 Gzip 压缩，拦截外部 `/metrics`。 |
 | `api-server` | Go 1.27 标准库 `net/http` | `127.0.0.1:10621`（常驻容器） | 提供只读 REST API、强 `ETag` 条件缓存、内存快照热重载、匿名统计落盘、JSON 访问日志与 Prometheus 指标。 |
 | `ode-etl`（内置于 `api-server`） | Go 1.27 | 启动时按需引导，后续手动同步 | 拉取并校验开源语料，执行幂等建表与增量迁移（`001`–`006`），原子替换五张语料表并递增 `dataset_meta.version`。 |
 | 外部数据库 | MySQL 8.0+ / MariaDB 10.6+ | `:3306`（外部独立实例） | 持久化词库、释义、例句、名言、历史刊期 `daily_editions` 与单行版本信标 `dataset_meta`。 |
