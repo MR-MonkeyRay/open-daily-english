@@ -1,13 +1,12 @@
 # Open Daily English — API 服务端配置样例
-# 使用方式：启动容器前复制为正式配置文件并按实际环境修改：
-#   cp configs/api.example.yaml configs/api.yaml
+# 使用方式：启动容器前按最小权限创建正式配置文件并按实际环境修改：
+#   install -m 600 configs/api.example.yaml configs/api.yaml
 # 注意：请勿将配置值填写为 null；不需要自定义的可选配置项请保持注释状态以使用内置默认值。
 
 server:
-  # HTTP 监听网卡地址（可选示例："127.0.0.1" 仅限本机网关反代访问，"0.0.0.0" 监听所有网卡）
-  # Compose 使用宿主机网络，"0.0.0.0" 会直接对外公开 10621，此时必须启用 security.rate_limit
+  # HTTP 监听地址：本机 Nginx 反代保持 "127.0.0.1"；宿主机网络下改为 "0.0.0.0" 会直接公开 10621，须同步开启 security.rate_limit
   host: "127.0.0.1"
-  # HTTP 监听端口（取值范围：1–65535；默认连号规划：10620 为前端网关，10621 为后端 API）
+  # HTTP 监听端口（1–65535；默认网关 10620，API 10621）
   port: 10621
   # 每日英语零点切换与日期计算使用的 IANA 时区（默认注释即可，自动沿用容器内置 TZ=Asia/Shanghai）
   # 可选值示例："Asia/Shanghai" | "UTC" | "Asia/Tokyo" | "America/New_York" | "Europe/London"
@@ -16,14 +15,13 @@ server:
   read_header_timeout: 5s
   read_timeout: 10s
   write_timeout: 15s
-  # 空闲长连接保持时长（0 表示交由 Go net/http 标准库默认处理）
+  # 空闲长连接保持时长（0 表示交由 Go net/http 标准库回退至 read_timeout）
   idle_timeout: 60s
-  # 收到退出信号后等待存量 HTTP 请求排空的最大时长；排空结束后还会执行最长 3s 的统计最终落盘
+  # 收到退出信号后等待存量 HTTP 请求排空的最大时长（> 0）；排空结束后还会执行最长 3s 的统计最终落盘
   shutdown_timeout: 8s
 
 database:
-  # 外部 MySQL 8.0+ / MariaDB 10.6+ 主机地址
-  # 示例：宿主机数据库填 "127.0.0.1"（Compose 使用宿主机网络），独立数据库填 "10.0.0.15" 或 "mysql.example.com"
+  # 外部 MySQL 8.0+ / MariaDB 10.6+ 主机地址（宿主机数据库填 "127.0.0.1"，独立数据库填内网 IP 或域名）
   host: "127.0.0.1"
   # 数据库服务端口（取值范围：1–65535，默认 3306）
   port: 3306
@@ -42,36 +40,35 @@ database:
   #   # 仅 verify-full 可用：省略 ca_file 使用系统根证书；省略 server_name 使用 database.host。
   #   ca_file: "/etc/open-daily-english/mysql-ca.pem"
   #   server_name: "mysql.example.com"
-  # 连接池最大打开连接数（正整数 >= 1，示例：20、30、50）
+  # 连接池最大打开连接数（正整数 >= 1）与最大空闲连接数（非负整数 >= 0）
   max_open_conns: 30
-  # 连接池最大空闲连接数（非负整数 >= 0，建议小于等于 max_open_conns，示例：5、10、20）
   max_idle_conns: 10
-  # 单个连接最大复用存活时长（<= 0 时自动重置为 15m；支持单位：s、m、h；示例：10m、15m、1h）
+  # 单个连接最大复用存活时长（<= 0 时自动重置为 15m；支持单位：s、m、h）
   conn_max_lifetime: 15m
   # 单次 HTTP 请求的数据库总预算（含连接池等待），须为正且小于 server.write_timeout。
   query_timeout: 5s
-  # 数据库建连、读、写超时时长（支持单位：ms、s、m；示例：3s、5s、10s）
+  # 数据库建连、读、写超时时长（0 表示不限制驱动层单次 I/O；支持单位：ms、s、m）
   connect_timeout: 5s
   read_timeout: 5s
   write_timeout: 5s
 
 # 启动时的数据引导（可选）。整段保持注释时使用下列内置默认值；未挂载 etl.yaml 时会自动跳过。
 # bootstrap:
-#   # 是否由 api-server 启动独立的 Go ode-etl 子进程完成迁移、快速种子导入与待执行的后台上游同步（默认 true）
+#   # 启动时调用 ode-etl 子进程执行建表迁移、空库种子导入及后台上游同步（默认 true）
 #   enabled: true
-#   # 种子导入后的上游同步模式（可选值：seed | incremental | full；默认 full）
+#   # 种子导入后的上游同步模式（seed | incremental | full；默认 full）
 #   mode: "full"
-#   # 镜像中的 ode-etl 入口（以 nice -n 10 运行）与 ETL 子进程使用的写入配置路径（API 与子进程在容器内使用同一 UID）
+#   # ode-etl 可执行文件路径（容器内以 nice -n 10 包装）与写库配置文件路径
 #   etl_command: "/usr/local/bin/ode-etl"
 #   etl_config: "/etc/open-daily-english/etl.yaml"
-#   # 等待 ETL 数据库锁的时长（必须 >= 0，按整秒向上取整；默认 10m）
+#   # 等待 ETL 数据库锁的时长（>= 0，按整秒向上取整；默认 10m）
 #   # 同步引导最多等待 30s；后台导入使用完整配置值。0s 表示不等待。
 #   lock_timeout: 10m
 
 lexicon:
-  # 每日词卡确定性抽样的哈希盐值（非空字符串；相同日期与盐值生成固定刊期，更换后不影响已落库的刊期，生产环境请替换为随机密钥）
+  # 每日词卡确定性抽样的哈希盐值（非空字符串；更换后不影响已落库的刊期，生产环境请替换为随机高熵密钥）
   daily_secret_salt: "open-daily-english-v1"
-  # 后台轮询 dataset_meta.version 检测词库版本并热重载的间隔（最小 100ms，示例：30s、60s、5m）
+  # 后台轮询 dataset_meta.version 检测词库版本并热重载的间隔（最小 100ms）
   reload_poll_interval: 60s
 
 stats:
@@ -80,17 +77,16 @@ stats:
   # 本地 JSON 原子持久化文件（权限 0600）；多副本部署时每个 API 实例必须使用独立文件。
   # 宿主机本地非容器运行可改为 "./deployments/data/api/stats.json"；留空字符串表示仅保存在内存中
   data_file: "/var/lib/open-daily-english/stats.json"
-  # 脏数据刷入 JSON 文件的间隔（最小 30s；写入失败时服务继续以内存模式运行并按指数退避重试）
+  # 脏数据刷盘间隔（>= 30s；失败时置为 degraded 暂存内存并按指数退避重试，上限 max(flush_interval, 1h)）
   flush_interval: 5m
   # 公开统计视图与数据库派生摘要的后台刷新间隔（最小 1m）
   refresh_interval: 10m
-  # 日聚合桶保留天数（最小 366，最大 3660）
+  # 日聚合桶保留天数（366–3660）与小时聚合桶保留小时数（144–744）
   retention_days: 400
-  # 小时聚合桶保留小时数（最小 144，最大 744）
   hourly_retention_hours: 168
 
 security:
-  # CORS 允许的跨域来源（可选内容：默认 "*" 允许所有公共来源，或指定前端站点源如 "https://english.example.com"）
+  # 允许跨域访问的 Origin（默认 "*" 允许任意来源，也可限定前端站点源；修改时须同步 nginx.conf @rate_limited）
   cors_allow_origin: "*"
   # 留空时不信任任何转发头。仅当直连 TCP 对端 IP 命中此处的无主机位 CIDR（禁止 /0 与 IPv4-mapped IPv6）时，
   # 才采信 X-Forwarded-For 转发链及单值合法 X-Request-ID（本机 Nginx 反代可填 ["127.0.0.1/32"]）；切勿加入公网网段。
@@ -98,9 +94,9 @@ security:
   # 应用层令牌桶限流：IPv4 按地址、IPv6 按 /64，最多 8192 个桶，活动桶不驱逐。
   # 默认交由前置 Nginx 网关处理；若直接对外暴露 10621 则必须启用。
   rate_limit:
-    # 是否启用应用层限流（可选值：false | true）
+    # 是否启用应用层限流（false | true）
     enabled: false
-    # 每个令牌桶每秒允许的平均请求数（正数，enabled 为 true 时生效，示例：10、25、50）
+    # 每个令牌桶每秒允许的平均请求数（> 0，enabled 为 true 时生效）
     requests_per_second: 25
-    # 每个令牌桶允许的瞬时突发请求上限（正整数 >= 1，enabled 为 true 时生效，示例：20、50、100）
+    # 每个令牌桶允许的瞬时突发请求上限（>= 1，enabled 为 true 时生效）
     burst: 50
