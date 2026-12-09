@@ -40,6 +40,7 @@ type DatabaseConfig struct {
 	MaxOpenConns    int               `yaml:"max_open_conns"`
 	MaxIdleConns    int               `yaml:"max_idle_conns"`
 	ConnMaxLifetime time.Duration     `yaml:"conn_max_lifetime"`
+	QueryTimeout    time.Duration     `yaml:"query_timeout"`
 	ConnectTimeout  time.Duration     `yaml:"connect_timeout"`
 	ReadTimeout     time.Duration     `yaml:"read_timeout"`
 	WriteTimeout    time.Duration     `yaml:"write_timeout"`

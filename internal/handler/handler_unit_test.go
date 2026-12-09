@@ -1291,3 +1291,39 @@ func TestDictionaryLookupNormalizesAndProjects(t *testing.T) {
 		t.Errorf("GET projected dictionary entry metadata = %+v, want dataset version 5 and count 1", body.Meta)
 	}
 }
+
+type historyBudgetStore struct {
+	*memStore
+	warmDeadline, historyDeadline time.Time
+}
+
+func (s *historyBudgetStore) ResolveDailyEdition(ctx context.Context, _, _, _, _ string, _ *sampler.Snapshot, _ bool) (lexicon.DailyResolution, error) {
+	s.warmDeadline, _ = ctx.Deadline()
+	time.Sleep(2 * time.Second)
+	return lexicon.DailyResolution{}, nil
+}
+
+func (s *historyBudgetStore) FetchDailyHistory(ctx context.Context, _ string, _ int) ([]lexicon.DailyEdition, error) {
+	s.historyDeadline, _ = ctx.Deadline()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestDailyHistoryUsesOneQueryBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &historyBudgetStore{memStore: newMemStore()}
+		now := time.Now()
+		mux := handler.New(s, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{now: now, tz: "UTC"},
+			handler.Options{QueryTimeout: 3 * time.Second}).Routes()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/daily/history", nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		want := now.Add(3 * time.Second)
+		if !s.warmDeadline.Equal(want) || !s.historyDeadline.Equal(want) || !time.Now().Equal(want) {
+			t.Errorf("warm-up deadline = %v, history deadline = %v, returned at %v; want all at %v", s.warmDeadline, s.historyDeadline, time.Now(), want)
+		}
+		if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "History Query Error") {
+			t.Errorf("deadline response = (%d, %s), want History Query Error", rec.Code, rec.Body.String())
+		}
+	})
+}

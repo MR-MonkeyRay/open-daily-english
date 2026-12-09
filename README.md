@@ -205,6 +205,7 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 | `server.read_header_timeout` / `read_timeout` / `write_timeout` | `5s` / `10s` / `15s` | 三个 HTTP 读写超时均须为正时长（`> 0`）。 |
 | `server.idle_timeout` / `shutdown_timeout` | `60s` / `8s` | 空闲长连接超时与优雅停机 HTTP 排空上限（排空后另有最长 `3s` 统计刷盘）。 |
 | `database.*` | `127.0.0.1:3306` / `open_daily_english` | 使用 `ode_api_ro` 账号；连接池默认 `max_open_conns: 30`（`>=1`）、`max_idle_conns: 10`（`>=0`）、`conn_max_lifetime: 15m`（`<=0` 时重置为 `15m`）、建连/读/写超时各 `5s`。 |
+| `database.query_timeout` | `5s` | 单次 HTTP 请求的数据库总预算（含连接池等待），须为正且小于 `server.write_timeout`。 |
 | `bootstrap.enabled` / `mode` | `true` / `"full"` | 启动时调用 `ode-etl` 建表、迁移并在 `version == 0` 时导入种子；随后按 `mode`（`seed` \| `incremental` \| `full`）后台同步上游（`seed` 或写配置缺失时跳过后台导入）。 |
 | `bootstrap.etl_command` / `etl_config` | `"/usr/local/bin/ode-etl"` / `"/etc/open-daily-english/etl.yaml"` | ETL 可执行文件与写库配置文件路径（非普通文件或不可执行时自动跳过引导）。 |
 | `bootstrap.lock_timeout` | `10m` | 等锁时长（`>= 0`，向上取整为整秒）；同步引导阶段封顶 `30s`，后台导入使用完整配置值。锁占用且已有可用词库时继续启动，否则启动失败。 |

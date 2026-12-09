@@ -82,6 +82,7 @@ type snapshotProvider interface {
 
 // Options configures security, CORS, and optional application-level rate limiting on API.
 type Options struct {
+	QueryTimeout         time.Duration
 	Salt                 string
 	CORSAllowOrigin      string
 	TrustedProxyPrefixes []netip.Prefix
@@ -94,6 +95,7 @@ type Options struct {
 
 // API serves the auth-free public REST endpoints for Open Daily English.
 type API struct {
+	queryTimeout   time.Duration
 	db             dataStore
 	mgr            snapshotProvider
 	clk            clockSource
@@ -132,6 +134,7 @@ func New(
 		opts.StatsRefreshInterval = config.Default().Stats.RefreshInterval
 	}
 	return &API{
+		queryTimeout:   opts.QueryTimeout,
 		db:             db,
 		mgr:            mgr,
 		clk:            clk,

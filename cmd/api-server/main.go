@@ -89,6 +89,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		cfg.Database.MaxOpenConns,
 		cfg.Database.MaxIdleConns,
 		cfg.Database.ConnMaxLifetime,
+		store.WithRecoveryTimeout(cfg.Database.QueryTimeout),
 	)
 	if err != nil {
 		return fmt.Errorf("initialize mysql: %w", err)
@@ -168,6 +169,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	}()
 
 	api := handler.New(db, mgr, clk, handler.Options{
+		QueryTimeout:         cfg.Database.QueryTimeout,
 		Salt:                 cfg.Lexicon.DailySecretSalt,
 		UsageStats:           stats,
 		StatsRefreshInterval: cfg.Stats.RefreshInterval,

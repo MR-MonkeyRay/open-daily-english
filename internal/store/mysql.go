@@ -22,11 +22,21 @@ var nonAlphaNumRe = regexp.MustCompile(`[^a-zA-Z0-9]+`)
 
 // MySQL provides read-mostly lexical queries and idempotent daily edition persistence.
 type MySQL struct {
-	db *sql.DB
+	db       *sql.DB
+	recovery snapshotRecovery
+}
+
+// MySQLOption configures a store before the pool is used.
+type MySQLOption func(*MySQL)
+
+// WithRecoveryTimeout bounds a shared daily-edition recovery independently
+// from any individual HTTP waiter.
+func WithRecoveryTimeout(timeout time.Duration) MySQLOption {
+	return func(s *MySQL) { s.recovery.timeout = timeout }
 }
 
 // NewMySQL opens a configured MySQL connection pool for dsn.
-func NewMySQL(dsn string, maxOpen, maxIdle int, connMaxLifetime time.Duration) (*MySQL, error) {
+func NewMySQL(dsn string, maxOpen, maxIdle int, connMaxLifetime time.Duration, opts ...MySQLOption) (*MySQL, error) {
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open mysql: %w", err)
@@ -37,7 +47,11 @@ func NewMySQL(dsn string, maxOpen, maxIdle int, connMaxLifetime time.Duration) (
 		connMaxLifetime = 15 * time.Minute
 	}
 	db.SetConnMaxLifetime(connMaxLifetime)
-	return &MySQL{db: db}, nil
+	s := &MySQL{db: db}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s, nil
 }
 
 // Close releases all pooled database connections.
@@ -503,7 +517,7 @@ func (s *MySQL) ResolveDailyEdition(
 
 			err := materialize(snap)
 			if errors.Is(err, sql.ErrNoRows) {
-				fresh, loadErr := s.LoadSnapshot(ctx)
+				fresh, loadErr := s.recovery.load(ctx, s.LoadSnapshot)
 				if loadErr != nil {
 					return lexicon.DailyResolution{}, fmt.Errorf("reload snapshot for daily edition: %w", loadErr)
 				}

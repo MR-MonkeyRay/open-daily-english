@@ -55,7 +55,7 @@ paths:
       operationId: getReadyz
       summary: Readiness probe for database connectivity and a loaded dataset
       description: >
-        Concurrent requests share a database probe with a 2-second timeout.
+        Concurrent requests share a database probe with a timeout of 2 seconds or database.query_timeout, whichever is shorter.
         The server reuses its result for 1 second; responses remain Cache-Control: no-store.
       responses: &readinessResponses
         '200':

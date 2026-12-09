@@ -48,6 +48,8 @@ database:
   max_idle_conns: 10
   # 单个连接最大复用存活时长（<= 0 时自动重置为 15m；支持单位：s、m、h；示例：10m、15m、1h）
   conn_max_lifetime: 15m
+  # 单次 HTTP 请求的数据库总预算（含连接池等待），须为正且小于 server.write_timeout。
+  query_timeout: 5s
   # 数据库建连、读、写超时时长（支持单位：ms、s、m；示例：3s、5s、10s）
   connect_timeout: 5s
   read_timeout: 5s

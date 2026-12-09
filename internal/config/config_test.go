@@ -52,6 +52,9 @@ func TestLoadDeploymentExampleConfigAndDSN(t *testing.T) {
 	if !cfg.Stats.Enabled || cfg.Stats.DataFile != "/var/lib/open-daily-english/stats.json" || cfg.Stats.RetentionDays != 400 || cfg.Stats.HourlyRetentionHours != 168 {
 		t.Errorf("cfg.Stats = %+v, want enabled file-backed example with default retention", cfg.Stats)
 	}
+	if cfg.Database.QueryTimeout != 5*time.Second {
+		t.Errorf("example query timeout = %v, want 5s", cfg.Database.QueryTimeout)
+	}
 	db := parseDSN(t, cfg.Database)
 	if db.DBName != "open_daily_english" || db.TLS != nil {
 		t.Error("the example must select open_daily_english with TLS disabled by default")
@@ -441,4 +444,31 @@ func FuzzLoad(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestDatabaseQueryTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml string
+		want       time.Duration
+	}{
+		{"default", "", 5 * time.Second},
+		{"configured", "server: {write_timeout: 2s}\ndatabase: {query_timeout: 500ms}", 500 * time.Millisecond},
+		{"zero", "database: {query_timeout: 0s}", 0},
+		{"negative", "database: {query_timeout: -2s}", 0},
+		{"equal", "database: {query_timeout: 15s}", 0},
+		{"above", "server: {write_timeout: 4s}", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "api.yaml")
+			writeTestFile(t, path, []byte(tc.yaml+"\n"))
+			cfg, err := config.Load(path)
+			if tc.want == 0 {
+				if err == nil || !strings.Contains(err.Error(), "database.query_timeout") {
+					t.Errorf("config.Load error = %v, want query timeout validation error", err)
+				}
+			} else if err != nil || cfg.Database.QueryTimeout != tc.want {
+				t.Errorf("config.Load query timeout = %v, err %v, want %v", cfg.Database.QueryTimeout, err, tc.want)
+			}
+		})
+	}
 }

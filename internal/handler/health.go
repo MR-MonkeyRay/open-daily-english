@@ -52,7 +52,11 @@ func (a *API) databaseReady(ctx context.Context) bool {
 
 func (a *API) runHealthProbe(probe *healthProbe, id string) {
 	// A caller can stop waiting without canceling the shared readiness result.
-	ctx, cancel := context.WithTimeout(context.Background(), healthProbeTimeout)
+	timeout := healthProbeTimeout
+	if a.queryTimeout > 0 {
+		timeout = min(timeout, a.queryTimeout)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	err := a.db.Ping(ctx)
 	if err != nil {
