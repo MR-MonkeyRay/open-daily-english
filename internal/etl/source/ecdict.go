@@ -16,6 +16,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/pystr"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 )
 
 // CEFRLevel records a vocabulary profile's level and provenance.
@@ -217,7 +218,7 @@ func ecdictWord(get func(string) string, cefr map[string]CEFRLevel, ngsl map[str
 	}
 	w.Exchange = normalize.ParseECDICTExchange(get("exchange"))
 	for _, s := range senses {
-		w.POSMask |= normalize.POSBitMap[s.POS]
+		w.POSMask |= int(lexicon.POSBit(s.POS))
 	}
 	return w, nil
 }

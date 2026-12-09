@@ -486,3 +486,63 @@ func TestPickDailyPrefersUnshownThenOldest(t *testing.T) {
 		t.Errorf("oldest picks = (%d,%d), want (1,11)", w, q)
 	}
 }
+
+func TestSampleWordsFilteredSeedGolden(t *testing.T) {
+	var words []sampler.WordEntry
+	for id := uint32(1); id <= 40; id++ {
+		pos := uint16(1)
+		if id%2 == 0 {
+			pos = 2
+		}
+		words = append(words, sampler.WordEntry{ID: id, POSMask: pos, WordLen: 6, DailyEligible: id <= 10})
+	}
+	snap := sampler.NewSnapshot(1, len(words), 0, 0, "", words, nil)
+	// Captured before introducing reservoir sampling. Both sparse and dense
+	// seeded selection preserve the exact order, not just the selected set.
+	for _, tc := range []struct {
+		core  bool
+		count int
+		want  []uint32
+	}{
+		{false, 4, []uint32{28, 20, 40, 16}},
+		{false, 50, []uint32{28, 20, 40, 4, 14, 34, 26, 24, 6, 36, 30, 10, 2, 22, 32, 12, 16, 8, 18, 38}},
+		{true, 4, []uint32{8, 6, 10, 4}},
+	} {
+		got := snap.SampleWords(sampler.WordFilter{Seed: "filtered-dictionary", POSMask: 2, Count: tc.count, CoreOnly: tc.core})
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("filtered sample (core %t, count %d) = %v, want %v", tc.core, tc.count, got, tc.want)
+		}
+	}
+}
+
+func TestSampleWordsFilteredUnseeded(t *testing.T) {
+	snap := buildTestSnapshot()
+	for _, count := range []int{1, 10} {
+		got := snap.SampleWords(sampler.WordFilter{POSMask: 4, Count: count})
+		if len(got) != min(count, 3) {
+			t.Fatalf("sample count = %d, want %d", len(got), min(count, 3))
+		}
+		seen := make(map[uint32]bool)
+		for _, id := range got {
+			if seen[id] || id != 3 && id != 4 && id != 6 {
+				t.Errorf("sample contains duplicate or nonmatching ID %d: %v", id, got)
+			}
+			seen[id] = true
+		}
+	}
+	pairs := make(map[[2]uint32]bool)
+	for range 128 {
+		got := snap.SampleWords(sampler.WordFilter{POSMask: 4, Count: 2})
+		if len(got) != 2 || got[0] == got[1] {
+			t.Fatalf("sample = %v, want 2 distinct words", got)
+		}
+		pairs[[2]uint32(got)] = true
+	}
+	if len(pairs) != 6 {
+		t.Errorf("sample pairs = %v, want every order of two of the three matches", pairs)
+	}
+
+	if got := snap.SampleWords(sampler.WordFilter{MinLen: 100, Count: 3}); got != nil {
+		t.Errorf("got %v for no matches, want nil", got)
+	}
+}

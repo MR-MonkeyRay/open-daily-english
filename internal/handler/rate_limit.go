@@ -37,30 +37,35 @@ func extractClientIP(r *http.Request, trustedProxies []netip.Prefix) string {
 		return client.String()
 	}
 
-	values := r.Header.Values("X-Forwarded-For")
-	if len(values) == 0 {
-		return client.String()
-	}
-	// Validate the size of the whole chain before trusting any of it.
-	bytes, entries := len(values)-1, 0 // Account for commas between header lines.
-	for _, value := range values {
-		bytes += len(value)
-		if bytes > maxForwardedForBytes {
-			return client.String()
+	remaining, hops := maxForwardedForBytes, maxForwardedForEntries
+	for _, value := range slices.Backward(r.Header.Values("X-Forwarded-For")) {
+		clipped := len(value) > remaining
+		if clipped {
+			value = value[len(value)-remaining:]
 		}
-		entries += strings.Count(value, ",") + 1
-		if entries > maxForwardedForEntries {
-			return client.String()
+		for hops > 0 {
+			comma := strings.LastIndexByte(value, ',')
+			if comma < 0 && clipped {
+				return client.String() // The next entry was cut by the byte limit.
+			}
+			hop, err := netip.ParseAddr(strings.TrimSpace(value[comma+1:]))
+			if err != nil {
+				return client.String()
+			}
+			client = hop.WithZone("").Unmap()
+			if !isTrustedProxy(client, trustedProxies) {
+				return client.String()
+			}
+			hops--
+			if comma < 0 {
+				break
+			}
+			// Debit the consumed suffix and separator before looking farther left.
+			remaining -= len(value) - comma
+			value = value[:comma]
 		}
-	}
-
-	for _, entry := range slices.Backward(strings.Split(strings.Join(values, ","), ",")) {
-		hop, err := netip.ParseAddr(strings.TrimSpace(entry))
-		if err != nil {
-			break
-		}
-		client = hop.WithZone("").Unmap()
-		if !isTrustedProxy(client, trustedProxies) {
+		remaining -= len(value) + 1 // Include the separator between fields.
+		if remaining <= 0 || hops == 0 {
 			break
 		}
 	}
@@ -105,6 +110,14 @@ func newIPLimiter(rps float64, burst int) *ipLimiter {
 }
 
 func (l *ipLimiter) allow(ip string) (bool, int, int) {
+	if addr, err := netip.ParseAddr(ip); err == nil {
+		addr = addr.WithZone("").Unmap()
+		if addr.Is6() {
+			ip = netip.PrefixFrom(addr, 64).Masked().String()
+		} else {
+			ip = addr.String()
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 

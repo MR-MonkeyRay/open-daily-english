@@ -354,3 +354,30 @@ func wantEdition(date, tz string) lexicon.DailyEdition {
 		Quote: lexicon.Quote{ID: 2, EN: "A quote.", ZH: "名言", Author: "Author", Category: "wisdom", Source: "curated", Attribution: "ODE", License: "CC0-1.0"},
 	}
 }
+
+func TestNewConfiguredMySQLValidatesConfigAndSetsPoolOptions(t *testing.T) {
+	bad := mysql.NewConfig()
+	bad.Net = "unknown"
+	for _, cfg := range []*mysql.Config{nil, bad} {
+		if s, err := NewConfiguredMySQL(cfg, 3, 1, time.Minute); s != nil || err == nil {
+			if s != nil {
+				if err := s.Close(); err != nil {
+					t.Error(err)
+				}
+			}
+			t.Error("invalid config should not create a pool")
+		}
+	}
+	s, err := NewConfiguredMySQL(mysql.NewConfig(), 3, 1, time.Minute, WithRecoveryTimeout(7*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if s.db.Stats().MaxOpenConnections != 3 || s.recovery.timeout != 7*time.Second {
+		t.Error("configured pool did not preserve max connections and recovery timeout")
+	}
+}

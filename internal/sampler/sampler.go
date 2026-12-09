@@ -5,27 +5,16 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 )
-
-// POSBitMap maps canonical part-of-speech abbreviations to compact 16-bit flags.
-var POSBitMap = map[string]uint16{
-	"n":      1,
-	"v":      2,
-	"adj":    4,
-	"adv":    8,
-	"prep":   16,
-	"pron":   32,
-	"conj":   64,
-	"interj": 128,
-	"phrase": 256,
-}
 
 // WordEntry holds the filter attributes used to build a snapshot.
 // CEFR and NGSLTier are the database enum values.
@@ -82,21 +71,24 @@ type QuoteFilter struct {
 	MaxLen     int
 }
 
+var nextPublicationID atomic.Uint64
+
 // Snapshot is an immutable read-only index swapped atomically via atomic.Pointer.
 type Snapshot struct {
-	Version      uint64
-	WordCount    int
-	ExampleCount int
-	QuoteCount   int
-	UpdatedAt    string
-	words        []wordIndexEntry
-	coreIndexes  []uint32
-	cefrNames    []string
-	ngslNames    []string
-	tagIDs       []uint32
-	tagNames     []string
-	AllWordIDs   []uint32
-	DailyWordIDs []uint32
+	publicationID uint64
+	Version       uint64
+	WordCount     int
+	ExampleCount  int
+	QuoteCount    int
+	UpdatedAt     string
+	words         []wordIndexEntry
+	coreIndexes   []uint32
+	cefrNames     []string
+	ngslNames     []string
+	tagIDs        []uint32
+	tagNames      []string
+	AllWordIDs    []uint32
+	DailyWordIDs  []uint32
 	// DailyPoolFallback is true when no word is daily-eligible and core
 	// sampling therefore falls back to all words. A corpus whose words are all
 	// eligible has a real core pool equal to the whole corpus.
@@ -194,7 +186,7 @@ func (b *WordIndexBuilder) Add(w WordEntry) {
 	if w.CEFR != "" {
 		b.cefrCounts[w.CEFR]++
 	}
-	for posName, bit := range POSBitMap {
+	for posName, bit := range lexicon.POSBits {
 		if w.POSMask&bit != 0 {
 			b.posCounts[posName]++
 		}
@@ -239,6 +231,7 @@ func (b *WordIndexBuilder) Snapshot(
 ) *Snapshot {
 	s := b.index
 	s.Version = version
+	s.publicationID = nextPublicationID.Add(1)
 	s.WordCount = wordCount
 	s.ExampleCount = exampleCount
 	s.QuoteCount = quoteCount
@@ -280,6 +273,14 @@ func (b *WordIndexBuilder) Snapshot(
 	return s
 }
 
+// PublicationID identifies this in-process snapshot, even when database versions repeat.
+func (s *Snapshot) PublicationID() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.publicationID
+}
+
 // IsCoreWordID reports whether id belongs to the real daily-eligible core pool.
 // It returns false when the core pool fell back to all words.
 func (s *Snapshot) IsCoreWordID(id uint32) bool {
@@ -319,6 +320,9 @@ func (s *Snapshot) SampleWords(f WordFilter) []uint32 {
 	}
 
 	match := s.wordMatcher(f)
+	if f.Seed == "" && (!f.CoreOnly || s.coreIndexes == nil) {
+		return s.sampleFilteredWords(f.Count, &match)
+	}
 	candidates := make([]uint32, 0, 256)
 	if f.CoreOnly && s.coreIndexes != nil {
 		for _, idx := range s.coreIndexes {
@@ -334,6 +338,42 @@ func (s *Snapshot) SampleWords(f WordFilter) []uint32 {
 		}
 	}
 	return pickUniform(candidates, f.Count, f.Seed)
+}
+
+// sampleFilteredWords uses Li's Algorithm L: geometric skips over matching
+// entries avoid drawing a random value for each match (doi:10.1145/198429.198435).
+func (s *Snapshot) sampleFilteredWords(count int, match *wordMatcher) []uint32 {
+	var out []uint32
+	var logWeight float64
+	var skip int
+	for _, w := range s.words {
+		if !match.matches(w, s.tagIDs) {
+			continue
+		}
+		if len(out) < count {
+			if out == nil {
+				out = make([]uint32, 0, min(count, len(s.words), 50))
+			}
+			out = append(out, w.id)
+			if len(out) < count {
+				continue
+			}
+		} else if skip > 0 {
+			skip--
+			continue
+		} else {
+			out[rand.IntN(count)] = w.id
+		}
+		logWeight -= rand.ExpFloat64() / float64(count)
+		next := -rand.ExpFloat64() / math.Log1p(-math.Exp(logWeight))
+		if next >= float64(len(s.words)) {
+			break // No further replacement can fall inside the corpus.
+		}
+		skip = int(next)
+	}
+	// Reservoir slots are not uniformly ordered; shuffle the selected IDs.
+	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+	return out
 }
 
 // SampleQuotes returns up to f.Count uniformly sampled quote IDs matching f without replacement.

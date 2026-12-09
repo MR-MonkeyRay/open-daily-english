@@ -188,7 +188,7 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 | `GET /api/v1/daily/calendar` | `json` `csv` `yaml` | 指定 `month=YYYY-MM` 月度已落库刊期摘要及全库归档首末日期边界。 |
 | `GET /api/v1/words/random` | 全部 8 种 | 按词池（`core`/`all`）、CEFR、词性、标签、难度、词长及可选 `seed` 无放回抽样 `1–50` 词。 |
 | `GET /api/v1/quotes/random` | 全部 8 种 | 按分类、长度及可选 `seed` 无放回抽样 `1–20` 条双语名言。 |
-| `GET /api/v1/dictionary` | `json`（仅 `Accept`） | 词典模糊搜索（`q` 至少含 3 个 ASCII 字母，`limit` `1–20`，默认 `8`，省略例句）。 |
+| `GET /api/v1/dictionary` | `json`（仅 `Accept`） | 词典模糊搜索（`q` 去除首尾空白后最多 64 个 Unicode 码点且至少含 3 个 ASCII 字母，`limit` `1–20`，默认 `8`，省略例句）。 |
 | `GET /api/v1/dictionary/{word}` | `json` `text` `markdown` `xml` `yaml` `svg` | 按词头精确查词（区分大小写优先，回退归一化 `sw`；查单词 `"random"` 须走此路径；旧别名 `/api/v1/words/{word}` 已弃用）。 |
 | `GET /api/v1/meta` | `json` `yaml` | 服务版本、词库版本与规模、各维度计数分布、服务器时钟与开源语料致谢列表。 |
 | `GET /api/v1/stats` | `json` `yaml` | 公开词库年鉴、刊期概览与 12 个时间窗口（`range=24h..1y` / `today..year`）匿名调用统计。 |
@@ -206,11 +206,12 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 
 | 配置键 | 默认值（代码 / 样例） | 校验范围与说明 |
 | :--- | :--- | :--- |
-| `server.host` / `server.port` | `"0.0.0.0"` / `10621`（样例 `"127.0.0.1"`） | 监听地址与端口（`1–65535`）；本机 Nginx 反代时请绑定 `127.0.0.1`，若改为 `0.0.0.0` 直连暴露则须开启 `security.rate_limit`。 |
+| `server.host` / `server.port` | `"127.0.0.1"` / `10621` | 监听地址与端口（`1–65535`）；本机 Nginx 反代时请绑定 `127.0.0.1`，若改为 `0.0.0.0` 直连暴露则须开启 `security.rate_limit`。 |
 | `server.timezone` | `""`（沿用进程时区，容器 `TZ=Asia/Shanghai`） | 显式设置时须为有效 IANA 时区名；决定零点切日、`today`/`week`/`month`/`year` 统计边界与未来日期校验。 |
 | `server.read_header_timeout` / `read_timeout` / `write_timeout` | `5s` / `10s` / `15s` | 三个 HTTP 读写超时均须为正时长（`> 0`）。 |
-| `server.idle_timeout` / `shutdown_timeout` | `60s` / `8s` | 空闲长连接超时与优雅停机 HTTP 排空上限（排空后另有最长 `3s` 统计刷盘）。 |
+| `server.idle_timeout` / `shutdown_timeout` | `60s` / `8s` | 空闲长连接超时与优雅停机 HTTP 排空上限（须为正时长；排空后另有最长 `3s` 统计刷盘）。 |
 | `database.*` | `127.0.0.1:3306` / `open_daily_english` | 使用 `ode_api_ro` 账号；连接池默认 `max_open_conns: 30`（`>=1`）、`max_idle_conns: 10`（`>=0`）、`conn_max_lifetime: 15m`（`<=0` 时重置为 `15m`）、建连/读/写超时各 `5s`。 |
+| `database.query_timeout` | `5s` | 单次 HTTP 请求的数据库总预算（含连接池等待），须为正且小于 `server.write_timeout`。 |
 | `bootstrap.enabled` / `mode` | `true` / `"full"` | 启动时调用 `ode-etl` 建表、迁移、恢复未完成换表，并在 `version == 0` 时导入种子；随后按 `mode`（`seed` \| `incremental` \| `full`）后台同步上游（`seed` 或写配置缺失时跳过后台导入）。 |
 | `bootstrap.etl_command` / `etl_config` | `"/usr/local/bin/ode-etl"` / `"/etc/open-daily-english/etl.yaml"` | ETL 可执行文件与写库配置文件路径（非普通文件或不可执行时自动跳过引导）。 |
 | `bootstrap.lock_timeout` | `10m` | 等锁时长（`>= 0`，向上取整为整秒）；同步引导阶段封顶 `30s`，后台导入使用完整配置值。锁占用且已有可用词库时继续启动，否则启动失败。 |
@@ -221,7 +222,7 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 | `stats.retention_days` / `hourly_retention_hours` | `400` / `168` | 天桶保留天数（`366–3660`）与小时桶保留小时数（`144–744`）。 |
 | `security.cors_allow_origin` | `"*"` | `Access-Control-Allow-Origin` 响应头；修改时须同步调整 `deployments/nginx/nginx.conf` `@rate_limited` 中的同名头。 |
 | `security.trusted_proxy_cidrs` | `[]` | 可信反代 CIDR（禁止 `/0`、主机位非零或 IPv4-mapped IPv6）；仅直连对端命中时才采信 `X-Forwarded-For` 与合法单值 `X-Request-ID`。 |
-| `security.rate_limit.*` | `enabled: false`（`25` rps / 突发 `50`） | 应用层单 IP 令牌桶（默认交由前置 Nginx 限流）；启用时要求 `requests_per_second > 0` 且 `burst >= 1`。 |
+| `security.rate_limit.*` | `enabled: false`（`25` rps / 突发 `50`） | 应用层令牌桶（IPv4 按地址，IPv6 按 `/64`；最多 8192 个桶，活动桶不驱逐；默认交由前置 Nginx 限流）；启用时要求 `requests_per_second > 0` 且 `burst >= 1`。 |
 
 ### `etl.yaml` 关键配置项
 

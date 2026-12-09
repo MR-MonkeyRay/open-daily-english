@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"cmp"
+	"crypto/rand"
+	"database/sql"
 	"fmt"
 	"os"
 	"slices"
@@ -297,6 +299,90 @@ func TestMySQLFetchEditionsSummaryLiveBoundsAndRecent(t *testing.T) {
 		}
 		if diff := gocmp.Diff(want, item); diff != "" {
 			t.Errorf("Recent[%d] (-want +got):\n%s", i, diff)
+		}
+	}
+}
+
+func TestMySQLFetchWordsByIDsLiveTopExamples(t *testing.T) {
+	db := openLiveStore(t)
+	dsn := fmt.Sprintf("ode_etl_rw:etl_pass_test@tcp(127.0.0.1:%s)/open_daily_english?charset=utf8mb4", os.Getenv("TEST_MYSQL_PORT"))
+	writer, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := writer.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	exec := func(query string, args ...any) sql.Result {
+		t.Helper()
+		result, err := writer.ExecContext(t.Context(), query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	var ids []uint32
+	for range 2 {
+		name := "ode-top-examples-" + rand.Text()
+		inserted := exec("INSERT INTO words(word, sw, word_len) VALUES (?, ?, ?)", name, seedStripword(name), len(name))
+		id, err := inserted.LastInsertId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, uint32(id))
+		t.Cleanup(func() {
+			if _, err := writer.Exec("DELETE FROM word_example_map WHERE word_id = ?", id); err != nil {
+				t.Error(err)
+			}
+			if _, err := writer.Exec("DELETE FROM words WHERE id = ?", id); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+
+	// Five examples, with a three-way score tie crossing the cutoff.
+	const fixture = `SELECT id, en_text FROM examples ORDER BY id ASC LIMIT 5`
+	rows, err := writer.QueryContext(t.Context(), fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close() //nolint:errcheck // rows.Err() is checked below.
+	type example struct {
+		id uint32
+		en string
+	}
+	var examples []example
+	for rows.Next() {
+		var ex example
+		if err := rows.Scan(&ex.id, &ex.en); err != nil {
+			t.Fatal(err)
+		}
+		examples = append(examples, ex)
+	}
+	if err := rows.Err(); err != nil || len(examples) != 5 {
+		t.Fatalf("read five fixture examples: got %d, err %v", len(examples), err)
+	}
+	for j, scores := range [][]int{{20, 30, 30, 30, 40}, {40, 30, 30, 30, 20}} {
+		for i, ex := range examples {
+			exec("INSERT INTO word_example_map(word_id, example_id, rank_score) VALUES (?, ?, ?)", ids[j], ex.id, scores[i])
+		}
+	}
+
+	words, err := db.FetchWordsByIDs(t.Context(), ids, true)
+	if err != nil || len(words) != len(ids) {
+		t.Fatalf("hydrate fixture words: got %d, err %v", len(words), err)
+	}
+	for i, word := range words {
+		var got []string
+		for _, ex := range word.Examples {
+			got = append(got, ex.EN)
+		}
+		top := []int{4, 0}
+		want := []string{examples[top[i]].en, examples[1].en, examples[2].en}
+		if word.ID != ids[i] || !slices.Equal(got, want) {
+			t.Errorf("word %d: ID = %d, examples = %q; want ID %d, examples %q", i, word.ID, got, ids[i], want)
 		}
 	}
 }

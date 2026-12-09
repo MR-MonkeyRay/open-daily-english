@@ -7,7 +7,7 @@ info:
     The Go API accepts GET and HEAD, returns 204 for OPTIONS (CORS preflight),
     and returns 405 with `Allow: GET, HEAD, OPTIONS` for other methods. Nginx can throttle requests before they
     reach Go, including requests that would return 204 or 405.
-    Go business endpoints reject unknown query parameter names. They prefer the
+    Go business endpoints reject malformed query strings or unknown parameter names. They prefer the
     path format suffix over a nonempty `?format=`, then consult `Accept`.
     A missing or blank `Accept` defaults to JSON when neither override applies.
     Format values are case-insensitive and allow a leading dot (e.g. `.YML`).
@@ -59,7 +59,7 @@ paths:
       operationId: getReadyz
       summary: Readiness probe for database connectivity and a loaded dataset
       description: >
-        Concurrent requests share a database probe with a 2-second timeout.
+        Concurrent requests share a database probe with a timeout of 2 seconds or database.query_timeout, whichever is shorter.
         The server reuses its result for 1 second; responses remain Cache-Control: no-store.
       responses: &readinessResponses
         '200':
@@ -582,7 +582,7 @@ paths:
       parameters:
         - name: q
           in: query
-          description: Search query; trimmed value must contain at least 3 ASCII letters (a-z, A-Z).
+          description: Search query; after trimming whitespace, at most 64 Unicode code points with at least 3 ASCII letters (a-z, A-Z).
           required: true
           schema:
             type: string
@@ -1394,7 +1394,7 @@ components:
         hot_words:
           type: array
           maxItems: 10
-          description: Ranked only among core words in the lexicon snapshot at stats refresh, so a reload may take one refresh interval to affect the list.
+          description: Ranked only among core words in the lexicon snapshot at stats refresh, so a reload may take one refresh interval to affect the list. Counts omit hits evicted from bounded time buckets.
           items:
             $ref: '#/components/schemas/StatsHotWord'
 

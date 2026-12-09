@@ -10,8 +10,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -49,6 +51,15 @@ func warnIfStatsMemoryOnly(cfg config.StatsConfig) {
 	}
 }
 
+func warnIfNonLoopbackBind(cfg config.ServerConfig, rateLimitEnabled bool) {
+	addr, err := netip.ParseAddr(cfg.Host)
+	if strings.EqualFold(cfg.Host, "localhost") || err == nil && addr.Unmap().IsLoopback() {
+		return
+	}
+	slog.Warn("API bind is not loopback: /metrics and all routes are reachable without the gateway",
+		"listen_addr", cfg.ListenAddr(), "go_rate_limiter_enabled", rateLimitEnabled)
+}
+
 func run(ctx context.Context, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("api-server", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -84,11 +95,16 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return fmt.Errorf("initialize clock: %w", err)
 	}
 
-	db, err := store.NewMySQL(
-		cfg.Database.FormatDSN(),
+	dbConfig, err := cfg.Database.MySQLConfig()
+	if err != nil {
+		return fmt.Errorf("configure mysql: %w", err)
+	}
+	db, err := store.NewConfiguredMySQL(
+		dbConfig,
 		cfg.Database.MaxOpenConns,
 		cfg.Database.MaxIdleConns,
 		cfg.Database.ConnMaxLifetime,
+		store.WithRecoveryTimeout(cfg.Database.QueryTimeout),
 	)
 	if err != nil {
 		return fmt.Errorf("initialize mysql: %w", err)
@@ -168,6 +184,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	}()
 
 	api := handler.New(db, mgr, clk, handler.Options{
+		QueryTimeout:         cfg.Database.QueryTimeout,
 		Salt:                 cfg.Lexicon.DailySecretSalt,
 		UsageStats:           stats,
 		StatsRefreshInterval: cfg.Stats.RefreshInterval,
@@ -199,6 +216,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			"rate_limit", cfg.Security.RateLimit.Enabled,
 			"reload_poll_interval", cfg.Lexicon.ReloadPollInterval.String(),
 		)
+		warnIfNonLoopbackBind(cfg.Server, cfg.Security.RateLimit.Enabled)
 		if serveErr := srv.ListenAndServe(); !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("http server: %w", serveErr)
 		}

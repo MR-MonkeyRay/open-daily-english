@@ -77,10 +77,10 @@ func TestDailyCacheKeysAndProjection(t *testing.T) {
 	if got := st.dailyCalls.Load(); got != 3 {
 		t.Errorf("after rollover: got %d store calls, want 3", got)
 	}
-	provider.Store(buildMemSnapshotVersion(6))
-	request(t, "", "2026-11-30", 1, 6)
+	provider.Store(buildMemSnapshotVersion(5))
+	request(t, "", "2026-11-30", 1, 5)
 	if got := st.dailyCalls.Load(); got != 4 {
-		t.Errorf("after snapshot update: got %d store calls, want 4", got)
+		t.Errorf("after same-version snapshot replacement: got %d store calls, want 4", got)
 	}
 }
 
@@ -149,6 +149,7 @@ func TestDailyCacheConcurrentResolution(t *testing.T) {
 	}{
 		{"overlapping requests for the same key", false, 5},
 		{"old request finishes after a reload", true, 6},
+		{"old request finishes after same-version reload", true, 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

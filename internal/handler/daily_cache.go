@@ -21,17 +21,21 @@ type dailyCacheEntry struct {
 }
 
 type dailyCache struct {
-	mu       sync.Mutex
-	snapshot *sampler.Snapshot // The cache belongs to this loaded dataset version.
-	entries  [dailyCacheCapacity]dailyCacheEntry
-	next     int
+	mu            sync.Mutex
+	publicationID uint64
+	entries       [dailyCacheCapacity]dailyCacheEntry
+	next          int
 }
 
 func (a *API) resolveDailyEdition(ctx context.Context, targetDate, today string, snap *sampler.Snapshot, includeExamples bool) (lexicon.DailyResolution, error) {
 	cache := &a.dailyCache
+	publicationID := snap.PublicationID()
+	if publicationID == 0 {
+		return a.db.ResolveDailyEdition(ctx, targetDate, today, a.clk.TimezoneName(), a.salt, snap, includeExamples)
+	}
 	key := dailyCacheKey{date: targetDate, includeExamples: includeExamples}
 	cache.mu.Lock()
-	if cache.snapshot == snap {
+	if cache.publicationID == publicationID {
 		for _, entry := range &cache.entries {
 			if entry.key == key {
 				cache.mu.Unlock()
@@ -49,12 +53,12 @@ func (a *API) resolveDailyEdition(ctx context.Context, targetDate, today string,
 
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	if a.mgr.Snapshot() != snap {
+	if a.mgr.Snapshot().PublicationID() != publicationID {
 		return result, nil // An in-flight request must not evict a newer generation.
 	}
-	if cache.snapshot != snap {
+	if cache.publicationID != publicationID {
 		clear(cache.entries[:])
-		cache.snapshot = snap
+		cache.publicationID = publicationID
 		cache.next = 0
 	}
 	for _, entry := range &cache.entries {

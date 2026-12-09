@@ -8,7 +8,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"html"
 	"net/http"
 	"strconv"
 	"strings"
@@ -84,10 +83,10 @@ func Normalize(raw string) (string, bool) {
 //
 // Resolve returns ErrUnsupportedFormat on invalid explicit format parameters and
 // ErrNotAcceptable when an explicit Accept header matches none of allowed.
-func Resolve(r *http.Request, pathExt string, allowed map[string]bool) (string, error) {
+func Resolve(r *http.Request, queryFormat, pathExt string, allowed map[string]bool) (string, error) {
 	explicit := pathExt
 	if explicit == "" {
-		explicit = r.URL.Query().Get("format")
+		explicit = queryFormat
 	}
 	if explicit != "" {
 		f, ok := Normalize(explicit)
@@ -97,7 +96,13 @@ func Resolve(r *http.Request, pathExt string, allowed map[string]bool) (string, 
 		return f, nil
 	}
 
-	accept := strings.TrimSpace(r.Header.Get("Accept"))
+	var accepts []string
+	for _, field := range r.Header.Values("Accept") {
+		if strings.TrimSpace(field) != "" {
+			accepts = append(accepts, field)
+		}
+	}
+	accept := strings.Join(accepts, ",")
 	if accept == "" {
 		return FormatJSON, nil
 	}
@@ -273,7 +278,7 @@ func renderPlainText(data any) string {
 			fmt.Fprintf(&b, "%s\n%s — %s\n", q.EN, q.ZH, q.Author)
 		}
 	}
-	return b.String()
+	return stripTextControls(b.String())
 }
 
 func writeDailyText(b *strings.Builder, d lexicon.DailyEdition) {
@@ -299,6 +304,15 @@ func writeWordText(b *strings.Builder, w lexicon.Word) {
 	if len(w.Examples) > 0 {
 		fmt.Fprintf(b, "  e.g. %s\n       %s\n", w.Examples[0].EN, w.Examples[0].ZH)
 	}
+}
+
+func stripTextControls(s string) string {
+	return strings.Map(func(r rune) rune {
+		if (r < 0x20 && r != '\n' && r != '\t') || 0x7f <= r && r <= 0x9f {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // sanitizeCSVCell guards against spreadsheet formula injection (CWE-1236).
@@ -430,35 +444,93 @@ func renderMarkdown(data any) string {
 		}
 	case []lexicon.Quote:
 		for _, q := range v {
-			fmt.Fprintf(&b, "> **%s**  \n> %s — *%s* (%s)\n\n", q.EN, q.ZH, q.Author, q.Attribution)
+			fmt.Fprintf(&b, "> %s  \n> %s — %s (%s)\n\n", markdownEmphasis(q.EN, "**"), markdownLiteral(q.ZH), markdownEmphasis(q.Author, "*"), markdownLiteral(q.Attribution))
 		}
 	}
 	return b.String()
 }
 
 func writeDailyMarkdown(b *strings.Builder, d lexicon.DailyEdition) {
-	fmt.Fprintf(b, "### Daily English · %s (%s)\n\n", d.Date, d.ServerTZ)
+	fmt.Fprintf(b, "### Daily English · %s (%s)\n\n", markdownLiteral(d.Date), markdownLiteral(d.ServerTZ))
 	writeWordMarkdown(b, d.Word)
-	fmt.Fprintf(b, "\n> \"%s\" — **%s**  \n> %s  \n> *%s*\n", d.Quote.EN, d.Quote.Author, d.Quote.ZH, d.Quote.Attribution)
+	fmt.Fprintf(b, "\n> \"%s\" — %s  \n> %s  \n> %s\n", markdownLiteral(d.Quote.EN), markdownEmphasis(d.Quote.Author, "**"), markdownLiteral(d.Quote.ZH), markdownEmphasis(d.Quote.Attribution, "*"))
 }
 
 func writeWordMarkdown(b *strings.Builder, w lexicon.Word) {
-	ipaStr := formatIPACompact(w.IPA)
+	ipaStr := markdownLiteral(formatIPACompact(w.IPA))
 	badge := ""
 	if w.CEFR != "" {
-		badge = " `" + formatCEFR(w) + "`"
+		if code := markdownCode(formatCEFR(w)); code != "" {
+			badge = " " + code
+		}
 	}
-	fmt.Fprintf(b, "**%s**%s%s\n", w.Word, ipaStr, badge)
+	fmt.Fprintf(b, "%s%s%s\n", markdownEmphasis(w.Word, "**"), ipaStr, badge)
 	for _, s := range w.Senses {
-		fmt.Fprintf(b, "- *%s.* %s", s.POS, s.ZH)
+		fmt.Fprintf(b, "- %s %s", "*"+markdownLiteral(strings.TrimSpace(s.POS))+".*", markdownLiteral(s.ZH))
 		if s.EN != "" {
-			fmt.Fprintf(b, " — %s", s.EN)
+			fmt.Fprintf(b, " — %s", markdownLiteral(s.EN))
 		}
 		b.WriteByte('\n')
 	}
 	for _, ex := range w.Examples {
-		fmt.Fprintf(b, "  - %s / %s *(%s)*\n", ex.EN, ex.ZH, ex.Attribution)
+		fmt.Fprintf(b, "  - %s / %s *(%s)*\n", markdownLiteral(ex.EN), markdownLiteral(ex.ZH), markdownLiteral(ex.Attribution))
 	}
+}
+
+// markdownCode chooses a fence longer than any backtick run in the field.
+func markdownCode(s string) string {
+	s = strings.NewReplacer("\n", " ", "\t", " ").Replace(stripTextControls(s))
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	longest, run := 0, 0
+	for _, r := range s {
+		if r == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", longest+1)
+	if longest == 0 && (!strings.HasPrefix(s, " ") || !strings.HasSuffix(s, " ")) {
+		return fence + s + fence
+	}
+	return fence + " " + s + " " + fence
+}
+
+func markdownEmphasis(s, marker string) string {
+	literal := strings.TrimSpace(markdownLiteral(s))
+	if literal == "" {
+		return ""
+	}
+	return marker + literal + marker
+}
+
+// markdownLiteral keeps corpus text inline so it cannot create a new block.
+// Backslash escapes cover CommonMark punctuation and common GFM extensions.
+func markdownLiteral(s string) string {
+	var b strings.Builder
+	for _, r := range stripTextControls(s) {
+		if r == '\n' || r == '\t' {
+			b.WriteByte(' ')
+			continue
+		}
+		switch r {
+		case '&':
+			b.WriteString("&amp;")
+		case '<':
+			b.WriteString("&lt;")
+		case '>':
+			b.WriteString("&gt;")
+		default:
+			if strings.ContainsRune(`!"#$%'()*+,-./:;=?@[\]^_`+"`"+`{|}~`, r) {
+				b.WriteByte('\\')
+			}
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func formatCEFR(w lexicon.Word) string {
@@ -466,6 +538,12 @@ func formatCEFR(w lexicon.Word) string {
 		return w.CEFR + " · " + w.CEFRSource
 	}
 	return w.CEFR
+}
+
+func escapeXML(s string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(s)) // strings.Builder cannot fail.
+	return b.String()
 }
 
 func renderSVGCard(data any, theme string) string {
@@ -532,9 +610,9 @@ func renderSVGCard(data any, theme string) string {
 	if cefrSource != "" {
 		sourceLabel = fmt.Sprintf(`
   <text x="480" y="84" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" fill="%s">%s</text>`,
-			sub, html.EscapeString(cefrSource))
+			sub, escapeXML(cefrSource))
 	}
-	escapedTitle := html.EscapeString(title)
+	escapedTitle := escapeXML(title)
 	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="560" height="210" viewBox="0 0 560 210" role="img" aria-label="%s">
   <rect x="1" y="1" width="558" height="208" rx="14" fill="%s" stroke="%s" stroke-width="1.5"/>
   <rect x="24" y="24" width="4" height="34" rx="2" fill="%s"/>
@@ -550,12 +628,12 @@ func renderSVGCard(data any, theme string) string {
 		escapedTitle,
 		bg, border, accent,
 		ink, escapedTitle,
-		sub, html.EscapeString(phonetic),
-		badgeBg, accent, html.EscapeString(strings.Trim(badge, " ·")), sourceLabel,
-		ink, html.EscapeString(line1),
-		sub, html.EscapeString(line2),
+		sub, escapeXML(phonetic),
+		badgeBg, accent, escapeXML(strings.Trim(badge, " ·")), sourceLabel,
+		ink, escapeXML(line1),
+		sub, escapeXML(line2),
 		border,
-		sub, html.EscapeString(footer),
+		sub, escapeXML(footer),
 	)
 }
 

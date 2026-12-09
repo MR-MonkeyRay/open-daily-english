@@ -25,7 +25,7 @@
 
 - **Base URL**：默认经前置网关 `http://localhost:10620` 访问（直连 Go 进程为 `http://127.0.0.1:10621`）；业务端点统一挂载于 `/api/v1`。
 - **零鉴权只读**：无需任何凭据。仅支持 `GET`、`HEAD` 与 `OPTIONS`（`204 No Content`）；其他方法返回 `405 Method Not Allowed`（带 `Allow: GET, HEAD, OPTIONS`）。
-- **查询参数白名单**：各业务端点仅接受文档声明的区分大小写参数名；传入未知参数名统一返回 `400 Invalid Query Parameter`。
+- **查询参数白名单**：各业务端点仅接受文档声明的区分大小写参数名；传入未知参数名或无效查询编码统一返回 `400 Invalid Query Parameter`。
 - **编码与时区基准**：所有文本响应采用 `UTF-8`。自然日切分、未来日期/月份拦截、`next_rollover_in_sec` 与统计窗口边界均以 `server.timezone`（缺省沿用进程时区，容器默认 `Asia/Shanghai`）为准。
 
 Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错误）中下发以下通用头；前置 Nginx 直接拦截生成的 `429` 则携带 `Retry-After: 1`、`X-Request-ID`、CORS 暴露头及继承的安全头（`X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`）：
@@ -40,6 +40,8 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 | `Access-Control-*` | `*` | 始终返回 `Allow-Origin`、`Allow-Methods: GET, HEAD, OPTIONS`、`Allow-Headers: Accept, Content-Type, If-None-Match`、`Max-Age: 86400` 与 `Expose-Headers`（暴露自定义头、强 `ETag` 及启用应用层限流时的 `RateLimit-*`/`Retry-After`）。 |
 | `ETag` / `Vary` | `"9f86d08..."` | 可缓存成功响应输出强 `ETag` 与 `Vary: Accept, Accept-Encoding`（`HEAD` 同步携带 `Content-Length`）；无 `seed` 的 `no-store` 随机接口仅输出 `Vary: Accept`；探针、`/metrics` 与错误响应不输出两者。 |
 | `RateLimit-Limit` / `Remaining` / `Reset` | `50` / `49` / `1` | 仅在开启 Go 应用层限流（`security.rate_limit.enabled: true`）且访问非豁免业务路由时输出；超限时额外输出 `Retry-After`。 |
+
+所有同步 API 数据库操作（含连接池等待、查询和当日刊期补建）共享每个请求的 `database.query_timeout`（默认 `5s`）。该值须大于零且小于 `server.write_timeout`，为编码和发送响应留出时间；若已有配置的写超时不超过 `5s`，请显式设定更小的查询预算。超时沿用各端点的数据库错误响应。
 
 ## 2. 内容协商与 8 种输出格式
 
@@ -87,7 +89,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
   - `/api/v1/daily/calendar.csv`：`date,word,cefr,zh_def`
   - `/api/v1/words/random.csv`：`word,ipa_uk,ipa_us,cefr,pos,zh_def,en_def,tags,example_en,example_zh,cefr_source`（`tags` 以 `|` 连接，取首条释义与首条例句）
   - `/api/v1/quotes/random.csv`：`id,en,zh,author,category,attribution`
-- **Plain Text / JavaScript 与 Markdown**：`text` 输出全部释义但至多附**首条**双语例句，`js` 将该纯文本经 `el.textContent` 安全注入目标 DOM 节点（零 `innerHTML`）；`markdown` 输出全部释义与最多 `3` 条带 `attribution` 的例句。
+- **Plain Text / JavaScript 与 Markdown**：`text` 输出全部释义但至多附**首条**双语例句，`js` 将该纯文本经 `el.textContent` 安全注入目标 DOM 节点（零 `innerHTML`）；`markdown` 输出全部释义与最多 `3` 条带 `attribution` 的例句；`.md` 中的语料仅作为字面文本（转义 Markdown 和 HTML 标记，移除 C0/C1 控制字符，行内换行和制表符转为空格）。`text` 与 `js` 移除语料中的 C0/C1 控制字符（保留换行和制表符）。
 - **SVG 矢量卡片（`560×210`）**：`daily.svg` 渲染当日词与名言，底栏为 `quote.zh · quote.license`；`words/random.svg` 与 `quotes/random.svg` 仅渲染返回列表的**首条记录**（`words/random.svg` 有例句时底栏显示首条英文例句，无例句为 `open-daily-english`；`quotes/random.svg` 底栏显示 `attribution`）；`dictionary/{word}.svg` 不渲染例句，底栏固定为 `open-daily-english`。
 
 ## 3. 响应信封与通用参数
@@ -305,7 +307,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 
 | 参数 | 类型 | 默认值 | 约束与说明 |
 | :--- | :--- | :--- | :--- |
-| `q` | `string` | **必填** | 去空白后须含**至少 3 个 ASCII 字母（`a-z`/`A-Z`）**，否则返回 `400 Invalid Query Parameter`。 |
+| `q` | `string` | **必填** | 去除首尾空白后最多 **64 个 Unicode 码点**，且须含**至少 3 个 ASCII 字母（`a-z`/`A-Z`）**，否则返回 `400 Invalid Query Parameter`。 |
 | `limit` | `int` | `8` | 最大返回条数 `1–20`（越界或非整数返回 `400 Invalid Query Parameter`）。 |
 | `ipa_variant` | `string` | `both` | `both` \| `us` \| `uk`（非法值返回 `400 Invalid Projection Parameter`）。 |
 
@@ -357,6 +359,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 - **采集范围与隐私**：仅统计到达 Go 的 `2xx` `GET` 业务响应，归入 7 个端点名（`daily`, `daily_history`, `daily_calendar`, `random_words`, `random_quotes`, `dictionary_search`, `dictionary_lookup`）。`HEAD`、`304`、`4xx`/`5xx`、探针、`/metrics`、`/api/v1/meta` 与 `/api/v1/stats` 自身均不计入；不存储 IP、User-Agent、请求 ID、原始路径或搜索词 `q`。
 - **未覆盖（`null`）与零流量（`0`）**：早于首次采集时间 `usage.since` 或保留下界（默认天桶 `400` 天、小时桶 `168` 小时）的桶 `count` 为 `null`，覆盖起点之后无请求的时段为 `0`；若对比周期起点早于有效覆盖起点，`previous_total_requests`、`previous_start`、`previous_end` 均为 `null`。
 - **持久化状态（`usage.persistence`）**：`"file"` 表示 `stats.data_file` 读写正常（启动遇到损坏或旧版 schema 文件时自动重命名隔离并保持 `"file"`）；`"memory"` 表示未配置持久化文件；`"degraded"` 表示文件不可读、隔离失败、高版本 schema 不兼容或原子刷盘失败而暂退回内存运行（后续刷盘成功后恢复 `"file"`）。`stats.enabled: false` 时 `usage.since` 与 `usage.summary` 均为 `null`。
+- **热门词容量**：单桶满时，按最低淘汰评分替换旧词，直到新词可放入桶中。新词承接淘汰评分，但公开计数从 1 次计起；榜单不计已淘汰的历史命中。
 - **热门榜门槛与确定性排序**：`hot_words`（仅统计命中真实核心池 `is_daily_eligible = 1` 的查词，核心池为空回退全库时不采集，且后台统计刷新时按当前快照核心池二次过滤，热重载后最多延迟一个 `refresh_interval` 生效）与 `hot_filters.{cefr,tags}`（结果非空的 `random_words` 筛选）均须在窗口内**跨 `>= 2` 个时间桶**且累计达到 **`hour` 窗口 `>= 3` 次、`day` 窗口 `>= 5` 次**，最多返回前 `10` 条。本接口所有分布数组（含 `corpus.cefr_levels`，区别于 `/api/v1/meta`）统一按 **`count` 降序、`name` 字典序升序**排列。
 
 响应示例（`200 OK`，`application/json`）：
@@ -490,16 +493,16 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 | `ode_snapshot_reload_failures_total` | `counter` | 后台轮询或重载内存词库快照失败的累计次数。 |
 | `ode_usage_stats_save_failures_total` | `counter` | 公开统计文件原子保存失败的累计次数。 |
 | `ode_usage_stats_load_failures_total` | `counter` | 启动加载公开统计文件失败的累计次数。 |
-| `ode_usage_stats_dropped_total` | `counter` | 超出单桶词条保护上限（小时桶 `200` 词 / `8 KiB` / 单词 `50` 次；天桶 `800` 词 / `36 KiB` / 单词 `200` 次）被丢弃的计数增量。 |
+| `ode_usage_stats_dropped_total` | `counter` | 因无效值或保护上限而被拒绝的计数增量（小时桶单词最多 `50` 次，天桶最多 `200` 次）；不计已接受的新词所替换的旧记录。 |
 | `go_goroutines` | `gauge` | Go 进程当前活跃 Goroutine 数。 |
 | `go_memstats_heap_inuse_bytes` | `gauge` | Go 运行时活跃堆内存跨度（in-use heap spans）占用字节数。 |
 
 ## 5. 缓存、条件请求与限流
 
 - **强 `ETag` 与 `304 Not Modified`**：所有非 `no-store` 的成功响应均对 `Content-Type + "\x00" + 渲染字节流` 计算 SHA-256 强 `ETag`（不同格式、投影或 `theme` 各自独立）。`If-None-Match`（支持多标签列表、剥离 `W/` 弱前缀比较及 `*`）命中时返回无消息体的 `304 Not Modified`，保留 `ETag`、`Cache-Control`、`Vary: Accept, Accept-Encoding` 并移除 `Content-Type`，且不计入 `/api/v1/stats`。
-- **双层单 IP 速率限制**：
+- **双层客户端速率限制**：
   1. **前置 Nginx 网关（默认启用）**：词典模糊搜索（精确路径 `/api/v1/dictionary`）单 IP `5 req/s`、突发 `10`；精确查词 `/api/v1/dictionary/{word}` 与其余 `/api/*`、`/livez`、`/readyz`、`/healthz` 共用单 IP `25 req/s`、突发 `50`。两档均使用 `nodelay`；超限返回 `429`（`Retry-After: 1`，`detail: "rate limit exceeded at gateway; respect Retry-After"`）。
-  2. **Go 应用层令牌桶（默认关闭）**：直连暴露 `api-server` 时可设 `security.rate_limit.enabled: true`（默认 `25 req/s`、突发 `50`，探针与 `/metrics` 豁免）；超限返回 `Retry-After` 与 `detail: "rate limit exceeded; respect Retry-After"`。
+  2. **Go 应用层令牌桶（默认关闭）**：直连暴露 `api-server` 时可设 `security.rate_limit.enabled: true`（默认 `25 req/s`、突发 `50`，探针与 `/metrics` 豁免）。IPv4 按地址、IPv6 按 `/64` 共享令牌桶；最多存放 8192 个桶，桶满时仅在最久未使用的桶已完全回满后接受新客户端。信任代理的 `X-Forwarded-For` 从右往左检查最多 4 KiB、32 个完整跳点；超限返回 `Retry-After` 与 `detail: "rate limit exceeded; respect Retry-After"`。
 
 ## 6. 错误处理（RFC 9457）
 
@@ -518,7 +521,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 
 | HTTP 状态码 | 稳定 `title` 字面量 | 触发条件 |
 | :--- | :--- | :--- |
-| `400` | `Invalid Query Parameter` | 传入端点白名单外的查询参数名（含 `/api/v1/dictionary` 传 `format`），或 `q`（ASCII 字母 `< 3`）/ `limit`（非 `1–20` 整数）不合法。 |
+| `400` | `Invalid Query Parameter` | 查询字符串编码不合法，或传入端点白名单外的查询参数名（含 `/api/v1/dictionary` 传 `format`），或 `q`（去除首尾空白后字符数 `> 64` 或 ASCII 字母数 `< 3`）/ `limit`（非 `1–20` 整数）不合法。 |
 | `400` | `Unsupported Format` | 路径后缀或非空 `?format=` 无法识别，或不被当前端点支持（如对 `/api/v1/stats` 请求 `csv`）。 |
 | `400` | `Invalid Projection Parameter` | `include` 含未知字段名、`ipa_variant` 非 `us\|uk\|both`，或 `examples` 非布尔/`0`/`1`。 |
 | `400` | `Invalid Date Format` | `/api/v1/daily` 的 `date` 不符合 `YYYY-MM-DD`。 |
@@ -538,7 +541,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 | `404` | `Word Not Found` | `/api/v1/dictionary/{word}`（及 `/api/v1/words/{word}`）未匹配到任何词条。 |
 | `405` | `Method Not Allowed` | 使用了 `GET`、`HEAD`、`OPTIONS` 以外的 HTTP 方法。 |
 | `406` | `Not Acceptable` | 未指定路径后缀与非空 `?format=`，且 `Accept` 请求头与端点支持格式无交集。 |
-| `429` | `Too Many Requests` | 触发 Nginx 网关或 Go 应用层单 IP 速率限制（请按 `Retry-After` 秒数退避重试）。 |
+| `429` | `Too Many Requests` | 触发 Nginx 网关或 Go 应用层客户端速率限制（请按 `Retry-After` 秒数退避重试）。 |
 | `500` | `Daily Resolution Error` | `/api/v1/daily` 解析或查询每日刊期失败。 |
 | `500` | `History Query Error` | `/api/v1/daily/history` 查询历史刊期失败。 |
 | `500` | `Calendar Query Error` | `/api/v1/daily/calendar` 查询月度刊期日历失败。 |
