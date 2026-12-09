@@ -14,7 +14,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
 )
 
-func TestLoadDeploymentExampleConfigAndDSN(t *testing.T) {
+func TestLoadDeploymentExampleConfigAndConnection(t *testing.T) {
 	p := filepath.Join("..", "..", "deployments", "configs", "api.example.yaml")
 	raw, err := os.ReadFile(p)
 	if err != nil {
@@ -55,7 +55,7 @@ func TestLoadDeploymentExampleConfigAndDSN(t *testing.T) {
 	if cfg.Database.QueryTimeout != 5*time.Second {
 		t.Errorf("example query timeout = %v, want 5s", cfg.Database.QueryTimeout)
 	}
-	db := parseDSN(t, cfg.Database)
+	db := mysqlConfig(t, cfg.Database)
 	if db.DBName != "open_daily_english" || db.TLS != nil {
 		t.Error("the example must select open_daily_english with TLS disabled by default")
 	}

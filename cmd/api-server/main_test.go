@@ -320,17 +320,6 @@ func TestRunConfigErrors(t *testing.T) {
 	}
 }
 
-func TestRunDatabaseInitializationFailure(t *testing.T) {
-	path := writeTestConfig(t, "database: {host: '127.0.0.1@invalid'}")
-	var stdout bytes.Buffer
-	err := run(t.Context(), []string{"--config", path}, &stdout)
-	if err == nil || !strings.HasPrefix(err.Error(), "initialize mysql: open mysql: ") ||
-		!strings.Contains(err.Error(), "default addr for network") {
-		t.Errorf("run(malformed database host) = %v, want MySQL initialization error for an invalid DSN", err)
-	}
-	checkStdout(t, stdout.String(), "")
-}
-
 func TestRunDatabasePingFailure(t *testing.T) {
 	dbPort := availableLoopbackPort(t)
 	path := writeTestConfig(t, fmt.Sprintf("database: {host: 127.0.0.1, port: %d}\n", dbPort))

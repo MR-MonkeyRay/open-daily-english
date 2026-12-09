@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 )
 
@@ -62,7 +63,7 @@ func BenchmarkLargeSnapshot(b *testing.B) {
 			if tc.useFilter {
 				filter.CEFRs = map[string]bool{"B1": true, "B2": true}
 				filter.Tags = map[string]bool{"ngsl": true, "ielts": true, "nawl": true, "ngsl_spoken": true}
-				filter.POSMask = sampler.POSBitMap["n"] | sampler.POSBitMap["v"]
+				filter.POSMask = lexicon.POSBit("n") | lexicon.POSBit("v")
 				filter.MinLen, filter.MaxLen = 4, 14
 			}
 			if tc.broad {

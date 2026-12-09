@@ -20,6 +20,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/pystr"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 )
 
 var kaikkiLineLimit = 256 << 20
@@ -217,7 +218,7 @@ func kaikkiWord(raw []byte) (corpus.Word, error) {
 		sense.EN = new(strings.Join(en, "; "))
 	}
 	return corpus.Word{
-		Word: word, SW: sw, IPAUK: uk, IPAUS: us, POSMask: normalize.POSBitMap[pos],
+		Word: word, SW: sw, IPAUK: uk, IPAUS: us, POSMask: int(lexicon.POSBit(pos)),
 		Senses: []normalize.Sense{sense},
 	}, nil
 }

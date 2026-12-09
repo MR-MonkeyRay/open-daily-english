@@ -16,19 +16,6 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 )
 
-// POSBitMap maps canonical part-of-speech abbreviations to compact 16-bit flags.
-var POSBitMap = map[string]uint16{
-	"n":      1,
-	"v":      2,
-	"adj":    4,
-	"adv":    8,
-	"prep":   16,
-	"pron":   32,
-	"conj":   64,
-	"interj": 128,
-	"phrase": 256,
-}
-
 // WordEntry holds the filter attributes used to build a snapshot.
 // CEFR and NGSLTier are the database enum values.
 type WordEntry struct {
@@ -199,7 +186,7 @@ func (b *WordIndexBuilder) Add(w WordEntry) {
 	if w.CEFR != "" {
 		b.cefrCounts[w.CEFR]++
 	}
-	for posName, bit := range POSBitMap {
+	for posName, bit := range lexicon.POSBits {
 		if w.POSMask&bit != 0 {
 			b.posCounts[posName]++
 		}

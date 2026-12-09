@@ -95,8 +95,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return fmt.Errorf("initialize clock: %w", err)
 	}
 
-	db, err := store.NewMySQL(
-		cfg.Database.FormatDSN(),
+	dbConfig, err := cfg.Database.MySQLConfig()
+	if err != nil {
+		return fmt.Errorf("configure mysql: %w", err)
+	}
+	db, err := store.NewConfiguredMySQL(
+		dbConfig,
 		cfg.Database.MaxOpenConns,
 		cfg.Database.MaxIdleConns,
 		cfg.Database.ConnMaxLifetime,

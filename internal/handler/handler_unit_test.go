@@ -1232,10 +1232,10 @@ func TestRandomWordsNormalizesFiltersAndProjectsExamples(t *testing.T) {
 	st.words[3] = lexicon.Word{ID: 3, Word: "slowly", CEFR: "B1"}
 	st.words[4] = lexicon.Word{ID: 4, Word: "explore", CEFR: "B2"}
 	snap := sampler.NewSnapshot(1, 4, 1, 1, "", []sampler.WordEntry{
-		{ID: 1, CEFR: "C1", POSMask: sampler.POSBitMap["n"]},
-		{ID: 2, CEFR: "B1", POSMask: sampler.POSBitMap["v"]},
-		{ID: 3, CEFR: "B1", POSMask: sampler.POSBitMap["adv"]},
-		{ID: 4, CEFR: "B2", POSMask: sampler.POSBitMap["v"]},
+		{ID: 1, CEFR: "C1", POSMask: lexicon.POSBit("n")},
+		{ID: 2, CEFR: "B1", POSMask: lexicon.POSBit("v")},
+		{ID: 3, CEFR: "B1", POSMask: lexicon.POSBit("adv")},
+		{ID: 4, CEFR: "B2", POSMask: lexicon.POSBit("v")},
 	}, []sampler.QuoteEntry{{ID: 10}})
 	mux := handler.New(st, memSnapProvider{snap: snap}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
 	for _, tc := range []struct {

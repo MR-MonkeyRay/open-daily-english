@@ -19,6 +19,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/config/dbcommon"
 )
 
 const (
@@ -239,10 +241,7 @@ func loadPassword(password, path string) (string, error) {
 	if err != nil {
 		return "", &fileError{message: "Cannot read database.password_file " + pythonRepr(path), cause: err}
 	}
-	password, crlf := strings.CutSuffix(string(b), "\r\n")
-	if !crlf {
-		password = strings.TrimSuffix(password, "\n")
-	}
+	password = dbcommon.TrimPasswordNewline(string(b))
 	if password == "" {
 		return "", fmt.Errorf("database.password_file %s is empty", pythonRepr(path))
 	}
@@ -267,19 +266,15 @@ func loadTLS(raw *mapping, host string) (*tls.Config, error) {
 		// Verification is deliberately disabled by the operator in this mode.
 		return &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host, InsecureSkipVerify: true}, nil
 	case "verify-full":
-		cfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
-		if name := field(raw, "server_name", ""); name != "" {
-			cfg.ServerName = name
-		}
+		var roots *x509.CertPool
 		if path := field(raw, "ca_file", ""); path != "" {
 			var err error
-			cfg.RootCAs, err = loadRootCAs(path)
+			roots, err = loadRootCAs(path)
 			if err != nil {
 				return nil, err
 			}
 		}
-		// A nil RootCAs uses the system roots during certificate verification.
-		return cfg, nil
+		return dbcommon.VerifyFullTLS(host, field(raw, "server_name", ""), roots), nil
 	default:
 		return nil, fmt.Errorf("Invalid database.tls.mode %s: use disabled, skip-verify, or verify-full", pythonRepr(mode)) //nolint:staticcheck // Preserve established CLI error wording.
 	}

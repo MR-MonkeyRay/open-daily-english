@@ -41,6 +41,22 @@ func NewMySQL(dsn string, maxOpen, maxIdle int, connMaxLifetime time.Duration, o
 	if err != nil {
 		return nil, fmt.Errorf("open mysql: %w", err)
 	}
+	return newPool(db, maxOpen, maxIdle, connMaxLifetime, opts), nil
+}
+
+// NewConfiguredMySQL opens a pool without using a serialized DSN or global TLS profile.
+func NewConfiguredMySQL(cfg *mysql.Config, maxOpen, maxIdle int, connMaxLifetime time.Duration, opts ...MySQLOption) (*MySQL, error) {
+	if cfg == nil {
+		return nil, errors.New("open mysql: missing driver configuration")
+	}
+	connector, err := mysql.NewConnector(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("open mysql: %w", err)
+	}
+	return newPool(sql.OpenDB(connector), maxOpen, maxIdle, connMaxLifetime, opts), nil
+}
+
+func newPool(db *sql.DB, maxOpen, maxIdle int, connMaxLifetime time.Duration, opts []MySQLOption) *MySQL {
 	db.SetMaxOpenConns(maxOpen)
 	db.SetMaxIdleConns(maxIdle)
 	if connMaxLifetime <= 0 {
@@ -51,7 +67,7 @@ func NewMySQL(dsn string, maxOpen, maxIdle int, connMaxLifetime time.Duration, o
 	for _, opt := range opts {
 		opt(s)
 	}
-	return s, nil
+	return s
 }
 
 // Close releases all pooled database connections.

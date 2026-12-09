@@ -866,8 +866,8 @@ func parsePOSMask(raw string) (uint16, error) {
 		if p == "" {
 			continue
 		}
-		bit, ok := sampler.POSBitMap[p]
-		if !ok {
+		bit := lexicon.POSBit(p)
+		if bit == 0 {
 			return 0, fmt.Errorf("unsupported pos %q", p)
 		}
 		mask |= bit
