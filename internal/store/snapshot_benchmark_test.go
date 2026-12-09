@@ -44,19 +44,29 @@ func BenchmarkLargeSnapshot(b *testing.B) {
 	for _, tc := range []struct {
 		name      string
 		coreOnly  bool
+		unseeded  bool
+		broad     bool
 		useFilter bool
 	}{
 		{name: "unfiltered_core", coreOnly: true},
 		{name: "filtered_core", coreOnly: true, useFilter: true},
 		{name: "filtered_all", useFilter: true},
+		{name: "filtered_all_unseeded", useFilter: true, unseeded: true},
+		{name: "filtered_all_unseeded_broad", unseeded: true, broad: true},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			filter := sampler.WordFilter{Count: 10, Seed: "large-snapshot", CoreOnly: tc.coreOnly}
+			if tc.unseeded {
+				filter.Seed = ""
+			}
 			if tc.useFilter {
 				filter.CEFRs = map[string]bool{"B1": true, "B2": true}
 				filter.Tags = map[string]bool{"ngsl": true, "ielts": true, "nawl": true, "ngsl_spoken": true}
 				filter.POSMask = sampler.POSBitMap["n"] | sampler.POSBitMap["v"]
 				filter.MinLen, filter.MaxLen = 4, 14
+			}
+			if tc.broad {
+				filter.MinLen = 4
 			}
 			b.ReportAllocs()
 			for b.Loop() {

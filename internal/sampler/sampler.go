@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"sort"
@@ -319,6 +320,9 @@ func (s *Snapshot) SampleWords(f WordFilter) []uint32 {
 	}
 
 	match := s.wordMatcher(f)
+	if f.Seed == "" && (!f.CoreOnly || s.coreIndexes == nil) {
+		return s.sampleFilteredWords(f.Count, &match)
+	}
 	candidates := make([]uint32, 0, 256)
 	if f.CoreOnly && s.coreIndexes != nil {
 		for _, idx := range s.coreIndexes {
@@ -334,6 +338,42 @@ func (s *Snapshot) SampleWords(f WordFilter) []uint32 {
 		}
 	}
 	return pickUniform(candidates, f.Count, f.Seed)
+}
+
+// sampleFilteredWords uses Li's Algorithm L: geometric skips over matching
+// entries avoid drawing a random value for each match (doi:10.1145/198429.198435).
+func (s *Snapshot) sampleFilteredWords(count int, match *wordMatcher) []uint32 {
+	var out []uint32
+	var logWeight float64
+	var skip int
+	for _, w := range s.words {
+		if !match.matches(w, s.tagIDs) {
+			continue
+		}
+		if len(out) < count {
+			if out == nil {
+				out = make([]uint32, 0, min(count, len(s.words), 50))
+			}
+			out = append(out, w.id)
+			if len(out) < count {
+				continue
+			}
+		} else if skip > 0 {
+			skip--
+			continue
+		} else {
+			out[rand.IntN(count)] = w.id
+		}
+		logWeight -= rand.ExpFloat64() / float64(count)
+		next := -rand.ExpFloat64() / math.Log1p(-math.Exp(logWeight))
+		if next >= float64(len(s.words)) {
+			break // No further replacement can fall inside the corpus.
+		}
+		skip = int(next)
+	}
+	// Reservoir slots are not uniformly ordered; shuffle the selected IDs.
+	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+	return out
 }
 
 // SampleQuotes returns up to f.Count uniformly sampled quote IDs matching f without replacement.
