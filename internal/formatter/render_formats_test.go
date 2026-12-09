@@ -2,6 +2,7 @@ package formatter_test
 
 import (
 	"encoding/csv"
+	"encoding/xml"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -209,10 +210,10 @@ func TestRenderMarkdownSeparatesEntries(t *testing.T) {
 					Quote: lexicon.Quote{EN: "Know thyself.", ZH: "认识你自己。", Author: "Delphic maxim", Attribution: "Public domain"},
 				},
 			},
-			want: "### Daily English · 2026-11-29 (UTC)\n\n**spring** `A2`\n- *n.* 春天\n" +
-				"\n> \"Make haste slowly.\" — **Proverb**  \n> 欲速则不达。  \n> *Public domain*\n" +
-				"\n\n### Daily English · 2026-11-28 (UTC)\n\n**summer**\n" +
-				"\n> \"Know thyself.\" — **Delphic maxim**  \n> 认识你自己。  \n> *Public domain*\n",
+			want: "### Daily English · 2026\\-11\\-29 (UTC)\n\n**spring** `A2`\n- *n.* 春天\n" +
+				"\n> \"Make haste slowly\\.\" — **Proverb**  \n> 欲速则不达。  \n> *Public domain*\n" +
+				"\n\n### Daily English · 2026\\-11\\-28 (UTC)\n\n**summer**\n" +
+				"\n> \"Know thyself\\.\" — **Delphic maxim**  \n> 认识你自己。  \n> *Public domain*\n",
 		},
 	}
 	for _, tc := range tests {
@@ -243,5 +244,64 @@ func TestRenderSVGQuoteFitsRuneLimit(t *testing.T) {
 				t.Errorf("Render(svg, quote=%q) = %q, want quote text %q", tc.quote, body, want)
 			}
 		})
+	}
+}
+
+func TestRenderSVGReplacesInvalidXMLCharacters(t *testing.T) {
+	corpus := "x\x00\x1b\ufffe\uffff" + string([]byte{0xed, 0xa0, 0x80}) + "<b>\t\n\r"
+	body := renderBody(t, formatter.FormatSVG, &lexicon.Word{Word: corpus}, "image/svg+xml; charset=utf-8")
+	var doc struct {
+		XMLName xml.Name
+		Labels  []string `xml:"text"`
+	}
+	if err := xml.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatalf("SVG is not XML: %v", err)
+	}
+	if doc.XMLName.Local != "svg" || len(doc.Labels) == 0 || !strings.Contains(doc.Labels[0], "x�") ||
+		!strings.Contains(doc.Labels[0], "<b>\t\n\r") || strings.Contains(body, "<b>") {
+		t.Errorf("SVG did not safely encode the title: %q", doc.Labels)
+	}
+}
+
+func TestRenderTextRemovesCorpusControls(t *testing.T) {
+	body := renderBody(t, formatter.FormatText, lexicon.Word{
+		Word:   "net\u009bwork\x7f",
+		Senses: []lexicon.Sense{{POS: "n", EN: "line\r\nnext\t!\x00\x1b"}},
+	}, "text/plain; charset=utf-8")
+	if want := "network\n  n.  | line\nnext\t!\n"; body != want {
+		t.Errorf("text = %q, want %q", body, want)
+	}
+}
+
+func TestRenderMarkdownEscapesCorpus(t *testing.T) {
+	body := renderBody(t, formatter.FormatMarkdown, &lexicon.Word{
+		Word:     "[label](uri)",
+		IPA:      &lexicon.IPA{UK: "/ipa/"},
+		Senses:   []lexicon.Sense{{POS: "n", EN: "prefix\n# heading\n<div>literal</div>"}},
+		Examples: []lexicon.Example{{EN: "*text*", Attribution: "a|b"}},
+	}, "text/markdown; charset=utf-8")
+	for _, want := range []string{
+		`**\[label\]\(uri\)** \/ipa\/`,
+		`prefix \# heading &lt;div&gt;literal&lt;\/div&gt;`,
+		`\*text\* /  *(a\|b)*`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("markdown = %q, want substring %q", body, want)
+		}
+	}
+}
+
+func TestMarkdownKeepsControlOnlyFieldsFromEmittingDelimiters(t *testing.T) {
+	body := renderBody(t, formatter.FormatMarkdown, &lexicon.Word{
+		Word: "\n\x00", CEFR: "\x00",
+	}, "text/markdown; charset=utf-8")
+	if body != "\n" {
+		t.Errorf("markdown = %q, want no emphasis or code delimiters", body)
+	}
+	body = renderBody(t, formatter.FormatMarkdown, &lexicon.Word{
+		Word: "\tword\n", CEFR: " A``2 ",
+	}, "text/markdown; charset=utf-8")
+	if want := "**word** ```  A``2  ```\n"; body != want {
+		t.Errorf("markdown = %q, want %q", body, want)
 	}
 }

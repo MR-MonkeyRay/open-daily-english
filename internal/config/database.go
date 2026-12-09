@@ -8,17 +8,17 @@ import (
 	"net"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/config/dbcommon"
 )
 
 const (
-	tlsDisabled     = "disabled"
-	tlsSkipVerify   = "skip-verify"
-	tlsVerifyFull   = "verify-full"
-	databaseTLSName = "ode-api-verify-full"
+	tlsDisabled   = "disabled"
+	tlsSkipVerify = "skip-verify"
+	tlsVerifyFull = "verify-full"
 )
 
 // DatabaseTLSConfig configures TLS for the external database connection.
@@ -40,14 +40,15 @@ type DatabaseConfig struct {
 	MaxOpenConns    int               `yaml:"max_open_conns"`
 	MaxIdleConns    int               `yaml:"max_idle_conns"`
 	ConnMaxLifetime time.Duration     `yaml:"conn_max_lifetime"`
+	QueryTimeout    time.Duration     `yaml:"query_timeout"`
 	ConnectTimeout  time.Duration     `yaml:"connect_timeout"`
 	ReadTimeout     time.Duration     `yaml:"read_timeout"`
 	WriteTimeout    time.Duration     `yaml:"write_timeout"`
+	tlsConfig       *tls.Config
 }
 
-// FormatDSN returns the go-sql-driver/mysql data source name for d.
-// Load resolves the password file and registers the verify-full TLS profile.
-func (d DatabaseConfig) FormatDSN() string {
+// MySQLConfig constructs a typed driver configuration for the loaded settings.
+func (d DatabaseConfig) MySQLConfig() (*mysql.Config, error) {
 	cfg := mysql.NewConfig()
 	cfg.Net = "tcp"
 	cfg.Addr = net.JoinHostPort(d.Host, strconv.Itoa(d.Port))
@@ -59,25 +60,24 @@ func (d DatabaseConfig) FormatDSN() string {
 	cfg.Timeout = d.ConnectTimeout
 	cfg.ReadTimeout = d.ReadTimeout
 	cfg.WriteTimeout = d.WriteTimeout
-	cfg.Params = map[string]string{"charset": "utf8mb4"}
-	// The driver omits nonpositive timeout fields. Preserve explicitly
-	// configured negative values that the previous DSN passed through.
-	for key, timeout := range map[string]time.Duration{
-		"timeout":      cfg.Timeout,
-		"readTimeout":  cfg.ReadTimeout,
-		"writeTimeout": cfg.WriteTimeout,
-	} {
-		if timeout < 0 {
-			cfg.Params[key] = timeout.String()
-		}
+	if err := cfg.Apply(mysql.Charset("utf8mb4", "")); err != nil {
+		return nil, fmt.Errorf("set database charset: %w", err)
 	}
 	switch d.TLS.Mode {
+	case "", tlsDisabled:
+		// Plaintext is the default or explicitly selected.
 	case tlsSkipVerify:
-		cfg.TLSConfig = tlsSkipVerify
+		// Preserve the driver's skip-verify mode without plaintext fallback.
+		cfg.TLS = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // Explicit operator opt-in.
 	case tlsVerifyFull:
-		cfg.TLSConfig = databaseTLSName
+		if d.tlsConfig == nil {
+			return nil, errors.New("database TLS options have not been loaded")
+		}
+		cfg.TLS = d.tlsConfig.Clone()
+	default:
+		return nil, fmt.Errorf("invalid database.tls.mode %q: use disabled, skip-verify, or verify-full", d.TLS.Mode)
 	}
-	return cfg.FormatDSN()
+	return cfg, nil
 }
 
 func (d *DatabaseConfig) loadConnectionOptions() error {
@@ -89,10 +89,7 @@ func (d *DatabaseConfig) loadConnectionOptions() error {
 		if err != nil {
 			return fmt.Errorf("read database.password_file: %w", err)
 		}
-		password, ok := strings.CutSuffix(string(raw), "\r\n")
-		if !ok {
-			password = strings.TrimSuffix(password, "\n")
-		}
+		password := dbcommon.TrimPasswordNewline(string(raw))
 		if password == "" {
 			return fmt.Errorf("database.password_file %q is empty", d.PasswordFile)
 		}
@@ -106,32 +103,29 @@ func (d *DatabaseConfig) loadConnectionOptions() error {
 		}
 		return nil
 	case tlsVerifyFull:
-		return d.registerTLS()
+		return d.loadTLS()
 	default:
 		return fmt.Errorf("invalid database.tls.mode %q: use disabled, skip-verify, or verify-full", d.TLS.Mode)
 	}
 }
 
-func (d DatabaseConfig) registerTLS() error {
-	serverName := d.Host
-	if d.TLS.ServerName != nil && *d.TLS.ServerName != "" {
+func (d *DatabaseConfig) loadTLS() error {
+	var serverName string
+	if d.TLS.ServerName != nil {
 		serverName = *d.TLS.ServerName
 	}
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName}
+	var roots *x509.CertPool
 	if d.TLS.CAFile != nil && *d.TLS.CAFile != "" {
 		path := *d.TLS.CAFile
 		pem, err := os.ReadFile(path)
 		if err != nil {
 			return fmt.Errorf("read database.tls.ca_file: %w", err)
 		}
-		tlsConfig.RootCAs = x509.NewCertPool()
-		if !tlsConfig.RootCAs.AppendCertsFromPEM(pem) {
+		roots = x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(pem) {
 			return fmt.Errorf("database.tls.ca_file %q contains no valid PEM certificates", path)
 		}
 	}
-	// The API process loads one database profile at startup.
-	if err := mysql.RegisterTLSConfig(databaseTLSName, tlsConfig); err != nil {
-		return fmt.Errorf("register database TLS configuration: %w", err)
-	}
+	d.tlsConfig = dbcommon.VerifyFullTLS(d.Host, serverName, roots)
 	return nil
 }

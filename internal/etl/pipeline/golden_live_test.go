@@ -70,6 +70,50 @@ func TestPipelineDatabaseGoldens(t *testing.T) {
 	}
 }
 
+func TestLivePendingOnlyImportsOnce(t *testing.T) {
+	cfg := goldenLiveConfig(t)
+	goldenResetDatabase(t, cfg)
+	runner := goldenFixtureRunner(goldenFixtureDir)
+	if _, err := runner.Run(t.Context(), cfg, Options{Command: Bootstrap, Mode: config.ModeIncremental}); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{Mode: config.ModeIncremental, PendingOnly: true}
+	got, err := runner.Run(t.Context(), cfg, opts)
+	if result, ok := got.(importResult); err != nil || !ok || result.DatasetVersion != 2 {
+		t.Fatalf("first pending import = %+v, %v", got, err)
+	}
+	runner.Fetch = func(context.Context, string, source.FetchOptions) ([]source.FetchResult, error) {
+		t.Error("retry fetched upstream after peer publication")
+		return nil, errors.New("unexpected fetch")
+	}
+	got, err = runner.Run(t.Context(), cfg, opts)
+	if result, ok := got.(skippedResult); err != nil || !ok || result.DatasetVersion != 2 || !result.Skipped {
+		t.Fatalf("second pending import = %+v, %v", got, err)
+	}
+}
+
+func TestLivePendingOnlyRechecksAfterUnlockedPreparation(t *testing.T) {
+	cfg := goldenLiveConfig(t)
+	goldenResetDatabase(t, cfg)
+	runner := goldenFixtureRunner(goldenFixtureDir)
+	if _, err := runner.Run(t.Context(), cfg, Options{Command: Bootstrap, Mode: config.ModeIncremental}); err != nil {
+		t.Fatal(err)
+	}
+	fetch := runner.Fetch
+	runner.Fetch = func(ctx context.Context, dir string, opts source.FetchOptions) ([]source.FetchResult, error) {
+		// The peer can acquire the writer lock while this attempt fetches.
+		peer := Runner{Fetch: fetch}
+		if _, err := peer.Run(ctx, cfg, Options{Mode: config.ModeIncremental}); err != nil {
+			return nil, err
+		}
+		return fetch(ctx, dir, opts)
+	}
+	got, err := runner.Run(t.Context(), cfg, Options{Mode: config.ModeIncremental, PendingOnly: true, Force: true})
+	if result, ok := got.(skippedResult); err != nil || !ok || result.DatasetVersion != 2 || !result.Skipped {
+		t.Fatalf("pending import after peer published = %+v, %v", got, err)
+	}
+}
+
 func goldenLiveConfig(t *testing.T) config.Config {
 	t.Helper()
 	rawPort := os.Getenv("TEST_MYSQL_PORT")

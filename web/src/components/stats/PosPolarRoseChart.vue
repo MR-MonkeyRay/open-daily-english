@@ -3,7 +3,7 @@
     <div v-if="rose.petals.length === 0" class="stats-empty-note" role="status">—</div>
 
     <div v-else class="pos-rose-body" @mouseleave="hoveredId = null">
-      <!-- Left: Pure SVG Nightingale Polar Rose + Center Serif Stamp -->
+      <!-- Left: SVG radial area chart with centre label -->
       <div class="pos-rose-stage" role="img" :aria-label="ariaSummary">
         <svg class="pos-rose-svg" viewBox="0 0 168 168" aria-hidden="true">
           <circle
@@ -33,11 +33,11 @@
 
         <div v-if="activePetal" class="pos-rose-center tabular-nums">
           <em class="pos-rose-center-abbr">{{ activePetal.label }}</em>
-          <span class="pos-rose-center-pct">{{ formatHonestPct(activePetal.share) }}</span>
+          <span class="pos-rose-center-pct">{{ formatHonestPercent(activePetal.share, locale) }}</span>
         </div>
       </div>
 
-      <!-- Right: Deterministic Zero-Overlap POS Stamp Ledger -->
+      <!-- Right: Part-of-speech legend -->
       <ul class="pos-rose-ledger" :aria-label="ariaLabel">
         <li v-for="petal in rose.petals" :key="`row-${petal.id}`">
           <button
@@ -48,7 +48,7 @@
               'is-pinned': pinnedId === petal.id,
             }"
             :data-tone="petal.tone"
-            :title="`${petal.label} ${petal.fullName}: ${formatInteger(petal.count, locale)} (${formatHonestPct(petal.share)})`"
+            :title="`${petal.label} ${petal.fullName}: ${formatInteger(petal.count, locale)} (${formatHonestPercent(petal.share, locale)})`"
             @mouseenter="hoveredId = petal.id"
             @focus="hoveredId = petal.id"
             @blur="hoveredId = null"
@@ -59,7 +59,7 @@
               <em class="pos-rose-abbr">{{ petal.label }}</em>
               <span class="pos-rose-name">{{ petal.fullName }}</span>
             </span>
-            <span class="pos-rose-pct">{{ formatHonestPct(petal.share) }}</span>
+            <span class="pos-rose-pct">{{ formatHonestPercent(petal.share, locale) }}</span>
           </button>
         </li>
       </ul>
@@ -69,7 +69,7 @@
 
 <script setup lang="ts">
 import {computed, ref} from 'vue';
-import {formatInteger, formatPercent} from '../../composables/format';
+import {formatHonestPercent, formatInteger} from '../../composables/format';
 import {useI18n, type MessageKey} from '../../composables/i18n';
 import {computePolarRose, type PolarRosePetal} from '../../composables/stats_charts';
 
@@ -103,12 +103,6 @@ const props = withDefaults(
 const {locale, t} = useI18n();
 const hoveredId = ref<string | null>(null);
 const pinnedId = ref<string | null>(null);
-
-function formatHonestPct(ratio: number): string {
-  if (ratio <= 0) return '0%';
-  if (ratio < 0.001) return '<0.1%';
-  return formatPercent(ratio, locale.value);
-}
 
 const rose = computed(() => {
   const sorted = [...props.items]
@@ -160,7 +154,7 @@ function togglePin(id: string): void {
 
 const ariaSummary = computed<string>(() =>
   rose.value.petals
-    .map((p) => `${p.fullName} ${formatHonestPct(p.share)}`)
+    .map((p) => `${p.fullName} ${formatHonestPercent(p.share, locale.value)}`)
     .join(', '),
 );
 </script>

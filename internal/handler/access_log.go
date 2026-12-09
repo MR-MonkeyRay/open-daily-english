@@ -94,6 +94,13 @@ func (a *API) observeRequest(mux *http.ServeMux) http.Handler {
 
 		originalPath := r.URL.Path
 		ctx := context.WithValue(r.Context(), requestIDKey, id)
+		if a.queryTimeout > 0 {
+			// All database calls, including warm-up and pool waits, spend the
+			// same budget measured from request entry.
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, start.Add(a.queryTimeout))
+			defer cancel()
+		}
 		var usage *requestUsage
 		if a.usageStats != nil && a.usageStats.Enabled() && r.Method == http.MethodGet {
 			usage = &requestUsage{}

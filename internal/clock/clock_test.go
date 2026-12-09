@@ -96,3 +96,31 @@ func TestSecondsUntilNextMidnight(t *testing.T) {
 		})
 	}
 }
+
+func TestDateChangesAtMidnightTransitions(t *testing.T) {
+	for _, tc := range []struct {
+		name, timezone, utc string
+		want                int
+	}{
+		{"midnight skipped", "America/Santiago", "2024-09-08T03:30:00Z", 30 * 60},
+		{"midnight repeated, before first occurrence", "America/Havana", "2024-11-03T03:30:00Z", 30 * 60},
+		{"midnight repeated, first occurrence already passed", "America/Havana", "2024-11-03T04:30:00Z", 24*3600 + 30*60},
+		{"whole date skipped", "Pacific/Apia", "2011-12-30T09:30:00Z", 30 * 60},
+		{"clock crosses into previous date", "Antarctica/Casey", "2010-03-04T14:30:00Z", 30 * 60},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.timezone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			utc, err := time.Parse(time.RFC3339, tc.utc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := utc.In(loc)
+			if got := clock.SecondsUntilNextMidnight(now); got != tc.want {
+				t.Errorf("SecondsUntilNextMidnight(%v) = %d, want %d", now, got, tc.want)
+			}
+		})
+	}
+}

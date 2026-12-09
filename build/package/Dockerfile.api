@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Multi-stage Dockerfile for the Go api-server and ode-etl (root build context).
 
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:cf2fc05a29c7c40e7e14c6528ed5ca016d2b82daa1104c8004d9679589c7ed4d AS builder
 
 WORKDIR /src
 RUN apk add --no-cache ca-certificates tzdata
@@ -34,7 +34,7 @@ RUN ver="${VERSION:-$(tr -d '[:space:]' < VERSION)}" \
     -o /out/ \
     ./cmd/api-server ./cmd/ode-etl
 
-FROM alpine:3.24
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 ARG VERSION
 ARG GIT_COMMIT
@@ -47,7 +47,9 @@ LABEL org.opencontainers.image.title="open-daily-english api-server" \
 
 ENV TZ=Asia/Shanghai
 
-RUN apk add --no-cache ca-certificates tzdata \
+# Apply repository security fixes not yet present in the pinned runtime base.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates tzdata \
     && addgroup -g 1000 -S ode \
     && adduser -u 1000 -S -G ode -H -s /sbin/nologin ode \
     && mkdir -m 0755 /etc/open-daily-english \

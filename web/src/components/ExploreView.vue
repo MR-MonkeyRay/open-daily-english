@@ -1,0 +1,541 @@
+<template>
+  <section
+    class="reading-stage"
+    :aria-label="t('explore.stageAria')"
+  >
+    <div class="explorer-toolbar">
+      <form class="search-form" @submit.prevent="explore.lookupExactWord">
+        <div ref="searchBoxRef" class="search-field">
+          <AppIcon name="search" :size="16" class="search-leading-icon" />
+          <input
+            ref="lookupInputRef"
+            v-model.trim="lookupQuery"
+            class="search-input"
+            type="search"
+            autocomplete="off"
+            role="combobox"
+            :aria-expanded="explore.suggestionsListVisible.value"
+            aria-controls="explore-search-suggestions"
+            aria-autocomplete="list"
+            :aria-activedescendant="activeSuggestionId"
+            :placeholder="t('explore.searchPlaceholder')"
+            :aria-label="t('explore.searchAria')"
+            @input="explore.onLookupInput"
+            @focus="explore.onLookupFocus"
+            @keydown="onLookupKeydown"
+          >
+          <kbd v-if="!lookupQuery" class="search-kbd" aria-hidden="true">/</kbd>
+          <button
+            v-if="lookupQuery"
+            type="button"
+            class="search-clear-btn"
+            :aria-label="t('explore.clearSearchAria')"
+            @click="explore.clearLookup"
+          >
+            <AppIcon name="x" :size="14" />
+          </button>
+
+          <Transition name="popover-fade">
+            <div
+              v-if="explore.suggestionsOpen.value && (explore.searchSuggestions.value.length > 0 || explore.isSearchingSuggestions.value)"
+              class="search-suggestions"
+            >
+              <div
+                v-if="explore.isSearchingSuggestions.value && explore.searchSuggestions.value.length === 0"
+                class="search-suggestion-status"
+                role="status"
+              >
+                {{ t('explore.searchingBtn') }}
+              </div>
+              <div
+                v-else
+                id="explore-search-suggestions"
+                role="listbox"
+                :aria-label="t('explore.suggestionsAria')"
+              >
+                <button
+                  v-for="(item, idx) in explore.searchSuggestions.value"
+                  :id="suggestionOptionId(idx)"
+                  :key="item.id"
+                  type="button"
+                  role="option"
+                  tabindex="-1"
+                  class="search-suggestion-row"
+                  :class="{'is-active': idx === explore.activeSuggestionIndex.value}"
+                  :aria-selected="idx === explore.activeSuggestionIndex.value"
+                  @mousedown.prevent
+                  @click="explore.selectSearchSuggestion(item)"
+                >
+                  <span class="suggestion-word-wrap">
+                    <span class="suggestion-word">
+                      <template v-for="(seg, sIdx) in highlightMatchSegments(item.word, lookupQuery)" :key="sIdx">
+                        <mark v-if="seg.match" class="suggestion-mark">{{ seg.text }}</mark>
+                        <template v-else>{{ seg.text }}</template>
+                      </template>
+                    </span>
+                    <span v-if="item.cefr" class="suggestion-cefr">{{ item.cefr }}</span>
+                  </span>
+                  <span v-if="firstSenseSummary(item)" class="suggestion-sense">
+                    {{ firstSenseSummary(item) }}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </Transition>
+        </div>
+        <!-- Stays enabled while a lookup runs: a new submit supersedes it. -->
+        <button
+          type="submit"
+          class="btn btn-secondary"
+          :aria-busy="explore.isLookingUp.value"
+        >
+          {{ explore.isLookingUp.value ? t('explore.searchingBtn') : t('explore.searchBtn') }}
+        </button>
+      </form>
+
+      <button
+        type="button"
+        class="btn btn-secondary filter-toggle-btn"
+        :class="{'is-active': explore.filterDrawerOpen.value || explore.activeFilterCount.value > 0}"
+        :aria-expanded="explore.filterDrawerOpen.value"
+        aria-controls="explore-filter-drawer"
+        @click="explore.toggleFilterDrawer"
+      >
+        <AppIcon name="sliders" :size="15" />
+        <span>{{ t('explore.filterBtn') }}</span>
+        <span v-if="explore.activeFilterCount.value > 0" class="filter-count-dot tabular-nums">
+          {{ explore.activeFilterCount.value }}
+        </span>
+      </button>
+    </div>
+
+    <div class="cefr-rail" role="group" :aria-label="t('explore.cefrAria')">
+      <button
+        type="button"
+        class="cefr-pill"
+        :class="{'is-active': explore.filters.cefr === ''}"
+        :aria-pressed="explore.filters.cefr === ''"
+        @click="explore.selectQuickCefr('')"
+      >
+        {{ t('explore.cefrAll') }}
+      </button>
+      <button
+        v-for="lvl in CEFR_LEVELS"
+        :key="lvl"
+        type="button"
+        class="cefr-pill"
+        :class="{'is-active': explore.filters.cefr === lvl}"
+        :data-cefr="lvl"
+        :aria-pressed="explore.filters.cefr === lvl"
+        @click="explore.selectQuickCefr(explore.filters.cefr === lvl ? '' : lvl)"
+      >
+        <span class="cefr-dot" aria-hidden="true" />
+        <span>{{ lvl }}</span>
+      </button>
+    </div>
+
+    <Transition name="drawer-slide">
+      <div
+        v-if="explore.filterDrawerOpen.value"
+        id="explore-filter-drawer"
+        class="filter-drawer"
+        role="region"
+        :aria-label="t('explore.filterDrawerAria')"
+      >
+        <div class="filter-grid">
+          <label class="filter-field">
+            <span class="filter-field-label">{{ t('explore.cefrLabel') }}</span>
+            <select
+              id="filter-cefr"
+              v-model="cefrFilter"
+              class="control-select"
+              @change="explore.applyRandomFilters"
+            >
+              <option value="">{{ t('explore.cefrAll') }}</option>
+              <option value="A1">{{ t('explore.cefrA1') }}</option>
+              <option value="A2">{{ t('explore.cefrA2') }}</option>
+              <option value="B1">{{ t('explore.cefrB1') }}</option>
+              <option value="B2">{{ t('explore.cefrB2') }}</option>
+              <option value="C1">{{ t('explore.cefrC1') }}</option>
+              <option value="C2">{{ t('explore.cefrC2') }}</option>
+            </select>
+          </label>
+
+          <label class="filter-field">
+            <span class="filter-field-label">{{ t('explore.posLabel') }}</span>
+            <select
+              id="filter-pos"
+              v-model="posFilter"
+              class="control-select"
+              @change="explore.applyRandomFilters"
+            >
+              <option value="">{{ t('explore.posAll') }}</option>
+              <option value="n">{{ t('explore.posN') }}</option>
+              <option value="v">{{ t('explore.posV') }}</option>
+              <option value="adj">{{ t('explore.posAdj') }}</option>
+              <option value="adv">{{ t('explore.posAdv') }}</option>
+            </select>
+          </label>
+
+          <label class="filter-field">
+            <span class="filter-field-label">{{ t('explore.tagLabel') }}</span>
+            <select
+              id="filter-tag"
+              v-model="tagFilter"
+              class="control-select"
+              @change="explore.applyRandomFilters"
+            >
+              <option value="">{{ t('explore.tagAll') }}</option>
+              <option
+                v-for="tagItem in availableTags"
+                :key="tagItem.name"
+                :value="tagItem.name"
+              >
+                {{ tagLabel(tagItem.name) }} ({{ tagItem.count }})
+              </option>
+            </select>
+          </label>
+
+          <label class="filter-field">
+            <span class="filter-field-label">{{ t('explore.ipaLabel') }}</span>
+            <select
+              id="filter-ipa"
+              v-model="ipaVariantFilter"
+              class="control-select"
+              @change="explore.applyRandomFilters"
+            >
+              <option value="both">{{ t('explore.ipaBoth') }}</option>
+              <option value="us">{{ t('explore.ipaUs') }}</option>
+              <option value="uk">{{ t('explore.ipaUk') }}</option>
+            </select>
+          </label>
+        </div>
+
+        <div v-if="explore.activeFilterCount.value > 0" class="filter-drawer-footer">
+          <button type="button" class="btn-link" @click="explore.resetAllFilters">
+            {{ t('explore.resetFilters') }}
+          </button>
+        </div>
+      </div>
+    </Transition>
+
+    <div v-if="explore.activeFilterChips.value.length > 0" class="active-filters-bar">
+      <button
+        v-for="chip in explore.activeFilterChips.value"
+        :key="chip.key"
+        type="button"
+        class="filter-chip"
+        :aria-label="t('explore.removeFilterAria', {label: filterChipLabel(chip)})"
+        @click="explore.removeFilter(chip.key)"
+      >
+        <span>{{ filterChipLabel(chip) }}</span>
+        <AppIcon name="x" :size="12" />
+      </button>
+    </div>
+
+    <div
+      v-if="explore.lookupNotFoundText.value"
+      class="notice-banner notice-banner-inline"
+      role="status"
+    >
+      <span>{{ explore.lookupNotFoundText.value }}</span>
+      <button type="button" class="btn-link" @click="explore.clearLookup">
+        {{ t('explore.clearLookupBtn') }}
+      </button>
+    </div>
+
+    <div
+      v-else-if="explore.exploreAlertText.value"
+      class="alert-banner"
+      role="alert"
+    >
+      <AppIcon name="alert" :size="15" />
+      <span>{{ explore.exploreAlertText.value }}</span>
+    </div>
+
+    <div class="editorial-spread">
+      <div class="spread-primary">
+        <Transition :name="explore.randomTransitionName.value" mode="out-in">
+          <div
+            v-if="explore.displayedRandomWord.value"
+            :key="`${explore.displayedRandomWord.value.id}-${explore.displayedRandomWord.value.word}`"
+          >
+            <WordCard :word="explore.displayedRandomWord.value" />
+          </div>
+          <WordCardSkeleton
+            v-else-if="explore.prefetch.isLoading.value"
+            key="random-skeleton"
+            :label="t('explore.loadingAria')"
+          />
+          <div
+            v-else-if="explore.prefetch.errorMessage.value"
+            key="random-error"
+            class="empty-state-card"
+            role="alert"
+          >
+            <span class="empty-state-medallion" aria-hidden="true">
+              <AppIcon name="alert" :size="20" class="empty-state-icon" />
+            </span>
+            <p class="empty-state-text">{{ explore.prefetch.errorMessage.value }}</p>
+            <button
+              type="button"
+              class="btn btn-primary"
+              @click="explore.applyRandomFilters"
+            >
+              {{ t('today.retry') }}
+            </button>
+          </div>
+          <div
+            v-else
+            key="random-empty"
+            class="empty-state-card"
+            role="status"
+          >
+            <span class="empty-state-medallion" aria-hidden="true">
+              <AppIcon name="search" :size="20" class="empty-state-icon" />
+            </span>
+            <p class="empty-state-text">{{ t('explore.emptyFilter') }}</p>
+            <button
+              v-if="explore.activeFilterCount.value > 0"
+              type="button"
+              class="btn btn-primary"
+              @click="explore.resetAllFilters"
+            >
+              {{ t('explore.resetFilters') }}
+            </button>
+          </div>
+        </Transition>
+
+        <div class="explore-action-bar deck-bar">
+          <button
+            type="button"
+            class="btn btn-secondary deck-btn"
+            :disabled="!explore.canGoBackRandom.value"
+            :title="t('explore.prevWordTitle')"
+            @click="explore.showPreviousRandomWord"
+          >
+            <AppIcon name="arrow-left" :size="15" />
+            <span>{{ t('explore.prevWord') }}</span>
+            <kbd class="deck-kbd" aria-hidden="true">←</kbd>
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary deck-btn"
+            :disabled="!explore.canGoNextRandom.value"
+            :title="t('explore.nextWordTitle')"
+            @click="explore.showNextRandomWord"
+          >
+            <span>{{ t('explore.nextWord') }}</span>
+            <kbd class="deck-kbd deck-kbd-inverse" aria-hidden="true">→</kbd>
+            <AppIcon name="arrow-right" :size="15" />
+          </button>
+        </div>
+      </div>
+
+      <aside class="spread-companion">
+        <Transition name="quote-fade" mode="out-in">
+          <QuoteBox
+            v-if="explore.randomQuote.value"
+            :key="explore.randomQuote.value.en"
+            :quote="explore.randomQuote.value"
+          >
+            <template #actions>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm quote-refresh-btn"
+                :disabled="explore.isLoadingQuote.value"
+                @click="explore.loadRandomQuote"
+              >
+                <AppIcon
+                  name="refresh"
+                  :size="14"
+                  :class="{'icon-spin': explore.isLoadingQuote.value}"
+                />
+                <span>{{ t('explore.refreshQuote') }}</span>
+              </button>
+            </template>
+          </QuoteBox>
+        </Transition>
+      </aside>
+    </div>
+  </section>
+</template>
+
+<script setup lang="ts">
+import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
+import {examTagCodeSuffix, examTagLabel} from '../composables/exam_tags';
+import {CEFR_LEVELS, type ExploreDeckController} from '../composables/explore_deck';
+import {useI18n} from '../composables/i18n';
+import type {LexicalWord, RandomFilterOptions, TagStat} from '../types';
+import AppIcon from './AppIcon.vue';
+import QuoteBox from './QuoteBox.vue';
+import WordCard from './WordCard.vue';
+import WordCardSkeleton from './WordCardSkeleton.vue';
+
+const props = defineProps<{
+  explore: ExploreDeckController;
+  availableTags: readonly TagStat[];
+}>();
+
+const i18n = useI18n();
+const {t} = i18n;
+const codeSuffix = computed(() => examTagCodeSuffix(props.availableTags.map(({name}) => name)));
+
+function tagLabel(tag: string): string {
+  return (examTagLabel(tag) ?? tag.toUpperCase()) + codeSuffix.value(tag);
+}
+
+function filterChipLabel(chip: {key: string; label: string}): string {
+  return chip.key === 'tag' ? tagLabel(chip.label) : chip.label;
+}
+
+const lookupInputRef = ref<HTMLInputElement | null>(null);
+const searchBoxRef = ref<HTMLElement | null>(null);
+
+const lookupQuery = computed<string>({
+  get: () => props.explore.lookupQuery.value,
+  set: (value: string) => {
+    props.explore.setLookupQuery(value);
+  },
+});
+
+const cefrFilter = computed<string>({
+  get: () => props.explore.filters.cefr,
+  set: (value: string) => {
+    props.explore.setFilter('cefr', value);
+  },
+});
+
+const posFilter = computed<string>({
+  get: () => props.explore.filters.pos,
+  set: (value: string) => {
+    props.explore.setFilter('pos', value);
+  },
+});
+
+const tagFilter = computed<string>({
+  get: () => props.explore.filters.tag,
+  set: (value: string) => {
+    props.explore.setFilter('tag', value);
+  },
+});
+
+const ipaVariantFilter = computed<RandomFilterOptions['ipaVariant']>({
+  get: () => props.explore.filters.ipaVariant,
+  set: (value: RandomFilterOptions['ipaVariant']) => {
+    props.explore.setFilter('ipaVariant', value);
+  },
+});
+
+const activeSuggestionId = computed<string | undefined>(() =>
+  props.explore.suggestionsListVisible.value && props.explore.activeSuggestionIndex.value >= 0
+    ? suggestionOptionId(props.explore.activeSuggestionIndex.value)
+    : undefined,
+);
+
+function suggestionOptionId(idx: number): string {
+  return `explore-suggestion-${idx}`;
+}
+
+function highlightMatchSegments(
+  word: string,
+  query: string,
+): Array<{text: string; match: boolean}> {
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return [{text: word, match: false}];
+  }
+  const idx = word.toLowerCase().indexOf(q);
+  if (idx < 0) {
+    return [{text: word, match: false}];
+  }
+  const segments: Array<{text: string; match: boolean}> = [];
+  if (idx > 0) {
+    segments.push({text: word.slice(0, idx), match: false});
+  }
+  segments.push({text: word.slice(idx, idx + q.length), match: true});
+  if (idx + q.length < word.length) {
+    segments.push({text: word.slice(idx + q.length), match: false});
+  }
+  return segments;
+}
+
+function firstSenseSummary(word: LexicalWord): string {
+  const sense = word.senses?.[0];
+  if (!sense) {
+    return '';
+  }
+  const text = (i18n.locale.value === 'en' ? (sense.en || sense.zh) : (sense.zh || sense.en)) ?? '';
+  return sense.pos ? `${sense.pos}. ${text}` : text;
+}
+
+function moveActiveSuggestion(nextIndex: number): void {
+  props.explore.setActiveSuggestionIndex(nextIndex);
+  void nextTick(() => {
+    const el = document.getElementById(suggestionOptionId(nextIndex));
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({block: 'nearest'});
+    }
+  });
+}
+
+function onLookupKeydown(event: KeyboardEvent): void {
+  if (!props.explore.suggestionsListVisible.value) {
+    return;
+  }
+  const total = props.explore.searchSuggestions.value.length;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    moveActiveSuggestion((props.explore.activeSuggestionIndex.value + 1) % total);
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    moveActiveSuggestion((props.explore.activeSuggestionIndex.value - 1 + total) % total);
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    props.explore.closeSuggestions();
+  } else if (event.key === 'Enter' && props.explore.activeSuggestionIndex.value >= 0) {
+    const picked = props.explore.searchSuggestions.value[props.explore.activeSuggestionIndex.value];
+    if (picked) {
+      event.preventDefault();
+      props.explore.selectSearchSuggestion(picked);
+    }
+  }
+}
+
+function focusSearchInput(): void {
+  lookupInputRef.value?.focus();
+  lookupInputRef.value?.select();
+}
+
+watch(
+  lookupInputRef,
+  (el) => {
+    if (el && props.explore.consumeSearchFocus()) {
+      focusSearchInput();
+    }
+  },
+  {flush: 'post'},
+);
+
+function handleOutsidePointerDown(event: PointerEvent): void {
+  const target = event.target as Node | null;
+  if (
+    props.explore.suggestionsOpen.value &&
+    searchBoxRef.value &&
+    target &&
+    !searchBoxRef.value.contains(target)
+  ) {
+    props.explore.closeSuggestions();
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', handleOutsidePointerDown);
+});
+
+onUnmounted(() => {
+  document.removeEventListener('pointerdown', handleOutsidePointerDown);
+});
+
+defineExpose({focusSearchInput});
+</script>

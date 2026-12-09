@@ -643,7 +643,7 @@ func TestRateLimitMiddlewareRejectsNewClientsAtCapacity(t *testing.T) {
 		}).Routes()
 		request := func(i int) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodGet, "/missing", nil)
-			req.RemoteAddr = fmt.Sprintf("[2001:db8::%x]:1234", i)
+			req.RemoteAddr = fmt.Sprintf("[2001:db8:0:%x::1]:1234", i)
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
 			return rec
@@ -1008,7 +1008,8 @@ func TestDailyCacheControl(t *testing.T) {
 }
 
 func TestWordSearchValidation(t *testing.T) {
-	mux := handler.New(newMemStore(), memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
+	st := newMemStore()
+	mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
 	const queryTitle = "Invalid Query Parameter"
 	const qDetail = "q must contain at least 3 letters"
 	const limitDetail = "limit must be an integer between 1 and 20"
@@ -1018,6 +1019,8 @@ func TestWordSearchValidation(t *testing.T) {
 		title, detail       string
 	}{
 		{"missing q", "", "", http.StatusBadRequest, queryTitle, qDetail},
+		{"65 ASCII characters", "?q=" + strings.Repeat("a", 65), "", http.StatusBadRequest, queryTitle, "q must contain at most 64 characters after trimming"},
+		{"65 Unicode characters", "?q=" + url.QueryEscape("ser"+strings.Repeat("é", 62)), "", http.StatusBadRequest, queryTitle, "q must contain at most 64 characters after trimming"},
 		{"trimmed short q", "?q=+se+", "", http.StatusBadRequest, queryTitle, qDetail},
 		{"digits and non-ASCII letters do not count", "?q=" + url.QueryEscape("  é中se7  "), "", http.StatusBadRequest, queryTitle, qDetail},
 		{"limit below range", "?q=ser&limit=0", "", http.StatusBadRequest, queryTitle, limitDetail},
@@ -1038,6 +1041,9 @@ func TestWordSearchValidation(t *testing.T) {
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
 			checkProblem(t, rec, tc.status, tc.title, tc.detail)
+			if got := st.storeCalls.Load(); got != 0 {
+				t.Errorf("invalid input reached the store (%d calls)", got)
+			}
 		})
 	}
 }
@@ -1050,18 +1056,23 @@ func TestWordSearchLimits(t *testing.T) {
 	st.words[22] = lexicon.Word{ID: 22, Word: "ephemeral"}
 	mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
 	for _, tc := range []struct {
-		query string
-		want  int
+		name, query string
+		want        int
 	}{
-		{"q=+SER+", 8},
-		{"q=ser&limit=++", 8},
-		{"q=ser&limit=+1+", 1},
-		{"q=ser&limit=20", 20},
-		{"q=nonexistent", 0},
+		{"trim query", "q=+SER+", 8},
+		{"blank limit", "q=ser&limit=++", 8},
+		{"trim limit", "q=ser&limit=+1+", 1},
+		{"max limit", "q=ser&limit=20", 20},
+		{"no match", "q=nonexistent", 0},
+		{"64 trimmed Unicode characters", "q=" + url.QueryEscape("  "+strings.Repeat("a", 3)+strings.Repeat("é", 61)+"  "), 0},
 	} {
-		t.Run(tc.query, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			path := "/api/v1/dictionary?" + tc.query
+			before := st.storeCalls.Load()
 			rec := get(mux, path)
+			if got := st.storeCalls.Load() - before; got != 1 {
+				t.Errorf("store calls = %d, want one", got)
+			}
 			var body struct {
 				Data []lexicon.Word
 				Meta lexicon.ResponseMeta
@@ -1221,10 +1232,10 @@ func TestRandomWordsNormalizesFiltersAndProjectsExamples(t *testing.T) {
 	st.words[3] = lexicon.Word{ID: 3, Word: "slowly", CEFR: "B1"}
 	st.words[4] = lexicon.Word{ID: 4, Word: "explore", CEFR: "B2"}
 	snap := sampler.NewSnapshot(1, 4, 1, 1, "", []sampler.WordEntry{
-		{ID: 1, CEFR: "C1", POSMask: sampler.POSBitMap["n"]},
-		{ID: 2, CEFR: "B1", POSMask: sampler.POSBitMap["v"]},
-		{ID: 3, CEFR: "B1", POSMask: sampler.POSBitMap["adv"]},
-		{ID: 4, CEFR: "B2", POSMask: sampler.POSBitMap["v"]},
+		{ID: 1, CEFR: "C1", POSMask: lexicon.POSBit("n")},
+		{ID: 2, CEFR: "B1", POSMask: lexicon.POSBit("v")},
+		{ID: 3, CEFR: "B1", POSMask: lexicon.POSBit("adv")},
+		{ID: 4, CEFR: "B2", POSMask: lexicon.POSBit("v")},
 	}, []sampler.QuoteEntry{{ID: 10}})
 	mux := handler.New(st, memSnapProvider{snap: snap}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
 	for _, tc := range []struct {
@@ -1278,5 +1289,58 @@ func TestDictionaryLookupNormalizesAndProjects(t *testing.T) {
 	}
 	if body.Meta.DatasetVersion != 5 || body.Meta.Count != 1 {
 		t.Errorf("GET projected dictionary entry metadata = %+v, want dataset version 5 and count 1", body.Meta)
+	}
+}
+
+type historyBudgetStore struct {
+	*memStore
+	warmDeadline, historyDeadline time.Time
+}
+
+func (s *historyBudgetStore) ResolveDailyEdition(ctx context.Context, _, _, _, _ string, _ *sampler.Snapshot, _ bool) (lexicon.DailyResolution, error) {
+	s.warmDeadline, _ = ctx.Deadline()
+	time.Sleep(2 * time.Second)
+	return lexicon.DailyResolution{}, nil
+}
+
+func (s *historyBudgetStore) FetchDailyHistory(ctx context.Context, _ string, _ int) ([]lexicon.DailyEdition, error) {
+	s.historyDeadline, _ = ctx.Deadline()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestDailyHistoryUsesOneQueryBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &historyBudgetStore{memStore: newMemStore()}
+		now := time.Now()
+		mux := handler.New(s, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{now: now, tz: "UTC"},
+			handler.Options{QueryTimeout: 3 * time.Second}).Routes()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/daily/history", nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		want := now.Add(3 * time.Second)
+		if !s.warmDeadline.Equal(want) || !s.historyDeadline.Equal(want) || !time.Now().Equal(want) {
+			t.Errorf("warm-up deadline = %v, history deadline = %v, returned at %v; want all at %v", s.warmDeadline, s.historyDeadline, time.Now(), want)
+		}
+		if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "History Query Error") {
+			t.Errorf("deadline response = (%d, %s), want History Query Error", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+func TestMalformedQueryReturnsProblem(t *testing.T) {
+	s := newMemStore()
+	mux := handler.New(s, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
+	for _, path := range []string{
+		"/api/v1/words/random?count=%ZZ",
+		"/api/v1/daily.svg?format=%ZZ",
+		"/api/v1/stats?range=7d&%ZZ",
+		"/api/v1/dictionary/serendipity?examples=no%ZZ",
+		"/api/v1/meta?format=json;other=yes",
+	} {
+		checkProblem(t, get(mux, path), http.StatusBadRequest, "Invalid Query Parameter", "malformed query string")
+	}
+	if s.storeCalls.Load() != 0 {
+		t.Errorf("malformed requests called the store %d times", s.storeCalls.Load())
 	}
 }

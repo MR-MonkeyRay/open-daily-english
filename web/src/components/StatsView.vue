@@ -18,9 +18,9 @@
       </button>
     </div>
 
-    <!-- Loaded Multi-Chart Telemetry Bento & Open Corpus Atlas -->
+    <!-- Statistics and corpus charts -->
     <div v-else-if="payload" class="stats-workspace">
-      <!-- Compact Editorial Masthead -->
+      <!-- Page header -->
       <header class="stats-masthead">
         <h2 class="stats-page-title">{{ t('stats.title') }}</h2>
         <p class="stats-freshness tabular-nums">
@@ -28,7 +28,7 @@
         </p>
       </header>
 
-      <!-- Sticky Command Bar: Quick Zone Jumps + Hybrid Preset/12-Range Control -->
+      <!-- Sticky toolbar: section links and 12 range options -->
       <div class="stats-command-bar">
         <nav class="stats-zone-nav" :aria-label="t('stats.tocAria')">
           <a
@@ -65,7 +65,7 @@
         class="notice-banner stats-degraded-notice"
         role="status"
       >
-        <AppIcon name="info" :size="15" />
+        <Info class="app-icon" :size="15" :stroke-width="1.85" aria-hidden="true" />
         <span>{{ t('stats.notice.degraded') }}</span>
       </div>
       <div
@@ -73,12 +73,12 @@
         class="notice-banner stats-memory-notice"
         role="status"
       >
-        <AppIcon name="info" :size="15" />
+        <Info class="app-icon" :size="15" :stroke-width="1.85" aria-hidden="true" />
         <span>{{ t('stats.notice.memory') }}</span>
       </div>
 
       <!-- =================================================================
-           ZONE A: Dynamic Telemetry & Cross-Filtered Trending Discovery
+           ZONE A: Traffic and filterable top lookups
            ================================================================= -->
       <div
         id="stats-zone-usage"
@@ -89,13 +89,13 @@
       >
         <div class="stats-zone-progress" aria-hidden="true" />
 
-        <!-- Entity 1: Multi-Geometry Telemetry Folio -->
+        <!-- Traffic -->
         <section
           id="stats-overview"
           class="stats-pulse-folio"
           :aria-label="t('stats.section.overview')"
         >
-          <!-- Row A1: 4-Card Micro-Visualization KPI Ribbon -->
+          <!-- Row A1: Four summary cards -->
           <div class="stats-kpi-ribbon">
             <!-- KPI 1: Period Requests + Monotone Area Sparkline -->
             <article class="stats-kpi-card is-dynamic">
@@ -159,7 +159,7 @@
               </div>
             </article>
 
-            <!-- KPI 2: Today's Requests + 24-Slot Circadian Micro-Barcode -->
+            <!-- KPI 2: Today's requests and 24 hourly bars -->
             <article class="stats-kpi-card is-dynamic">
               <div class="stats-kpi-head">
                 <span class="stats-kpi-label">{{ t('stats.kpi.todayRequests') }}</span>
@@ -195,7 +195,7 @@
               </div>
             </article>
 
-            <!-- KPI 3: Dictionary Entries + Concentric Extraction Ring Gauge -->
+            <!-- KPI 3: Dictionary entries and share eligible for the daily word -->
             <article class="stats-kpi-card">
               <div class="stats-kpi-head">
                 <span class="stats-kpi-label">{{ t('stats.kpi.wordCount') }}</span>
@@ -247,7 +247,7 @@
             </article>
           </div>
 
-          <!-- Row A2 + Row A3 + Row A4Left: Orthogonal Multi-Chart Telemetry Grid -->
+          <!-- Rows A2–A4: Traffic charts -->
           <div id="stats-traffic" class="stats-pulse-body">
             <div
               v-if="!hasUsageSummary || !usageSummary"
@@ -255,14 +255,14 @@
               role="status"
             >
               <span class="empty-state-medallion" aria-hidden="true">
-                <AppIcon name="activity" :size="20" class="empty-state-icon" />
+                <Activity class="app-icon empty-state-icon" :size="20" :stroke-width="1.85" aria-hidden="true" />
               </span>
               <p class="stats-unavailable-title">{{ usageUnavailableTitle }}</p>
               <p class="empty-state-text">{{ usageUnavailableBody }}</p>
             </div>
 
             <template v-else>
-              <!-- Full-Width 12-Col Hero Trend Canvas (Area ⇄ Columns + Moving Avg + Table) -->
+              <!-- 12-column trend chart (area, bars, moving average and table) -->
               <div class="stats-trend-hero">
                 <div class="stats-panel-head">
                   <h3 class="stats-panel-title">{{ t('stats.chart.trendTitle') }}</h3>
@@ -274,9 +274,9 @@
                 />
               </div>
 
-              <!-- 3-Way Orthogonal Telemetry Triad: Circadian Matrix + Format Donut + Endpoint Vertical Columns -->
+              <!-- Hourly usage, response formats and endpoint counts -->
               <div class="stats-telemetry-triad">
-                <!-- Left (7 cols): 4×6 Circadian Quadrant Heatmap Matrix ⇄ 24h Bars -->
+                <!-- Left (7 cols): 4×6 hourly heatmap or 24 hourly bars -->
                 <article class="stats-bento-cell is-span-7">
                   <div class="stats-panel-head">
                     <h3 class="stats-panel-title">{{ t('stats.chart.hourTitle') }}</h3>
@@ -287,7 +287,7 @@
                   />
                 </article>
 
-                <!-- Right (5 cols): Content Negotiation Center-Readout Ring + 2×4 Protocol Chips -->
+                <!-- Right (5 cols): Response format doughnut chart and 2×4 button grid -->
                 <article class="stats-bento-cell is-span-5">
                   <div class="stats-panel-head">
                     <h3 class="stats-panel-title">{{ t('stats.panel.byFormat') }}</h3>
@@ -295,11 +295,18 @@
                       type="button"
                       class="icon-btn stats-table-toggle"
                       :class="{'is-active': formatDonutRef?.showTable}"
+                      :aria-pressed="Boolean(formatDonutRef?.showTable)"
                       :aria-label="t('stats.chart.tableToggle')"
                       :title="t('stats.chart.tableToggle')"
                       @click="formatDonutRef?.toggleTable()"
                     >
-                      <AppIcon :name="formatDonutRef?.showTable ? 'chart-pie' : 'table'" :size="13" />
+                      <component
+                        :is="formatDonutRef?.showTable ? ChartPie : Table2"
+                        class="app-icon"
+                        :size="13"
+                        :stroke-width="1.85"
+                        aria-hidden="true"
+                      />
                     </button>
                   </div>
                   <InteractiveDonutChart
@@ -313,7 +320,7 @@
                   />
                 </article>
 
-                <!-- Full 12-Col Architectural Endpoint Domain Chart (3 Domains + Vertical Columns + Funnel Ratios) -->
+                <!-- 12-column endpoint chart (bars and ratios for three groups) -->
                 <article class="stats-bento-cell is-span-12 stats-endpoint-cell">
                   <div class="stats-panel-head">
                     <h3 class="stats-panel-title">{{ t('stats.panel.byEndpoint') }}</h3>
@@ -329,7 +336,7 @@
           </div>
         </section>
 
-        <!-- Entity 2: Cross-Filtered Trending Discovery Pod (CEFR Hex Radar + Heat Cloud + Specimen Matrix) -->
+        <!-- Top lookups and filters -->
         <section
           id="stats-popular"
           class="stats-section"
@@ -349,14 +356,14 @@
             role="status"
           >
             <span class="empty-state-medallion" aria-hidden="true">
-              <AppIcon name="flame" :size="20" class="empty-state-icon" />
+              <Flame class="app-icon empty-state-icon" :size="20" :stroke-width="1.85" aria-hidden="true" />
             </span>
             <p class="stats-unavailable-title">{{ usageUnavailableTitle }}</p>
             <p class="empty-state-text">{{ usageUnavailableBody }}</p>
           </div>
 
           <div v-else class="stats-popular-bento">
-            <!-- Focal Specimen Board (Top 1-3 Serif Podium + 4-10 Index Slips with 5-Dot Intensity Meter) -->
+            <!-- Top lookups: ranks 1–3 as cards, 4–10 as a list with five-dot indicators -->
             <article class="stats-specimen-board">
               <div class="stats-panel-head">
                 <h3 class="stats-panel-title">{{ t('stats.panel.hotWords') }}</h3>
@@ -484,7 +491,7 @@
               </template>
             </article>
 
-            <!-- Companion Pod: 6-Axis CEFR Proficiency Radar + Weighted Heat Tag Capsules -->
+            <!-- Six-axis CEFR chart and popular filter buttons coloured by count -->
             <article class="stats-panel stats-filter-companion">
               <div class="stats-panel-head">
                 <h3 class="stats-panel-title">{{ t('stats.panel.hotFilters') }}</h3>
@@ -533,7 +540,7 @@
       </div>
 
       <!-- =================================================================
-           ZONE B: Static Corpus Atlas (3 Asymmetric Bands · 6 Distinct Charts)
+           ZONE B: Corpus stats (seven charts in three rows)
            ================================================================= -->
       <section
         id="stats-corpus"
@@ -549,7 +556,7 @@
           </h2>
         </div>
 
-        <!-- Band B1 (6 + 6 cols): CEFR Bell-Curve Ridge vs Dual-Track Academic Skyline -->
+        <!-- Band B1 (6 + 6 cols): CEFR distribution and exam counts -->
         <div class="stats-atlas-band is-two-col">
           <article class="stats-atlas-card">
             <div class="stats-atlas-head">
@@ -573,13 +580,13 @@
           </article>
         </div>
 
-        <!-- Band B2 (4 + 4 + 4 cols): Squarified POS Treemap + 10×10 NGSL Waffle + Brass Star Lollipop -->
+        <!-- Band B2 (4 + 4 + 4 cols): Part-of-speech chart, 10×10 NGSL grid and Collins ratings -->
         <div class="stats-atlas-band is-three-col">
           <article class="stats-atlas-card">
             <div class="stats-atlas-head">
               <h3 class="stats-panel-title">{{ t('stats.panel.posDist') }}</h3>
             </div>
-            <PosTreemapChart
+            <PosPolarRoseChart
               :items="payload.corpus.pos_list"
               :aria-label="t('stats.panel.posDist')"
             />
@@ -590,45 +597,39 @@
               <div
                 ref="ngslHelpRef"
                 class="stats-title-with-help"
-                @mouseenter="ngslHelpOpen = true"
-                @mouseleave="ngslHelpOpen = false"
-                @keydown.esc="ngslHelpOpen = false"
+                @mouseenter="onNgslHelpMouseEnter"
+                @mouseleave="onNgslHelpMouseLeave"
+                @focusout="onNgslHelpFocusOut"
+                @keydown.esc="onNgslHelpEscape"
               >
                 <h3 class="stats-panel-title">{{ t('stats.panel.ngslTiers') }}</h3>
                 <button
                   type="button"
                   class="stats-help-btn"
                   :aria-expanded="ngslHelpOpen"
+                  :aria-controls="ngslHelpOpen ? NGSL_HELP_POPOVER_ID : undefined"
+                  :aria-describedby="ngslHelpOpen ? NGSL_HELP_POPOVER_ID : undefined"
                   :aria-label="t('stats.ngsl.helpAria')"
-                  @click="ngslHelpOpen = !ngslHelpOpen"
-                  @focus="ngslHelpOpen = true"
+                  @pointerdown="onNgslHelpPointerDown"
+                  @pointercancel="onNgslHelpPointerCancel"
+                  @click="onNgslHelpClick"
+                  @focus="onNgslHelpFocus"
                 >
                   ?
                 </button>
                 <Transition name="range-popover">
                   <div
                     v-if="ngslHelpOpen"
+                    :id="NGSL_HELP_POPOVER_ID"
                     class="stats-help-popover"
                     role="tooltip"
                   >
-                    <dl class="stats-help-list">
-                      <div class="stats-help-item">
-                        <dt>NGSL</dt>
-                        <dd>{{ t('stats.ngsl.helpNgsl') }}</dd>
-                      </div>
-                      <div class="stats-help-item">
-                        <dt>BSL</dt>
-                        <dd>{{ t('stats.ngsl.helpBsl') }}</dd>
-                      </div>
-                      <div class="stats-help-item">
-                        <dt>TSL</dt>
-                        <dd>{{ t('stats.ngsl.helpTsl') }}</dd>
-                      </div>
-                      <div class="stats-help-item">
-                        <dt>NAWL</dt>
-                        <dd>{{ t('stats.ngsl.helpNawl') }}</dd>
-                      </div>
-                    </dl>
+                    <ul class="stats-help-list">
+                      <li class="stats-help-item">{{ t('stats.ngsl.helpNgsl') }}</li>
+                      <li class="stats-help-item">{{ t('stats.ngsl.helpBsl') }}</li>
+                      <li class="stats-help-item">{{ t('stats.ngsl.helpTsl') }}</li>
+                      <li class="stats-help-item">{{ t('stats.ngsl.helpNawl') }}</li>
+                    </ul>
                   </div>
                 </Transition>
               </div>
@@ -650,7 +651,7 @@
           </article>
         </div>
 
-        <!-- Band B3 (7 + 5 cols): Word-Length Ruler Spectrum + Quote Categories Center-Readout Ring -->
+        <!-- Band B3 (7 + 5 cols): Word lengths and quote categories -->
         <div class="stats-atlas-band is-asymmetric-7-5">
           <article class="stats-atlas-card">
             <div class="stats-atlas-head">
@@ -669,11 +670,18 @@
                 type="button"
                 class="icon-btn stats-table-toggle"
                 :class="{'is-active': quoteDonutRef?.showTable}"
+                :aria-pressed="Boolean(quoteDonutRef?.showTable)"
                 :aria-label="t('stats.chart.tableToggle')"
                 :title="t('stats.chart.tableToggle')"
                 @click="quoteDonutRef?.toggleTable()"
               >
-                <AppIcon :name="quoteDonutRef?.showTable ? 'chart-pie' : 'table'" :size="13" />
+                <component
+                  :is="quoteDonutRef?.showTable ? ChartPie : Table2"
+                  class="app-icon"
+                  :size="13"
+                  :stroke-width="1.85"
+                  aria-hidden="true"
+                />
               </button>
             </div>
             <InteractiveDonutChart
@@ -693,8 +701,10 @@
 <script setup lang="ts">
 import '../styles/stats.css';
 
+import {Activity, ChartPie, Flame, Info, Table2} from '@lucide/vue';
 import {onClickOutside, useIntersectionObserver} from '@vueuse/core';
 import {computed, ref, watch} from 'vue';
+import {canonicalExamTag, examTagCodeSuffix} from '../composables/exam_tags';
 import {
   computePercentChange,
   extractLocalHour,
@@ -704,7 +714,8 @@ import {
   formatUpdatedYmdHm,
 } from '../composables/format';
 import {useI18n, type MessageKey} from '../composables/i18n';
-import {useStats} from '../composables/stats';
+import {scrollToElementById} from '../composables/motion';
+import {STATS_RANGE_LABEL_KEYS, useStats} from '../composables/stats';
 import {
   computeSparklineGeometry,
   type SparklineGeometry,
@@ -724,7 +735,7 @@ import ExamSkylineChart from './stats/ExamSkylineChart.vue';
 import HourOfDayChart from './stats/HourOfDayChart.vue';
 import InteractiveDonutChart, {type DonutChartDatum} from './stats/InteractiveDonutChart.vue';
 import NgslWaffleChart from './stats/NgslWaffleChart.vue';
-import PosTreemapChart from './stats/PosTreemapChart.vue';
+import PosPolarRoseChart from './stats/PosPolarRoseChart.vue';
 import RangeSelect from './stats/RangeSelect.vue';
 import StatsSkeleton from './stats/StatsSkeleton.vue';
 import TrendChart from './stats/TrendChart.vue';
@@ -743,7 +754,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   'range-change': [range: StatsRange];
   'lookup-word': [word: string];
-  'open-edition': [date: string];
   'explore-filter': [filter: {cefr?: string; tag?: string}];
 }>();
 
@@ -751,21 +761,6 @@ const ZONE_NAV_ITEMS: ReadonlyArray<{id: string; labelKey: MessageKey}> = [
   {id: 'stats-zone-usage', labelKey: 'stats.zone.telemetry'},
   {id: 'stats-corpus', labelKey: 'stats.zone.corpus'},
 ];
-
-const RANGE_LABEL_KEYS: Record<StatsRange, MessageKey> = {
-  '24h': 'stats.range.24h',
-  '3d': 'stats.range.3d',
-  '7d': 'stats.range.7d',
-  '14d': 'stats.range.14d',
-  '30d': 'stats.range.30d',
-  '90d': 'stats.range.90d',
-  '180d': 'stats.range.180d',
-  '1y': 'stats.range.1y',
-  today: 'stats.range.today',
-  week: 'stats.range.week',
-  month: 'stats.range.month',
-  year: 'stats.range.year',
-};
 
 const ENDPOINT_LABEL_KEYS: Record<StatsEndpointName, MessageKey> = {
   daily: 'stats.endpoint.daily',
@@ -818,6 +813,8 @@ const QUOTE_CAT_KEYS: Readonly<Record<string, MessageKey>> = {
   life: 'stats.quoteCat.life',
   time: 'stats.quoteCat.time',
   courage: 'stats.quoteCat.courage',
+  proverb: 'stats.quoteCat.proverb',
+  science: 'stats.quoteCat.science',
 };
 
 const {locale, t} = useI18n();
@@ -828,10 +825,79 @@ const formatDonutRef = ref<InstanceType<typeof InteractiveDonutChart> | null>(nu
 const quoteDonutRef = ref<InstanceType<typeof InteractiveDonutChart> | null>(null);
 const selectedRadarCefr = ref<string | null>(null);
 const usageZoneRef = ref<HTMLElement | null>(null);
+const NGSL_HELP_POPOVER_ID = 'stats-ngsl-help-popover';
 const ngslHelpRef = ref<HTMLElement | null>(null);
 const ngslHelpOpen = ref<boolean>(false);
-onClickOutside(ngslHelpRef, () => {
+let ngslHelpPinned = false;
+let ngslHelpFocused = false;
+let ngslHelpPointerHandled = false;
+
+function closeNgslHelp(): void {
   ngslHelpOpen.value = false;
+  ngslHelpPinned = false;
+  ngslHelpFocused = false;
+  ngslHelpPointerHandled = false;
+}
+
+function onNgslHelpMouseEnter(): void {
+  ngslHelpOpen.value = true;
+}
+
+function onNgslHelpMouseLeave(): void {
+  ngslHelpPointerHandled = false;
+  if (!ngslHelpPinned && !ngslHelpFocused) {
+    ngslHelpOpen.value = false;
+  }
+}
+
+function onNgslHelpPointerDown(): void {
+  if (!ngslHelpOpen.value || (!ngslHelpPinned && !ngslHelpFocused)) {
+    ngslHelpPointerHandled = true;
+  }
+}
+
+function onNgslHelpPointerCancel(): void {
+  ngslHelpPointerHandled = false;
+}
+
+function onNgslHelpFocus(): void {
+  ngslHelpFocused = true;
+  ngslHelpOpen.value = true;
+}
+
+function onNgslHelpClick(): void {
+  if (ngslHelpPointerHandled) {
+    ngslHelpPointerHandled = false;
+    ngslHelpPinned = true;
+    ngslHelpOpen.value = true;
+    return;
+  }
+  if (ngslHelpOpen.value) {
+    closeNgslHelp();
+  } else {
+    ngslHelpPinned = true;
+    ngslHelpOpen.value = true;
+  }
+}
+
+function onNgslHelpEscape(event: KeyboardEvent): void {
+  if (!ngslHelpOpen.value) {
+    return;
+  }
+  event.stopPropagation();
+  closeNgslHelp();
+}
+
+function onNgslHelpFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget as Node | null;
+  if (next && ngslHelpRef.value?.contains(next)) {
+    return;
+  }
+  closeNgslHelp();
+}
+
+onClickOutside(ngslHelpRef, () => {
+  closeNgslHelp();
 });
 const corpusZoneRef = ref<HTMLElement | null>(null);
 
@@ -881,10 +947,10 @@ const displayedRange = computed<StatsRange>(
 );
 
 const activeRangeLabel = computed<string>(() =>
-  t(RANGE_LABEL_KEYS[displayedRange.value]),
+  t(STATS_RANGE_LABEL_KEYS[displayedRange.value]),
 );
 
-// KPI Micro-Visualizations
+// KPI chart data
 const kpiSparkline = computed<SparklineGeometry | null>(() => {
   const pts = (usageSummary.value?.series ?? [])
     .map((pt) => pt.count)
@@ -938,7 +1004,7 @@ const switchErrorText = computed<string>(() => {
   const failed = stats.failedRange.value;
   if (failed && payload.value) {
     return t('stats.error.rangeSwitchFailed', {
-      range: t(RANGE_LABEL_KEYS[failed]),
+      range: t(STATS_RANGE_LABEL_KEYS[failed]),
       detail,
     });
   }
@@ -1126,18 +1192,21 @@ const hotTagCapsules = computed(() => {
     .filter((item) => item.count > 0)
     .sort((a, b) => b.count - a.count);
   const max = list.reduce((m, item) => (item.count > m ? item.count : m), 0);
+  const codeSuffix = examTagCodeSuffix(list.map(({name}) => name));
   return list.map((item) => {
-    const key = item.name.trim().toLowerCase();
-    const labelKey = TAG_FULL_LABEL_KEYS[key];
+    const key = canonicalExamTag(item.name);
+    const label = (Object.hasOwn(TAG_FULL_LABEL_KEYS, key)
+      ? t(TAG_FULL_LABEL_KEYS[key])
+      : item.name.toUpperCase()) + codeSuffix(item.name);
     const ratio = max > 0 ? item.count / max : 0;
     const heatTier: 1 | 2 | 3 = ratio >= 0.72 ? 3 : ratio >= 0.38 ? 2 : 1;
     return {
       name: item.name,
-      label: labelKey ? t(labelKey) : item.name.toUpperCase(),
+      label,
       count: item.count,
       heatTier,
       formattedCount: formatInteger(item.count, locale.value),
-      hint: t('stats.action.filterBy', {label: item.name.toUpperCase()}),
+      hint: t('stats.action.filterBy', {label}),
     };
   });
 });
@@ -1190,22 +1259,8 @@ async function onRetry(): Promise<void> {
   }
 }
 
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
-
 function scrollToSection(id: string): void {
   activeZone.value = id;
-  const el = document.getElementById(id);
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      block: 'start',
-    });
-  }
+  scrollToElementById(id, {block: 'start'});
 }
 </script>

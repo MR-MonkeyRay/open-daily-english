@@ -470,6 +470,92 @@ describe('useStats composable', () => {
     expect(stats.data.value?.usage.summary?.total_requests).toBe(9090);
   });
 
+  it('updates both loading and revalidating when preempting between foreground and background requests', async () => {
+    const pending: Array<{
+      range: StatsRange;
+      resolve: (r: Response) => void;
+      reject: (err: unknown) => void;
+      signal?: AbortSignal | null;
+      cache?: RequestCache;
+    }> = [];
+    let sevenDayCalls = 0;
+
+    const fetchMock = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+      const r = new URL(String(input), 'http://localhost').searchParams.get('range') as StatsRange;
+      if (r === '7d') {
+        sevenDayCalls += 1;
+        if (sevenDayCalls === 1) {
+          return Promise.resolve(
+            makeStatsResponse('7d', {
+              refreshInterval: 600,
+              generatedAt: '2026-12-06T10:00:00+08:00',
+              totalRequests: 700,
+            }),
+          );
+        }
+      }
+      return new Promise<Response>((resolve, reject) => {
+        pending.push({
+          range: r,
+          resolve,
+          reject,
+          signal: init?.signal,
+          cache: init?.cache,
+        });
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const stats = useStats('7d');
+    await vi.waitFor(() => expect(stats.data.value?.usage.summary?.total_requests).toBe(700));
+
+    // Expire 7d cache so revisiting it triggers silent background revalidation.
+    vi.advanceTimersByTime(635_000);
+
+    // Direction 1: foreground uncached fetch preempted by expired-cached background revalidation.
+    const p30 = stats.setRange('30d');
+    expect(stats.loading.value).toBe(true);
+    expect(stats.revalidating.value).toBe(false);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.range).toBe('30d');
+
+    const p7Bg = stats.setRange('7d');
+    expect(pending[0]!.signal?.aborted).toBe(true);
+    expect(pending).toHaveLength(2);
+    expect(pending[1]!.range).toBe('7d');
+    expect(pending[1]!.cache).toBe('no-cache');
+    expect(stats.loading.value).toBe(false);
+    expect(stats.revalidating.value).toBe(true);
+
+    // Aborted foreground fetch settling must not clear revalidating or restore loading.
+    pending[0]!.reject(new DOMException('Aborted', 'AbortError'));
+    await p30;
+    expect(stats.loading.value).toBe(false);
+    expect(stats.revalidating.value).toBe(true);
+    expect(stats.error.value).toBeNull();
+
+    // Direction 2: in-flight background revalidation preempted by foreground uncached fetch.
+    const p90 = stats.setRange('90d');
+    expect(pending[1]!.signal?.aborted).toBe(true);
+    expect(pending).toHaveLength(3);
+    expect(pending[2]!.range).toBe('90d');
+    expect(stats.loading.value).toBe(true);
+    expect(stats.revalidating.value).toBe(false);
+
+    // Aborted background revalidation settling must not clear loading or set revalidating.
+    pending[1]!.resolve(makeStatsResponse('7d', {totalRequests: 777}));
+    await p7Bg;
+    expect(stats.loading.value).toBe(true);
+    expect(stats.revalidating.value).toBe(false);
+
+    pending[2]!.resolve(makeStatsResponse('90d', {totalRequests: 9000}));
+    await p90;
+    expect(stats.loading.value).toBe(false);
+    expect(stats.revalidating.value).toBe(false);
+    expect(stats.loadedRange.value).toBe('90d');
+    expect(stats.data.value?.usage.summary?.total_requests).toBe(9000);
+  });
+
   it('maps RFC 9457 detail, HTTP status fallback, bad payload, and network errors to UiMessage', async () => {
     const fetchMock = vi
       .fn()
@@ -498,12 +584,12 @@ describe('useStats composable', () => {
     // 3. Malformed 200 payload maps to keyed badResponse message.
     await stats.retry();
     expect(stats.error.value).toEqual({key: 'stats.error.badResponse'});
-    expect(stats.errorMessage.value).toBe('Unexpected statistics response; please retry');
+    expect(stats.errorMessage.value).toBe('Stats data is invalid');
 
     // 4. Network error maps to keyed network message.
     await stats.retry();
     expect(stats.error.value).toEqual({key: 'stats.error.network'});
-    expect(stats.errorMessage.value).toBe('Unable to reach the API server; statistics are unavailable');
+    expect(stats.errorMessage.value).toBe("Can't reach the server");
 
     // 5. Retry succeeds and clears error.
     await stats.retry();

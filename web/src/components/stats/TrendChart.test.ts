@@ -1,6 +1,6 @@
 /**
  * @fileoverview Unit tests for `TrendChart.vue`: null gaps, dashed average line,
- * 3-stop gradient fill, top telemetry strip, in-place table toggle, crosshair,
+ * 3-stop gradient fill, summary metrics, in-place table toggle, crosshair,
  * 365-point tick thinning, and a11y summary.
  */
 
@@ -70,7 +70,7 @@ describe('TrendChart.vue', () => {
 
     const wrapper = mountTrend({series, granularity: 'day', timezone: 'Asia/Shanghai'});
 
-    // Inline top telemetry strip displays Total (360), Average (120), Peak (240 + 2026-12-03)
+    // Summary displays Total (360), Average (120), Peak (240 + 2026-12-03)
     const kpiStrip = wrapper.find('.stats-chart-kpis');
     expect(kpiStrip.exists()).toBe(true);
     expect(kpiStrip.text()).toContain('360');
@@ -89,7 +89,7 @@ describe('TrendChart.vue', () => {
     expect(primary.spanGaps).toBe(false);
     expect(primary.fill).toBe('origin');
 
-    // 3-stop vertical gradient eliminates muddy valley fog
+    // Three-stop vertical gradient
     const addColorStop = vi.fn();
     const createLinearGradient = vi.fn(() => ({addColorStop}));
     const bgFn = primary.backgroundColor as (ctx: ScriptableContext<'line'>) => unknown;
@@ -133,7 +133,7 @@ describe('TrendChart.vue', () => {
     const tickCb = options.scales?.x?.ticks?.callback as (v: number) => string | null;
     expect([0, 1, 2, 3].map((i) => tickCb(i))).toEqual(['11-30', '12-01', '12-02', '12-03']);
 
-    // Header toggle switches in-place to accessible data table (zero bottom <details> bloat)
+    // Header toggle switches in-place to accessible data table.
     const toggleBtn = wrapper.find('button.stats-table-toggle');
     expect(toggleBtn.attributes('aria-pressed')).toBe('false');
     await toggleBtn.trigger('click');
@@ -233,7 +233,7 @@ describe('TrendChart.vue', () => {
     expect(moveTo).toHaveBeenCalledWith(180, 10);
     expect(lineTo).toHaveBeenCalledWith(180, 200);
 
-    // Halo plugin strokes a subtle outer ring around the last point.
+    // The plugin draws a ring around the last point.
     const haloPlugin = plugins.find((p) => p.id === 'inProgressPointHalo');
     expect(haloPlugin).toBeDefined();
     const arc = vi.fn();

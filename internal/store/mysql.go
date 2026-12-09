@@ -22,22 +22,52 @@ var nonAlphaNumRe = regexp.MustCompile(`[^a-zA-Z0-9]+`)
 
 // MySQL provides read-mostly lexical queries and idempotent daily edition persistence.
 type MySQL struct {
-	db *sql.DB
+	db       *sql.DB
+	recovery snapshotRecovery
+}
+
+// MySQLOption configures a store before the pool is used.
+type MySQLOption func(*MySQL)
+
+// WithRecoveryTimeout bounds a shared daily-edition recovery independently
+// from any individual HTTP waiter.
+func WithRecoveryTimeout(timeout time.Duration) MySQLOption {
+	return func(s *MySQL) { s.recovery.timeout = timeout }
 }
 
 // NewMySQL opens a configured MySQL connection pool for dsn.
-func NewMySQL(dsn string, maxOpen, maxIdle int, connMaxLifetime time.Duration) (*MySQL, error) {
+func NewMySQL(dsn string, maxOpen, maxIdle int, connMaxLifetime time.Duration, opts ...MySQLOption) (*MySQL, error) {
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open mysql: %w", err)
 	}
+	return newPool(db, maxOpen, maxIdle, connMaxLifetime, opts), nil
+}
+
+// NewConfiguredMySQL opens a pool without using a serialized DSN or global TLS profile.
+func NewConfiguredMySQL(cfg *mysql.Config, maxOpen, maxIdle int, connMaxLifetime time.Duration, opts ...MySQLOption) (*MySQL, error) {
+	if cfg == nil {
+		return nil, errors.New("open mysql: missing driver configuration")
+	}
+	connector, err := mysql.NewConnector(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("open mysql: %w", err)
+	}
+	return newPool(sql.OpenDB(connector), maxOpen, maxIdle, connMaxLifetime, opts), nil
+}
+
+func newPool(db *sql.DB, maxOpen, maxIdle int, connMaxLifetime time.Duration, opts []MySQLOption) *MySQL {
 	db.SetMaxOpenConns(maxOpen)
 	db.SetMaxIdleConns(maxIdle)
 	if connMaxLifetime <= 0 {
 		connMaxLifetime = 15 * time.Minute
 	}
 	db.SetConnMaxLifetime(connMaxLifetime)
-	return &MySQL{db: db}, nil
+	s := &MySQL{db: db}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // Close releases all pooled database connections.
@@ -168,19 +198,28 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 	if len(ids) == 0 {
 		return []lexicon.Word{}, nil
 	}
+	return readCorpus(ctx, s.db, func(tx *sql.Tx) ([]lexicon.Word, error) {
+		return fetchWordsByIDs(ctx, tx, ids, includeExamples)
+	})
+}
+
+func fetchWordsByIDs(ctx context.Context, tx *sql.Tx, ids []uint32, includeExamples bool) ([]lexicon.Word, error) {
+	if len(ids) == 0 {
+		return []lexicon.Word{}, nil
+	}
 	placeholders, args := buildUint32InClause(ids)
 
 	const wordQuery = `SELECT id, word, COALESCE(ipa_uk,''), COALESCE(ipa_us,''),
 	                          COALESCE(cefr,''), %s, COALESCE(ngsl_tier,''), collins, oxford_3000,
 	                          COALESCE(tag_csv,''), COALESCE(CAST(exchange_json AS CHAR),'')
 	                   FROM words WHERE id IN (%s)`
-	wRows, err := s.db.QueryContext(ctx, fmt.Sprintf(wordQuery, "COALESCE(cefr_source,'')", placeholders), args...)
+	wRows, err := tx.QueryContext(ctx, fmt.Sprintf(wordQuery, "COALESCE(cefr_source,'')", placeholders), args...)
 	var mysqlErr *mysql.MySQLError
 	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1054 {
 		// Migration 004 is optional. Retry only unknown-column errors; the legacy
 		// query still fails if a required column is missing. No cached schema
 		// state can lag an online migration or a database restore.
-		wRows, err = s.db.QueryContext(ctx, fmt.Sprintf(wordQuery, "''", placeholders), args...)
+		wRows, err = tx.QueryContext(ctx, fmt.Sprintf(wordQuery, "''", placeholders), args...)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("query words by id: %w", err)
@@ -221,7 +260,7 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 		return nil, fmt.Errorf("iterate word rows: %w", err)
 	}
 
-	sRows, err := s.db.QueryContext(
+	sRows, err := tx.QueryContext(
 		ctx,
 		fmt.Sprintf(
 			`SELECT word_id, pos, COALESCE(zh_def,''), COALESCE(en_def,''), source
@@ -250,14 +289,19 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 	}
 
 	if includeExamples {
-		exRows, err := s.db.QueryContext(
+		exRows, err := tx.QueryContext(
 			ctx,
 			fmt.Sprintf(
 				`SELECT m.word_id, e.en_text, e.zh_text, e.source, e.attribution, e.license, COALESCE(e.audio_url,'')
-				 FROM word_example_map m
+				 FROM (
+				     SELECT word_id, example_id,
+				            ROW_NUMBER() OVER (PARTITION BY word_id ORDER BY rank_score DESC, example_id ASC) AS rn
+				     FROM word_example_map
+				     WHERE word_id IN (%s)
+				 ) m
 				 JOIN examples e ON e.id = m.example_id
-				 WHERE m.word_id IN (%s)
-				 ORDER BY m.rank_score DESC, e.id ASC`,
+				 WHERE m.rn <= 3
+				 ORDER BY m.word_id, m.rn`,
 				placeholders,
 			),
 			args...,
@@ -275,7 +319,7 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 			); err != nil {
 				return nil, fmt.Errorf("scan example row: %w", err)
 			}
-			if w := byID[wordID]; w != nil && len(w.Examples) < 3 {
+			if w := byID[wordID]; w != nil {
 				w.Examples = append(w.Examples, ex)
 			}
 		}
@@ -297,14 +341,20 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 // falls back to the lowercase stripword, preferring higher Collins ratings and
 // then lower IDs.
 func (s *MySQL) FetchWordByHeadword(ctx context.Context, query string, includeExamples bool) (*lexicon.Word, error) {
+	return readCorpus(ctx, s.db, func(tx *sql.Tx) (*lexicon.Word, error) {
+		return fetchWordByHeadword(ctx, tx, query, includeExamples)
+	})
+}
+
+func fetchWordByHeadword(ctx context.Context, tx *sql.Tx, query string, includeExamples bool) (*lexicon.Word, error) {
 	var id uint32
-	err := s.db.QueryRowContext(ctx, "SELECT id FROM words WHERE word = ? LIMIT 1", query).Scan(&id)
+	err := tx.QueryRowContext(ctx, "SELECT id FROM words WHERE word = ? LIMIT 1", query).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		sw := strings.ToLower(nonAlphaNumRe.ReplaceAllString(query, ""))
 		if sw == "" {
 			return nil, nil
 		}
-		err = s.db.QueryRowContext(
+		err = tx.QueryRowContext(
 			ctx,
 			"SELECT id FROM words WHERE sw = ? ORDER BY collins DESC, id ASC LIMIT 1",
 			sw,
@@ -316,7 +366,7 @@ func (s *MySQL) FetchWordByHeadword(ctx context.Context, query string, includeEx
 	if err != nil {
 		return nil, fmt.Errorf("lookup headword: %w", err)
 	}
-	items, err := s.FetchWordsByIDs(ctx, []uint32{id}, includeExamples)
+	items, err := fetchWordsByIDs(ctx, tx, []uint32{id}, includeExamples)
 	if err != nil || len(items) == 0 {
 		return nil, err
 	}
@@ -338,7 +388,13 @@ func (s *MySQL) SearchWords(ctx context.Context, query string, limit int) ([]lex
 		limit = 20
 	}
 
-	prefixRows, err := s.db.QueryContext(
+	return readCorpus(ctx, s.db, func(tx *sql.Tx) ([]lexicon.Word, error) {
+		return searchWords(ctx, tx, sw, limit)
+	})
+}
+
+func searchWords(ctx context.Context, tx *sql.Tx, sw string, limit int) ([]lexicon.Word, error) {
+	prefixRows, err := tx.QueryContext(
 		ctx,
 		`SELECT id FROM words
 		 WHERE sw LIKE ?
@@ -370,7 +426,7 @@ func (s *MySQL) SearchWords(ctx context.Context, query string, limit int) ([]lex
 
 	if len(ids) < limit {
 		remaining := limit - len(ids)
-		subRows, err := s.db.QueryContext(
+		subRows, err := tx.QueryContext(
 			ctx,
 			`SELECT id FROM words
 			 WHERE sw LIKE ? AND sw NOT LIKE ?
@@ -402,16 +458,20 @@ func (s *MySQL) SearchWords(ctx context.Context, query string, limit int) ([]lex
 	if len(ids) == 0 {
 		return []lexicon.Word{}, nil
 	}
-	return s.FetchWordsByIDs(ctx, ids, false)
+	return fetchWordsByIDs(ctx, tx, ids, false)
 }
 
 // FetchQuotesByIDs loads Quote records by primary key while preserving input order.
 func (s *MySQL) FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error) {
+	return fetchQuotesByIDs(ctx, s.db, ids)
+}
+
+func fetchQuotesByIDs(ctx context.Context, q corpusQueryer, ids []uint32) ([]lexicon.Quote, error) {
 	if len(ids) == 0 {
 		return []lexicon.Quote{}, nil
 	}
 	placeholders, args := buildUint32InClause(ids)
-	rows, err := s.db.QueryContext(
+	rows, err := q.QueryContext(
 		ctx,
 		fmt.Sprintf(
 			`SELECT id, en_quote, zh_quote, author, category, source, attribution, license
@@ -498,7 +558,7 @@ func (s *MySQL) ResolveDailyEdition(
 
 			err := materialize(snap)
 			if errors.Is(err, sql.ErrNoRows) {
-				fresh, loadErr := s.LoadSnapshot(ctx)
+				fresh, loadErr := s.recovery.load(ctx, s.LoadSnapshot)
 				if loadErr != nil {
 					return lexicon.DailyResolution{}, fmt.Errorf("reload snapshot for daily edition: %w", loadErr)
 				}
@@ -539,23 +599,25 @@ func (s *MySQL) ResolveDailyEdition(
 		targetDate = clock.FormatDate(edDate)
 	}
 
-	words, err := s.FetchWordsByIDs(ctx, []uint32{wordID}, includeExamples)
-	if err != nil {
-		return lexicon.DailyResolution{}, err
-	}
-	quotes, err := s.FetchQuotesByIDs(ctx, []uint32{quoteID})
-	if err != nil {
-		return lexicon.DailyResolution{}, err
-	}
-	if len(words) == 0 || len(quotes) == 0 {
-		return lexicon.DailyResolution{}, errors.New("daily word or quote record missing")
-	}
+	return readCorpus(ctx, s.db, func(tx *sql.Tx) (lexicon.DailyResolution, error) {
+		words, err := fetchWordsByIDs(ctx, tx, []uint32{wordID}, includeExamples)
+		if err != nil {
+			return lexicon.DailyResolution{}, err
+		}
+		quotes, err := fetchQuotesByIDs(ctx, tx, []uint32{quoteID})
+		if err != nil {
+			return lexicon.DailyResolution{}, err
+		}
+		if len(words) == 0 || len(quotes) == 0 {
+			return lexicon.DailyResolution{}, errors.New("daily word or quote record missing")
+		}
 
-	return lexicon.DailyResolution{
-		Edition:      lexicon.DailyEdition{Date: targetDate, ServerTZ: tzSaved, Word: words[0], Quote: quotes[0]},
-		FallbackFrom: fallbackFrom,
-		Persisted:    persisted,
-	}, nil
+		return lexicon.DailyResolution{
+			Edition:      lexicon.DailyEdition{Date: targetDate, ServerTZ: tzSaved, Word: words[0], Quote: quotes[0]},
+			FallbackFrom: fallbackFrom,
+			Persisted:    persisted,
+		}, nil
+	})
 }
 
 // FetchDailyHistory returns up to days materialized daily editions on or before beforeDate.
@@ -600,38 +662,40 @@ func (s *MySQL) FetchDailyHistory(ctx context.Context, beforeDate string, days i
 		return []lexicon.DailyEdition{}, nil
 	}
 
-	words, err := s.FetchWordsByIDs(ctx, wordIDs, true)
-	if err != nil {
-		return nil, err
-	}
-	quotes, err := s.FetchQuotesByIDs(ctx, quoteIDs)
-	if err != nil {
-		return nil, err
-	}
-
-	wordMap := make(map[uint32]lexicon.Word, len(words))
-	for _, w := range words {
-		wordMap[w.ID] = w
-	}
-	quoteMap := make(map[uint32]lexicon.Quote, len(quotes))
-	for _, q := range quotes {
-		quoteMap[q.ID] = q
-	}
-
-	out := make([]lexicon.DailyEdition, 0, len(raws))
-	for _, r := range raws {
-		w, okW := wordMap[r.wordID]
-		q, okQ := quoteMap[r.quoteID]
-		if okW && okQ {
-			out = append(out, lexicon.DailyEdition{
-				Date:     r.dateStr,
-				ServerTZ: r.tz,
-				Word:     w,
-				Quote:    q,
-			})
+	return readCorpus(ctx, s.db, func(tx *sql.Tx) ([]lexicon.DailyEdition, error) {
+		words, err := fetchWordsByIDs(ctx, tx, wordIDs, true)
+		if err != nil {
+			return nil, err
 		}
-	}
-	return out, nil
+		quotes, err := fetchQuotesByIDs(ctx, tx, quoteIDs)
+		if err != nil {
+			return nil, err
+		}
+
+		wordMap := make(map[uint32]lexicon.Word, len(words))
+		for _, w := range words {
+			wordMap[w.ID] = w
+		}
+		quoteMap := make(map[uint32]lexicon.Quote, len(quotes))
+		for _, q := range quotes {
+			quoteMap[q.ID] = q
+		}
+
+		out := make([]lexicon.DailyEdition, 0, len(raws))
+		for _, r := range raws {
+			w, okW := wordMap[r.wordID]
+			q, okQ := quoteMap[r.quoteID]
+			if okW && okQ {
+				out = append(out, lexicon.DailyEdition{
+					Date:     r.dateStr,
+					ServerTZ: r.tz,
+					Word:     w,
+					Quote:    q,
+				})
+			}
+		}
+		return out, nil
+	})
 }
 
 // FetchEditionsSummary returns edition coverage and the seven newest editions
@@ -704,9 +768,15 @@ func (s *MySQL) FetchEditionsSummary(ctx context.Context, today string) (*lexico
 // Chinese gloss. FirstDate and LastDate bound all editions on or before
 // maxDate; both are empty when none exist.
 func (s *MySQL) FetchDailyCalendar(ctx context.Context, fromDate, toDate, maxDate string) (lexicon.DailyCalendar, error) {
+	return readCorpus(ctx, s.db, func(tx *sql.Tx) (lexicon.DailyCalendar, error) {
+		return fetchDailyCalendar(ctx, tx, fromDate, toDate, maxDate)
+	})
+}
+
+func fetchDailyCalendar(ctx context.Context, tx *sql.Tx, fromDate, toDate, maxDate string) (lexicon.DailyCalendar, error) {
 	cal := lexicon.DailyCalendar{Days: []lexicon.CalendarDay{}}
 	var first, last sql.NullTime
-	if err := s.db.QueryRowContext(
+	if err := tx.QueryRowContext(
 		ctx,
 		"SELECT MIN(edition_date), MAX(edition_date) FROM daily_editions WHERE edition_date <= ?",
 		maxDate,
@@ -719,7 +789,7 @@ func (s *MySQL) FetchDailyCalendar(ctx context.Context, fromDate, toDate, maxDat
 	cal.FirstDate, cal.LastDate = clock.FormatDate(first.Time), clock.FormatDate(last.Time)
 
 	// Editions whose word a full import pruned are skipped, as in FetchDailyHistory.
-	rows, err := s.db.QueryContext(
+	rows, err := tx.QueryContext(
 		ctx,
 		`SELECT d.edition_date, w.id, w.word, COALESCE(w.cefr,'')
 		 FROM daily_editions d
@@ -755,7 +825,7 @@ func (s *MySQL) FetchDailyCalendar(ctx context.Context, fromDate, toDate, maxDat
 	}
 
 	placeholders, args := buildUint32InClause(wordIDs)
-	sRows, err := s.db.QueryContext(
+	sRows, err := tx.QueryContext(
 		ctx,
 		fmt.Sprintf(
 			`SELECT word_id, zh_def FROM word_senses

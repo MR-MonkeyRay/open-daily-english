@@ -34,7 +34,7 @@ func TestPersistenceRoundTripAndPruning(t *testing.T) {
 	if window.TotalRequests != 2 || len(loaded.hours) != 1 || len(loaded.days) != 2 || loaded.Persistence() != PersistenceFile {
 		t.Fatalf("restore: window total %d, persistence %s, %d hours, %d days", window.TotalRequests, loaded.Persistence(), len(loaded.hours), len(loaded.days))
 	}
-	if loaded.days["2026-12-06"].Words["cat"] != (wordCount{1, "A1"}) {
+	if loaded.days["2026-12-06"].Words["cat"] != (wordCount{Count: 1, CEFR: "A1"}) {
 		t.Fatal("day words were not preserved")
 	}
 	newClk.t = newClk.t.AddDate(0, 0, 1)
@@ -328,7 +328,7 @@ func fullDiskState(hoursCap, daysCap, hourBudget, dayBudget int) diskState {
 				remaining := budget/capacity - wordSize(word)
 				word += strings.Repeat("a", remaining)
 			}
-			b.Words[word] = wordCount{hits, "C2"}
+			b.Words[word] = wordCount{Count: hits, CEFR: "C2"}
 		}
 		return b
 	}

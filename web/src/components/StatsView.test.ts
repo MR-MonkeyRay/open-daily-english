@@ -1,18 +1,16 @@
 /**
- * @fileoverview Component tests for redesigned `StatsView.vue`: full-width
- * Bento Almanac layout, hybrid quick-preset/select command bar, scoped dynamic
- * zone updating (leaving static corpus untouched), Lexicon Specimen Leaderboard,
- * specialized corpus micro-charts (Collins stars + quiet unrated footnote,
- * word-length histogram, NGSL core tiers + quiet unlisted footnote),
- * editorial colophon, edge states, and cross-view event emission.
+ * @fileoverview Tests for StatsView layout, range changes that leave corpus stats
+ * unchanged, top lookups, corpus charts, footer, edge states and cross-view events.
  */
 
 import {flushPromises, mount} from '@vue/test-utils';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {nextTick} from 'vue';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composables/i18n';
 import {clearStatsCache} from '../composables/stats';
 import type {ApiEnvelope, StatsPayload, StatsRange} from '../types';
 import StatsView from './StatsView.vue';
+import ExamSkylineChart from './stats/ExamSkylineChart.vue';
 
 vi.mock('vue-chartjs', async () => {
   const {defineComponent, h} = await import('vue');
@@ -102,7 +100,7 @@ function makeStatsEnvelope(overrides: FixtureOverrides = {}): ApiEnvelope<StatsP
           ],
           hot_filters: {
             cefr: [{name: 'B1', count: 150}],
-            tags: [{name: 'cet4', count: 90}],
+            tags: [{name: 'cet4', count: 90}, {name: 'kaoyan', count: 40}],
           },
           hot_words: overrides.hotWords ?? [
             {name: 'serendipity', count: 57, cefr: 'C1'},
@@ -137,8 +135,14 @@ function makeStatsEnvelope(overrides: FixtureOverrides = {}): ApiEnvelope<StatsP
         tags: [
           {name: 'cet4', count: 180},
           {name: 'ielts', count: 220},
+          {name: 'kaoyan', count: 200},
+          {name: 'ngsl', count: 300},
         ],
-        quote_categories: [{name: 'learning', count: 120}],
+        quote_categories: [
+          {name: 'learning', count: 120},
+          {name: 'proverb', count: 90},
+          {name: 'science', count: 60},
+        ],
         ngsl_tiers: [
           {name: 'NGSL', count: 300},
           {name: 'unlisted', count: 700},
@@ -216,14 +220,14 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('.stats-skeleton').exists()).toBe(true);
     await flushPromises();
 
-    // Clean masthead: "数据更新于 YYYY/MM/DD HH:mm", zero persistence chip, 2 zone jump pills, zero #stats-editions
+    // Header shows "数据更新于 YYYY/MM/DD HH:mm" and two section links, without a persistence badge or #stats-editions.
     expect(wrapper.find('.docs-toc').exists()).toBe(false);
     expect(wrapper.find('.stats-persistence-chip').exists()).toBe(false);
     expect(wrapper.find('#stats-editions').exists()).toBe(false);
     expect(wrapper.findAll('.stats-zone-pill')).toHaveLength(2);
     expect(wrapper.find('.stats-freshness').text()).toBe('数据更新于 2026/12/06 10:00');
 
-    // 4 KPI cells in top ribbon + positive delta with comparison window tooltip & accessible description
+    // Four KPI cards; positive change has a tooltip and accessible description for the comparison period.
     const kpis = wrapper.findAll('.stats-kpi-card');
     expect(kpis).toHaveLength(4);
     expect(kpis[0]!.text()).toContain('12,840');
@@ -238,14 +242,14 @@ describe('StatsView.vue', () => {
     expect(kpis[3]!.text()).toContain('27,616');
     expect(kpis[3]!.text()).toContain('1,200');
 
-    // Integrated dual charts & protocol ledger in Pulse Folio
+    // Traffic card includes charts and response formats.
     const traffic = wrapper.find('#stats-traffic');
     expect(traffic.text()).toContain('随机抽词');
     expect(traffic.text()).toContain('JSON');
     expect(traffic.findComponent({name: 'LineChartStub'}).exists()).toBe(true);
     expect(traffic.findComponent({name: 'BarChartStub'}).exists()).toBe(true);
 
-    // Lexicon Specimen Leaderboard: Top 3 podium + 4..5 index register + human-readable CEFR label
+    // Top three lookups use cards; ranks four and five use list rows. CEFR labels are readable.
     const popular = wrapper.find('#stats-popular');
     expect(popular.findAll('.specimen-podium-card')).toHaveLength(3);
     expect(popular.findAll('.specimen-register-row')).toHaveLength(2);
@@ -253,7 +257,7 @@ describe('StatsView.vue', () => {
     expect(popular.text()).toContain('eloquent');
     expect(popular.text()).toContain('B1');
 
-    // Clean title-only corpus cards (zero verbose subtitles, zero colophon/raw JSON clutter)
+    // Corpus cards have titles, without subtitles, a footer or raw JSON.
     const corpus = wrapper.find('#stats-corpus');
     expect(corpus.find('.stats-atlas-sub').exists()).toBe(false);
     expect(corpus.findAll('.collins-row')).toHaveLength(1);
@@ -281,33 +285,128 @@ describe('StatsView.vue', () => {
     wrapper.unmount();
   });
 
-  it('toggles NGSL abbreviation explanation popover via the title ? button in zh-CN and en', async () => {
+  it('toggles NGSL abbreviation explanation popover consistently across keyboard and pointer interactions with a resolving description reference', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => jsonResp(makeStatsEnvelope())),
     );
-    const wrapper = mount(StatsView);
-    await flushPromises();
+    const outsideBtn = document.createElement('button');
+    outsideBtn.type = 'button';
+    outsideBtn.textContent = 'Outside';
+    document.body.appendChild(outsideBtn);
 
-    const helpBtn = wrapper.find('button.stats-help-btn');
-    expect(helpBtn.exists()).toBe(true);
-    expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+    const wrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
 
-    await helpBtn.trigger('click');
-    const pop = wrapper.find('.stats-help-popover');
-    expect(pop.exists()).toBe(true);
-    expect(pop.text()).toContain('New General Service List');
-    expect(pop.text()).toContain('Business Service List');
-    expect(pop.text()).toContain('TOEIC Service List');
-    expect(pop.text()).toContain('New Academic Word List');
+      const helpWrap = wrapper.find('.stats-title-with-help');
+      const helpBtn = wrapper.find<HTMLButtonElement>('button.stats-help-btn');
+      expect(helpBtn.exists()).toBe(true);
+      expect(helpBtn.attributes('aria-expanded')).toBe('false');
+      expect(helpBtn.attributes('aria-describedby')).toBeUndefined();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
 
-    setLocale('en');
-    await flushPromises();
-    expect(wrapper.find('.stats-help-popover').text()).toContain('core business');
+      // Keyboard focus opens the tooltip and links aria-describedby to the rendered element.
+      helpBtn.element.focus();
+      await nextTick();
+      const pop = wrapper.find('.stats-help-popover');
+      expect(pop.exists()).toBe(true);
+      expect(pop.attributes('role')).toBe('tooltip');
+      expect(helpBtn.attributes('aria-expanded')).toBe('true');
+      const descId = helpBtn.attributes('aria-describedby');
+      expect(descId).toBeTruthy();
+      expect(document.getElementById(descId!)).toBe(pop.element);
+      expect(pop.find('dt').exists()).toBe(false);
+      expect(pop.findAll('.stats-help-item').map((el) => el.text())).toEqual([
+        'NGSL：通用高频词',
+        'BSL：商务高频词',
+        'TSL：托业高频词',
+        'NAWL：学术高频词',
+      ]);
 
-    await helpBtn.trigger('click');
-    expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
-    wrapper.unmount();
+      setLocale('en');
+      await flushPromises();
+      expect(wrapper.findAll('.stats-help-popover .stats-help-item').map((el) => el.text())).toEqual([
+        'NGSL: general high-frequency words',
+        'BSL: business words',
+        'TSL: TOEIC words',
+        'NAWL: academic words',
+      ]);
+
+      // Moving focus outside closes the popover and drops aria-describedby.
+      outsideBtn.focus();
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+      expect(helpBtn.attributes('aria-expanded')).toBe('false');
+      expect(helpBtn.attributes('aria-describedby')).toBeUndefined();
+
+      // Blurring directly also dismisses the popover via focusout.
+      helpBtn.element.focus();
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      helpBtn.element.blur();
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+
+      // Escape dismisses while focused, and Enter/click re-opens and closes cleanly.
+      helpBtn.element.focus();
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      await helpBtn.trigger('keydown.esc');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+      await helpBtn.trigger('click');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      await helpBtn.trigger('click');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+      helpBtn.element.blur();
+      await nextTick();
+
+      // Hover opens and mouseleave closes when not pinned/focused.
+      await helpWrap.trigger('mouseenter');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      await helpWrap.trigger('mouseleave');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+
+      // Realistic pointer click (pointerdown -> focus -> click) keeps popover open instead of immediately toggling shut,
+      // and a second pointer click dismisses it.
+      await helpBtn.trigger('pointerdown');
+      helpBtn.element.focus();
+      await helpBtn.trigger('click');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      await helpWrap.trigger('mouseleave');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+
+      await helpBtn.trigger('pointerdown');
+      await helpBtn.trigger('click');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+      helpBtn.element.blur();
+      await nextTick();
+
+      // Touch-scroll cancellation (pointerdown -> pointercancel without click) clears stored pointer state
+      // so subsequent keyboard focus + click still toggles closed cleanly.
+      await helpBtn.trigger('pointerdown', {pointerType: 'touch'});
+      await helpBtn.trigger('pointercancel', {pointerType: 'touch'});
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+
+      helpBtn.element.focus();
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      await helpBtn.trigger('click');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+      outsideBtn.remove();
+    }
   });
 
   it('renders KPI delta cleanly when an older API omits previous_start and previous_end', async () => {
@@ -333,7 +432,7 @@ describe('StatsView.vue', () => {
     const wNull = mount(StatsView, {props: {initialRange: '1y'}});
     await flushPromises();
     expect(wNull.find('.stats-kpi-delta').exists()).toBe(false);
-    expect(wNull.find('.stats-kpi-card').text()).toContain('暂无上期基线');
+    expect(wNull.find('.stats-kpi-card').text()).toContain('无对比数据');
     wNull.unmount();
 
     clearStatsCache();
@@ -373,7 +472,7 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('#stats-zone-usage').classes()).toContain('is-updating');
     expect(wrapper.find('#stats-zone-usage').attributes('aria-busy')).toBe('true');
     expect(wrapper.find('#stats-corpus').classes()).not.toContain('is-updating');
-    expect(wrapper.find('select.stats-range-control').attributes('disabled')).toBeUndefined();
+    expect(wrapper.find('button.stats-range-more-btn').attributes('disabled')).toBeUndefined();
     expect(wrapper.find('.stats-kpi-value').text()).toBe('700');
     expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 7 天');
 
@@ -384,7 +483,8 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 30 天');
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    await wrapper.find('select.stats-range-control').setValue('7d');
+    await wrapper.find('button.stats-range-more-btn').trigger('click');
+    await wrapper.find('button.stats-range-option[data-range="7d"]').trigger('click');
     await flushPromises();
     expect(wrapper.emitted('range-change')).toEqual([['30d'], ['7d']]);
     expect(wrapper.find('.stats-kpi-value').text()).toBe('700');
@@ -411,16 +511,16 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('.empty-state-card[role="alert"]').exists()).toBe(false);
     expect(wrapper.find('.stats-kpi-value').text()).toBe('1,200');
 
-    const select = wrapper.find('select.stats-range-control');
-    await select.setValue('30d');
+    await wrapper.find('button.stats-range-more-btn').trigger('click');
+    await wrapper.find('button.stats-range-option[data-range="30d"]').trigger('click');
     await flushPromises();
     const banner = wrapper.find('.alert-banner[role="alert"]');
     expect(banner.exists()).toBe(true);
     expect(banner.text()).toContain('近 30 天');
-    expect(banner.text()).toContain('无法连接至后端 API 服务');
+    expect(banner.text()).toContain('无法连接服务器');
     expect(wrapper.find('.stats-kpi-value').text()).toBe('1,200');
     expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 7 天');
-    expect((select.element as HTMLSelectElement).value).toBe('7d');
+    expect(wrapper.find('button.stats-range-pill[data-range="7d"]').attributes('aria-pressed')).toBe('true');
     expect(wrapper.emitted('range-change')).toEqual([['30d'], ['7d']]);
 
     await banner.find('button').trigger('click');
@@ -428,7 +528,7 @@ describe('StatsView.vue', () => {
     expect(wrapper.find('.alert-banner').exists()).toBe(false);
     expect(wrapper.find('.stats-kpi-value').text()).toBe('4,500');
     expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 30 天');
-    expect((select.element as HTMLSelectElement).value).toBe('30d');
+    expect(wrapper.find('button.stats-range-pill[data-range="30d"]').attributes('aria-pressed')).toBe('true');
     expect(wrapper.emitted('range-change')).toEqual([['30d'], ['7d'], ['30d']]);
 
     wrapper.unmount();
@@ -450,13 +550,13 @@ describe('StatsView.vue', () => {
     await flushPromises();
 
     expect(wrapper.find('.stats-degraded-notice').exists()).toBe(false);
-    expect(wrapper.find('.stats-memory-notice').text()).toContain('统计目前仅保存在内存中');
+    expect(wrapper.find('.stats-memory-notice').text()).toContain('统计仅存于内存，重启后清零');
 
     expect(wrapper.find('#stats-corpus .stats-section-sub').exists()).toBe(false);
 
     setLocale('en');
     await flushPromises();
-    expect(wrapper.find('.stats-memory-notice').text()).toContain('kept in memory only');
+    expect(wrapper.find('.stats-memory-notice').text()).toContain('Stats live in memory and reset on restart');
     expect(wrapper.find('#stats-corpus .stats-section-sub').exists()).toBe(false);
 
     wrapper.unmount();
@@ -518,10 +618,10 @@ describe('StatsView.vue', () => {
     );
     const disabled = mount(StatsView);
     await flushPromises();
-    expect(disabled.find('.stats-degraded-notice').text()).toContain('统计数据暂时仅保存在内存中');
+    expect(disabled.find('.stats-degraded-notice').text()).toContain('统计暂存于内存，历史可能不完整');
     expect(disabled.find('#stats-traffic .stats-unavailable-card').text()).toContain('调用统计未启用');
     expect(disabled.find('#stats-popular .stats-unavailable-card').text()).toContain('调用统计未启用');
-    expect(disabled.find('#stats-corpus').text()).toContain('馆藏语料快照');
+    expect(disabled.find('#stats-corpus').text()).toContain('词库');
     disabled.unmount();
 
     clearStatsCache();
@@ -544,13 +644,85 @@ describe('StatsView.vue', () => {
     const emptyPopular = mount(StatsView);
     await flushPromises();
     const ctaBtn = emptyPopular.find('.stats-specimen-empty button');
-    expect(ctaBtn.exists()).toBe(true);
+    expect(ctaBtn.text()).toBe('去词库看看');
+    setLocale('en');
+    await nextTick();
+    expect(ctaBtn.text()).toBe('Browse words');
     await ctaBtn.trigger('click');
     expect(emptyPopular.emitted('explore-filter')).toEqual([[{}]]);
     emptyPopular.unmount();
   });
 
-  it('emits lookup-word, open-edition, and explore-filter on item clicks', async () => {
+  it('localizes Kaoyan in the domestic track and hot filters while keeping the source tag', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResp(makeStatsEnvelope())));
+    const wrapper = mount(StatsView);
+    await flushPromises();
+
+    const domestic = wrapper.get('.exam-track-domestic');
+    expect(domestic.findAll('.exam-col-tag').map((tag) => tag.text())).toEqual(['四级', '考研']);
+    const international = wrapper.get('.exam-track-intl');
+    expect(international.findAll('.exam-col-tag').map((tag) => tag.text())).toEqual(['IELTS']);
+    expect(international.get('.exam-col-fill').attributes('style')).toBe('height: 100%;');
+
+    const kaoyan = domestic.findAll('button').find((button) => button.text().includes('考研'))!;
+    await kaoyan.trigger('click');
+    const hotTag = wrapper.findAll('.hot-tag-capsule').find((button) => button.text().includes('考研'))!;
+    expect(hotTag.attributes('title')).toContain('考研');
+    await hotTag.trigger('click');
+    expect(wrapper.emitted('explore-filter')).toEqual([[{tag: 'kaoyan'}], [{tag: 'kaoyan'}]]);
+    wrapper.unmount();
+  });
+
+  it('distinguishes Kaoyan lists when both raw codes appear without merging their counts or filters', async () => {
+    const fixture = makeStatsEnvelope();
+    fixture.data.corpus.tags.push({name: 'ky', count: 190});
+    fixture.data.usage.summary?.hot_filters.tags.push({name: 'ky', count: 15});
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResp(fixture)));
+    const wrapper = mount(StatsView);
+    await flushPromises();
+
+    const exams = wrapper.get('.exam-track-domestic').findAll('button');
+    expect(exams.map((button) => button.attributes('title')))
+      .toEqual(['四级: 180', '考研 (kaoyan): 200', '考研 (ky): 190']);
+    const hotTags = wrapper.findAll('.hot-tag-capsule').slice(1);
+    expect(hotTags.map((button) => button.get('.hot-tag-name').text()))
+      .toEqual(['考研 (kaoyan)', '考研 (ky)']);
+    expect(hotTags.map((button) => button.get('.hot-tag-count').text())).toEqual(['40', '15']);
+
+    setLocale('en');
+    await nextTick();
+    expect(exams[1]!.attributes('title')).toBe('Kaoyan (kaoyan): 200');
+    for (const button of [...exams.slice(1), ...hotTags]) {
+      await button.trigger('click');
+    }
+    expect(wrapper.emitted('explore-filter')).toEqual([
+      [{tag: 'kaoyan'}], [{tag: 'ky'}], [{tag: 'kaoyan'}], [{tag: 'ky'}],
+    ]);
+    wrapper.unmount();
+  });
+
+  it('shows the exam empty state when the corpus only contains non-exam tags', () => {
+    const wrapper = mount(ExamSkylineChart, {props: {items: [{name: 'ngsl', count: 300}]}});
+    expect(wrapper.get('[role="status"]').text()).toBe('—');
+    expect(wrapper.find('.exam-skyline-tracks').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('localizes proverb and science quote categories in both languages', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResp(makeStatsEnvelope())));
+    const wrapper = mount(StatsView);
+    await flushPromises();
+
+    const labels = () => wrapper.get('#stats-corpus')
+      .findAll('.stats-donut-chip-name').map((label) => label.text());
+    expect(labels()).toEqual(['学习', '谚语', '科学']);
+    setLocale('en');
+    await nextTick();
+    expect(labels()).toEqual(['Learning', 'Proverb', 'Science']);
+    wrapper.unmount();
+  });
+
+  it('emits lookup-word and explore-filter on item clicks', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => jsonResp(makeStatsEnvelope())),
@@ -584,7 +756,7 @@ describe('StatsView.vue', () => {
     wrapper.unmount();
   });
 
-  it('renders orthogonal multi-chart suite (zero RankedBarList) with CEFR radar cross-filtering, treemap, waffle, donut, and sparkline', async () => {
+  it('renders orthogonal multi-chart suite with specimen leaderboard, CEFR radar cross-filtering, polar rose, waffle, donut, and sparkline', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => jsonResp(makeStatsEnvelope())),
@@ -592,20 +764,57 @@ describe('StatsView.vue', () => {
     const wrapper = mount(StatsView);
     await flushPromises();
 
-    // Zero generic horizontal RankedBarList components anywhere on StatsView
-    expect(wrapper.find('.ranked-bar-list').exists()).toBe(false);
+    // Top lookups render cards and list rows.
+    expect(wrapper.findAll('.specimen-podium-card')).toHaveLength(3);
+    expect(wrapper.findAll('.specimen-register-row')).toHaveLength(2);
 
-    // KPI micro-visualizations, circadian matrix, format donut, endpoint domain funnel, treemap, waffle, lollipop, ruler
+    // KPI charts, hourly heatmap, format and endpoint charts, and corpus charts
     expect(wrapper.find('.kpi-micro-sparkline').exists()).toBe(true);
     expect(wrapper.find('.kpi-micro-barcode').exists()).toBe(true);
     expect(wrapper.find('.kpi-micro-ring').exists()).toBe(true);
     expect(wrapper.findAll('.circadian-cell')).toHaveLength(24);
     expect(wrapper.findAll('.stats-donut-card')).toHaveLength(2);
     expect(wrapper.find('.endpoint-funnel-aside').exists()).toBe(true);
-    expect(wrapper.findAll('.pos-treemap-cell')).toHaveLength(2);
+    expect(wrapper.findAll('.pos-rose-row.pos-treemap-cell')).toHaveLength(2);
+    expect(wrapper.findAll('.pos-rose-petal')).toHaveLength(2);
     expect(wrapper.findAll('.ngsl-waffle-tile')).toHaveLength(100);
     expect(wrapper.find('.collins-lollipop-bead').exists()).toBe(true);
     expect(wrapper.find('.length-spectrum-track').exists()).toBe(true);
+
+    // Accessible chart wrappers and sr-only placement
+    const spectrumWrap = wrapper.find('.length-spectrum-wrap');
+    expect(spectrumWrap.attributes('role')).toBe('group');
+    expect(spectrumWrap.attributes('aria-label')).toContain('词长');
+    const spectrumSegs = wrapper.findAll('button.length-spectrum-seg');
+    expect(spectrumSegs).toHaveLength(4);
+    for (const seg of spectrumSegs) {
+      expect(seg.attributes('aria-label')).toBeTruthy();
+      expect(seg.attributes('aria-label')).toBe(seg.attributes('title'));
+    }
+
+    const endpointCanvas = wrapper.find('.endpoint-canvas-wrap');
+    expect(endpointCanvas.attributes('role')).toBe('img');
+    expect(endpointCanvas.find('.sr-only').exists()).toBe(false);
+    const endpointSrOnly = wrapper.find('.endpoint-domain-body > .sr-only');
+    expect(endpointSrOnly.exists()).toBe(true);
+    expect(endpointSrOnly.text()).toContain('随机抽词: 6,200');
+
+    // Donut table toggles use a consistent stable label + aria-pressed pattern
+    const donutToggles = [
+      wrapper.find('#stats-traffic .stats-bento-cell.is-span-5 button.stats-table-toggle'),
+      wrapper.find('#stats-corpus .stats-atlas-band.is-asymmetric-7-5 button.stats-table-toggle'),
+    ];
+    for (const toggle of donutToggles) {
+      expect(toggle.exists()).toBe(true);
+      expect(toggle.attributes('aria-label')).toBe('查看数据表');
+      expect(toggle.attributes('aria-pressed')).toBe('false');
+      await toggle.trigger('click');
+      expect(toggle.attributes('aria-label')).toBe('查看数据表');
+      expect(toggle.attributes('aria-pressed')).toBe('true');
+      await toggle.trigger('click');
+      expect(toggle.attributes('aria-label')).toBe('查看数据表');
+      expect(toggle.attributes('aria-pressed')).toBe('false');
+    }
 
     // Cross-filtering hot words via CEFR hexagonal radar pill
     const radarPill = wrapper.find('.cefr-radar-pill');

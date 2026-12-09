@@ -53,7 +53,7 @@
             :title="t('stats.chart.modeArea')"
             @click="setMode('area')"
           >
-            <AppIcon name="chart-area" :size="13" />
+            <ChartArea class="app-icon" :size="13" :stroke-width="1.85" aria-hidden="true" />
             <span class="stats-mode-btn-text">{{ t('stats.chart.modeArea') }}</span>
           </button>
           <button
@@ -77,7 +77,7 @@
             :title="showTable ? t('stats.chart.chartToggle') : t('stats.chart.tableToggle')"
             @click="toggleTable"
           >
-            <AppIcon name="table" :size="13" />
+            <Table2 class="app-icon" :size="13" :stroke-width="1.85" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -149,6 +149,7 @@
 </template>
 
 <script setup lang="ts">
+import {ChartArea, Table2} from '@lucide/vue';
 import {
   BarController,
   BarElement,

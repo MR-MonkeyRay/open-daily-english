@@ -1,6 +1,6 @@
 /**
- * @fileoverview Unit tests for `HourOfDayChart.vue`: default 4×6 circadian quadrant
- * heatmap matrix, live hour readout, switching to 24-hour Chart.js vertical columns
+ * @fileoverview Unit tests for `HourOfDayChart.vue`: default 4×6 hourly
+ * heatmap, hour details, switching to 24-hour Chart.js vertical columns
  * with peak dot + in-progress dashed outline, and in-place data table toggle.
  */
 
@@ -56,12 +56,16 @@ describe('HourOfDayChart.vue', () => {
     const wrapper = mountHourChart(hours);
 
     expect(wrapper.find('.stats-chart-toolbar').text()).toContain('高峰 09:00（41）');
+    const matrixStage = wrapper.find('.circadian-matrix-stage');
+    expect(matrixStage.attributes('role')).toBe('group');
+    expect(matrixStage.attributes('aria-label')).toContain('09:00');
     expect(wrapper.findAll('.circadian-row')).toHaveLength(4);
     expect(wrapper.findAll('.circadian-cell')).toHaveLength(24);
+    expect(wrapper.findAll('.circadian-cell')[9]!.attributes('aria-label')).toContain('09:00');
     expect(wrapper.find('.circadian-readout').text()).toContain('09:00–09:59');
     expect(wrapper.find('.circadian-readout').text()).toContain('41');
 
-    // Hovering hour 13 updates readout immediately
+    // Hovering hour 13 updates the hour details immediately.
     await wrapper.findAll('.circadian-cell')[13]!.trigger('mouseenter');
     expect(wrapper.find('.circadian-readout').text()).toContain('13:00–13:59');
     expect(wrapper.find('.circadian-readout').text()).toContain('40');

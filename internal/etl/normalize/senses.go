@@ -8,13 +8,8 @@ import (
 	"strings"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/pystr"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 )
-
-// POSBitMap maps canonical POS codes to their database mask bits. Treat as read-only.
-var POSBitMap = map[string]int{
-	"n": 1, "v": 2, "adj": 4, "adv": 8, "prep": 16, "pron": 32,
-	"conj": 64, "interj": 128, "phrase": 256,
-}
 
 // POSAliasMap maps source POS labels to canonical codes. Treat as read-only.
 var POSAliasMap = map[string]string{
@@ -59,7 +54,7 @@ func CanonicalizePOS(raw string) string {
 func ComputePOSMask(positions []string) int {
 	mask := 0
 	for _, pos := range positions {
-		mask |= POSBitMap[CanonicalizePOS(pos)]
+		mask |= int(lexicon.POSBit(CanonicalizePOS(pos)))
 	}
 	return mask
 }
@@ -80,7 +75,7 @@ func ParseECDICTExchange(raw string) Exchange {
 		if !ok {
 			continue
 		}
-		key, value = pystr.Strip(key), pystr.Strip(value)
+		key, value = pystr.Strip(StripControls(key)), pystr.Strip(StripControls(value))
 		if key == "" || value == "" {
 			continue
 		}

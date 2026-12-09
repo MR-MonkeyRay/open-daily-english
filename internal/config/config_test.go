@@ -14,7 +14,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
 )
 
-func TestLoadDeploymentExampleConfigAndDSN(t *testing.T) {
+func TestLoadDeploymentExampleConfigAndConnection(t *testing.T) {
 	p := filepath.Join("..", "..", "deployments", "configs", "api.example.yaml")
 	raw, err := os.ReadFile(p)
 	if err != nil {
@@ -52,7 +52,10 @@ func TestLoadDeploymentExampleConfigAndDSN(t *testing.T) {
 	if !cfg.Stats.Enabled || cfg.Stats.DataFile != "/var/lib/open-daily-english/stats.json" || cfg.Stats.RetentionDays != 400 || cfg.Stats.HourlyRetentionHours != 168 {
 		t.Errorf("cfg.Stats = %+v, want enabled file-backed example with default retention", cfg.Stats)
 	}
-	db := parseDSN(t, cfg.Database)
+	if cfg.Database.QueryTimeout != 5*time.Second {
+		t.Errorf("example query timeout = %v, want 5s", cfg.Database.QueryTimeout)
+	}
+	db := mysqlConfig(t, cfg.Database)
 	if db.DBName != "open_daily_english" || db.TLS != nil {
 		t.Error("the example must select open_daily_english with TLS disabled by default")
 	}
@@ -441,4 +444,44 @@ func FuzzLoad(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestDatabaseQueryTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml string
+		want       time.Duration
+	}{
+		{"default", "", 5 * time.Second},
+		{"configured", "server: {write_timeout: 2s}\ndatabase: {query_timeout: 500ms}", 500 * time.Millisecond},
+		{"zero", "database: {query_timeout: 0s}", 0},
+		{"negative", "database: {query_timeout: -2s}", 0},
+		{"equal", "database: {query_timeout: 15s}", 0},
+		{"above", "server: {write_timeout: 4s}", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "api.yaml")
+			writeTestFile(t, path, []byte(tc.yaml+"\n"))
+			cfg, err := config.Load(path)
+			if tc.want == 0 {
+				if err == nil || !strings.Contains(err.Error(), "database.query_timeout") {
+					t.Errorf("config.Load error = %v, want query timeout validation error", err)
+				}
+			} else if err != nil || cfg.Database.QueryTimeout != tc.want {
+				t.Errorf("config.Load query timeout = %v, err %v, want %v", cfg.Database.QueryTimeout, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestServerDefaultsAndShutdownTimeout(t *testing.T) {
+	if got := config.Default().Server.Host; got != "127.0.0.1" {
+		t.Errorf("default host = %q, want loopback", got)
+	}
+	for _, timeout := range []time.Duration{0, -time.Second} {
+		cfg := config.Default()
+		cfg.Server.ShutdownTimeout = timeout
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "server.shutdown_timeout") {
+			t.Errorf("shutdown timeout %v: validation error = %v", timeout, err)
+		}
+	}
 }
