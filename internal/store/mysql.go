@@ -254,10 +254,15 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 			ctx,
 			fmt.Sprintf(
 				`SELECT m.word_id, e.en_text, e.zh_text, e.source, e.attribution, e.license, COALESCE(e.audio_url,'')
-				 FROM word_example_map m
+				 FROM (
+				     SELECT word_id, example_id,
+				            ROW_NUMBER() OVER (PARTITION BY word_id ORDER BY rank_score DESC, example_id ASC) AS rn
+				     FROM word_example_map
+				     WHERE word_id IN (%s)
+				 ) m
 				 JOIN examples e ON e.id = m.example_id
-				 WHERE m.word_id IN (%s)
-				 ORDER BY m.rank_score DESC, e.id ASC`,
+				 WHERE m.rn <= 3
+				 ORDER BY m.word_id, m.rn`,
 				placeholders,
 			),
 			args...,
@@ -275,7 +280,7 @@ func (s *MySQL) FetchWordsByIDs(ctx context.Context, ids []uint32, includeExampl
 			); err != nil {
 				return nil, fmt.Errorf("scan example row: %w", err)
 			}
-			if w := byID[wordID]; w != nil && len(w.Examples) < 3 {
+			if w := byID[wordID]; w != nil {
 				w.Examples = append(w.Examples, ex)
 			}
 		}
