@@ -1,6 +1,6 @@
 # Open Daily English HTTP API 参考手册
 
-本文档定义 Open Daily English **`v0.2.0`** 的公共 HTTP API 契约，与仓库内的 OpenAPI 3.1 规范 [`api/openapi.yaml`](../api/openapi.yaml)（网关同步发布于 `GET /openapi.yaml`）一一对应。
+本文档定义 Open Daily English **`v0.2.0`** 的公共 HTTP API 契约，与仓库内的 OpenAPI 3.1 规范 [`api/openapi.yaml`](../api/openapi.yaml)（网关同步发布于 `GET /openapi.yaml`，`application/yaml`，`max-age=3600`）一一对应。
 
 ## 目录
 
@@ -25,10 +25,10 @@
 
 - **Base URL**：默认经前置网关 `http://localhost:10620` 访问（直连 Go 进程为 `http://127.0.0.1:10621`）；业务端点统一挂载于 `/api/v1`。
 - **零鉴权只读**：无需任何凭据。仅支持 `GET`、`HEAD` 与 `OPTIONS`（`204 No Content`）；其他方法返回 `405 Method Not Allowed`（带 `Allow: GET, HEAD, OPTIONS`）。
-- **查询参数白名单**：各业务端点仅接受文档声明的区分大小写参数名；传入未知参数名或无效查询编码统一返回 `400 Invalid Query Parameter`。
+- **查询参数白名单**：各业务端点仅接受文档声明的区分大小写参数名；传入未知参数名或无效查询编码（含非法百分号转义与未编码 `;` 分隔符）统一返回 `400 Invalid Query Parameter`。
 - **编码与时区基准**：所有文本响应采用 `UTF-8`。自然日切分、未来日期/月份拦截、`next_rollover_in_sec` 与统计窗口边界均以 `server.timezone`（缺省沿用进程时区，容器默认 `Asia/Shanghai`）为准。
 
-Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错误）中下发以下通用头；前置 Nginx 直接拦截生成的 `429` 则携带 `Retry-After: 1`、`X-Request-ID`、CORS 暴露头及继承的安全头（`X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`）：
+Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` 错误）中下发以下通用头；前置 Nginx 对所有网关响应附加 `Referrer-Policy` 与 `Permissions-Policy`，网关直接拦截生成的 `429` 则携带 `Retry-After: 1`、`X-Request-ID`、`Access-Control-Allow-Origin: *`、`Access-Control-Expose-Headers` 及上述安全头：
 
 | 响应头 | 示例值 | 输出条件与说明 |
 | :--- | :--- | :--- |
@@ -38,19 +38,19 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 | `X-Request-ID` | `8f3b2c9a1d4e7f0a` | 请求追踪 ID（仅当直连对端命中 `security.trusted_proxy_cidrs` 且传入单值 1–64 位 `[A-Za-z0-9._-]` 时复用，否则随机生成）。 |
 | `X-Content-Type-Options` | `nosniff` | 禁止客户端 MIME 嗅探（始终返回）。 |
 | `Access-Control-*` | `*` | 始终返回 `Allow-Origin`、`Allow-Methods: GET, HEAD, OPTIONS`、`Allow-Headers: Accept, Content-Type, If-None-Match`、`Max-Age: 86400` 与 `Expose-Headers`（暴露自定义头、强 `ETag` 及启用应用层限流时的 `RateLimit-*`/`Retry-After`）。 |
-| `ETag` / `Vary` | `"9f86d08..."` | 可缓存成功响应输出强 `ETag` 与 `Vary: Accept, Accept-Encoding`（`HEAD` 同步携带 `Content-Length`）；无 `seed` 的 `no-store` 随机接口仅输出 `Vary: Accept`；探针、`/metrics` 与错误响应不输出两者。 |
+| `ETag` / `Vary` | `"9f86d08..."` | 可缓存成功响应输出强 `ETag` 与 `Vary: Accept, Accept-Encoding`（`HEAD` 同步携带 `Content-Length`）；无 `seed` 的 `no-store` 随机接口仅输出 `Vary: Accept`；探针、`/metrics`、`OPTIONS` 与错误响应不输出两者。 |
 | `RateLimit-Limit` / `Remaining` / `Reset` | `50` / `49` / `1` | 仅在开启 Go 应用层限流（`security.rate_limit.enabled: true`）且访问非豁免业务路由时输出；超限时额外输出 `Retry-After`。 |
 
-所有同步 API 数据库操作（含连接池等待、查询和当日刊期补建）共享每个请求的 `database.query_timeout`（默认 `5s`）。该值须大于零且小于 `server.write_timeout`，为编码和发送响应留出时间；若已有配置的写超时不超过 `5s`，请显式设定更小的查询预算。超时沿用各端点的数据库错误响应。
+单次请求内的所有同步数据库操作（含连接池等待、查询与当日刊期补建）共享 `database.query_timeout`（默认 `5s`，须大于 `0` 且小于 `server.write_timeout`；网关对 `/api/*` 默认设 `10s` 代理读超时），超时沿用各端点的数据库错误响应。
 
 ## 2. 内容协商与 8 种输出格式
 
 格式按以下优先级从高到低判定：
 
-1. **路径后缀（`.ext`）**：如 `/api/v1/daily.md`、`/api/v1/dictionary/serendipity.svg`、`/api/v1/stats.yaml`。携带可识别格式后缀时**忽略 `?format=` 与 `Accept`**；在 `/api/v1/dictionary/{word}` 中，不可识别后缀（如 `.net`）保留为待查词头的一部分。
+1. **路径后缀（`.ext`）**：除 `/api/v1/dictionary` 外均支持路径后缀（如 `/api/v1/daily.md`、`/api/v1/stats.yml`）。7 个固定业务端点携带任意 `.ext` 后缀时均**不再回退 `?format=` 或 `Accept`**（未知或不支持的后缀直接返回 `400 Unsupported Format`）；在 `/api/v1/dictionary/{word}` 中，未识别为格式名的后缀（如 `.net`）保留为词头，已识别为格式名但该端点不支持的后缀（`.csv`、`.js`、`.javascript`）同样返回 `400 Unsupported Format`。
 2. **非空查询参数（`?format=`）**：无路径后缀且 `?format=` 非空串时生效（大小写不敏感，允许单个无前导空白的 `.` 前缀如 `.yml`；传空串 `?format=` 等同未传，继续走 `Accept`；传纯空白如 `?format=%20`、未知值或当前端点不支持的格式均返回 `400 Unsupported Format`）。
-3. **`Accept` 请求头**：按 `q` 权重（`0 < q <= 1`，非法 `q` 或 `q=0` 跳过，同权重取首项）匹配下表媒体类型；不支持 `text/*` 等子类型通配，显式声明类型均不匹配时返回 `406 Not Acceptable`。
-4. **默认回退**：未提供上述任一指示或 `Accept` 为空时默认输出 `json`。
+3. **`Accept` 请求头**：按 `q` 权重（`0 < q <= 1`，非法 `q` 或 `q=0` 跳过当前项，同权重取首项）匹配下表媒体类型；不支持 `text/*` 等子类型通配，显式声明类型均不匹配时返回 `406 Not Acceptable`。
+4. **默认回退**：未提供上述任一指示，或 `Accept` 为空串/纯空白时默认输出 `json`。
 
 > **模糊搜索路由注意**：`GET /api/v1/dictionary` 仅通过 `Accept` 协商输出 `json`。该路径不剥离格式后缀，访问 `/api/v1/dictionary.json` 会作为未注册路径返回 `404 page not found`（`text/plain`）；传入 `?format=json` 则触发白名单拦截返回 `400 Invalid Query Parameter`。
 
@@ -89,15 +89,15 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
   - `/api/v1/daily/calendar.csv`：`date,word,cefr,zh_def`
   - `/api/v1/words/random.csv`：`word,ipa_uk,ipa_us,cefr,pos,zh_def,en_def,tags,example_en,example_zh,cefr_source`（`tags` 以 `|` 连接，取首条释义与首条例句）
   - `/api/v1/quotes/random.csv`：`id,en,zh,author,category,attribution`
-- **Plain Text / JavaScript 与 Markdown**：`text` 输出全部释义但至多附**首条**双语例句，`js` 将该纯文本经 `el.textContent` 安全注入目标 DOM 节点（零 `innerHTML`）；`markdown` 输出全部释义与最多 `3` 条带 `attribution` 的例句；`.md` 中的语料仅作为字面文本（转义 Markdown 和 HTML 标记，移除 C0/C1 控制字符，行内换行和制表符转为空格）。`text` 与 `js` 移除语料中的 C0/C1 控制字符（保留换行和制表符）。
-- **SVG 矢量卡片（`560×210`）**：`daily.svg` 渲染当日词与名言，底栏为 `quote.zh · quote.license`；`words/random.svg` 与 `quotes/random.svg` 仅渲染返回列表的**首条记录**（`words/random.svg` 有例句时底栏显示首条英文例句，无例句为 `open-daily-english`；`quotes/random.svg` 底栏显示 `attribution`）；`dictionary/{word}.svg` 不渲染例句，底栏固定为 `open-daily-english`。
+- **Plain Text / JavaScript 与 Markdown**：`text` 输出全部释义但至多附**首条**双语例句，`js` 将该纯文本经 `el.textContent` 安全注入目标 DOM 节点（零 `innerHTML`），两者均移除语料中的 C0/C1 控制字符（保留换行与制表符）；`markdown` 输出全部释义与最多 `3` 条带 `attribution` 的例句，对语料转义 Markdown/HTML 标记、移除 C0/C1 控制字符并将行内换行与制表符转为空格。
+- **SVG 矢量卡片（`560×210`）**：`daily.svg` 渲染当日词与名言，底栏为 `quote.zh · quote.license`；`words/random.svg` 与 `quotes/random.svg` 仅渲染返回列表的**首条记录**（`words/random.svg` 有例句时底栏显示首条英文例句，无例句为 `open-daily-english`；`quotes/random.svg` 底栏显示 `attribution`）；`dictionary/{word}.svg` 不渲染例句，底栏固定为 `open-daily-english`。SVG 动态文本均经 XML 转义并将非法控制符替换为 `U+FFFD`。
 
 ## 3. 响应信封与通用参数
 
 ### JSON / YAML / XML 响应信封
 
 - **`json` / `yaml`**：统一包裹为 `{ "data": ..., "meta": { ... } }`。
-- **`xml`**：带 `<?xml version="1.0" encoding="UTF-8"?>` 头，根元素为 `<response><data>...</data><meta>...</meta></response>`。列表端点（`daily/history`、`words/random`、`quotes/random`）在 `<response>` 下重复输出多个同级 `<data>` 节点（空列表不输出 `<data>`）；词条内列表分别嵌套为 `<tags><tag>`、`<senses><sense>`、`<examples><example>`；**`Word.exchange` 标记了 `xml:"-"`，在 XML 响应中始终省略**。
+- **`xml`**：带 `<?xml version="1.0" encoding="UTF-8"?>` 头，根元素为 `<response><data>...</data><meta>...</meta></response>`。列表端点（`daily/history`、`words/random`、`quotes/random`）在 `<response>` 下重复输出多个同级 `<data>` 节点（空列表不输出 `<data>`）；词条内列表分别嵌套为 `<tags><tag>`、`<senses><sense>`、`<examples><example>`（每条例句含非空可选字段 `audio_url` 时一并输出，空时省略）；**`Word.exchange` 标记了 `xml:"-"`，在 XML 响应中始终省略**。
 
 | `meta` 字段 | 类型 | 出现条件 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -107,7 +107,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 | `license_notice` | `string` | 始终返回 | 上游开源语料汇总署名声明；单条记录上的 `license` 与 `attribution` 优先。 |
 | `count` | `int` | 返回记录数 `> 0` 时 | `data` 条目数（单对象端点为 `1`；空列表及 `meta`、`stats` 省略）。 |
 | `next_rollover_in_sec` | `int` | 仅 `/api/v1/daily`（含 `?date=` 历史请求） | 距服务端时区下一个自然日 `00:00:00` 的剩余秒数（`>= 1`）。 |
-| `seed` | `string` | 随机接口传入非空 `seed` 时 | 回显去首尾空白后的随机种子。 |
+| `seed` | `string` | 随机接口传入去空白后非空的 `seed` 时 | 回显去首尾空白后的随机种子。 |
 | `fallback_from_date` | `string` | `/api/v1/daily` 历史缺口回退时 | 记录客户端原始请求的 `YYYY-MM-DD`。 |
 
 ### 词汇字段投影与展示参数
@@ -142,7 +142,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 
 `GET /api/v1/daily`（支持 `.ext` 后缀与全部 8 种格式）
 
-- **当日惰性落库与不可变历史**：请求服务端今日且尚未落库时，以 `HMAC-SHA256(daily_secret_salt, "daily:" + date)` 结合近 365 天去重策略从 `is_daily_eligible = 1` 核心池（核心池为空时回退全库）确定性选出一词一言，经 `INSERT IGNORE` 写入 `daily_editions` 并缓存于进程内 32 槽环形缓存；一旦落库，后续词库扩容或更换盐值均不改变既有刊期。
+- **当日惰性落库与不可变历史**：请求服务端今日且尚未落库时，以 `HMAC-SHA256(daily_secret_salt, "daily:" + date)` 结合近 365 天去重策略从 `is_daily_eligible = 1` 核心池（核心池为空时回退全库）确定性选出一词一言，经 `INSERT IGNORE` 写入 `daily_editions`；一旦落库，后续词库扩容或更换盐值均不改变既有刊期。
 - **历史查询（只读不补写）**：① 命中该日记录 → 原样返回（`immutable`）；② 无该日记录但存在更早刊期 → 回退至 `edition_date <= date` 的最近一期，写入 `meta.fallback_from_date`；③ 早于全库首期记录 → 按该日期纯内存确定性计算返回（不写库，无 `fallback_from_date`）。
 
 | 参数 | 类型 | 默认值 | 约束与说明 |
@@ -273,13 +273,13 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 
 `GET /api/v1/words/random`（支持 `.ext` 后缀与全部 8 种格式）
 
-在无锁内存快照中完成多维过滤与 Partial Fisher-Yates 无放回抽样后单次按主键回表；匹配项少于 `count` 时返回全部匹配项（无匹配返回 `[]` 并省略 `meta.count`）。
+在无锁内存快照中完成多维过滤与均匀无放回抽样后，于单个只读事务内按主键批量回表；匹配项少于 `count` 时返回全部匹配项（无匹配返回 `[]` 并省略 `meta.count`）。
 
 | 参数 | 类型 | 默认值 | 约束与说明 |
 | :--- | :--- | :--- | :--- |
-| `pool` | `string` | `core` | `core`（`is_daily_eligible = 1` 核心池，无核心词时回退全库）或 `all`（全词库）；重复传参或非法值返回 `400 Invalid Pool Parameter`。 |
+| `pool` | `string` | `core` | `core`（`is_daily_eligible = 1` 核心池，无核心词时回退全库）或 `all`（全词库）；传空串、重复传参或非法值返回 `400 Invalid Pool Parameter`。 |
 | `count` | `int` | `1` | 抽样上限 `1–50`（越界返回 `400 Invalid Count Parameter`）。 |
-| `seed` | `string` | 空（真随机） | 非空时以 `SHA-256(seed)` 驱动 `ChaCha8` 确定性抽样（同 `dataset_version`、`pool` 与筛选参数下可复现，开启 `max-age=86400` 与强 `ETag`）。 |
+| `seed` | `string` | 空（真随机） | 去首尾空白后非空时以 `SHA-256(seed)` 驱动 `ChaCha8` 确定性抽样（同 `dataset_version`、`pool` 与筛选参数下可复现，开启 `max-age=86400` 与强 `ETag`）。 |
 | `cefr` | `string` | 不过滤 | 逗号分隔 `A1,A2,B1,B2,C1,C2`（大小写不敏感；非法值返回 `400 Invalid CEFR Parameter`）。 |
 | `pos` | `string` | 不过滤 | 逗号分隔 `n,v,adj,adv,prep,pron,conj,interj,phrase`（任一释义命中即匹配；非法值返回 `400 Invalid POS Parameter`）。 |
 | `tag` | `string` | 不过滤 | 逗号分隔考试或 NGSL 分层标签（如 `cet4,ielts,gre,ngsl,nawl,bsl`，OR 匹配）。 |
@@ -294,7 +294,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 | 参数 | 类型 | 默认值 | 约束与说明 |
 | :--- | :--- | :--- | :--- |
 | `count` | `int` | `1` | 抽样上限 `1–20`（越界返回 `400 Invalid Count Parameter`）。 |
-| `seed` | `string` | 空（真随机） | 非空时启用 `ChaCha8` 确定性抽样，返回 `Cache-Control: public, max-age=86400` 与强 `ETag`。 |
+| `seed` | `string` | 空（真随机） | 去首尾空白后非空时启用 `ChaCha8` 确定性抽样，返回 `Cache-Control: public, max-age=86400` 与强 `ETag`。 |
 | `category` | `string` | 不过滤 | 逗号分隔名言分类（可用枚举见 `/api/v1/meta` 的 `quote_categories`）。 |
 | `min_len` / `max_len` | `int` | `0` / `0` | 英文名言字符长度上下界 `0–1000`（`0` 不限；两界均正且 `min_len > max_len` 返回 `400 Invalid Length Range`）。 |
 | `format` / `theme` / `select` | 见第 2–3 节 | 见第 2–3 节 | 支持全部 8 种格式、`theme` 与 `select` 参数。 |
@@ -313,7 +313,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 
 ### 4.7 词典精确查词
 
-`GET /api/v1/dictionary/{word}`（支持 `.json` / `.txt` / `.md` / `.xml` / `.yaml` / `.svg` 后缀；不支持 `csv` 与 `js`）
+`GET /api/v1/dictionary/{word}`（支持 `json` / `text` / `markdown` / `xml` / `yaml` / `svg` 及其别名路径后缀；已识别但不支持的 `.csv` / `.js` / `.javascript` 后缀返回 `400 Unsupported Format`）
 
 - **匹配优先级**：先按 `words.word` 列的 `utf8mb4_bin` 区分大小写精确匹配（区分 `Polish` 与 `polish`）；未命中时回退至小写字母数字 `sw`（按 `collins DESC, id ASC` 取最优项）；仍未命中返回 `404 Word Not Found`。
 - **兼容别名**：`GET /api/v1/words/{word}` 行为一致但已标记 `deprecated: true`。因 `/api/v1/words/random[.<ext>]` 被随机抽词占用，**查询单词 `"random"` 必须使用 `/api/v1/dictionary/random`**。
@@ -328,7 +328,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 
 `GET /api/v1/meta`（支持 `.json` / `.yaml` 后缀；仅接受可选查询参数 `format`）
 
-直接从内存快照返回服务版本 `version`、词库版本 `dataset_version`、词条/例句/名言计数、更新时间 `updated_at`、服务器本地日期与时区偏移、8 种格式列表、9 项开源语料致谢 `attributions` 及四组筛选项分布（零计数项省略：**`cefr_levels` 按等级名 `A1`–`C2` 升序排列**；`pos_list`、`tags`、`quote_categories` 按 `count` 降序、同计数按 `name` 升序排列）。已初始化的空快照仍返回 `200 OK`；仅快照指针尚未初始化时返回 `503 Snapshot Not Ready`。
+直接从内存快照返回服务标识 `service`（`"open-daily-english"`）、版本 `version`、词库版本 `dataset_version`、词条/例句/名言计数、更新时间 `updated_at`（不可用时为空串 `""`）、服务器本地日期与时区偏移、8 种格式列表、9 项开源语料致谢 `attributions` 及四组筛选项分布（零计数项省略：**`cefr_levels` 按等级名 `A1`–`C2` 升序排列**；其余按 `count` 降序、同计数 `name` 升序排列）。已初始化的空快照仍返回 `200 OK`；仅快照指针尚未初始化时返回 `503 Snapshot Not Ready`。
 
 首次启动的后台 `bootstrap` 上游导入完成后会立即触发内存快照热切换；手动执行 `ode-etl` 发布新版本后，API 会在下一个 `lexicon.reload_poll_interval` 周期自动重载（详见 [ETL 行为参考](etl.md#8-启动引导指纹与恢复)）。
 
@@ -340,7 +340,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 
 | 参数 | 类型 | 默认值 | 约束与说明 |
 | :--- | :--- | :--- | :--- |
-| `range` | `string` | `7d` | 统计时间窗口，仅影响 `data.usage.summary`；未知值或重复传参返回 `400 Invalid Range Parameter`。 |
+| `range` | `string` | `7d` | 统计时间窗口，仅影响 `data.usage.summary`；传空串、未知值或重复传参返回 `400 Invalid Range Parameter`。 |
 | `format` | `string` | `json` | `json` \| `yaml`（及其别名 `yml`）。 |
 
 #### 12 个 `range` 窗口与同进度环比基线
@@ -348,19 +348,19 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 | `range` | 类型 | `granularity` | `series` 桶数与区间 | 同进度环比基线（`previous_start` – `previous_end`） |
 | :--- | :--- | :--- | :--- | :--- |
 | `24h` / `3d` | 滚动窗口 | `hour` | 最近 `24` / `72` 个本地整点小时桶（含当前小时） | 前推 `24` / `72` 小时等长区间，末小时按当前小时已过比例线性折算。 |
-| `today` | 日历窗口 | `hour` | 今日 `00:00` 至当前整点小时桶（`1–24` 点） | 昨日 `00:00` 至昨日同一本地时刻（由天桶 `hour_of_day` 累加完整小时并折算末小时）。 |
+| `today` | 日历窗口 | `hour` | 今日 `00:00` 至当前整点（常规 `1–24` 个小时桶，夏令时回拨日最多 `25` 个） | 昨日 `00:00` 至昨日同一本地时刻（由天桶 `hour_of_day` 累加完整小时并折算末小时）。 |
 | `7d` / `14d` / `30d` / `90d` / `180d` / `1y` | 滚动窗口 | `day` | 最近 `7` / `14` / `30` / `90` / `180` / `365` 个本地自然日（含今日） | 前推相同自然日数的上一周期，末日截断至与今日相同的本地时刻。 |
-| `week` | 日历窗口 | `day` | 本周一（ISO）至今日（`1–7` 点） | 上周一至上周同星期几的同一本地时刻。 |
-| `month` | 日历窗口 | `day` | 本月 `1` 日至今日（`1–31` 点） | 上月 `1` 日至上月同日同一时刻（上月无该日如 3 月 31 日对比 2 月时取整个上月）。 |
-| `year` | 日历窗口 | `day` | 本年 `1` 月 `1` 日至今日（`1–366` 点） | 去年 `1` 月 `1` 日至去年同月同日同一时刻（闰年 2 月 29 日对比平年取至 2 月 28 日全天）。 |
+| `week` | 日历窗口 | `day` | 本周一（ISO）至今日（`1–7` 个天桶） | 上周一至上周同星期几的同一本地时刻。 |
+| `month` | 日历窗口 | `day` | 本月 `1` 日至今日（`1–31` 个天桶） | 上月 `1` 日至上月同日同一时刻（上月无该日如 3 月 31 日对比 2 月时取整个上月）。 |
+| `year` | 日历窗口 | `day` | 本年 `1` 月 `1` 日至今日（`1–366` 个天桶） | 去年 `1` 月 `1` 日至去年同月同日同一时刻（闰年 2 月 29 日对比平年取至 2 月 28 日全天）。 |
 
 #### 统计口径、持久化状态与防刷阈值
 
 - **采集范围与隐私**：仅统计到达 Go 的 `2xx` `GET` 业务响应，归入 7 个端点名（`daily`, `daily_history`, `daily_calendar`, `random_words`, `random_quotes`, `dictionary_search`, `dictionary_lookup`）。`HEAD`、`304`、`4xx`/`5xx`、探针、`/metrics`、`/api/v1/meta` 与 `/api/v1/stats` 自身均不计入；不存储 IP、User-Agent、请求 ID、原始路径或搜索词 `q`。
-- **未覆盖（`null`）与零流量（`0`）**：早于首次采集时间 `usage.since` 或保留下界（默认天桶 `400` 天、小时桶 `168` 小时）的桶 `count` 为 `null`，覆盖起点之后无请求的时段为 `0`；若对比周期起点早于有效覆盖起点，`previous_total_requests`、`previous_start`、`previous_end` 均为 `null`。
-- **持久化状态（`usage.persistence`）**：`"file"` 表示 `stats.data_file` 读写正常（启动遇到损坏或旧版 schema 文件时自动重命名隔离并保持 `"file"`）；`"memory"` 表示未配置持久化文件；`"degraded"` 表示文件不可读、隔离失败、高版本 schema 不兼容或原子刷盘失败而暂退回内存运行（后续刷盘成功后恢复 `"file"`）。`stats.enabled: false` 时 `usage.since` 与 `usage.summary` 均为 `null`。
-- **热门词容量**：单桶满时，按最低淘汰评分替换旧词，直到新词可放入桶中。新词承接淘汰评分，但公开计数从 1 次计起；榜单不计已淘汰的历史命中。
-- **热门榜门槛与确定性排序**：`hot_words`（仅统计命中真实核心池 `is_daily_eligible = 1` 的查词，核心池为空回退全库时不采集，且后台统计刷新时按当前快照核心池二次过滤，热重载后最多延迟一个 `refresh_interval` 生效）与 `hot_filters.{cefr,tags}`（结果非空的 `random_words` 筛选）均须在窗口内**跨 `>= 2` 个时间桶**且累计达到 **`hour` 窗口 `>= 3` 次、`day` 窗口 `>= 5` 次**，最多返回前 `10` 条。本接口所有分布数组（含 `corpus.cefr_levels`，区别于 `/api/v1/meta`）统一按 **`count` 降序、`name` 字典序升序**排列。
+- **未覆盖（`null`）与零流量（`0`）**：`usage.since` 为天级有效覆盖起点（首次采集整点与天桶保留下界中的较晚者，默认保留天桶 `400` 天、小时桶 `168` 小时；小时窗口另受小时桶保留下界及非整点偏移时区重启重置起点约束）。仅当**整桶结束时刻不晚于对应粒度的有效覆盖起点**时 `series[].count` 为 `null`，已有覆盖但无请求的桶为 `0`；若 `previous_start` 早于有效覆盖起点，`previous_total_requests`、`previous_start`、`previous_end` 均为 `null`。
+- **持久化状态（`usage.persistence`）**：`"file"` 表示 `stats.data_file` 读写正常（启动遇损坏或旧 schema 文件自动重命名隔离）；`"memory"` 表示未配置持久化文件；`"degraded"` 表示文件不可读、隔离失败、高版本 schema 不兼容或刷盘失败而暂存内存运行（后续刷盘成功后恢复 `"file"`）。`stats.enabled: false` 时 `usage.since` 与 `usage.summary` 均为 `null`。
+- **热门词容量**：单桶满时按最低淘汰评分替换旧词，新词承接淘汰评分以防单槽抖动，但公开计数从 `1` 次计起且不计已淘汰的历史命中。
+- **热门榜门槛与排序**：`hot_words`（仅统计命中真实核心池 `is_daily_eligible = 1` 的查词，全库回退时不采集，刷新时按当前快照核心池二次过滤）与 `hot_filters.{cefr,tags}`（结果非空的 `random_words` 筛选，其中 `tags` 仅统计 14 个内置考试/NGSL 白名单标签，其余计入 `dropped_total`）均须在窗口内**跨 `>= 2` 个时间桶**且累计达到 **`hour` 窗口 `>= 3` 次、`day` 窗口 `>= 5` 次**，最多返回前 `10` 条。本接口所有分布数组（含 `corpus.cefr_levels`，区别于 `/api/v1/meta`）统一按 **`count` 降序、`name` 字典序升序**排列。
 
 响应示例（`200 OK`，`application/json`）：
 
@@ -480,8 +480,8 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 ### 4.10 运维探针与指标
 
 - **`GET /livez`**：存活探针（忽略查询参数，不连库），固定返回 `200 OK` 与 `{"status":"ok"}`。
-- **`GET /readyz` · `GET /healthz`**（等价，忽略查询参数）：先校验内存词库快照（未初始化、版本为 `0`、词条或名言为空均返回 `503 Dataset Not Ready`），再执行 `2s` 超时且并发合并（结果复用 `1s`）的数据库探测（失败返回 `503 Database Unavailable`）；就绪返回 `{"status":"ok","version":"v0.2.0","dataset_version":42,"server_timezone":"Asia/Shanghai"}`。
-- **`GET /metrics`**：以 Prometheus `text/plain; version=0.0.4` 暴露 11 项指标（Nginx 网关固定返回 `404`，请抓取 `127.0.0.1:10621/metrics`）：
+- **`GET /readyz` · `GET /healthz`**（等价，忽略查询参数）：先校验内存词库快照（未初始化、版本为 `0`、词条或名言为空均返回 `503 Dataset Not Ready`），再执行 `min(2s, database.query_timeout)` 超时且并发合并（结果复用 `1s`）的数据库探测（失败返回 `503 Database Unavailable`）；就绪返回 `{"status":"ok","version":"v0.2.0","dataset_version":42,"server_timezone":"Asia/Shanghai"}`。
+- **`GET /metrics`**：以 Prometheus `text/plain; version=0.0.4` 暴露 11 项指标（忽略查询参数；Nginx 网关固定返回 `404`，请抓取 `127.0.0.1:10621/metrics`）：
 
 | 指标名 | 类型 | 说明 |
 | :--- | :--- | :--- |
@@ -501,8 +501,8 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 
 - **强 `ETag` 与 `304 Not Modified`**：所有非 `no-store` 的成功响应均对 `Content-Type + "\x00" + 渲染字节流` 计算 SHA-256 强 `ETag`（不同格式、投影或 `theme` 各自独立）。`If-None-Match`（支持多标签列表、剥离 `W/` 弱前缀比较及 `*`）命中时返回无消息体的 `304 Not Modified`，保留 `ETag`、`Cache-Control`、`Vary: Accept, Accept-Encoding` 并移除 `Content-Type`，且不计入 `/api/v1/stats`。
 - **双层客户端速率限制**：
-  1. **前置 Nginx 网关（默认启用）**：词典模糊搜索（精确路径 `/api/v1/dictionary`）单 IP `5 req/s`、突发 `10`；精确查词 `/api/v1/dictionary/{word}` 与其余 `/api/*`、`/livez`、`/readyz`、`/healthz` 共用单 IP `25 req/s`、突发 `50`。两档均使用 `nodelay`；超限返回 `429`（`Retry-After: 1`，`detail: "rate limit exceeded at gateway; respect Retry-After"`）。
-  2. **Go 应用层令牌桶（默认关闭）**：直连暴露 `api-server` 时可设 `security.rate_limit.enabled: true`（默认 `25 req/s`、突发 `50`，探针与 `/metrics` 豁免）。IPv4 按地址、IPv6 按 `/64` 共享令牌桶；最多存放 8192 个桶，桶满时仅在最久未使用的桶已完全回满后接受新客户端。信任代理的 `X-Forwarded-For` 从右往左检查最多 4 KiB、32 个完整跳点；超限返回 `Retry-After` 与 `detail: "rate limit exceeded; respect Retry-After"`。
+  1. **前置 Nginx 网关（默认启用，反代前执行，含 `OPTIONS` 与非法方法）**：模糊搜索（精确路径 `/api/v1/dictionary`）单 IP `5 req/s`、突发 `10`；精确查词 `/api/v1/dictionary/{word}` 与其余 `/api/*`、`/livez`、`/readyz`、`/healthz` 共用单 IP `25 req/s`、突发 `50`（均设 `nodelay`）。超限返回 `429`（`Retry-After: 1`，`detail: "rate limit exceeded at gateway; respect Retry-After"`）。
+  2. **Go 应用层令牌桶（默认关闭）**：直连暴露 `api-server` 时可设 `security.rate_limit.enabled: true`（默认 `25 req/s`、突发 `50`；探针、`/metrics`、`OPTIONS` 与 `405` 豁免）。IPv4 按单地址、IPv6 按 `/64` 共享令牌桶（上限 8192 个桶，满容时仅驱逐已回满的最久未使用桶）；可信代理 `X-Forwarded-For` 从右往左最多解析 4 KiB、32 个完整跳点。超限返回 `Retry-After` 与 `detail: "rate limit exceeded; respect Retry-After"`。
 
 ## 6. 错误处理（RFC 9457）
 
@@ -521,7 +521,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 
 | HTTP 状态码 | 稳定 `title` 字面量 | 触发条件 |
 | :--- | :--- | :--- |
-| `400` | `Invalid Query Parameter` | 查询字符串编码不合法，或传入端点白名单外的查询参数名（含 `/api/v1/dictionary` 传 `format`），或 `q`（去除首尾空白后字符数 `> 64` 或 ASCII 字母数 `< 3`）/ `limit`（非 `1–20` 整数）不合法。 |
+| `400` | `Invalid Query Parameter` | 查询字符串编码不合法（含未编码 `;`），或传入端点白名单外的查询参数名（含 `/api/v1/dictionary` 传 `format`），或 `q`（去除首尾空白后字符数 `> 64` 或 ASCII 字母数 `< 3`）/ `limit`（非 `1–20` 整数）不合法。 |
 | `400` | `Unsupported Format` | 路径后缀或非空 `?format=` 无法识别，或不被当前端点支持（如对 `/api/v1/stats` 请求 `csv`）。 |
 | `400` | `Invalid Projection Parameter` | `include` 含未知字段名、`ipa_variant` 非 `us\|uk\|both`，或 `examples` 非布尔/`0`/`1`。 |
 | `400` | `Invalid Date Format` | `/api/v1/daily` 的 `date` 不符合 `YYYY-MM-DD`。 |
