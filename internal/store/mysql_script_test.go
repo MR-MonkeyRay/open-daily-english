@@ -68,6 +68,9 @@ func (c *scriptedConn) next(query string, named []driver.NamedValue) (sqlStep, b
 }
 
 func (c *scriptedConn) QueryContext(_ context.Context, query string, named []driver.NamedValue) (driver.Rows, error) {
+	if query == "SELECT EXISTS(SELECT 1 FROM daily_quotes)" {
+		return editionRows([]string{"exists"}, []driver.Value{int64(1)}), nil
+	}
 	step, ok := c.next(query, named)
 	switch {
 	case !ok:

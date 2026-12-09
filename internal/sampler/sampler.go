@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 )
@@ -83,21 +84,24 @@ type QuoteFilter struct {
 	MaxLen     int
 }
 
+var nextPublicationID atomic.Uint64
+
 // Snapshot is an immutable read-only index swapped atomically via atomic.Pointer.
 type Snapshot struct {
-	Version      uint64
-	WordCount    int
-	ExampleCount int
-	QuoteCount   int
-	UpdatedAt    string
-	words        []wordIndexEntry
-	coreIndexes  []uint32
-	cefrNames    []string
-	ngslNames    []string
-	tagIDs       []uint32
-	tagNames     []string
-	AllWordIDs   []uint32
-	DailyWordIDs []uint32
+	publicationID uint64
+	Version       uint64
+	WordCount     int
+	ExampleCount  int
+	QuoteCount    int
+	UpdatedAt     string
+	words         []wordIndexEntry
+	coreIndexes   []uint32
+	cefrNames     []string
+	ngslNames     []string
+	tagIDs        []uint32
+	tagNames      []string
+	AllWordIDs    []uint32
+	DailyWordIDs  []uint32
 	// DailyPoolFallback is true when no word is daily-eligible and core
 	// sampling therefore falls back to all words. A corpus whose words are all
 	// eligible has a real core pool equal to the whole corpus.
@@ -240,6 +244,7 @@ func (b *WordIndexBuilder) Snapshot(
 ) *Snapshot {
 	s := b.index
 	s.Version = version
+	s.publicationID = nextPublicationID.Add(1)
 	s.WordCount = wordCount
 	s.ExampleCount = exampleCount
 	s.QuoteCount = quoteCount
@@ -279,6 +284,14 @@ func (b *WordIndexBuilder) Snapshot(
 	s.AllQuoteIDs = allQuoteIDs
 	s.QuoteCatStats = sortedTagStats(catCounts, false)
 	return s
+}
+
+// PublicationID identifies this in-process snapshot, even when database versions repeat.
+func (s *Snapshot) PublicationID() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.publicationID
 }
 
 // IsCoreWordID reports whether id belongs to the real daily-eligible core pool.

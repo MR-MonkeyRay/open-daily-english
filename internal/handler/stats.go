@@ -64,9 +64,9 @@ type statsState struct {
 }
 
 type statsBodyCache struct {
-	generation uint64
-	snapshot   *sampler.Snapshot
-	entries    map[statsRepresentation]encodedResponse // At most 12 ranges × 2 formats.
+	generation    uint64
+	publicationID uint64
+	entries       map[statsRepresentation]encodedResponse // At most 12 ranges × 2 formats.
 }
 
 // RunStatsRefresher publishes stats once at startup, then on the configured
@@ -185,15 +185,18 @@ func (a *API) encodedStats(key statsRepresentation) (encodedResponse, *sampler.S
 	} else {
 		state.bootstrap = nil
 	}
-	if state.cache.snapshot != snap || state.cache.generation != view.generation {
-		state.cache = statsBodyCache{
-			generation: view.generation,
-			snapshot:   snap,
-			entries:    make(map[statsRepresentation]encodedResponse),
+	publicationID := snap.PublicationID()
+	if publicationID != 0 {
+		if state.cache.publicationID != publicationID || state.cache.generation != view.generation {
+			state.cache = statsBodyCache{
+				generation:    view.generation,
+				publicationID: publicationID,
+				entries:       make(map[statsRepresentation]encodedResponse),
+			}
 		}
-	}
-	if encoded, ok := state.cache.entries[key]; ok {
-		return encoded, snap, nil
+		if encoded, ok := state.cache.entries[key]; ok {
+			return encoded, snap, nil
+		}
 	}
 	usage := view.usage
 	usage.Summary = view.summaries[key.rangeIndex]
@@ -203,7 +206,7 @@ func (a *API) encodedStats(key statsRepresentation) (encodedResponse, *sampler.S
 		Meta: a.buildMeta(usage.GeneratedAt, snap.Version, 0, "", ""),
 	}
 	encoded, err := encodeResponse(key.format, env, formatter.Options{})
-	if err == nil {
+	if err == nil && publicationID != 0 {
 		state.cache.entries[key] = encoded
 	}
 	return encoded, snap, err
