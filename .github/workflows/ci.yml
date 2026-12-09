@@ -96,7 +96,8 @@ jobs:
       - name: Run API live database integration tests
         env:
           TEST_MYSQL_PORT: '3306'
-        run: go test -v -race -count=1 ./cmd/api-server ./internal/handler ./internal/store
+        # -p 1: the handler suite bumps dataset_meta.version on the shared seeded database, so packages must not run in parallel.
+        run: go test -v -race -p 1 -count=1 ./cmd/api-server ./internal/handler ./internal/store
 
       - name: Verify corpus reads block atomic renames
         env:
