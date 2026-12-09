@@ -200,10 +200,10 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 
 | 配置键 | 默认值（代码 / 样例） | 校验范围与说明 |
 | :--- | :--- | :--- |
-| `server.host` / `server.port` | `"0.0.0.0"` / `10621`（样例 `"127.0.0.1"`） | 监听地址与端口（`1–65535`）；本机 Nginx 反代时请绑定 `127.0.0.1`，若改为 `0.0.0.0` 直连暴露则须开启 `security.rate_limit`。 |
+| `server.host` / `server.port` | `"127.0.0.1"` / `10621` | 监听地址与端口（`1–65535`）；本机 Nginx 反代时请绑定 `127.0.0.1`，若改为 `0.0.0.0` 直连暴露则须开启 `security.rate_limit`。 |
 | `server.timezone` | `""`（沿用进程时区，容器 `TZ=Asia/Shanghai`） | 显式设置时须为有效 IANA 时区名；决定零点切日、`today`/`week`/`month`/`year` 统计边界与未来日期校验。 |
 | `server.read_header_timeout` / `read_timeout` / `write_timeout` | `5s` / `10s` / `15s` | 三个 HTTP 读写超时均须为正时长（`> 0`）。 |
-| `server.idle_timeout` / `shutdown_timeout` | `60s` / `8s` | 空闲长连接超时与优雅停机 HTTP 排空上限（排空后另有最长 `3s` 统计刷盘）。 |
+| `server.idle_timeout` / `shutdown_timeout` | `60s` / `8s` | 空闲长连接超时与优雅停机 HTTP 排空上限（须为正时长；排空后另有最长 `3s` 统计刷盘）。 |
 | `database.*` | `127.0.0.1:3306` / `open_daily_english` | 使用 `ode_api_ro` 账号；连接池默认 `max_open_conns: 30`（`>=1`）、`max_idle_conns: 10`（`>=0`）、`conn_max_lifetime: 15m`（`<=0` 时重置为 `15m`）、建连/读/写超时各 `5s`。 |
 | `database.query_timeout` | `5s` | 单次 HTTP 请求的数据库总预算（含连接池等待），须为正且小于 `server.write_timeout`。 |
 | `bootstrap.enabled` / `mode` | `true` / `"full"` | 启动时调用 `ode-etl` 建表、迁移并在 `version == 0` 时导入种子；随后按 `mode`（`seed` \| `incremental` \| `full`）后台同步上游（`seed` 或写配置缺失时跳过后台导入）。 |

@@ -472,3 +472,16 @@ func TestDatabaseQueryTimeout(t *testing.T) {
 		})
 	}
 }
+
+func TestServerDefaultsAndShutdownTimeout(t *testing.T) {
+	if got := config.Default().Server.Host; got != "127.0.0.1" {
+		t.Errorf("default host = %q, want loopback", got)
+	}
+	for _, timeout := range []time.Duration{0, -time.Second} {
+		cfg := config.Default()
+		cfg.Server.ShutdownTimeout = timeout
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "server.shutdown_timeout") {
+			t.Errorf("shutdown timeout %v: validation error = %v", timeout, err)
+		}
+	}
+}

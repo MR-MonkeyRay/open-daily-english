@@ -25,7 +25,7 @@
 
 - **Base URL**：默认经前置网关 `http://localhost:10620` 访问（直连 Go 进程为 `http://127.0.0.1:10621`）；业务端点统一挂载于 `/api/v1`。
 - **零鉴权只读**：无需任何凭据。仅支持 `GET`、`HEAD` 与 `OPTIONS`（`204 No Content`）；其他方法返回 `405 Method Not Allowed`（带 `Allow: GET, HEAD, OPTIONS`）。
-- **查询参数白名单**：各业务端点仅接受文档声明的区分大小写参数名；传入未知参数名统一返回 `400 Invalid Query Parameter`。
+- **查询参数白名单**：各业务端点仅接受文档声明的区分大小写参数名；传入未知参数名或无效查询编码统一返回 `400 Invalid Query Parameter`。
 - **编码与时区基准**：所有文本响应采用 `UTF-8`。自然日切分、未来日期/月份拦截、`next_rollover_in_sec` 与统计窗口边界均以 `server.timezone`（缺省沿用进程时区，容器默认 `Asia/Shanghai`）为准。
 
 Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错误）中下发以下通用头；前置 Nginx 直接拦截生成的 `429` 则携带 `Retry-After: 1`、`X-Request-ID`、CORS 暴露头及继承的安全头（`X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`）：
@@ -520,7 +520,7 @@ Go `api-server` 在所有响应（含非预检请求、探针与 `4xx`/`5xx` 错
 
 | HTTP 状态码 | 稳定 `title` 字面量 | 触发条件 |
 | :--- | :--- | :--- |
-| `400` | `Invalid Query Parameter` | 传入端点白名单外的查询参数名（含 `/api/v1/dictionary` 传 `format`），或 `q`（去除首尾空白后字符数 `> 64` 或 ASCII 字母数 `< 3`）/ `limit`（非 `1–20` 整数）不合法。 |
+| `400` | `Invalid Query Parameter` | 查询字符串编码不合法，或传入端点白名单外的查询参数名（含 `/api/v1/dictionary` 传 `format`），或 `q`（去除首尾空白后字符数 `> 64` 或 ASCII 字母数 `< 3`）/ `limit`（非 `1–20` 整数）不合法。 |
 | `400` | `Unsupported Format` | 路径后缀或非空 `?format=` 无法识别，或不被当前端点支持（如对 `/api/v1/stats` 请求 `csv`）。 |
 | `400` | `Invalid Projection Parameter` | `include` 含未知字段名、`ipa_variant` 非 `us\|uk\|both`，或 `examples` 非布尔/`0`/`1`。 |
 | `400` | `Invalid Date Format` | `/api/v1/daily` 的 `date` 不符合 `YYYY-MM-DD`。 |

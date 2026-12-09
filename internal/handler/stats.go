@@ -125,7 +125,7 @@ func (a *API) buildStatsView(lexiconSnapshot *sampler.Snapshot) *statsView {
 }
 
 func (a *API) handleStats(w http.ResponseWriter, r *http.Request) {
-	query := r.URL.Query()
+	query := requestQuery(r)
 	if err := validateAllowedParams(query, "range", "format"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
@@ -144,7 +144,7 @@ func (a *API) handleStats(w http.ResponseWriter, r *http.Request) {
 			"range must be one of: "+strings.Join(statsRanges[:], ", "))
 		return
 	}
-	format, err := formatter.Resolve(r, pathExtFromContext(r), metaFmtSet)
+	format, err := formatter.Resolve(r, query.Get("format"), pathExtFromContext(r), metaFmtSet)
 	if err != nil {
 		writeNegotiationProblem(w, err)
 		return

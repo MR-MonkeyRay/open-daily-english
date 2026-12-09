@@ -84,10 +84,10 @@ func Normalize(raw string) (string, bool) {
 //
 // Resolve returns ErrUnsupportedFormat on invalid explicit format parameters and
 // ErrNotAcceptable when an explicit Accept header matches none of allowed.
-func Resolve(r *http.Request, pathExt string, allowed map[string]bool) (string, error) {
+func Resolve(r *http.Request, queryFormat, pathExt string, allowed map[string]bool) (string, error) {
 	explicit := pathExt
 	if explicit == "" {
-		explicit = r.URL.Query().Get("format")
+		explicit = queryFormat
 	}
 	if explicit != "" {
 		f, ok := Normalize(explicit)
@@ -97,7 +97,13 @@ func Resolve(r *http.Request, pathExt string, allowed map[string]bool) (string, 
 		return f, nil
 	}
 
-	accept := strings.TrimSpace(r.Header.Get("Accept"))
+	var accepts []string
+	for _, field := range r.Header.Values("Accept") {
+		if strings.TrimSpace(field) != "" {
+			accepts = append(accepts, field)
+		}
+	}
+	accept := strings.Join(accepts, ",")
 	if accept == "" {
 		return FormatJSON, nil
 	}

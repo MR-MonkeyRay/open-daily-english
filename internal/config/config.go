@@ -94,7 +94,7 @@ type Config struct {
 func Default() Config {
 	return Config{
 		Server: ServerConfig{
-			Host:              "0.0.0.0",
+			Host:              "127.0.0.1",
 			Port:              DefaultAPIPort,
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       10 * time.Second,
@@ -229,6 +229,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Server.ReadHeaderTimeout <= 0 || c.Server.ReadTimeout <= 0 || c.Server.WriteTimeout <= 0 {
 		return errors.New("server HTTP timeouts must be positive durations")
+	}
+	if c.Server.ShutdownTimeout <= 0 {
+		return errors.New("server.shutdown_timeout must be a positive duration")
 	}
 	if c.Database.QueryTimeout <= 0 || c.Database.QueryTimeout >= c.Server.WriteTimeout {
 		return errors.New("database.query_timeout must be positive and less than server.write_timeout")

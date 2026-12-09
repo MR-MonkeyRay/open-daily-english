@@ -1327,3 +1327,20 @@ func TestDailyHistoryUsesOneQueryBudget(t *testing.T) {
 		}
 	})
 }
+
+func TestMalformedQueryReturnsProblem(t *testing.T) {
+	s := newMemStore()
+	mux := handler.New(s, memSnapProvider{snap: buildMemSnapshot()}, fakeClock{tz: "UTC"}, handler.Options{}).Routes()
+	for _, path := range []string{
+		"/api/v1/words/random?count=%ZZ",
+		"/api/v1/daily.svg?format=%ZZ",
+		"/api/v1/stats?range=7d&%ZZ",
+		"/api/v1/dictionary/serendipity?examples=no%ZZ",
+		"/api/v1/meta?format=json;other=yes",
+	} {
+		checkProblem(t, get(mux, path), http.StatusBadRequest, "Invalid Query Parameter", "malformed query string")
+	}
+	if s.storeCalls.Load() != 0 {
+		t.Errorf("malformed requests called the store %d times", s.storeCalls.Load())
+	}
+}

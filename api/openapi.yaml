@@ -7,7 +7,7 @@ info:
     The Go API accepts GET and HEAD, returns 204 for OPTIONS (CORS preflight),
     and returns 405 with `Allow: GET, HEAD, OPTIONS` for other methods. Nginx can throttle requests before they
     reach Go, including requests that would return 204 or 405.
-    Go business endpoints reject unknown query parameter names. They prefer the
+    Go business endpoints reject malformed query strings or unknown parameter names. They prefer the
     path format suffix over a nonempty `?format=`, then consult `Accept`.
     A missing or blank `Accept` defaults to JSON when neither override applies.
     Format values are case-insensitive and allow a leading dot (e.g. `.YML`).

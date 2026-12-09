@@ -28,6 +28,13 @@ type ctxKey string
 
 const pathExtKey ctxKey = "ode_path_ext"
 
+const queryParamsKey ctxKey = "ode_query_params"
+
+func requestQuery(r *http.Request) url.Values {
+	params, _ := r.Context().Value(queryParamsKey).(url.Values)
+	return params
+}
+
 // LicenseNotice summarizes upstream open-license corpus attributions in response metadata.
 const LicenseNotice = "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
 
@@ -227,12 +234,12 @@ func (a *API) handleReadyz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
-	query := r.URL.Query()
+	query := requestQuery(r)
 	if err := validateAllowedParams(query, "format"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
 	}
-	format, err := formatter.Resolve(r, pathExtFromContext(r), metaFmtSet)
+	format, err := formatter.Resolve(r, query.Get("format"), pathExtFromContext(r), metaFmtSet)
 	if err != nil {
 		writeNegotiationProblem(w, err)
 		return
@@ -283,12 +290,12 @@ func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleDaily(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
-	query := r.URL.Query()
+	query := requestQuery(r)
 	if err := validateAllowedParams(query, "date", "include", "ipa_variant", "format", "theme", "select", "examples"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
 	}
-	format, err := formatter.Resolve(r, pathExtFromContext(r), allFormatsSet)
+	format, err := formatter.Resolve(r, query.Get("format"), pathExtFromContext(r), allFormatsSet)
 	if err != nil {
 		writeNegotiationProblem(w, err)
 		return
@@ -350,12 +357,12 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request, snap *sampler.
 }
 
 func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
-	query := r.URL.Query()
+	query := requestQuery(r)
 	if err := validateAllowedParams(query, "days", "before", "format"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
 	}
-	format, err := formatter.Resolve(r, pathExtFromContext(r), historyFmtSet)
+	format, err := formatter.Resolve(r, query.Get("format"), pathExtFromContext(r), historyFmtSet)
 	if err != nil {
 		writeNegotiationProblem(w, err)
 		return
@@ -397,12 +404,12 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request, snap *s
 }
 
 func (a *API) handleDailyCalendar(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
-	query := r.URL.Query()
+	query := requestQuery(r)
 	if err := validateAllowedParams(query, "month", "format"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
 	}
-	format, err := formatter.Resolve(r, pathExtFromContext(r), calendarFmtSet)
+	format, err := formatter.Resolve(r, query.Get("format"), pathExtFromContext(r), calendarFmtSet)
 	if err != nil {
 		writeNegotiationProblem(w, err)
 		return
@@ -450,7 +457,7 @@ func (a *API) warmUpToday(r *http.Request, today string, snap *sampler.Snapshot,
 }
 
 func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
-	query := r.URL.Query()
+	query := requestQuery(r)
 	if err := validateAllowedParams(
 		query,
 		"pool", "count", "seed", "cefr", "tag", "pos", "diff",
@@ -460,7 +467,7 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request, snap *sa
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
 	}
-	format, err := formatter.Resolve(r, pathExtFromContext(r), allFormatsSet)
+	format, err := formatter.Resolve(r, query.Get("format"), pathExtFromContext(r), allFormatsSet)
 	if err != nil {
 		writeNegotiationProblem(w, err)
 		return
@@ -559,12 +566,12 @@ func (a *API) handleRandomWords(w http.ResponseWriter, r *http.Request, snap *sa
 }
 
 func (a *API) handleRandomQuotes(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
-	query := r.URL.Query()
+	query := requestQuery(r)
 	if err := validateAllowedParams(query, "count", "seed", "category", "min_len", "max_len", "format", "theme", "select"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
 	}
-	format, err := formatter.Resolve(r, pathExtFromContext(r), allFormatsSet)
+	format, err := formatter.Resolve(r, query.Get("format"), pathExtFromContext(r), allFormatsSet)
 	if err != nil {
 		writeNegotiationProblem(w, err)
 		return
@@ -633,12 +640,12 @@ func countASCIILetters(s string) int {
 }
 
 func (a *API) handleWordSearch(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
-	query := r.URL.Query()
+	query := requestQuery(r)
 	if err := validateAllowedParams(query, "q", "limit", "ipa_variant"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
 	}
-	format, err := formatter.Resolve(r, "", searchFmtSet)
+	format, err := formatter.Resolve(r, query.Get("format"), "", searchFmtSet)
 	if err != nil {
 		writeNegotiationProblem(w, err)
 		return
@@ -689,7 +696,7 @@ func (a *API) handleWordSearch(w http.ResponseWriter, r *http.Request, snap *sam
 }
 
 func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
-	query := r.URL.Query()
+	query := requestQuery(r)
 	if err := validateAllowedParams(query, "include", "examples", "ipa_variant", "format", "theme"); err != nil {
 		formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", err.Error())
 		return
@@ -704,7 +711,7 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request, snap *sam
 		}
 	}
 
-	format, err := formatter.Resolve(r, ext, wordFmtSet)
+	format, err := formatter.Resolve(r, query.Get("format"), ext, wordFmtSet)
 	if err != nil {
 		writeNegotiationProblem(w, err)
 		return
@@ -757,7 +764,7 @@ func (a *API) buildMeta(now time.Time, ver uint64, count int, seed, fallback str
 // allowedMethods lists every method the API serves, for CORS preflight and 405 responses.
 const allowedMethods = "GET, HEAD, OPTIONS"
 
-func (a *API) serveRequest(w http.ResponseWriter, r *http.Request, clientIP string, next http.Handler) {
+func (a *API) serveRequest(w http.ResponseWriter, r *http.Request, clientIP string, mux *http.ServeMux) {
 	w.Header().Set("Access-Control-Allow-Origin", a.corsOrigin)
 	w.Header().Set("Access-Control-Allow-Methods", allowedMethods)
 	w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type, If-None-Match")
@@ -797,7 +804,18 @@ func (a *API) serveRequest(w http.ResponseWriter, r *http.Request, clientIP stri
 		}
 	}
 
-	next.ServeHTTP(w, r)
+	_, pattern := mux.Handler(r)
+	if strings.HasPrefix(pattern, "GET /api/v1/") {
+		params, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			formatter.WriteProblem(w, http.StatusBadRequest, "Invalid Query Parameter", "malformed query string")
+			return
+		}
+		// Preserve the request pointer so the observer can read ServeMux's
+		// matched pattern after dispatch.
+		*r = *r.WithContext(context.WithValue(r.Context(), queryParamsKey, params))
+	}
+	mux.ServeHTTP(w, r)
 }
 
 func withPathExtension(r *http.Request) *http.Request {

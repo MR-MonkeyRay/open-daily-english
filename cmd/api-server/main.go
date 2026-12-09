@@ -10,8 +10,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -47,6 +49,15 @@ func warnIfStatsMemoryOnly(cfg config.StatsConfig) {
 	if cfg.Enabled && cfg.DataFile == "" {
 		slog.Warn("Usage statistics are enabled without stats.data_file; counts are memory-only and will be lost on restart. Set stats.data_file to enable persistence.")
 	}
+}
+
+func warnIfNonLoopbackBind(cfg config.ServerConfig, rateLimitEnabled bool) {
+	addr, err := netip.ParseAddr(cfg.Host)
+	if strings.EqualFold(cfg.Host, "localhost") || err == nil && addr.Unmap().IsLoopback() {
+		return
+	}
+	slog.Warn("API bind is not loopback: /metrics and all routes are reachable without the gateway",
+		"listen_addr", cfg.ListenAddr(), "go_rate_limiter_enabled", rateLimitEnabled)
 }
 
 func run(ctx context.Context, args []string, stdout io.Writer) error {
@@ -201,6 +212,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			"rate_limit", cfg.Security.RateLimit.Enabled,
 			"reload_poll_interval", cfg.Lexicon.ReloadPollInterval.String(),
 		)
+		warnIfNonLoopbackBind(cfg.Server, cfg.Security.RateLimit.Enabled)
 		if serveErr := srv.ListenAndServe(); !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("http server: %w", serveErr)
 		}
