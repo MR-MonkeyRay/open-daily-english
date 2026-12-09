@@ -33,3 +33,6 @@ GRANT SELECT ON open_daily_english.* TO 'ode_api_ro'@'%';
 GRANT INSERT ON open_daily_english.daily_editions TO 'ode_api_ro'@'%';
 
 FLUSH PRIVILEGES;
+
+-- 可将上方 CREATE USER 与 GRANT 中的每一处 @'%' 替换为数据库实际看到的来源地址，
+-- 例如默认宿主机网络且数据库位于同一宿主机时用 @'127.0.0.1'。已有的 @'%' 账号须另行迁移并撤销。

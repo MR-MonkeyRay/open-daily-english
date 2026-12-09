@@ -234,6 +234,58 @@ jobs:
           docker build -f build/package/Dockerfile.api -t "$registry/api-server:$ODE_VERSION" .
           docker build -f build/package/Dockerfile.web -t "$registry/web-gateway:$ODE_VERSION" .
 
+      - name: Set up Trivy once for both images
+        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with:
+          version: v0.70.0
+
+      - name: Scan api-server image for fixable high and critical vulnerabilities
+        id: scan-api
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/mr-monkeyray/open-daily-english/api-server:${{ env.ODE_VERSION }}
+          scan-type: image
+          scanners: vuln
+          ignore-unfixed: 'true'
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          skip-setup-trivy: 'true'
+
+      - name: Scan web-gateway image for fixable high and critical vulnerabilities
+        if: success() || steps.scan-api.outcome == 'failure'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/mr-monkeyray/open-daily-english/web-gateway:${{ env.ODE_VERSION }}
+          scan-type: image
+          scanners: vuln
+          ignore-unfixed: 'true'
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          skip-setup-trivy: 'true'
+          cache: 'false'
+
+      - name: Verify gateway image files, ownership and permissions
+        working-directory: .
+        run: |
+          docker run --rm --entrypoint sh "ghcr.io/mr-monkeyray/open-daily-english/web-gateway:$ODE_VERSION" -eu -c '
+            # Check the entire served and configuration trees, not just entrypoints.
+            bad="$(find /usr/share/nginx/html /etc/nginx \
+              \( -type d ! -perm 0755 -o -type f ! -perm 0644 -o ! -user root -o ! -group root \) -print)"
+            if [ -n "$bad" ]; then
+              printf "%s\n" "$bad" >&2
+              exit 1
+            fi
+            for file in /usr/share/nginx/html/index.html /usr/share/nginx/html/openapi.yaml /etc/nginx/nginx.conf; do
+              test -r "$file"
+              test ! -w "$file"
+            done
+            for dir in /var/cache/nginx /var/log/nginx; do
+              test "$(stat -c "%u:%g" "$dir")" = "1000:1000"
+              test -w "$dir"
+            done
+            test -w /tmp
+          '
+
       - name: Verify ETL image files, ownership and permissions
         working-directory: .
         run: |
@@ -378,6 +430,13 @@ jobs:
           assert second.get("skipped") is True, second
           assert second["dataset_version"] == first_version, (first, second)
           PY
+
+      - name: Verify final usage statistics flush
+        run: |
+          set -euo pipefail
+          docker compose stop api-server
+          docker compose run --rm --no-deps --entrypoint cat api-server /var/lib/open-daily-english/stats.json |
+            python3 -c 'import json, sys; data = json.load(sys.stdin); assert data["schema_version"] == 1 and sum(hour["requests"][0][0] for hour in data["hours"].values()) >= 1'
 
       - name: Print Compose logs
         if: failure()
