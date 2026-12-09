@@ -64,6 +64,21 @@
 
     <main class="page-container">
       <h1 class="sr-only">{{ pageHeading }}</h1>
+      <div
+        v-if="showPreloadErrorBanner"
+        class="alert-banner preload-error-banner"
+        role="alert"
+      >
+        <AppIcon name="alert" :size="15" />
+        <span>{{ t('asyncView.preloadBanner') }}</span>
+        <button
+          type="button"
+          class="btn-link alert-retry"
+          @click="reloadPage"
+        >
+          {{ t('asyncView.reload') }}
+        </button>
+      </div>
       <Transition name="view-fade" mode="out-in" @after-leave="onViewAfterLeave">
         <!-- View 1: Today -->
         <section
@@ -607,7 +622,7 @@
         <!-- View 3: Public Statistics -->
         <StatsView
           v-else-if="activeView === 'stats'"
-          key="stats"
+          :key="asyncViews.viewKey('stats')"
           :initial-range="statsRange"
           @range-change="onStatsRangeChange"
           @lookup-word="onStatsLookupWord"
@@ -616,7 +631,7 @@
         />
 
         <!-- View 4: API Documentation -->
-        <DocsView v-else key="docs" />
+        <DocsView v-else :key="asyncViews.viewKey('docs')" />
       </Transition>
     </main>
 
@@ -656,18 +671,31 @@
 import {
   computed,
   defineAsyncComponent,
+  h,
   nextTick,
+  onErrorCaptured,
   onMounted,
   onUnmounted,
   reactive,
   ref,
   watch,
+  type Component,
+  type FunctionalComponent,
 } from 'vue';
 import AppIcon, {type IconName} from './components/AppIcon.vue';
+import AsyncViewError from './components/AsyncViewError.vue';
+import DocsSkeleton from './components/DocsSkeleton.vue';
 import EditionCalendar from './components/EditionCalendar.vue';
 import QuoteBox from './components/QuoteBox.vue';
+import StatsSkeleton from './components/stats/StatsSkeleton.vue';
 import WordCard from './components/WordCard.vue';
 import WordCardSkeleton from './components/WordCardSkeleton.vue';
+import {
+  ASYNC_VIEW_LOADING_DELAY_MS,
+  asyncViewRuntime,
+  useAsyncViewRecovery,
+  type AsyncViewId,
+} from './composables/async_view';
 import {translateThemeLabel, useI18n, type MessageKey} from './composables/i18n';
 import {useWordPrefetchQueue} from './composables/prefetch_queue';
 import {useTheme} from './composables/theme';
@@ -690,10 +718,6 @@ import {
   type StatsRange,
   type TagStat,
 } from './types';
-
-// Heavy tabs are lazily loaded so highlight.js and chart.js stay out of the main bundle.
-const StatsView = defineAsyncComponent(() => import('./components/StatsView.vue'));
-const DocsView = defineAsyncComponent(() => import('./components/DocsView.vue'));
 
 type ActiveView = 'today' | 'explore' | 'stats' | 'docs';
 type FilterKey = 'cefr' | 'pos' | 'tag' | 'ipaVariant';
@@ -832,6 +856,64 @@ const initialDate = readInitialDateFromUrl();
 const initialRoute = readInitialRouteFromUrl();
 const activeView = ref<ActiveView>(initialRoute.view);
 const statsRange = ref<StatsRange>(initialRoute.statsRange);
+
+const asyncViews = useAsyncViewRecovery();
+
+function reloadPage(): void {
+  asyncViewRuntime.reloadPage();
+}
+
+function createAsyncView(
+  view: AsyncViewId,
+  rawLoader: () => Promise<unknown>,
+  loadingComponent: Component,
+): Component {
+  const loadingFallback: FunctionalComponent = () => h(loadingComponent);
+  loadingFallback.inheritAttrs = false;
+
+  const errorFallback: FunctionalComponent = () =>
+    h(AsyncViewError, {
+      view,
+      isPreloadError: asyncViews.isPreloadError(view),
+      onRetry: () => asyncViews.retryView(view),
+      onReload: reloadPage,
+    });
+  errorFallback.inheritAttrs = false;
+
+  return defineAsyncComponent({
+    loader: asyncViews.wrapLoader(view, rawLoader),
+    loadingComponent: loadingFallback,
+    errorComponent: errorFallback,
+    delay: ASYNC_VIEW_LOADING_DELAY_MS,
+  });
+}
+
+// Heavy tabs are lazily loaded so highlight.js and chart.js stay out of the main bundle.
+const StatsView = createAsyncView(
+  'stats',
+  () => asyncViewRuntime.loadStatsView(),
+  StatsSkeleton,
+);
+const DocsView = createAsyncView(
+  'docs',
+  () => asyncViewRuntime.loadDocsView(),
+  DocsSkeleton,
+);
+
+const showPreloadErrorBanner = asyncViews.standalonePreloadError;
+
+watch(activeView, (next, prev) => {
+  if (prev !== next && (prev === 'stats' || prev === 'docs')) {
+    asyncViews.clearViewError(prev);
+  }
+});
+
+onErrorCaptured((err) => {
+  if (asyncViews.isManagedError(err)) {
+    return false;
+  }
+  return undefined;
+});
 
 const serviceMeta = ref<ServiceMeta | null>(null);
 const dailyEdition = ref<DailyEdition | null>(null);

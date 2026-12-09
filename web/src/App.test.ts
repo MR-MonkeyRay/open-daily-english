@@ -5,6 +5,7 @@
 import {flushPromises, mount, type VueWrapper} from '@vue/test-utils';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import App from './App.vue';
+import {asyncViewRuntime} from './composables/async_view';
 import {initLocalePreference, LOCALE_STORAGE_KEY} from './composables/i18n';
 import {clearStatsCache} from './composables/stats';
 import {initThemePreference, THEME_STORAGE_KEY} from './composables/theme';
@@ -2063,6 +2064,384 @@ describe('App.vue integration', () => {
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/quotes/random'))).toBe(false);
       wStatsPath.unmount();
+    });
+  });
+
+  describe('async view loading, error recovery, and vite:preloadError', () => {
+    const originalLoadStats = asyncViewRuntime.loadStatsView;
+    const originalLoadDocs = asyncViewRuntime.loadDocsView;
+    let reloadSpy: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      reloadSpy = vi.spyOn(asyncViewRuntime, 'reloadPage').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    function dispatchPreloadError(err = new Error('Failed to fetch dynamically imported module')): Event {
+      const ev = new Event('vite:preloadError', {cancelable: true}) as Event & {payload?: Error};
+      ev.payload = err;
+      window.dispatchEvent(ev);
+      return ev;
+    }
+
+    /** Mirrors Vite's `handlePreloadError`: dispatches `vite:preloadError` and rethrows unless prevented. */
+    function throwVitePreloadError(message: string): never {
+      const err = new Error(message);
+      const ev = dispatchPreloadError(err);
+      expect(ev.defaultPrevented).toBe(false);
+      throw err;
+    }
+
+    it('renders loading skeletons after the delay without leaking attrs, then mounts the resolved views', async () => {
+      let resolveStats!: (mod: unknown) => void;
+      let resolveDocs!: (mod: unknown) => void;
+      vi.spyOn(asyncViewRuntime, 'loadStatsView').mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveStats = resolve;
+          }),
+      );
+      vi.spyOn(asyncViewRuntime, 'loadDocsView').mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveDocs = resolve;
+          }),
+      );
+
+      const wrapper = mount(App);
+      await settle();
+
+      // Switch to Stats: skeleton is delayed (no flash before 150ms), then renders cleanly.
+      const statsNav = wrapper
+        .findAll('.primary-nav .nav-link')
+        .find((b) => b.text().trim() === '统计')!;
+      await statsNav.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.stats-skeleton').exists()).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(160);
+      await flushPromises();
+      const statsSkeleton = wrapper.find('.stats-skeleton');
+      expect(statsSkeleton.exists()).toBe(true);
+      expect(statsSkeleton.attributes('aria-busy')).toBe('true');
+      expect(statsSkeleton.attributes('initial-range')).toBeUndefined();
+
+      resolveStats(await originalLoadStats());
+      await settle();
+      expect(wrapper.find('.stats-stage').exists()).toBe(true);
+      expect(wrapper.find('.stats-kpi-value').text()).toBe('12,840');
+
+      // Switch to Docs: DocsSkeleton renders after delay, then resolves to real DocsView.
+      const docsNav = wrapper
+        .findAll('.primary-nav .nav-link')
+        .find((b) => b.text().trim() === '文档')!;
+      await docsNav.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.docs-skeleton').exists()).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(160);
+      await flushPromises();
+      const docsSkeleton = wrapper.find('.docs-skeleton');
+      expect(docsSkeleton.exists()).toBe(true);
+      expect(docsSkeleton.attributes('aria-busy')).toBe('true');
+      expect(docsSkeleton.attributes('aria-label')).toBe('正在加载接口文档');
+
+      resolveDocs(await originalLoadDocs());
+      await settle();
+      expect(wrapper.find('.docs-layout').exists()).toBe(true);
+      expect(wrapper.find('.docs-skeleton').exists()).toBe(false);
+
+      wrapper.unmount();
+    });
+
+    it('recovers StatsView and DocsView via Retry re-import, offers Reload, and updates locale live', async () => {
+      let statsAttempts = 0;
+      const statsSpy = vi.spyOn(asyncViewRuntime, 'loadStatsView').mockImplementation(async () => {
+        statsAttempts += 1;
+        if (statsAttempts === 1) {
+          throw new TypeError('Failed to fetch dynamically imported module');
+        }
+        return originalLoadStats();
+      });
+
+      let docsAttempts = 0;
+      const docsSpy = vi.spyOn(asyncViewRuntime, 'loadDocsView').mockImplementation(async () => {
+        docsAttempts += 1;
+        if (docsAttempts <= 2) {
+          throw new TypeError(`Offline attempt ${docsAttempts}`);
+        }
+        return originalLoadDocs();
+      });
+
+      const wrapper = mount(App);
+      await settle();
+
+      // Stats chunk fails on attempt 1.
+      await switchView(wrapper, '统计');
+      expect(statsSpy).toHaveBeenCalledTimes(1);
+      expect(reloadSpy).not.toHaveBeenCalled();
+
+      const errorCard = wrapper.find('.async-view-error[role="alert"]');
+      expect(errorCard.exists()).toBe(true);
+      expect(errorCard.attributes('error')).toBeUndefined();
+      expect(errorCard.text()).toContain('统计');
+      expect(errorCard.text()).toContain('重试');
+      expect(errorCard.text()).toContain('刷新页面');
+
+      // Toggling locale live-updates the error card copy and action buttons.
+      await wrapper.find('.locale-toggle-btn').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.async-view-error').text()).toContain('Stats');
+      expect(wrapper.find('.async-view-error').text()).toContain('Retry');
+      expect(wrapper.find('.async-view-error').text()).toContain('Reload page');
+
+      // Reload button calls location.reload wrapper.
+      await findButton(wrapper, 'Reload page').trigger('click');
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+
+      // Retry button triggers a fresh re-import and mounts the real StatsView.
+      await findButton(wrapper, 'Retry').trigger('click');
+      await settle();
+      expect(statsSpy).toHaveBeenCalledTimes(2);
+      expect(wrapper.find('.async-view-error').exists()).toBe(false);
+      expect(wrapper.find('.stats-stage').exists()).toBe(true);
+      expect(wrapper.find('.stats-kpi-value').text()).toBe('12,840');
+
+      // Switch back to zh-CN and test multi-retry recovery on DocsView.
+      await wrapper.find('.locale-toggle-btn').trigger('click');
+      await switchView(wrapper, '文档');
+      expect(docsSpy).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('.async-view-error[role="alert"]').text()).toContain('文档');
+
+      // First Retry still fails (attempt 2).
+      await findButton(wrapper, '重试').trigger('click');
+      await settle();
+      expect(docsSpy).toHaveBeenCalledTimes(2);
+      expect(wrapper.find('.async-view-error[role="alert"]').exists()).toBe(true);
+
+      // Second Retry succeeds (attempt 3) and mounts real DocsView.
+      await findButton(wrapper, '重试').trigger('click');
+      await settle();
+      expect(docsSpy).toHaveBeenCalledTimes(3);
+      expect(wrapper.find('.async-view-error').exists()).toBe(false);
+      expect(wrapper.find('.docs-layout').exists()).toBe(true);
+
+      wrapper.unmount();
+    });
+
+    it('leaves vite:preloadError uncancelled so Vite rejects into AsyncViewError and recovers via Retry or Reload', async () => {
+      let attempt = 0;
+      const statsSpy = vi.spyOn(asyncViewRuntime, 'loadStatsView').mockImplementation(async () => {
+        attempt += 1;
+        if (attempt === 1) {
+          throwVitePreloadError('Failed to fetch /assets/StatsView-stale.js');
+        }
+        if (attempt === 2) {
+          throwVitePreloadError('Unable to preload CSS for /assets/StatsView-stale.css');
+        }
+        return originalLoadStats();
+      });
+
+      const wrapper = mount(App);
+      await settle();
+
+      await switchView(wrapper, '统计');
+      expect(statsSpy).toHaveBeenCalledTimes(1);
+      expect(reloadSpy).not.toHaveBeenCalled();
+
+      // Renders stale-preload error card without a duplicate top banner.
+      expect(wrapper.find('.preload-error-banner').exists()).toBe(false);
+      const errorCard = wrapper.find('.async-view-error[role="alert"]');
+      expect(errorCard.exists()).toBe(true);
+      expect(errorCard.text()).toContain('资源已更新或失效');
+
+      // Reload remains offered and invokes reloadPage when clicked.
+      await findButton(wrapper, '刷新页面').trigger('click');
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+
+      // Retry #1 hits a CSS preload rejection: stays on stale-preload error state.
+      await findButton(wrapper, '重试').trigger('click');
+      await settle();
+      expect(statsSpy).toHaveBeenCalledTimes(2);
+      expect(wrapper.find('.stats-stage').exists()).toBe(false);
+      expect(wrapper.find('.async-view-error[role="alert"]').text()).toContain('资源已更新或失效');
+
+      // Retry #2 succeeds and mounts the real StatsView.
+      await findButton(wrapper, '重试').trigger('click');
+      await settle();
+      expect(statsSpy).toHaveBeenCalledTimes(3);
+      expect(wrapper.find('.async-view-error').exists()).toBe(false);
+      expect(wrapper.find('.stats-stage').exists()).toBe(true);
+      expect(wrapper.find('.stats-kpi-value').text()).toBe('12,840');
+
+      wrapper.unmount();
+    });
+
+    it('does not permanently poison async views after navigating away from a failed or in-flight load', async () => {
+      let statsAttempts = 0;
+      const statsSpy = vi.spyOn(asyncViewRuntime, 'loadStatsView').mockImplementation(async () => {
+        statsAttempts += 1;
+        if (statsAttempts === 1) {
+          throwVitePreloadError('Failed to fetch /assets/StatsView-stale.js');
+        }
+        return originalLoadStats();
+      });
+
+      let docsAttempts = 0;
+      let rejectFirstDocs!: (err: Error) => void;
+      const docsSpy = vi.spyOn(asyncViewRuntime, 'loadDocsView').mockImplementation(() => {
+        docsAttempts += 1;
+        if (docsAttempts === 1) {
+          return new Promise((resolve, reject) => {
+            void resolve;
+            rejectFirstDocs = reject;
+          });
+        }
+        return originalLoadDocs();
+      });
+
+      const wrapper = mount(App);
+      await settle();
+
+      // 1. Navigate away after Stats fails via vite:preloadError, then return.
+      await switchView(wrapper, '统计');
+      expect(statsSpy).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('.async-view-error[role="alert"]').exists()).toBe(true);
+
+      await switchView(wrapper, '今日');
+      expect(wrapper.find('.async-view-error').exists()).toBe(false);
+      expect(wrapper.find('.preload-error-banner').exists()).toBe(false);
+      expect(wrapper.find('.headword').text()).toBe('serendipity');
+
+      // Returning to Stats must re-invoke loader and recover cleanly.
+      await switchView(wrapper, '统计');
+      expect(statsSpy).toHaveBeenCalledTimes(2);
+      expect(wrapper.find('.async-view-error').exists()).toBe(false);
+      expect(wrapper.find('.stats-stage').exists()).toBe(true);
+
+      // 2. Navigate away while Docs load is still in flight; reject via vite:preloadError while unmounted; then return.
+      const docsNav = wrapper
+        .findAll('.primary-nav .nav-link')
+        .find((b) => b.text().trim() === '文档')!;
+      await docsNav.trigger('click');
+      await flushPromises();
+      expect(docsSpy).toHaveBeenCalledTimes(1);
+
+      await switchView(wrapper, '今日');
+      const docsErr = new Error('Failed to fetch /assets/DocsView-stale.js');
+      const ev = dispatchPreloadError(docsErr);
+      expect(ev.defaultPrevented).toBe(false);
+      rejectFirstDocs(docsErr);
+      await settle();
+      expect(wrapper.find('.preload-error-banner').exists()).toBe(false);
+      expect(wrapper.find('.headword').text()).toBe('serendipity');
+
+      // Returning to Docs must start a fresh attempt (not poisoned by the unmounted failure).
+      await switchView(wrapper, '文档');
+      expect(docsSpy).toHaveBeenCalledTimes(2);
+      expect(wrapper.find('.async-view-error').exists()).toBe(false);
+      expect(wrapper.find('.docs-layout').exists()).toBe(true);
+      expect(reloadSpy).not.toHaveBeenCalled();
+
+      wrapper.unmount();
+    });
+
+    it('offers reload-only banner on standalone vite:preloadError (including already-resolved views) and recovers deep links', async () => {
+      // 1. Standalone vite:preloadError while on Today offers Reload without auto-reload.
+      const wrapper = mount(App);
+      await settle();
+
+      const todayEvent = dispatchPreloadError(new Error('Stale chunk preload'));
+      await flushPromises();
+      expect(todayEvent.defaultPrevented).toBe(false);
+      expect(reloadSpy).not.toHaveBeenCalled();
+
+      const banner = wrapper.find('.preload-error-banner[role="alert"]');
+      expect(banner.exists()).toBe(true);
+      expect(banner.text()).toContain('刷新页面');
+      expect(banner.text()).not.toContain('重试');
+      await findButton(wrapper, '刷新页面').trigger('click');
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+
+      // Loading an async view cleanly clears the stale-preload banner.
+      await switchView(wrapper, '统计');
+      expect(wrapper.find('.stats-stage').exists()).toBe(true);
+      expect(wrapper.find('.preload-error-banner').exists()).toBe(false);
+
+      // Standalone vite:preloadError on an already-resolved Stats view must NOT claim Retry.
+      dispatchPreloadError(new Error('Stale chunk on already-resolved stats'));
+      await flushPromises();
+      const statsBanner = wrapper.find('.preload-error-banner[role="alert"]');
+      expect(statsBanner.exists()).toBe(true);
+      expect(statsBanner.text()).toContain('刷新页面');
+      expect(statsBanner.text()).not.toContain('重试');
+      await statsBanner.find('button').trigger('click');
+      expect(reloadSpy).toHaveBeenCalledTimes(2);
+      wrapper.unmount();
+
+      // 2. Deep-link /?view=stats&range=30d catches initial-mount preload failure and preserves range on Retry.
+      clearStatsCache();
+      let deepLinkAttempt = 0;
+      const statsSpy = vi.spyOn(asyncViewRuntime, 'loadStatsView').mockImplementation(async () => {
+        deepLinkAttempt += 1;
+        if (deepLinkAttempt === 1) {
+          throwVitePreloadError('Initial deep-link chunk 404');
+        }
+        return originalLoadStats();
+      });
+
+      window.history.replaceState(null, '', '/?view=stats&range=30d');
+      const deepWrapper = mount(App);
+      await settle();
+
+      expect(statsSpy).toHaveBeenCalledTimes(1);
+      expect(deepWrapper.find('.async-view-error[role="alert"]').text()).toContain('资源已更新或失效');
+      expect(reloadSpy).toHaveBeenCalledTimes(2); // Still only the manual clicks above.
+
+      await findButton(deepWrapper, '重试').trigger('click');
+      await settle();
+      expect(statsSpy).toHaveBeenCalledTimes(2);
+      expect(deepWrapper.find('.stats-stage').exists()).toBe(true);
+      expect(deepWrapper.find('.stats-kpi-value').text()).toBe('42,000');
+      expect(window.location.search).toBe('?view=stats&range=30d');
+      deepWrapper.unmount();
+    });
+
+    it('keeps an unrelated generic view error unchanged and shows the independent reload prompt on standalone vite:preloadError', async () => {
+      vi.spyOn(asyncViewRuntime, 'loadStatsView').mockRejectedValueOnce(
+        new TypeError('Failed to fetch dynamically imported module'),
+      );
+
+      const wrapper = mount(App);
+      await settle();
+
+      await switchView(wrapper, '统计');
+      const errorCard = wrapper.find('.async-view-error[role="alert"]');
+      expect(errorCard.exists()).toBe(true);
+      expect(errorCard.find('.async-view-error-title').text()).toContain('无法加载');
+      expect(wrapper.find('.preload-error-banner').exists()).toBe(false);
+
+      // A separate standalone vite:preloadError must not rewrite the unrelated view error copy,
+      // and must surface the independent reload-only prompt.
+      const standaloneEvent = dispatchPreloadError(new Error('Unrelated preload failure'));
+      await flushPromises();
+      expect(standaloneEvent.defaultPrevented).toBe(false);
+      expect(reloadSpy).not.toHaveBeenCalled();
+
+      expect(wrapper.find('.async-view-error-title').text()).toContain('无法加载');
+      expect(wrapper.find('.async-view-error-title').text()).not.toContain('资源已更新或失效');
+
+      const banner = wrapper.find('.preload-error-banner[role="alert"]');
+      expect(banner.exists()).toBe(true);
+      expect(banner.text()).toContain('刷新页面');
+      expect(banner.text()).not.toContain('重试');
+
+      await banner.find('button').trigger('click');
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+      wrapper.unmount();
     });
   });
 });

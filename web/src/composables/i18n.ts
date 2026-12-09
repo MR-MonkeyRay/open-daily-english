@@ -151,6 +151,7 @@ const MESSAGES = {
     'word.exchange.0': '词干',
 
     // Docs View (Redesigned Static Reference)
+    'docs.loadingAria': '正在加载接口文档',
     'docs.tocAria': '文档目录',
     'docs.toc.overview': '快速上手',
     'docs.toc.endpoints': '接口与参数样例',
@@ -542,6 +543,15 @@ const MESSAGES = {
     'stats.quoteCat.time': '岁月时序',
     'stats.quoteCat.courage': '勇气担当',
 
+    // Async View Loading & Recovery
+    'asyncView.loadFailedTitle': '无法加载「{view}」视图',
+    'asyncView.loadFailedMessage': '页面组件加载失败，请检查网络连接后重试，或刷新整个页面。',
+    'asyncView.preloadFailedTitle': '「{view}」视图资源已更新或失效',
+    'asyncView.preloadFailedMessage': '站点可能刚刚发布新版本，旧资源无法继续加载。你可以先重试，或刷新页面以获取最新版本。',
+    'asyncView.preloadBanner': '页面部分资源加载失败，站点可能刚刚更新，请刷新页面以获取最新版本。',
+    'asyncView.retry': '重试',
+    'asyncView.reload': '刷新页面',
+
     // Minimal Footer
     'footer.githubAria': '访问 open-daily-english GitHub 仓库',
     'footer.licenseAria': '查看 GPL-3.0 开源协议',
@@ -681,6 +691,7 @@ const MESSAGES = {
     'word.exchange.0': 'Lemma',
 
     // Docs View (Redesigned Static Reference)
+    'docs.loadingAria': 'Loading API documentation',
     'docs.tocAria': 'Documentation navigation',
     'docs.toc.overview': 'Quickstart',
     'docs.toc.endpoints': 'Endpoints & Examples',
@@ -1071,6 +1082,15 @@ const MESSAGES = {
     'stats.quoteCat.life': 'Life',
     'stats.quoteCat.time': 'Time',
     'stats.quoteCat.courage': 'Courage',
+
+    // Async View Loading & Recovery
+    'asyncView.loadFailedTitle': 'Unable to load the {view} view',
+    'asyncView.loadFailedMessage': 'This view failed to load. Check your connection and retry, or reload the page.',
+    'asyncView.preloadFailedTitle': '{view} view assets could not be loaded',
+    'asyncView.preloadFailedMessage': 'The site may have been updated since this tab was opened. You can retry loading or reload the page for the latest version.',
+    'asyncView.preloadBanner': 'A page resource failed to load — the site may have been updated. Reload the page for the latest version.',
+    'asyncView.retry': 'Retry',
+    'asyncView.reload': 'Reload page',
 
     // Minimal Footer
     'footer.githubAria': 'Visit open-daily-english on GitHub',

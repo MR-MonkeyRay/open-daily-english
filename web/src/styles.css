@@ -727,6 +727,10 @@ a {
   margin-left: auto;
 }
 
+.preload-error-banner {
+  margin-bottom: 18px;
+}
+
 .notice-banner {
   background: var(--bg-subtle);
   border: 1px solid var(--border-hairline);
@@ -1474,6 +1478,113 @@ html[data-theme='dark'] .filter-count-dot {
 
 .skeleton-w-45 {
   width: 45%;
+}
+
+/* Async view skeletons (kept in main bundle so chunks show styled skeletons while loading) */
+.stats-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.stats-skeleton-masthead {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+
+.stats-skeleton-folio {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px 20px;
+}
+
+.stats-skeleton-kpis {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.stats-skeleton-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+}
+
+.stats-skeleton-figure {
+  height: 28px;
+  width: 60%;
+}
+
+.stats-skeleton-heading {
+  height: 18px;
+  width: 150px;
+}
+
+.stats-skeleton-chart {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: 1.55fr 1fr;
+}
+
+.stats-skeleton-chart-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stats-skeleton-chart-head {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+
+.stats-skeleton-canvas {
+  border-radius: var(--radius-md);
+  height: 210px;
+  width: 100%;
+}
+
+.stats-skeleton-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: 1.55fr 1fr;
+}
+
+.stats-skeleton-panel {
+  gap: 12px;
+}
+
+@media (max-width: 959px) {
+  .stats-skeleton-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stats-skeleton-chart,
+  .stats-skeleton-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.docs-skeleton-toc {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 6px 0 6px 14px;
+}
+
+.docs-skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 @keyframes ode-shimmer {
@@ -3504,6 +3615,32 @@ html[data-theme='dark'] body {
   justify-content: center;
   margin-bottom: 6px;
   width: 44px;
+}
+
+.async-view-error-medallion {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.async-view-error-medallion .empty-state-icon {
+  color: inherit;
+  opacity: 1;
+}
+
+.async-view-error-title {
+  color: var(--ink-primary);
+  font-size: 1.05rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+.async-view-error-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 6px;
 }
 
 /* === DocsView Harmonized Developer Portal === */
