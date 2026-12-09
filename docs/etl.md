@@ -26,7 +26,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `full` | ECDICT → Kaikki（配置路径时）→ 内置种子 `words` | ManyThings → 内置种子 `examples` | `word_senses` 从空表重建；裁剪本次未写入的词条、例句、名言与孤立关联，自动保留已发布刊期引用。 |
 
 - **名言来源**：三种模式均固定在词条与例句之后写入内置种子 `quotes`。
-- **连库前非空探读**：`incremental` 与 `full` 先拉取全部 5 个远端清单文件，构建 CEFR 与 lemma 映射，并在连接数据库前探读 ECDICT、ManyThings 及（已配置的）Kaikki，任一上游产出 `0` 条有效记录即中止报错。
+- **连库前非空探读**：`incremental` 与 `full` 先拉取全部 5 个远端清单文件，构建 CEFR 与 lemma 映射，并在正式导入连库前探读 ECDICT、ManyThings 及（已配置的）Kaikki，任一上游产出 `0` 条有效记录即中止报错（若传 `--pending-only`，会先建短连接加锁预检 `dataset_meta`，无需同步时零网络请求直接退出）。
 - **逐列合并与候选重算**：正式发布阶段以惰性流按序消费各来源，不按来源整体去重（优先级由第 6.3 节逐列 `ON DUPLICATE KEY UPDATE` 决定，如非 `NULL` 新音标覆盖、柯林斯星级取最大值、词性掩码按位或）；每次实际发布都会全表重算 `words.is_daily_eligible`。
 
 ### 1.2 数据表与列
@@ -41,21 +41,21 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | [`word_example_map`](../internal/etl/publish/sql/schema.sql#L63-L70) | PK `(word_id, example_id)` | `upsertExamples` 写 `word_id`, `example_id`, `rank_score`。 |
 | [`daily_quotes`](../internal/etl/publish/sql/schema.sql#L73-L86) | PK `id`；UNIQUE `quote_hash` | `upsertQuotes` 写 `quote_hash`, `en_quote`, `zh_quote`, `author`, `category`, `char_len`, `source`, `attribution`, `license`；数据库分配 `id`。 |
 | [`daily_editions`](../internal/etl/publish/sql/schema.sql#L89-L97) | PK `edition_date` | `edition_date`, `word_id`, `quote_id`, `server_tz`, `created_at`。ETL 仅建表并只读检查/恢复其引用的 `word_id` 与 `quote_id`，从不增删改刊期行。 |
-| [`dataset_meta`](../internal/etl/publish/sql/schema.sql#L100-L110) | PK `id`（`CHECK id = 1`） | `atomicPublish` 写 `id=1`, `version`, `word_count`, `example_count`, `quote_count`, `etl_source_ts`（存来源标记 `mode:<mode>` 或 `bootstrap:seed`）, `etl_fingerprint`；数据库维护 `updated_at`。 |
+| [`dataset_meta`](../internal/etl/publish/sql/schema.sql#L100-L110) | PK `id`（`CHECK id = 1`） | `atomicPublish` 与 `RecoverSwap` 写 `id=1`, `version`, `word_count`, `example_count`, `quote_count`, `etl_source_ts`（`mode:<mode>`、`bootstrap:seed` 或 `recovery:unconfirmed`）, `etl_fingerprint`；数据库维护 `updated_at`。 |
 
 ## 2. CLI 与配置
 
 ### 2.1 命令行参数
 
-支持 `--flag=value` 与无歧义长选项前缀，不接受任何位置参数；`--verify-only`、`--migrate-only`、`--bootstrap` 三者互斥。
+带值长选项（`--config`、`--mode`、`--lock-timeout`）支持 `--flag=value`（无值标志传 `=value` 报退出码 `2`），所有长选项支持无歧义前缀，不接受位置参数；`--verify-only`、`--migrate-only`、`--bootstrap` 与 `--pending-only` 四者两两互斥。
 
 | 参数 | 默认值与行为说明 |
 | :--- | :--- |
 | `--config PATH` | 指定 `etl.yaml` 路径（显式传空串按 `.` 处理）。缺省探测顺序：若 `/etc/open-daily-english` 为目录则固定取其下 `etl.yaml`（不存在也不回退）；否则取工作目录下的 `deployments/configs/etl.yaml`，不存在则回退 `deployments/configs/etl.example.yaml`。所有相对路径均相对于进程工作目录，不展开 `~` 或环境变量。 |
 | `--mode seed\|incremental\|full` | 覆盖 `etl.mode`（区分大小写、不去空白；在 YAML 完整校验通过后生效）。 |
 | `--verify-only` | 仅连接数据库执行只读完整性校验（`publish.Verify`），不加锁、不迁移、不导入。 |
-| `--migrate-only` | 获取 ETL 锁并探测迁移；`init_schema: true` 时执行待定迁移与幂等建表后退出（恢复已换表的残留状态，不运行只读数据校验）。 |
-| `--bootstrap` | 获取 ETL 锁、执行迁移/建表，恢复已换表的残留状态后，仅在 `dataset_meta.version == 0` 时发布内置种子（见第 8.1 节）。 |
+| `--migrate-only` | 获取 ETL 锁并探测迁移（`init_schema: true` 时执行待定迁移与幂等建表），随后无条件执行 `RecoverSwap` 恢复残留换表后退出（不运行只读数据校验）。 |
+| `--bootstrap` | 获取 ETL 锁、执行迁移/建表并恢复残留换表后，仅在 `dataset_meta.version == 0` 时发布内置种子（见第 8.1 节）。 |
 | `--pending-only` | 仅用于导入：持有写锁且恢复后，目标模式不是 `seed` 且来源仍为 `bootstrap:seed` 或 `recovery:unconfirmed` 才继续，否则以 `"skipped": true` 退出。 |
 | `--force` | 普通导入时跳过输入指纹一致判定强制重发（不跳过下载校验、模式保护或数据库锁；其他子命令忽略）。 |
 | `--allow-shrink` | 允许 `full` 模式裁掉超过现有表行数 50% 的词条或例句（不跳过空源检查或整表清空保护）。 |
@@ -100,7 +100,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | 执行分支 | `stdout` JSON 结构 |
 | :--- | :--- |
 | 普通发布 | `{"dataset_version": 1, "version": 1, "word_count": 36, "example_count": 23, "quote_count": 12}` |
-| 指纹未变跳过 | `{"skipped": true, "dataset_version": 1, "word_count": 36, "example_count": 23, "quote_count": 12}` |
+| 指纹未变或 `--pending-only` 跳过 | `{"skipped": true, "dataset_version": 1, "word_count": 36, "example_count": 23, "quote_count": 12}` |
 | `--verify-only` | `{"status": "OK", "dataset_version": 1, "word_count": 36, "example_count": 23, "quote_count": 12}` |
 | `--migrate-only` | `{"migrated": true}` |
 | `--bootstrap` | `{"bootstrap": "seeded"\|"initialized", "dataset_version": 1, "upstream_pending": true, "upstream_mode": "full"}` |
@@ -109,9 +109,9 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 | 退出码 | 触发条件 |
 | :--- | :--- |
-| `0` | 发布成功、指纹匹配跳过、巡检/迁移/引导完成，或输出帮助/版本。 |
+| `0` | 发布成功、指纹或 `--pending-only` 跳过、巡检/迁移/引导完成，或输出帮助/版本。 |
 | `1` | 配置、模式保护、下载、解析、数据库或后置校验等运行时错误（发布已提交后的校验报错不会回滚新版本）。 |
-| `2` | 命令行参数错误（未知选项、缺值、互斥标志冲突、非法模式或负数 `--lock-timeout`）。 |
+| `2` | 命令行参数错误（未知选项、缺值、布尔标志带 `=value`、互斥标志冲突、非法模式或负数 `--lock-timeout`）。 |
 | `75` | `GET_LOCK` 超时返回 `0`（`stderr` 记录 `another ETL run holds the lock`，不输出 JSON；返回 `NULL` 等异常仍归为 `1`）。 |
 | `130` | 提交前被 `SIGINT` / `SIGTERM` 取消并完成清理后退出。快照一旦换表提交，会忽略取消信号直至完成 `_old` 清理与后置校验；但**指纹跳过**（未发生发布）时的后置校验仍响应取消信号并退出 `130`。 |
 
@@ -147,27 +147,27 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
    - **滚动源 + 未配固定值**：仅当本地文件实际 SHA-256 与 `.etag.json` 记录的 `sha256` 及 `url` 完全一致时发送非空条件头；读取旁车失败或 JSON 损坏时静默忽略（但旁车中为真值的非字符串条件头字段会报错）。仅在确实发送了条件头且收到 `304` 时视为缓存命中（未发条件头收到 `304` 报错）。
 2. **HTTP 传输与 `.part` 原子替换**：
    - 默认单阶段超时 `120s`（建连、TLS 握手、响应头及正文无数据间隔），单文件总时限 `30m`；最多跟随 `20` 次重定向且禁止 HTTPS 降级至 HTTP；默认 `User-Agent` 为 `OpenDailyEnglish-ETL (+https://github.com/MR-MonkeyRay/open-daily-english)`；代理遵循 `HTTP_PROXY` / `HTTPS_PROXY` 优先于 `ALL_PROXY` 及 `NO_PROXY` 规则（报错仅提示变量名，不泄露代理凭据）；非 `304` 时仅接受 `200`，不自动重试或回退旧缓存。
-   - 每次抓取前先清理同源超过 `24h` 的陈旧 `.part` 文件；响应体以 `128 KiB` 缓冲流式写入同目录 `<filename>.<rand>.part`（解压后上限 `2 GiB`），同时累加 SHA-256；写完设为 `0644` 权限、`fsync` 并关闭，校验摘要（`.zip` 目标额外验证可作为合法 ZIP 打开），通过后原子改名替换目标文件，再以 `0644` 原子写入 `.etag.json`（2 空格缩进，含 `url`, `sha256`, `etag`, `last_modified`）。任何失败或取消均保留原缓存文件不变并删除本次 `.part`。
+   - 每次抓取前先清理同源超过 `24h` 的陈旧 `.part` 文件；响应体以 `128 KiB` 缓冲流式写入同目录 `<filename>.<rand>.part`（单文件下载上限 `2 GiB`），同时累加 SHA-256；写完设为 `0644` 权限、`fsync` 并关闭，校验摘要（`.zip` 目标额外验证可作为合法 ZIP 打开），通过后原子改名替换目标文件，再以 `0644` 原子写入 `.etag.json`（2 空格缩进，含 `url`, `sha256`, `etag`, `last_modified`）。任何失败或取消均保留原缓存文件不变并删除本次 `.part`。
 
 ## 4. 上游解析器
 
-通用读取约束：ECDICT、lemma、两份 CEFR CSV 与 ManyThings TSV 均经 `textReader` 读取（将 `CRLF` / `CR` 转为 `LF`，非法 UTF-8 字节替换为 `U+FFFD`，单物理行上限 `16 MiB`）；CSV 解析器 `dictReader` 兼容引号内逗号与换行、双引号转义、文件末尾未闭合引号，表头不剥除 UTF-8 BOM，重复列名以后列为准，单字段上限 `131,072` 个 Unicode 码点。
+通用读取约束：ECDICT、lemma、两份 CEFR CSV 与 ManyThings TSV 均经 `textReader` 读取（将 `CRLF` / `CR` 转为 `LF`，非法 UTF-8 字节替换为 `U+FFFD`，单物理行上限 `16 MiB`）；CSV 解析器 `dictReader` 兼容引号内逗号与换行、双引号转义、文件末尾未闭合引号，表头不剥除 UTF-8 BOM，重复列名以后列为准，单字段上限 `131,072` 个 Unicode 码点。上游词头、词干与变体均先剥除控制字符，再执行首尾去空白与长度判定。
 
 - **4.1 `lemma.en.txt`（变体 → 词元）**：整行去空白后跳过 `;` 注释行与不含 `->` 的行；左段截取首个 `/` 之前部分去空白转小写得 `stem`（空则跳过），右段按 `,` 拆分去空白转小写，依次写入 `lookup[form] = stem`（同名变体后行覆盖前行）。
 - **4.2 CEFR-J 与 Octanove 合并**：依次读取 `cefrj` 与 `octanove`，词头取非空 `headword`（否则回退 `word`）并按 `/` 拆分为小写变体，等级取 `CEFR`/`cefr` 大写（仅限 `A1`–`C2`）。按 `A1 < A2 < B1 < B2 < C1 < C2` 比较：**仅当词头未收录或新等级严格更低时才覆盖**（同文件取最低级，跨源同级保留先读的 `cefrj`，Octanove 给出更低等级时覆盖并改标 `octanove`）。
 - **4.3 ECDICT CSV**：`max_upstream_words` 按 0 基原始数据行截断（空行被读取器跳过不计数，业务过滤丢弃的行仍计入额度）。读取 `word`, `definition`, `translation`, `phonetic`, `collins`, `oxford`, `bnc`, `frq`, `tag`, `exchange` 共 10 列（忽略原始 `pos` 列）：
   1. `word` 去空白后为空、`> 96` 码点、`StripWord(word)` 为空，或 `SplitBilingualSenses(definition, translation)` 为空时整行跳过。
-  2. `phonetic` 经 `NormalizeText` 后若非空，剥除首尾所有 `/` 再包裹为 `/.../` 写入 `ipa_uk`（`ipa_us` 恒为 `NULL`）。
+  2. `phonetic` 经 `NormalizeSingleLine`（`NormalizeText` 后将换行转为空格）处理，若非空则剥除首尾所有 `/` 再包裹为 `/.../` 写入 `ipa_uk`（`ipa_us` 恒为 `NULL`）。
   3. `collins`、`bnc`、`frq` 不去空白：非全 Unicode 数字字符（`!IsDigit`）取 `0`；通过 `IsDigit` 但含 `²` 等非 `Nd` 十进制字符或超过 `4,300` 位数字报错；`collins` 超出 Go `int` 报错，而超范围的 `bnc`/`frq` 钳制为 `math.MaxInt`。`oxford` 去空白等于 `"1"` 时 `oxford_3000 = 1`。
   4. 以 `Lower(word)` 查 `cefr_map`；未命中时调 `InferCEFRLevel`（命中则 `cefr_source = "inferred"`，否则双列 `NULL`）。标签经 `NormalizeTags` 归一，`exchange` 经 `ParseECDICTExchange` 解析，`pos_mask` 取各词义位掩码并集。
-- **4.4 Kaikki JSONL / `.gz`**：仅路径后缀恰好为 `.gz` 时启用 gzip 流式解压（兼容空 gzip 与多成员间零字节填充），单物理行上限 `64 MiB`（超限报错），管线无行数截断（`maxRows = nil`）。所有非 ASCII 空白物理行**先完整执行严格 UTF-8、UTF-16 代理项转义与顶层 JSON 对象校验（仅解码词条所需字段）**（重复键后值整替，坏行直接报错），再过滤 `lang_code == "en"`、非空 `sw` 及 `word <= 96` 码点：
-  - **音标填槽**：按 `sounds` 原顺序扫描非空 `ipa`（删除控制字符，不做其他文本归一化或 `/` 增删）；`tags` 含 `received-pronunciation`/`uk` 仅填 `ipa_uk`，否则含 `general-american`/`us` 仅填 `ipa_us`，无上述标签则同时填入仍为空的 `ipa_uk`/`ipa_us`（先到先得，不覆盖已有值）。
+- **4.4 Kaikki JSONL / `.gz`**：仅路径后缀恰好为 `.gz` 时启用 gzip 流式解压（兼容空 gzip 与多成员间零字节填充），单物理行上限 `64 MiB`（超限报错），管线无行数截断（`maxRows = nil`）。非 ASCII 空白物理行先完整校验严格 UTF-8、UTF-16 代理项转义与顶层 JSON 对象语法（重复键后值整替，坏行直接报错，且仅解码词条所需字段），再过滤 `lang_code == "en"`、非空 `sw` 及 `word <= 96` 码点：
+  - **音标填槽**：按 `sounds` 原顺序扫描非空 `ipa`（调用 `StripControls` 移除控制字符，不做其他归一化或 `/` 增删）；`tags` 含 `received-pronunciation`/`uk` 仅填 `ipa_uk`，否则含 `general-american`/`us` 仅填 `ipa_us`，无上述标签则同时填入仍为空的 `ipa_uk`/`ipa_us`（先到先得，不覆盖已有值）。
   - **双语词义**：`translations` 中取 `code` 为 `zh`/`cmn` 的 `word` 归一化去重后取前 `5` 条以 `；` 连接；`senses` 中每条取 `glosses` 内首个归一化非空且未收录的释义，最多取 `3` 条以 `; ` 连接；中英皆空则跳过，否则产出单条 `(CanonicalizePOS(pos||'n'), zh, en, "kaikki")` 词义（其余分级/星级/标签/变形字段均为空或 `0`）。
-- **4.5 ManyThings `.zip` / TSV**：后缀恰好为 `.zip` 时在归档内（最多 `10,000` 项，支持 stored/deflate/bzip2）按序选取首个以小写 `.txt` 结尾且小写名不含 `about` 的成员（同名成员重复时取最后一项，解压上限 `128 MiB`，超限报错），否则按普通 TSV 读取。`max_upstream_examples` 在过滤前按原始物理行截断；按 `\t` 取前两列（可选第三列署名）经 `NormalizeText` 处理，`ScoreExampleSentence == 0` 或同次运行英文句子的 20 字节 SHA-1 摘要已出现则跳过。产出 `source_key = "manythings:" + sha1[:24]`、`ref_id = sha1[:12]`、`source = "manythings"`、`license = "CC-BY-2.0-FR"`、`attribution`（缺省 `"Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR"`，按 `255` 码点截断）。
+- **4.5 ManyThings `.zip` / TSV**：后缀恰好为 `.zip` 时在归档内（最多 `10,000` 项，支持 stored/deflate/bzip2）按序选取首个以小写 `.txt` 结尾且小写名不含 `about` 的成员（同名成员重复时取最后一项，解压上限 `128 MiB`，超限报错），否则按普通 TSV 读取。`max_upstream_examples` 在过滤前按原始物理行截断；按 `\t` 取前两列经 `NormalizeText` 处理、可选第三列署名经 `NormalizeSingleLine` 处理，`ScoreExampleSentence == 0` 或同次运行英文句子的 20 字节 SHA-1 摘要已出现则跳过。设 `sha1_hex = SHA1Hex(en)`，产出 `source_key = "manythings:" + sha1_hex[:24]`、`ref_id = sha1_hex[:12]`、`source = "manythings"`、`license = "CC-BY-2.0-FR"`、`attribution`（缺省 `"Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR"`，按 `255` 码点截断）。
 
 ## 5. 归一化与评分规则
 
-为保证跨语言迁移后自然键、词义切分与词例对齐 100% 确定性一致，`internal/etl/pystr` 与 `normalize` 遵循以下四项 Unicode 基线：
+为保证跨语言迁移后自然键、词义切分与词例对齐 100% 确定性一致，`internal/etl/pystr` 与 `normalize`（当前 `RulesRevision = "2"`）遵循以下四项 Unicode 基线：
 - **空白与分行**：去空白/切词识别完整 Unicode 空白及 ASCII 分隔符 `U+001C–U+001F`、`U+0085`、`U+2028`、`U+2029`；分行识别 `\r`、`\n`、`\r\n`、`\v`、`\f`、`U+001C–U+001E`、`U+0085`、`U+2028`、`U+2029`（**不含 `U+001F`**）。
 - **大小写与字符类**：`Lower`/`Upper` 执行完整 Unicode 映射（如 `İ → i\u0307`、希腊词尾 `ς`），而显式正则字符类 `[A-Za-z0-9]` 严格限定于 ASCII。
 - **码点计数与截断**：所有长度限制（`96`、`128`、`255`、`word_len`、`char_len`）均按 Unicode 码点（rune）计数，而非 UTF-8 字节数。
@@ -191,7 +191,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 - **`StripWord`**：仅保留 ASCII 字母与数字并转小写，上限 `128` 字符（如 `Co-operate! → cooperate`）。
 - **`NormalizeText`**：按序执行 ① NFKC → ② 字面量 `\n` 替换为换行、删除字面量 `\r` → ③ 剥除跨行 `<[^>]+>` HTML 标签（`<>` 不匹配）→ ④ 移除控制字符并保留段落分隔 → ⑤ 按行折叠行内连续空白为单个 ASCII 空格 → ⑥ 丢弃空行并以 `\n` 拼接。
-- **控制字符**：上游及内置种子的单行字段（词头、音标、标签、词形与署名等）移除 C0、DEL 和 C1；允许分行的释义、例句或名言保留 LF、TAB，并将原识别的分行控制符转换为 LF、其他空白控制符转换为空格。上游归一化还将 TAB 折叠为空格；音标与署名经归一化后的换行改为空格。规则版本递增，使下次导入重新读取语料。此规则清理输入，不是历史数据迁移：未重写的字段（包括合并时以旧值补齐的字段或保留的历史刊期词条）可能仍含控制字符。
+- **控制字符清理**：词头、标签、词形、Kaikki `ipa` 及内置种子的所有单行元数据（含种子音标与署名）调用 `StripControls`，直接移除全部 C0（含 `\t`/`\n`/`\r`）、DEL 与 C1（种子可选列清空后转为 `NULL`）。内置种子的多行释义、例句与名言调用 `StripMultilineControls`（保留 `\n` 与 `\t`，其余 C0/C1 分行控制符转 `\n`、`U+001F` 转空格并移除其余控制符）；上游多行释义与例句经 `NormalizeText` 将 `\t` 与连续空白折叠为空格，ECDICT `phonetic` 与 ManyThings `attribution` 再经 `NormalizeSingleLine` 将 `\n` 转为空格。该清理仅作用于当次读取的输入字段，未重写或因刊期保护保留的历史记录维持原样。
 - **`NormalizeTags`**：将 `tag_raw` 去空白转小写后按空白、`,`、`|` 切分去重，并入小写 `ngsl_tier`（若有），按码点升序排序后以 `,` 拼接并截断至 `128` 码点（空集返回 `NULL`）。
 - **`ParseECDICTExchange`**：按 `/` 切段，取首个 `:` 分割键值并去空白；忽略空键/空值，重复键原地更新值并保留首次插入顺序。
 - **`SHA1Hex`**：计算 `SHA-1(UTF-8(Lower(Strip(text))))`，输出 40 位小写十六进制（用于 `quote_hash`）；`SHA1Digest` 返回同一摘要的 20 字节原始表示，用于 ManyThings 例句去重。
@@ -200,7 +200,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 对中英文文本分别执行 `NormalizeText` 后，**先遍历中文行、再遍历英文行**注册 POS 桶（决定最终词义输出顺序）：
 1. 以 `[` 开头且后续含 `]` 的注释行直接跳过。
-2. 行首匹配 `1–10` 个 ASCII 字母（允许 `&`/`/` 串联复合标签）加 `.` 且点后非空（贪婪复合匹配若点后无释义会自动回退至前一个有效 `.`，如 `imp. & p. p. of Abase` 取首个 `imp` 得 `('v', NULL, 'p. of Abase')`）：首个标签命中别名表时归入对应规范 POS，否则整行归入 `n`；不匹配标签格式时，含空格且 `< 25` 码点归入 `phrase`，否则归入 `n`。
+2. 行首匹配 `1–10` 个 ASCII 字母（允许 `&`/`/` 串联复合标签）加 `.` 且点后非空（贪婪复合匹配如 `imp. & p. p. of Abase` 消费 `imp. & p.` 得 `('v', NULL, 'p. of Abase')`；若末段点后无释义则自动回退至前一有效 `.`，如 `vt. & vi.` 得 `('v', NULL, '& vi.')`）：首个标签命中别名表时归入对应规范 POS，否则整行归入 `n`；不匹配标签格式时，含空格且 `< 25` 码点归入 `phrase`，否则归入 `n`。
 3. 同一语言在同一 POS 桶内按首次出现顺序精确去重；中文以 `；` 拼接，英文以 `; ` 拼接，缺失侧为 `NULL`。
 4. 若所有行均被跳过（例如仅有一行 `[网络] 旅途`）但归一化原文非空，则回退产出单条 `('n', zh_norm, en_norm, source)`。
 
@@ -218,7 +218,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 **分词与词形还原（`TokenizeAndLemmatize`）**：按 `[A-Za-z][A-Za-z'-]*[A-Za-z]|[A-Za-z]` 提取英文词元，长度 `< 2` 忽略；转小写后先将表层词加入集合，再按互斥顺序执行首条匹配：① 命中 `lemma_lookup` 加入词元 → ② 命中已知词头集合则停止猜测 → ③ `len > 4` 且 `-ies` 补 `-y` → ④ `len > 4` 且 `-es` 补去 `es` 与去 `s` → ⑤ `len > 3` 且单 `-s`（非 `-ss`）补去 `s` → ⑥ `len > 5` 且 `-ing` 补词干与词干加 `e` → ⑦ `len > 4` 且 `-ed` 补去 `ed` 与去 `d`。
 
-**例句评分（`ScoreExampleSentence`）**：统计英文词元数 `word_count`；若 `< 4`、`> 32` 或中文去空白为空，返回 `score = 0`（丢弃）。否则 `7..18` 词得 `90` 分、`5..6` 或 `19..24` 词得 `75` 分、`4` 或 `25..32` 词得 `55` 分；若原英文串首码点为 Unicode 大写且末字节为 `.`/`!`/`?`，额外 `+8` 分（满分 `98`）。
+**例句评分（`ScoreExampleSentence`）**：按同一英文词元正则统计 `word_count`（包含 `I`、`a` 等单字母词）；若 `< 4`、`> 32` 或中文去空白为空，返回 `score = 0`（丢弃）。否则 `7..18` 词得 `90` 分、`5..6` 或 `19..24` 词得 `75` 分、`4` 或 `25..32` 词得 `55` 分；若原英文串首码点为 Unicode 大写且末字节为 `.`/`!`/`?`，额外 `+8` 分（满分 `98`）。
 
 ## 6. 数据库发布协议
 
@@ -266,13 +266,13 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 ## 7. 崩溃恢复与数据库校验
 
-### 7.1 失败回滚与四阶段崩溃边界
+### 7.1 失败回滚与三阶段崩溃边界
 
 发布中途报错或取消时，在持锁连接上用独立 `30s` 上下文执行 `ROLLBACK` 并 `DROP TABLE IF EXISTS` 清理五张 `_staging` 表，**绝不删除 `_old` 表**。
 
 - **换表前中断**：线上 live 表毫发无损；下次运行自动清理残留 `_staging` 重建。
-- **`RENAME` 后、刊期引用修复/元数据提交前崩溃**：新表已上线且 `_old` 保留；下次 `--bootstrap`、`--migrate-only` 或导入持有写锁后，从 `_old` 补齐引用，重新统计 live 行数、递增版本并清除旧指纹，提交后删除 `_old`。保留最后一次提交的来源标记；若从未提交元数据，记为 `recovery:unconfirmed` 并允许后台补做上游导入。下一次导入会重算指纹。
-- **元数据已提交、`_old` 删除前崩溃**：新版本已生效；同一恢复流程可能再递增一次版本并清除指纹；`--verify-only` 仍保持只读，不执行恢复。
+- **`RENAME` 后、刊期引用修复/元数据提交前崩溃**：新表已上线且 `_old` 保留；下次 `--bootstrap`、`--migrate-only` 或导入获取写锁后，`RecoverSwap` 从现存 `_old` 补齐缺失刊期引用，重算 live 行数、递增 `version` 并置空 `etl_fingerprint`（保留既有 `etl_source_ts`；若从未提交过元数据则记为 `recovery:unconfirmed` 以触发后台补做上游导入），提交后删除 `_old`。
+- **元数据已提交、`_old` 删除前崩溃**：新版本已生效；下次写锁操作执行同一恢复清理流程（再递增一次版本并置空指纹，使后续导入重新计算指纹）；`--verify-only` 保持只读，不触发恢复。
 
 ### 7.2 发布后只读校验（`publish.Verify`）
 
@@ -288,15 +288,15 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 ### 8.1 `--bootstrap` 与 `api-server` 子进程监督
 
-1. **`ode-etl --bootstrap` 契约**：获取 ETL 锁并执行迁移/建表后，**仅凭 `dataset_meta.version == 0` 判断是否首次灌库**——为 `0` 时强制写入内置种子（`etl_source_ts = "bootstrap:seed"`）并返回 `"bootstrap": "seeded"`；恢复残留换表后，版本已 `>= 1` 时不导入，直接返回 `"initialized"`。当且仅当目标 `--mode` 非 `seed` 且库内标记为 `"bootstrap:seed"` 或 `"recovery:unconfirmed"` 时，返回 `"upstream_pending": true`。
-2. **`api-server` 监督与锁超时保护（`internal/bootstrap`）**：当 `bootstrap.enabled: true`、`etl_config` 为现有普通文件且 `etl_command` 可执行时，API 启动阶段同步运行 `ode-etl --bootstrap`（将 `--lock-timeout` **封顶为 `min(lock_timeout, 30s)`** 并按整秒向上取整，防止锁竞争拖垮容器启动健康检查；若退出码为 `75` 且库内已有就绪词库则继续启动，否则报错退出）。若返回 `upstream_pending: true`、或非 `seed` 模式因锁竞争而从就绪词库启动，API 在后台以完整 `lock_timeout` 启动目标模式 `ode-etl --pending-only`（容器内 `/usr/local/bin/ode-etl` 通过 `nice -n 10` 低优先级运行）。子进程先在写锁下检查 `etl_source_ts`；无待同步标记则成功退出。否则释放写锁拉取语料，导入前再获取写锁并复查，若其他实例已完成则不发布；锁竞争或失败后依次等待 1、5、15 分钟，之后至多每小时重试，直到完成或停机。成功后立即调用 `CheckAndReloadOnce` 无锁热切换内存词库快照；停机取消时先发 `SIGINT` 并预留 `15s` `WaitDelay` 供子进程清理暂存表。
+1. **`ode-etl --bootstrap` 契约**：获取 ETL 锁、执行迁移/建表与 `RecoverSwap` 后，**仅凭 `dataset_meta.version == 0` 判断是否首次灌库**——为 `0` 时强制写入内置种子（`etl_source_ts = "bootstrap:seed"`）并返回 `"bootstrap": "seeded"`；已 `>= 1` 时直接返回 `"initialized"`。当且仅当目标 `--mode` 非 `seed` 且库内标记为 `"bootstrap:seed"` 或 `"recovery:unconfirmed"` 时，返回 `"upstream_pending": true`。
+2. **`api-server` 监督与锁超时保护（`internal/bootstrap`）**：当 `bootstrap.enabled: true`、`etl_config` 为普通文件且 `etl_command` 可执行时，API 启动阶段同步运行 `ode-etl --bootstrap --mode <bootstrap.mode>`（覆盖 `etl.yaml` 的 `etl.mode`，并将 `--lock-timeout` **封顶为 `min(lock_timeout, 30s)`** 向上取整为秒）。若退出码为 `75`，仅当库内已有就绪词库（`version >= 1` 且词条、名言均非空）时放行启动；其他引导失败在记录错误日志后仍尝试加载既有库表（仅当库表不可读时中止启动，且不拉起后台同步）。若返回 `upstream_pending: true` 或非 `seed` 模式因退出码 `75` 从就绪词库启动，API 在后台以完整 `lock_timeout` 运行 `ode-etl --pending-only --mode <bootstrap.mode>`（容器内以 `nice -n 10` 运行）：子进程先加写锁检查 `etl_source_ts`，仍待同步时释放锁拉取语料，发布前再次加锁复查；遇锁竞争或失败按 `1m → 5m → 15m → 1h` 间隔退避重试，成功后立即热切换内存快照。停机时向子进程发 `SIGINT`（子进程 `WaitDelay` `15s`，主进程最多等待 `16s`）。
 
 ### 8.2 管线指纹、跳过条件与升级重发
 
 - **管线版本（`pipelineRevision`）**：按大端长度前缀帧对所有内嵌 SQL（按相对 POSIX 路径排序）、`seed_corpus.json`、`normalize.RulesRevision` 以及构建 `Version` 与 `GitCommit` 计算 SHA-256。修改任何归一化规则或底层 Unicode 行为时须递增 `RulesRevision`。
 - **输入指纹（`etl_fingerprint`）**：对按字典序排列键的紧凑 ASCII JSON `{kaikki, max_upstream_examples, max_upstream_words, mode, pipeline_revision, source_tag, upstream_sha256}` 计算 SHA-256（其中 `kaikki` 仅在 `full` 且配置路径时记录解析符号链接后的 `{mtime_ns, path, size}`，不哈希大文件内容）。
-- **跳过与升级行为**：在完成上游下载探读、加锁与迁移后，若未传 `--force`、`dataset_meta.version >= 1`、`etl_fingerprint` 精确匹配且库内无任何五张语料表的 `_staging` / `_old` 残留，则跳过解析与换表（返回 `"skipped": true`）。升级服务版本、内嵌 SQL 或归一化规则会改变 `pipeline_revision`，使升级后的**首次上游导入自动重发一次**，随后恢复指纹跳过；已有词库在容器启动引导时只执行增量迁移与换表恢复，不会因指纹差异自动重导。
-- **修复现有例句关联**：升级后运行一次 `full` 导入，按本次写入和历史日历引用保留的词条重建例句关联。若自行构建且版本与提交标识未更新，使用 `--force` 跳过指纹检查。
+- **跳过与升级行为**：在完成上游下载探读、加锁、迁移与 `RecoverSwap` 后，若未传 `--force`、`dataset_meta.version >= 1`、`etl_fingerprint` 精确匹配且库内无任何五张语料表的 `_staging` / `_old` 残留，则跳过解析与换表（返回 `"skipped": true`）。升级服务版本、内嵌 SQL 或归一化规则会改变 `pipeline_revision`，使升级后的**首次上游导入自动重发一次**，随后恢复指纹跳过；已有词库在容器启动引导时只执行增量迁移与换表恢复，不会因指纹差异自动重导。
+- **重建例句关联**：升级后可执行一次 `full` 导入，按留存词条与历史刊期保护词重新对齐 `word_example_map`（自行构建且版本与提交未变时可加 `--force`）。
 
 ### 8.3 并发与运行资源基线
 
