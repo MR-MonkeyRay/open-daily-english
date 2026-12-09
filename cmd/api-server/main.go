@@ -145,7 +145,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 	}()
 	mgr.Start(workerCtx)
-	if bootstrapResult.UpstreamPending {
+	if bootstrapResult.UpstreamPending || (errors.Is(bootstrapErr, bootstrap.ErrLockBusy) && cfg.Bootstrap.Mode != "seed") {
 		upstreamDone = bootstrap.StartUpstream(workerCtx, cfg.Bootstrap, etlExecutor, mgr)
 	}
 

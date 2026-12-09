@@ -165,3 +165,20 @@ type sourceDataset struct {
 func ptrEqual[T comparable](a, b *T) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
+
+func TestSeedNormalizesControls(t *testing.T) {
+	got := (rawWord{
+		Word: "or\x00bit", IPAUK: new("\x1b"), CEFR: new("\u009f"), CEFRSource: new("curated"),
+		TagCSV: new("\x7f"), Tags: new("c\x00et4"),
+		Senses: []rawSense{{POS: "n", ZH: new("\x00"), EN: new("go\t\r\na\x1bround"), Source: "seed"}},
+	}).corpusRecord()
+	if got.Word != "orbit" || got.IPAUK != nil || got.CEFR != nil || got.CEFRSource != nil ||
+		got.Tags == nil || *got.Tags != "cet4" || got.Senses[0].ZH != nil || *got.Senses[0].EN != "go\t\naround" {
+		t.Fatalf("unexpected seed word: %+v", got)
+	}
+	example := (rawExample{EN: "go\x1b around", Attribution: "Au\u009fthor"}).corpusRecord()
+	quote := (rawQuote{EN: "go\r\naround", Author: "A\x00uthor"}).corpusRecord()
+	if example.EN != "go around" || example.Attribution != "Author" || quote.EN != "go\naround" || quote.Author != "Author" {
+		t.Fatalf("unexpected example or quote: %+v, %+v", example, quote)
+	}
+}

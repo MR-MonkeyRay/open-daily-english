@@ -76,9 +76,8 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 			err = errors.Join(err, ctxErr)
 		}
 	}()
-	// Recovery must finish before createStaging can discard any old tables.
-	if err := recoverEditions(ctx, conn); err != nil {
-		return Summary{}, fmt.Errorf("recover edition references: %w", err)
+	if err := RecoverSwap(ctx, conn); err != nil {
+		return Summary{}, err
 	}
 	var copied copiedRows
 	if err := createStaging(ctx, conn, input.Mode == "full", &copied, start); err != nil {
@@ -98,7 +97,7 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 		return Summary{}, fmt.Errorf("stage words and senses: %w", err)
 	}
 	logStage(ctx, start, "Staging examples and alignments")
-	examples, links, err := upsertExamples(ctx, conn, input.Examples, input.LemmaLookup, written.examples, budget)
+	examples, links, err := upsertExamples(ctx, conn, input.Examples, input.LemmaLookup, written, budget)
 	if err != nil {
 		return Summary{}, fmt.Errorf("stage examples and alignments: %w", err)
 	}
@@ -253,20 +252,64 @@ func restoreEditions(ctx context.Context, tx *sql.Tx, words, quotes bool) error 
 	return nil
 }
 
-func recoverEditions(ctx context.Context, conn *sql.Conn) error {
-	return batch(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
-		var words, quotes bool
-		err := tx.QueryRowContext(ctx, `SELECT
-			COUNT(CASE WHEN TABLE_NAME IN ('words_old', 'word_senses_old') THEN 1 END) = 2,
-			COUNT(CASE WHEN TABLE_NAME = 'daily_quotes_old' THEN 1 END) = 1
-			FROM information_schema.TABLES
-			WHERE TABLE_SCHEMA = DATABASE()
-				AND TABLE_NAME IN ('words_old', 'word_senses_old', 'daily_quotes_old')`).Scan(&words, &quotes)
-		if err != nil {
+// UnconfirmedSourceTag marks a recovered first snapshot whose provenance
+// never committed. A non-seed bootstrap should still schedule upstream import.
+const UnconfirmedSourceTag = "recovery:unconfirmed"
+
+// RecoverSwap completes a swap left behind by a previous process. The caller
+// must hold the ETL lock on conn and have migrated the schema.
+func RecoverSwap(ctx context.Context, conn *sql.Conn) error {
+	var found bool
+	err := batch(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
+		old, err := leftoverSwap(ctx, tx, swapNames("_old"))
+		if err != nil || old == "" {
 			return err
 		}
-		return restoreEditions(ctx, tx, words, quotes)
+		found = true
+		if err := recoverEditions(ctx, tx); err != nil {
+			return err
+		}
+		var summary Summary
+		if err := readCounts(ctx, tx, &summary, false); err != nil {
+			return err
+		}
+		// We cannot infer the interrupted import's provenance. Preserve the
+		// last committed tag, but invalidate its fingerprint for the next run.
+		_, err = tx.ExecContext(ctx, `INSERT INTO dataset_meta
+			(id, version, word_count, example_count, quote_count, etl_source_ts)
+			VALUES (1, 1, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE version = version + 1,
+				word_count = VALUES(word_count), example_count = VALUES(example_count),
+				quote_count = VALUES(quote_count), etl_fingerprint = NULL`,
+			summary.WordCount, summary.ExampleCount, summary.QuoteCount, UnconfirmedSourceTag)
+		return err
 	})
+	if err != nil {
+		return fmt.Errorf("recover corpus swap: %w", err)
+	}
+	if !found {
+		return nil
+	}
+	cleanup, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	defer cancel()
+	if _, err := conn.ExecContext(cleanup, "DROP TABLE IF EXISTS "+strings.Join(swapNames("_old"), ", ")); err != nil {
+		return fmt.Errorf("recovered corpus metadata but could not remove old tables: %w", err)
+	}
+	slog.InfoContext(ctx, "Recovered interrupted corpus swap")
+	return nil
+}
+
+func recoverEditions(ctx context.Context, tx *sql.Tx) error {
+	var words, quotes bool
+	err := tx.QueryRowContext(ctx, `SELECT
+		COUNT(CASE WHEN TABLE_NAME IN ('words_old', 'word_senses_old') THEN 1 END) = 2,
+		COUNT(CASE WHEN TABLE_NAME = 'daily_quotes_old' THEN 1 END) = 1
+		FROM information_schema.TABLES
+		WHERE TABLE_SCHEMA = DATABASE()
+			AND TABLE_NAME IN ('words_old', 'word_senses_old', 'daily_quotes_old')`).Scan(&words, &quotes)
+	if err != nil {
+		return err
+	}
+	return restoreEditions(ctx, tx, words, quotes)
 }
 
 func renameTables() string {

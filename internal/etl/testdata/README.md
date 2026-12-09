@@ -8,7 +8,7 @@
 | `ecdict-bom.csv`、`ecdict-header-edges.csv` | 表头不剥除 BOM、重复列名后列覆盖、默认容忍文件末尾未闭合引号（仅单元测试读取，不入库）。 |
 | `lemma.en.txt` | `;` 注释、坏行、`/` 词干截断、空项、重复变体后值覆盖、非法 UTF-8 替换，以及 `İ` 和希腊词尾 `ς` 的 Unicode 小写映射。 |
 | `cefrj.csv`、`octanove_c1c2.csv` | 两种表头列名回退、`/` 斜杠变体、大小写折叠、非法等级过滤与跨源合并（同级 CEFR-J 优先，Octanove 严格更低等级覆盖）。 |
-| `kaikki.jsonl`、`kaikki.jsonl.gz` | 同一份 Kaikki 输入：语言与空记录过滤、UK/US 音标标签优先级与先到先得、IPA 原样保留、中文译文去重取前 5、每条 sense 取首个新英文释义且总计至多 3 条。 |
+| `kaikki.jsonl`、`kaikki.jsonl.gz` | 同一份 Kaikki 输入：语言与空记录过滤、UK/US 音标标签优先级与先到先得、IPA 保留原拼写并移除控制字符、中文译文去重取前 5、每条 sense 取首个新英文释义且总计至多 3 条。 |
 | `kaikki-invalid.jsonl` | 独立错误样例：验证 Kaikki 严格拒绝非法 UTF-8，不替换为 `U+FFFD`。 |
 | `cmn-eng.txt`、`cmn-eng.zip` | 同一份 ManyThings TSV（ZIP 跳过 `_ABOUT.txt`、读取 `cmn.txt` 并忽略 `second.txt`）：覆盖低分过滤、英文 SHA-1 去重、缺省署名、`255` 码点截断、多余列及词形对齐规则。 |
 | `cmn-eng-no-corpus.zip` | 仅含说明文件与大写 `.TXT` 扩展名成员，验证无可用语料成员报错。 |

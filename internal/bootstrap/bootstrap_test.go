@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
@@ -112,7 +114,7 @@ func TestCommandExecutorRoundsPositiveLockTimeoutUpToWholeSeconds(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "--config\n" + cfg.ETLConfig + "\n--mode\nfull\n--lock-timeout\n1\n"; string(args) != want {
+	if want := "--config\n" + cfg.ETLConfig + "\n--pending-only\n--mode\nfull\n--lock-timeout\n1\n"; string(args) != want {
 		t.Errorf("arguments = %q, want %q", args, want)
 	}
 }
@@ -237,32 +239,45 @@ esac
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := "--config\n" + configFile + "\n--mode\nfull\n--lock-timeout\n600\n"; string(args) != want {
+			if want := "--config\n" + configFile + "\n--pending-only\n--mode\nfull\n--lock-timeout\n600\n"; string(args) != want {
 				t.Errorf("upstream arguments = %q, want %q", args, want)
 			}
 		})
 	}
 }
 
-func TestStartUpstreamExit75WarnsWithoutReload(t *testing.T) {
+func TestStartUpstreamRetriesExit75(t *testing.T) {
 	dir := t.TempDir()
 	command := filepath.Join(dir, "ode-etl")
 	writeFile(t, command, "#!/bin/sh\nexit 75\n", 0o700)
-	cfg := config.BootstrapConfig{Mode: "full", ETLCommand: command, ETLConfig: filepath.Join(dir, "etl.yaml")}
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	reloads := make(chan struct{}, 1)
-	<-StartUpstream(t.Context(), cfg, CommandExecutor{}, fakeReloader{calls: reloads})
-	if !strings.Contains(logs.String(), "another ETL run holds the lock") {
-		t.Errorf("logs = %q, want lock warning", logs.String())
+	exitErr := exec.CommandContext(t.Context(), command).Run()
+	var status *exec.ExitError
+	if !errors.As(exitErr, &status) || status.ExitCode() != 75 {
+		t.Fatalf("fixture did not exit 75: %v", exitErr)
 	}
-	select {
-	case <-reloads:
-		t.Error("lock-held import reloaded snapshot")
-	default:
-	}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		attempts := make(chan time.Duration, 2)
+		reloads := make(chan struct{}, 1)
+		var logs bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		defer slog.SetDefault(previous)
+		executor := upstreamFunc(func(context.Context, config.BootstrapConfig, bool) (Result, error) {
+			attempts <- time.Since(start)
+			if len(attempts) == 1 {
+				return Result{}, exitErr
+			}
+			return Result{}, nil
+		})
+		<-StartUpstream(t.Context(), config.BootstrapConfig{Mode: "full"}, executor, fakeReloader{calls: reloads})
+		if len(attempts) != 2 || <-attempts != 0 || <-attempts != time.Minute || len(reloads) != 1 {
+			t.Fatal("want a retry after one minute and a single reload")
+		}
+		if !strings.Contains(logs.String(), "another ETL run holds the lock") {
+			t.Errorf("logs = %q, want lock warning", logs.String())
+		}
+	})
 }
 
 func TestCommandExecutorCancellationSendsInterrupt(t *testing.T) {
@@ -309,4 +324,58 @@ func waitForFile(t *testing.T, path string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("file %s was not created", path)
+}
+
+type upstreamFunc func(context.Context, config.BootstrapConfig, bool) (Result, error)
+
+func (f upstreamFunc) Run(ctx context.Context, cfg config.BootstrapConfig, bootstrap bool) (Result, error) {
+	return f(ctx, cfg, bootstrap)
+}
+
+func TestStartUpstreamRetriesWithCappedDelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		attempts := make(chan time.Duration, 7)
+		reloads := make(chan struct{}, 1)
+		executor := upstreamFunc(func(context.Context, config.BootstrapConfig, bool) (Result, error) {
+			attempts <- time.Since(start)
+			if len(attempts) < cap(attempts) {
+				return Result{}, errors.New("transient download error")
+			}
+			return Result{}, nil
+		})
+		<-StartUpstream(t.Context(), config.BootstrapConfig{Mode: "full"}, executor, fakeReloader{calls: reloads})
+		for _, minutes := range []int{0, 1, 6, 21, 81, 141, 201} {
+			select {
+			case got := <-attempts:
+				if want := time.Duration(minutes) * time.Minute; got != want {
+					t.Errorf("attempt at %s, want %s", got, want)
+				}
+			default:
+				t.Fatalf("no attempt at minute %d", minutes)
+			}
+		}
+		if len(reloads) != 1 {
+			t.Fatal("expected one reload")
+		}
+	})
+}
+
+func TestStartUpstreamStopsDuringBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		calls := 0
+		executor := upstreamFunc(func(context.Context, config.BootstrapConfig, bool) (Result, error) {
+			calls++
+			return Result{}, errors.New("transient download error")
+		})
+		reloads := make(chan struct{}, 1)
+		done := StartUpstream(ctx, config.BootstrapConfig{Mode: "full"}, executor, fakeReloader{calls: reloads})
+		synctest.Wait()
+		cancel()
+		<-done
+		if calls != 1 || len(reloads) != 0 {
+			t.Fatalf("attempts=%d, reloads=%d; want 1, 0", calls, len(reloads))
+		}
+	})
 }

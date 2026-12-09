@@ -40,9 +40,17 @@ func (a alignment) isKnown(token string) bool {
 	return known
 }
 
-func loadAlignment(ctx context.Context, conn *sql.Conn, lemmaLookup map[string]string) (alignment, error) {
+func loadAlignment(ctx context.Context, conn *sql.Conn, lemmaLookup map[string]string, written *wordIDs) (alignment, error) {
 	a := alignment{make(map[string]headwordMatch), make(map[string]string), lemmaLookup}
 	err := batch(ctx, conn, func(sqlCtx context.Context, tx *sql.Tx) (err error) {
+		var editions map[int64]struct{}
+		if written != nil {
+			var err error
+			editions, err = alignmentEditionIDs(sqlCtx, tx)
+			if err != nil {
+				return err
+			}
+		}
 		rows, err := tx.QueryContext(sqlCtx, "SELECT id, word, exchange_json FROM words_staging ORDER BY id")
 		if err != nil {
 			return err
@@ -57,6 +65,9 @@ func loadAlignment(ctx context.Context, conn *sql.Conn, lemmaLookup map[string]s
 			var id int64
 			if err := rows.Scan(&id, &word, &raw); err != nil {
 				return err
+			}
+			if _, retained := editions[id]; written != nil && !written.has(id) && !retained {
+				continue
 			}
 			lower := pystr.Lower(word)
 			match, known := a.ids[lower]
@@ -77,6 +88,23 @@ func loadAlignment(ctx context.Context, conn *sql.Conn, lemmaLookup map[string]s
 		return rows.Err()
 	})
 	return a, err
+}
+
+func alignmentEditionIDs(ctx context.Context, tx *sql.Tx) (_ map[int64]struct{}, err error) {
+	rows, err := tx.QueryContext(ctx, "SELECT DISTINCT word_id FROM daily_editions")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	ids := make(map[int64]struct{})
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = struct{}{}
+	}
+	return ids, rows.Err()
 }
 
 func overrideLemmas(lemmas map[string]string, raw, headword string) error {
@@ -108,14 +136,14 @@ type scoredExample struct {
 	count, score int
 }
 
-func upsertExamples(ctx context.Context, conn *sql.Conn, examples corpus.Examples, lemmaLookup map[string]string, written map[string]struct{}, budget packetBudget) (count, links int, err error) {
+func upsertExamples(ctx context.Context, conn *sql.Conn, examples corpus.Examples, lemmaLookup map[string]string, written writtenKeys, budget packetBudget) (count, links int, err error) {
 	if examples == nil {
 		return 0, 0, nil
 	}
 	var a alignment
 	buffer := make([]scoredExample, 0, batchSize)
 	flush := func() error {
-		n, err := flushExamples(ctx, conn, buffer, a, written, budget)
+		n, err := flushExamples(ctx, conn, buffer, a, written.examples, budget)
 		links += n
 		return err
 	}
@@ -131,7 +159,7 @@ func upsertExamples(ctx context.Context, conn *sql.Conn, examples corpus.Example
 			continue
 		}
 		if count == 0 {
-			a, err = loadAlignment(ctx, conn, lemmaLookup)
+			a, err = loadAlignment(ctx, conn, lemmaLookup, written.words)
 			if err != nil {
 				return count, links, err
 			}

@@ -7,13 +7,14 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
-	"encoding/json"
 	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -22,7 +23,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/pystr"
 )
 
-var kaikkiLineLimit = 256 << 20
+var kaikkiLineLimit = 64 << 20
 
 // ParseKaikki streams English entries from JSONL or JSONL.GZ. maxRows limits
 // the number of words yielded after filtering; nil means unlimited.
@@ -153,25 +154,95 @@ func (g *kaikkiGzip) Read(p []byte) (int, error) {
 	}
 }
 
-func decodeKaikkiObject(raw []byte) (map[string]any, error) {
+type kaikkiEntry struct {
+	Language     jsontext.Value `json:"lang_code"`
+	Word         jsontext.Value `json:"word"`
+	POS          jsontext.Value `json:"pos"`
+	Sounds       jsontext.Value `json:"sounds"`
+	Translations jsontext.Value `json:"translations"`
+	Senses       jsontext.Value `json:"senses"`
+}
+
+type kaikkiSound struct {
+	IPA  jsontext.Value `json:"ipa"`
+	Tags jsontext.Value `json:"tags"`
+}
+
+type kaikkiTranslation struct {
+	Code jsontext.Value `json:"code"`
+	Word jsontext.Value `json:"word"`
+}
+
+type kaikkiSense struct {
+	Glosses jsontext.Value `json:"glosses"`
+}
+
+func decodeKaikkiObject(raw []byte) (*kaikkiEntry, error) {
 	if !utf8.Valid(raw) {
 		return nil, errors.New("invalid UTF-8 in JSON")
 	}
-	// v1 replaces unpaired surrogate escapes with U+FFFD. Keep the
-	// parser's strict Unicode check on lines that may contain escapes.
-	if bytes.Contains(raw, []byte(`\u`)) && !jsontext.Value(raw).IsValid(jsontext.AllowDuplicateNames(true)) {
-		return nil, errors.New("invalid JSON or Unicode escape")
+	// Validate the whole line, including ignored fields and overwritten values,
+	// without materializing their object trees. Keep the float64 range check
+	// formerly performed by the generic v1 decoder.
+	dec := jsontext.NewDecoder(bytes.NewBuffer(raw), jsontext.AllowDuplicateNames(true))
+	for {
+		token, err := dec.ReadToken()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if token.Kind() == '0' {
+			if _, err := token.Float(); err != nil {
+				return nil, err
+			}
+		}
 	}
-	// v1 replaces each map value wholesale, including nested duplicate
-	// objects and keys whose type changes. Unmarshal also rejects trailing data.
-	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil {
+	var entry *kaikkiEntry
+	// v2 matches field names exactly. Raw leaves defer type checks until
+	// lexical fields are consumed and replace wholesale on duplicate keys.
+	if err := jsonv2.Unmarshal(raw, &entry, jsontext.AllowDuplicateNames(true)); err != nil {
 		return nil, err
 	}
-	if obj == nil {
+	if entry == nil {
 		return nil, errors.New("expected a JSON object")
 	}
-	return obj, nil
+	return entry, nil
+}
+
+// lexicalTruthy implements the existing Python-style falsy handling without
+// decoding containers. raw is a validated token without surrounding whitespace.
+func lexicalTruthy(raw jsontext.Value) bool {
+	switch raw.Kind() {
+	case 0, 'n', 'f':
+		return false
+	case '[', '{':
+		return len(bytes.TrimSpace(raw[1:len(raw)-1])) != 0
+	case '"':
+		return len(raw) != 2
+	case '0':
+		number, _ := strconv.ParseFloat(string(raw), 64) // Range and syntax were already checked.
+		return number != 0
+	default:
+		return true
+	}
+}
+
+func lexicalString(raw jsontext.Value) (string, error) {
+	if !lexicalTruthy(raw) {
+		return "", nil
+	}
+	return requiredString(raw)
+}
+
+func requiredString(raw jsontext.Value) (string, error) {
+	if raw.Kind() != '"' {
+		return "", fmt.Errorf("expected a string, got JSON kind %s", raw.Kind())
+	}
+	var value string
+	err := jsonv2.Unmarshal(raw, &value)
+	return value, err
 }
 
 func kaikkiWord(raw []byte) (corpus.Word, error) {
@@ -181,24 +252,24 @@ func kaikkiWord(raw []byte) (corpus.Word, error) {
 	if err != nil {
 		return corpus.Word{}, err
 	}
-	if obj["lang_code"] != "en" {
+	if language, _ := lexicalString(obj.Language); language != "en" {
 		return corpus.Word{}, nil
 	}
-	word, err := optionalString(obj["word"])
+	word, err := lexicalString(obj.Word)
 	if err != nil {
 		return corpus.Word{}, fmt.Errorf("word: %w", err)
 	}
-	word = pystr.Strip(word)
+	word = pystr.Strip(normalize.StripControls(word))
 	sw := normalize.StripWord(word)
 	if sw == "" || pystr.Len(word) > 96 {
 		return corpus.Word{}, nil
 	}
-	rawPOS, err := optionalString(obj["pos"])
+	rawPOS, err := lexicalString(obj.POS)
 	if err != nil {
 		return corpus.Word{}, fmt.Errorf("pos: %w", err)
 	}
 	pos := normalize.CanonicalizePOS(rawPOS)
-	uk, us, err := kaikkiPronunciations(obj["sounds"])
+	uk, us, err := kaikkiPronunciations(obj.Sounds)
 	if err != nil {
 		return corpus.Word{}, fmt.Errorf("sounds: %w", err)
 	}
@@ -222,14 +293,15 @@ func kaikkiWord(raw []byte) (corpus.Word, error) {
 	}, nil
 }
 
-func kaikkiPronunciations(raw any) (uk, us *string, err error) {
-	err = visitObjects(raw, func(sound map[string]any) (bool, error) {
-		ipa, err := optionalString(sound["ipa"])
+func kaikkiPronunciations(raw jsontext.Value) (uk, us *string, err error) {
+	err = visitObjects(raw, func(sound kaikkiSound) (bool, error) {
+		ipa, err := lexicalString(sound.IPA)
+		ipa = normalize.StripControls(ipa)
 		if err != nil || ipa == "" {
 			return true, err
 		}
 		var british, american bool
-		err = visitStrings(sound["tags"], false, func(tag string) bool {
+		err = visitStrings(sound.Tags, false, func(tag string) bool {
 			switch pystr.Lower(tag) {
 			case "received-pronunciation", "uk":
 				british = true
@@ -252,14 +324,18 @@ func kaikkiPronunciations(raw any) (uk, us *string, err error) {
 	return uk, us, err
 }
 
-func kaikkiGlosses(obj map[string]any) (zh, en []string, err error) {
-	err = visitObjects(obj["translations"], func(tr map[string]any) (bool, error) {
-		switch code := tr["code"].(type) {
-		case []any, map[string]any:
+func kaikkiGlosses(obj *kaikkiEntry) (zh, en []string, err error) {
+	err = visitObjects(obj.Translations, func(tr kaikkiTranslation) (bool, error) {
+		switch tr.Code.Kind() {
+		case '[', '{':
 			return false, errors.New("unhashable translation code")
-		case string:
+		case '"':
+			code, err := requiredString(tr.Code)
+			if err != nil {
+				return false, err
+			}
 			if code == "zh" || code == "cmn" {
-				word, err := optionalString(tr["word"])
+				word, err := lexicalString(tr.Word)
 				if err != nil {
 					return false, err
 				}
@@ -273,8 +349,8 @@ func kaikkiGlosses(obj map[string]any) (zh, en []string, err error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("translations: %w", err)
 	}
-	err = visitObjects(obj["senses"], func(sense map[string]any) (bool, error) {
-		err := visitStrings(sense["glosses"], true, func(raw string) bool {
+	err = visitObjects(obj.Senses, func(sense kaikkiSense) (bool, error) {
+		err := visitStrings(sense.Glosses, true, func(raw string) bool {
 			if gloss := normalize.NormalizeText(raw); gloss != "" && !slices.Contains(en, gloss) {
 				en = append(en, gloss)
 				return false
@@ -289,65 +365,63 @@ func kaikkiGlosses(obj map[string]any) (zh, en []string, err error) {
 	return zh, en, nil
 }
 
-func visitObjects(raw any, visit func(map[string]any) (bool, error)) error {
-	if !jsonTruthy(raw) {
+func visitObjects[T any](raw jsontext.Value, visit func(T) (bool, error)) error {
+	return visitArray(raw, func(value jsontext.Value) (bool, error) {
+		if value.Kind() != '{' {
+			return false, fmt.Errorf("expected an object, got JSON kind %s", value.Kind())
+		}
+		var item T
+		if err := jsonv2.Unmarshal(value, &item, jsontext.AllowDuplicateNames(true)); err != nil {
+			return false, err
+		}
+		return visit(item)
+	})
+}
+
+func visitArray(raw jsontext.Value, visit func(jsontext.Value) (bool, error)) error {
+	if !lexicalTruthy(raw) {
 		return nil
 	}
-	list, ok := raw.([]any)
-	if !ok {
-		return fmt.Errorf("expected a list of objects, got %T", raw)
+	if raw.Kind() != '[' {
+		return fmt.Errorf("expected a list, got JSON kind %s", raw.Kind())
 	}
-	for _, item := range list {
-		obj, ok := item.(map[string]any)
-		if !ok {
-			return fmt.Errorf("expected an object, got %T", item)
+	dec := jsontext.NewDecoder(bytes.NewBuffer(raw), jsontext.AllowDuplicateNames(true))
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	for dec.PeekKind() != ']' {
+		value, err := dec.ReadValue()
+		if err != nil {
+			return err
 		}
-		if more, err := visit(obj); err != nil || !more {
+		if more, err := visit(value); err != nil || !more {
 			return err
 		}
 	}
 	return nil
 }
 
-func visitStrings(raw any, skipFalsy bool, visit func(string) bool) error {
-	if !jsonTruthy(raw) {
-		return nil
-	}
-	switch values := raw.(type) {
-	case []any:
-		for _, v := range values {
-			if skipFalsy && !jsonTruthy(v) { // normalize_text ignores false values.
-				continue
-			}
-			s, ok := v.(string)
-			if !ok {
-				return fmt.Errorf("expected a string, got %T", v)
-			}
-			if !visit(s) {
-				break
-			}
-		}
-	case string:
+func visitStrings(raw jsontext.Value, skipFalsy bool, visit func(string) bool) error {
+	if raw.Kind() == '"' {
 		// Python also iterates a string by code point.
-		for _, r := range values {
+		value, err := requiredString(raw)
+		if err != nil {
+			return err
+		}
+		for _, r := range value {
 			if !visit(string(r)) {
 				break
 			}
 		}
-	default:
-		return fmt.Errorf("expected strings, got %T", raw)
+		return nil
 	}
-	return nil
-}
-
-func optionalString(v any) (string, error) {
-	if !jsonTruthy(v) {
-		return "", nil
-	}
-	if s, ok := v.(string); ok {
-		return s, nil
-	}
-	return "", fmt.Errorf("expected a string, got %T", v)
+	return visitArray(raw, func(value jsontext.Value) (bool, error) {
+		if skipFalsy && !lexicalTruthy(value) {
+			return true, nil
+		}
+		s, err := requiredString(value)
+		return err == nil && visit(s), err
+	})
 }
 
 func jsonTruthy(v any) bool {

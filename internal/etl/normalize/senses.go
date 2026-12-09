@@ -80,7 +80,7 @@ func ParseECDICTExchange(raw string) Exchange {
 		if !ok {
 			continue
 		}
-		key, value = pystr.Strip(key), pystr.Strip(value)
+		key, value = pystr.Strip(StripControls(key)), pystr.Strip(StripControls(value))
 		if key == "" || value == "" {
 			continue
 		}
