@@ -1293,6 +1293,11 @@ describe('quiz_storage', () => {
       expect(store.history.value.dailyTrend.map((d) => d.date)).toEqual([cutoffDay, '2026-12-14']);
       expect(store.history.value.aggregates.totalSessions).toBe(4);
       expect(store.history.value.aggregates.totalAnswered).toBe(40);
+      // Old schema-1 history missing byKind['listen-zh'] defaults cleanly to 0/0.
+      expect(store.history.value.aggregates.byKind['listen-zh']).toEqual({
+        answered: 0,
+        correct: 0,
+      });
       expect(store.history.value.aggregates.totalCorrect).toBe(32);
 
       // On settlement: pure recordCompletedSession drops Jan 2025 from dailyTrend while updating lifetime aggregates.

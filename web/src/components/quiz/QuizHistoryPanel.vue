@@ -403,12 +403,14 @@ const SOURCE_KEYS: Record<QuizSource, MessageKey> = {
 const MODE_KEYS: Record<QuizMode, MessageKey> = {
   'en-zh': 'quiz.setup.modeEnZh',
   'zh-en': 'quiz.setup.modeZhEn',
+  'listen-zh': 'quiz.setup.modeListenZh',
   mixed: 'quiz.setup.modeMixed',
 };
 
 const KIND_KEYS: Record<QuestionKind, MessageKey> = {
   'en-zh': 'quiz.setup.modeEnZh',
   'zh-en': 'quiz.setup.modeZhEn',
+  'listen-zh': 'quiz.setup.modeListenZh',
 };
 
 const CLEAR_MESSAGE_KEYS: Record<ClearScope, Record<QuizClearResult, MessageKey>> = {
@@ -615,7 +617,7 @@ const diffRows = computed(() =>
 
 const kindRows = computed(() =>
   QUESTION_KINDS.map((kind: QuestionKind) => {
-    const bucket = props.history.aggregates.byKind[kind];
+    const bucket = props.history.aggregates.byKind[kind] ?? {answered: 0, correct: 0};
     return {
       kind,
       label: t(KIND_KEYS[kind]),

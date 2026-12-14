@@ -1799,4 +1799,72 @@ describe('quiz_session', () => {
     expect(engine.startRetryRound()).toBe(false);
     engine.dispose();
   });
+
+  it('supports opt-in listen-zh rounds and keeps mixed mode strictly en-zh / zh-en', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+
+    // 1. Mixed mode never emits listen-zh across the full [0, 1) random spectrum.
+    storage.updatePrefs({diff: 2, mode: 'mixed', roundSize: 10});
+    const mixedRandomValues = [0, 0.1, 0.49, 0.5, 0.75, 0.999];
+    let randIdx = 0;
+    const mixedFetch = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk(
+        Array.from({length: 6}, (_, i) => makeQuestion(100 + i, `mixed-${i}`, 2)),
+        {offset: 0, next_offset: null, candidate_total: 6, skipped: 0},
+      ),
+    );
+    const mixedEngine = createQuizSession({
+      storage,
+      fetchPage: mixedFetch,
+      now: clock.now,
+      random: () => mixedRandomValues[randIdx++ % mixedRandomValues.length]!,
+    });
+    await mixedEngine.startRandomRound();
+    const mixedKinds = mixedEngine.session.value!.questions.map((q) => q.kind);
+    expect(mixedKinds).toHaveLength(6);
+    expect(mixedKinds.every((k) => k === 'en-zh' || k === 'zh-en')).toBe(true);
+    expect(mixedKinds).not.toContain('listen-zh');
+    mixedEngine.abandon();
+    mixedEngine.dispose();
+
+    // 2. Opt-in listen-zh mode assigns listen-zh to every question and settles into byKind['listen-zh'].
+    storage.updatePrefs({diff: 2, mode: 'listen-zh', roundSize: 10});
+    const listenFetch = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk(
+        [makeQuestion(201, 'echo', 2), makeQuestion(202, 'melody', 2)],
+        {offset: 0, next_offset: null, candidate_total: 2, skipped: 0},
+      ),
+    );
+    const listenEngine = createQuizSession({
+      storage,
+      fetchPage: listenFetch,
+      now: clock.now,
+    });
+    await listenEngine.startRandomRound();
+    expect(listenEngine.currentDirection.value).toBe('listen-zh');
+    expect(listenEngine.session.value!.questions.map((q) => q.kind)).toEqual([
+      'listen-zh',
+      'listen-zh',
+    ]);
+
+    // Answer Q1 right, Q2 wrong, then settle.
+    const q0 = listenEngine.currentQuestion.value!;
+    listenEngine.answer(q0.answer_id);
+    await listenEngine.next();
+    expect(listenEngine.currentDirection.value).toBe('listen-zh');
+    const q1 = listenEngine.currentQuestion.value!;
+    const wrongOpt = q1.options.find((o) => o.id !== q1.answer_id)!.id;
+    listenEngine.answer(wrongOpt);
+    await listenEngine.next();
+
+    expect(listenEngine.phase.value).toBe('summary');
+    expect(storage.history.value.aggregates.byKind['listen-zh']).toEqual({
+      answered: 2,
+      correct: 1,
+    });
+    expect(storage.history.value.recentSessions[0]?.mode).toBe('listen-zh');
+    listenEngine.dispose();
+  });
 });

@@ -187,9 +187,10 @@ function isAbortLikeError(err: unknown): boolean {
 }
 
 function resolveQuestionKind(mode: QuizMode, random: () => number): QuestionKind {
-  if (mode === 'en-zh' || mode === 'zh-en') {
+  if (mode === 'en-zh' || mode === 'zh-en' || mode === 'listen-zh') {
     return mode;
   }
+  // Mixed stays EN->ZH + ZH->EN only; listening is strictly opt-in.
   return random() < 0.5 ? 'en-zh' : 'zh-en';
 }
 

@@ -82,11 +82,21 @@
             :class="{'is-active': prefs.mode === item.mode}"
             :data-quiz-mode="item.mode"
             :aria-pressed="prefs.mode === item.mode"
-            @click="emit('update-prefs', {mode: item.mode})"
+            :disabled="item.mode === 'listen-zh' && isListeningUnavailable"
+            :aria-describedby="item.mode === 'listen-zh' && listenModeHintText ? LISTEN_MODE_HINT_ID : undefined"
+            @click="selectMode(item.mode)"
           >
             {{ t(item.labelKey) }}
           </button>
         </div>
+        <p
+          v-if="listenModeHintText"
+          :id="LISTEN_MODE_HINT_ID"
+          class="quiz-mode-hint"
+          :class="{'is-unavailable': isListeningUnavailable}"
+        >
+          {{ listenModeHintText }}
+        </p>
       </div>
 
       <div class="quiz-setup-group">
@@ -116,11 +126,20 @@
           type="button"
           class="btn quiz-start-btn"
           :class="resumableSession ? 'btn-secondary' : 'btn-primary'"
-          :disabled="busy"
+          :disabled="busy || isStartBlockedBySpeech"
+          :aria-describedby="isStartBlockedBySpeech ? START_BLOCKED_HINT_ID : undefined"
           @click="emit('start')"
         >
           {{ resumableSession ? t('quiz.setup.discardAndStartBtn') : t('quiz.setup.startBtn') }}
         </button>
+        <p
+          v-if="isStartBlockedBySpeech"
+          :id="START_BLOCKED_HINT_ID"
+          class="quiz-start-blocked-hint"
+          role="status"
+        >
+          {{ t('quiz.setup.listenStartBlocked') }}
+        </p>
       </div>
     </section>
   </div>
@@ -129,6 +148,7 @@
 <script setup lang="ts">
 import {computed} from 'vue';
 import {useI18n, type MessageKey} from '../../composables/i18n';
+import type {SpeechAvailability} from '../../composables/speech';
 import {
   QUIZ_ROUND_SIZES,
   type QuizDiff,
@@ -138,14 +158,21 @@ import {
   type QuizSource,
 } from '../../quiz_types';
 
+const LISTEN_MODE_HINT_ID = 'quiz-listen-mode-hint';
+const START_BLOCKED_HINT_ID = 'quiz-start-blocked-hint';
+
 const props = withDefaults(
   defineProps<{
     prefs: QuizPrefsData;
     resumableSession: QuizSessionData | null;
     busy?: boolean;
+    speechAvailability?: SpeechAvailability;
+    speechVoicesKnown?: boolean;
   }>(),
   {
     busy: false,
+    speechAvailability: 'ready',
+    speechVoicesKnown: true,
   },
 );
 
@@ -168,6 +195,7 @@ const DIFF_OPTIONS: readonly {diff: QuizDiff; cefrTone?: string}[] = [
 const MODE_OPTIONS: readonly {mode: QuizMode; labelKey: MessageKey}[] = [
   {mode: 'en-zh', labelKey: 'quiz.setup.modeEnZh'},
   {mode: 'zh-en', labelKey: 'quiz.setup.modeZhEn'},
+  {mode: 'listen-zh', labelKey: 'quiz.setup.modeListenZh'},
   {mode: 'mixed', labelKey: 'quiz.setup.modeMixed'},
 ];
 
@@ -178,6 +206,36 @@ const SOURCE_LABEL_KEYS: Record<QuizSource, MessageKey> = {
 };
 
 const {t} = useI18n();
+
+const isListeningUnavailable = computed<boolean>(
+  () =>
+    props.speechAvailability === 'unsupported' ||
+    props.speechAvailability === 'no-english-voice',
+);
+
+const isStartBlockedBySpeech = computed<boolean>(
+  () => props.prefs.mode === 'listen-zh' && isListeningUnavailable.value,
+);
+
+const listenModeHintText = computed<string>(() => {
+  if (props.speechAvailability === 'unsupported') {
+    return t('quiz.setup.listenUnsupported');
+  }
+  if (props.speechAvailability === 'no-english-voice') {
+    return t('quiz.setup.listenNoVoice');
+  }
+  if (props.speechAvailability === 'ready' && !props.speechVoicesKnown) {
+    return t('quiz.setup.listenVoicesUnknown');
+  }
+  return '';
+});
+
+function selectMode(mode: QuizMode): void {
+  if (mode === 'listen-zh' && isListeningUnavailable.value) {
+    return;
+  }
+  emit('update-prefs', {mode});
+}
 
 function formatDiffLabel(diff: QuizDiff): string {
   if (diff === 0) {

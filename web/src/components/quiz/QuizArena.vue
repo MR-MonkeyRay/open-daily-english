@@ -13,7 +13,7 @@
       <button
         type="button"
         class="btn btn-ghost btn-sm quiz-abandon-btn"
-        @click="emit('abandon')"
+        @click="onAbandonClick"
       >
         {{ t('quiz.arena.abandonBtn') }}
       </button>
@@ -39,7 +39,7 @@
     <!-- Prompt card -->
     <article class="quiz-card quiz-prompt-card">
       <p class="quiz-prompt-hint">
-        {{ direction === 'en-zh' ? t('quiz.arena.promptEnZhHint') : t('quiz.arena.promptZhEnHint') }}
+        {{ promptHintText }}
       </p>
 
       <!-- EN -> ZH prompt -->
@@ -80,6 +80,139 @@
         </div>
       </template>
 
+      <!-- Listen -> ZH prompt -->
+      <template v-else-if="direction === 'listen-zh'">
+        <div
+          ref="promptFocusRef"
+          tabindex="-1"
+          class="quiz-listen-prompt quiz-prompt-focus"
+        >
+          <div
+            v-if="isSpeechUnavailable"
+            class="notice-banner quiz-listen-unavailable-notice"
+            role="status"
+          >
+            <AppIcon name="alert" :size="15" />
+            <span>{{ t('quiz.arena.listenUnavailableNotice') }}</span>
+          </div>
+
+          <template v-if="showListenWord">
+            <div class="quiz-prompt-headline">
+              <h3 class="headword quiz-prompt-word quiz-listen-word">
+                {{ question.prompt.word }}
+              </h3>
+              <div class="quiz-prompt-badges">
+                <span class="sense-pos quiz-pos-tag">{{ question.prompt.pos }}</span>
+                <span
+                  v-if="question.prompt.cefr"
+                  class="meta-badge"
+                  :class="isInferredPromptCefr ? 'meta-badge-cefr-inferred' : 'meta-badge-cefr'"
+                  :data-cefr="question.prompt.cefr"
+                >
+                  {{ question.prompt.cefr }}
+                </span>
+              </div>
+            </div>
+
+            <div
+              v-if="question.prompt.ipa?.us || question.prompt.ipa?.uk"
+              class="ipa-row quiz-ipa-row"
+            >
+              <span v-if="question.prompt.ipa?.us" class="quiz-ipa-pill">
+                <span class="ipa-region">US</span>
+                <span class="ipa-phonetic">{{ question.prompt.ipa.us }}</span>
+              </span>
+              <span v-if="question.prompt.ipa?.uk" class="quiz-ipa-pill">
+                <span class="ipa-region">UK</span>
+                <span class="ipa-phonetic">{{ question.prompt.ipa.uk }}</span>
+              </span>
+            </div>
+          </template>
+
+          <div v-else class="quiz-prompt-badges">
+            <span class="sense-pos quiz-pos-tag">{{ question.prompt.pos }}</span>
+            <span
+              v-if="question.prompt.cefr"
+              class="meta-badge"
+              :class="isInferredPromptCefr ? 'meta-badge-cefr-inferred' : 'meta-badge-cefr'"
+              :data-cefr="question.prompt.cefr"
+            >
+              {{ question.prompt.cefr }}
+            </span>
+          </div>
+
+          <div class="quiz-listen-controls">
+            <button
+              type="button"
+              class="btn btn-secondary quiz-listen-replay-btn"
+              :class="{'is-speaking': speech.speaking.value}"
+              :disabled="isSpeechUnavailable"
+              :aria-label="t('quiz.arena.replayAria')"
+              @click="replayPromptAudio"
+            >
+              <AppIcon name="volume" :size="17" />
+              <span>{{ hasPlayedQuestion ? t('quiz.arena.replayAudioBtn') : t('quiz.arena.playAudioBtn') }}</span>
+              <kbd class="deck-kbd" aria-hidden="true">R</kbd>
+            </button>
+
+            <div
+              class="quiz-listen-accent-group"
+              role="group"
+              :aria-label="t('quiz.arena.accentGroupAria')"
+            >
+              <button
+                type="button"
+                class="quiz-listen-accent-btn"
+                :class="{'is-active': listenAccent === 'en-US'}"
+                data-listen-accent="en-US"
+                :aria-pressed="listenAccent === 'en-US'"
+                :aria-label="t('quiz.arena.accentUsAria')"
+                :disabled="isSpeechUnavailable"
+                @click="selectListenAccent('en-US')"
+              >
+                US
+              </button>
+              <button
+                type="button"
+                class="quiz-listen-accent-btn"
+                :class="{'is-active': listenAccent === 'en-GB'}"
+                data-listen-accent="en-GB"
+                :aria-pressed="listenAccent === 'en-GB'"
+                :aria-label="t('quiz.arena.accentUkAria')"
+                :disabled="isSpeechUnavailable"
+                @click="selectListenAccent('en-GB')"
+              >
+                UK
+              </button>
+            </div>
+
+            <button
+              v-if="phase === 'answering' && !showListenWord"
+              type="button"
+              class="btn btn-ghost btn-sm quiz-listen-fallback-btn"
+              @click="wordFallbackShown = true"
+            >
+              {{ t('quiz.arena.showWordFallbackBtn') }}
+            </button>
+          </div>
+
+          <p
+            v-if="!isSpeechUnavailable && speech.lastError.value === 'not-allowed'"
+            class="quiz-listen-status"
+            role="status"
+          >
+            {{ t('quiz.arena.tapOrPressRToPlay') }}
+          </p>
+          <p
+            v-else-if="!isSpeechUnavailable && speech.lastError.value === 'failed'"
+            class="quiz-listen-status"
+            role="status"
+          >
+            {{ t('quiz.arena.audioFailedHint') }}
+          </p>
+        </div>
+      </template>
+
       <!-- ZH -> EN prompt -->
       <template v-else>
         <div class="quiz-prompt-zh-wrap">
@@ -116,11 +249,11 @@
           <kbd class="deck-kbd quiz-option-key" aria-hidden="true">{{ idx + 1 }}</kbd>
           <span
             class="quiz-option-text"
-            :class="direction === 'zh-en' ? 'is-word' : 'is-label'"
+            :class="showsChineseOptions ? 'is-label' : 'is-word'"
           >
-            {{ direction === 'en-zh' ? option.label : option.word }}
+            {{ showsChineseOptions ? option.label : option.word }}
           </span>
-          <span v-if="direction === 'en-zh'" class="quiz-option-pos">
+          <span v-if="showsChineseOptions" class="quiz-option-pos">
             {{ option.label_pos }}
           </span>
         </button>
@@ -138,11 +271,11 @@
             <kbd class="deck-kbd quiz-option-key" aria-hidden="true">{{ idx + 1 }}</kbd>
             <span
               class="quiz-option-text"
-              :class="direction === 'zh-en' ? 'is-word' : 'is-label'"
+              :class="showsChineseOptions ? 'is-label' : 'is-word'"
             >
-              {{ direction === 'en-zh' ? option.label : option.word }}
+              {{ showsChineseOptions ? option.label : option.word }}
             </span>
-            <span v-if="direction === 'en-zh'" class="quiz-option-pos">
+            <span v-if="showsChineseOptions" class="quiz-option-pos">
               {{ option.label_pos }}
             </span>
             <span
@@ -188,13 +321,13 @@
     <!-- Action footer -->
     <div class="quiz-arena-footer">
       <p class="quiz-key-hint">
-        {{ phase === 'answering' ? t('quiz.arena.keyHintAnswering') : t('quiz.arena.keyHintRevealed') }}
+        {{ keyHintText }}
       </p>
       <button
         v-if="phase === 'revealed'"
         type="button"
         class="btn btn-primary quiz-next-btn"
-        @click="emit('next')"
+        @click="onNextClick"
       >
         <span>{{ isLastQuestion ? t('quiz.arena.finishBtn') : t('quiz.arena.nextBtn') }}</span>
         <kbd class="deck-kbd deck-kbd-inverse" aria-hidden="true">Enter</kbd>
@@ -209,12 +342,14 @@ import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
 import {useI18n} from '../../composables/i18n';
 import {prefersReducedMotion} from '../../composables/motion';
 import type {QuizSessionProgress} from '../../composables/quiz_session';
+import {useSpeech, type SpeechAccent, type SpeechController} from '../../composables/speech';
 import type {
   QuestionKind,
   QuizOption,
   QuizSessionAnswer,
   QuizSessionQuestion,
 } from '../../quiz_types';
+import AppIcon from '../AppIcon.vue';
 import QuizOptionDetail from './QuizOptionDetail.vue';
 
 const props = withDefaults(
@@ -231,9 +366,12 @@ const props = withDefaults(
     focusPromptToken: number;
     /** Disables keyboard shortcuts while a confirmation overlay/region is open. */
     shortcutsDisabled?: boolean;
+    /** Shared speech controller injected from QuizView (defaults to a local `useSpeech()`). */
+    speech?: SpeechController;
   }>(),
   {
     shortcutsDisabled: false,
+    speech: undefined,
   },
 );
 
@@ -249,9 +387,109 @@ const INTERACTIVE_ENTER_SELECTOR =
   'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [contenteditable]:not([contenteditable="false"])';
 
 const {t} = useI18n();
+const speech = props.speech ?? useSpeech();
 const arenaRef = ref<HTMLElement | null>(null);
 const promptFocusRef = ref<HTMLElement | null>(null);
+const listenAccent = ref<SpeechAccent>('en-US');
+const wordFallbackShown = ref<boolean>(false);
+const hasPlayedQuestion = ref<boolean>(false);
 let lastHandledFocusToken = 0;
+let lastAutoPlayedKey = '';
+
+const showsChineseOptions = computed<boolean>(() => props.direction !== 'zh-en');
+
+const isSpeechUnavailable = computed<boolean>(
+  () =>
+    speech.availability.value === 'unsupported' ||
+    speech.availability.value === 'no-english-voice',
+);
+
+const showListenWord = computed<boolean>(
+  () =>
+    props.phase === 'revealed' ||
+    wordFallbackShown.value ||
+    isSpeechUnavailable.value,
+);
+
+const promptHintText = computed<string>(() => {
+  if (props.direction === 'en-zh') {
+    return t('quiz.arena.promptEnZhHint');
+  }
+  if (props.direction === 'listen-zh') {
+    return t('quiz.arena.promptListenZhHint');
+  }
+  return t('quiz.arena.promptZhEnHint');
+});
+
+const keyHintText = computed<string>(() => {
+  if (props.direction === 'listen-zh') {
+    return props.phase === 'answering'
+      ? t('quiz.arena.keyHintListenAnswering')
+      : t('quiz.arena.keyHintListenRevealed');
+  }
+  return props.phase === 'answering'
+    ? t('quiz.arena.keyHintAnswering')
+    : t('quiz.arena.keyHintRevealed');
+});
+
+function replayPromptAudio(): void {
+  if (props.direction !== 'listen-zh' || isSpeechUnavailable.value) {
+    return;
+  }
+  hasPlayedQuestion.value = true;
+  speech.speak(props.question.prompt.word, listenAccent.value);
+}
+
+function selectListenAccent(accent: SpeechAccent): void {
+  listenAccent.value = accent;
+  if (!isSpeechUnavailable.value) {
+    replayPromptAudio();
+  }
+}
+
+function cancelListeningSpeech(): void {
+  if (props.direction === 'listen-zh' || speech.speaking.value) {
+    speech.cancel();
+  }
+}
+
+function onNextClick(): void {
+  cancelListeningSpeech();
+  emit('next');
+}
+
+function onAbandonClick(): void {
+  cancelListeningSpeech();
+  emit('abandon');
+}
+
+watch(
+  [() => props.questionKey, () => props.phase, () => props.direction],
+  ([nextKey, nextPhase, nextDir], oldVal) => {
+    const prevKey = oldVal?.[0];
+    if (prevKey !== undefined && prevKey !== nextKey) {
+      if (speech.speaking.value || speech.lastError.value !== null) {
+        speech.cancel();
+      }
+      wordFallbackShown.value = false;
+      hasPlayedQuestion.value = false;
+    }
+    if (
+      nextDir === 'listen-zh' &&
+      nextPhase === 'answering' &&
+      !props.shortcutsDisabled &&
+      nextKey &&
+      lastAutoPlayedKey !== nextKey
+    ) {
+      lastAutoPlayedKey = nextKey;
+      if (!isSpeechUnavailable.value) {
+        hasPlayedQuestion.value = true;
+        speech.speak(props.question.prompt.word, listenAccent.value);
+      }
+    }
+  },
+  {immediate: true},
+);
 
 const displayIndex = computed<number>(() => props.progress.index + 1);
 const displayTotal = computed<number>(() =>
@@ -410,12 +648,18 @@ function handleKeydown(event: KeyboardEvent): void {
     return;
   }
 
+  if ((event.key === 'r' || event.key === 'R') && props.direction === 'listen-zh') {
+    event.preventDefault();
+    replayPromptAudio();
+    return;
+  }
+
   if (event.key === 'Enter' && props.phase === 'revealed') {
     if (targetEl?.closest(INTERACTIVE_ENTER_SELECTOR)) {
       return;
     }
     event.preventDefault();
-    emit('next');
+    onNextClick();
   }
 }
 
@@ -426,5 +670,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown);
+  if (speech.speaking.value || speech.lastError.value !== null) {
+    speech.cancel();
+  }
 });
 </script>

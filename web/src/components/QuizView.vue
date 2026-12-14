@@ -78,6 +78,8 @@
         v-if="engine.phase.value === 'idle'"
         :prefs="storage.prefs.value"
         :resumable-session="engine.resumableSession.value"
+        :speech-availability="speech.availability.value"
+        :speech-voices-known="speech.voicesKnown.value"
         @update-prefs="onUpdatePrefs"
         @start="onStartRandomRound"
         @resume="onResume"
@@ -150,6 +152,7 @@
         :is-last-question="isLastQuestion"
         :focus-prompt-token="focusPromptToken"
         :shortcuts-disabled="pendingPracticeWords !== null"
+        :speech="speech"
         @answer="onAnswer"
         @next="onNext"
         @toggle-option="onToggleOption"
@@ -219,6 +222,7 @@ import {useI18n, type MessageKey} from '../composables/i18n';
 import {selectPracticeWords} from '../composables/quiz_format';
 import {useQuizSession} from '../composables/quiz_session';
 import {useQuizStorage, type QuizStorageController} from '../composables/quiz_storage';
+import {useSpeech, type SpeechController} from '../composables/speech';
 import {renderUiMessage} from '../composables/ui_message';
 import type {QuizClearResult, QuizPrefsData, QuizUnavailableReason} from '../quiz_types';
 import type {QuizTab} from '../types';
@@ -235,6 +239,8 @@ const props = defineProps<{
   session?: QuizSessionController;
   /** Optional injected storage controller for component tests (defaults to `useQuizStorage()`). */
   storage?: QuizStorageController;
+  /** Optional injected speech controller for component tests (defaults to `useSpeech()`). */
+  speech?: SpeechController;
 }>();
 
 const emit = defineEmits<{
@@ -257,7 +263,14 @@ const UNAVAILABLE_REASON_KEYS: Record<QuizUnavailableReason, MessageKey> = {
 const {locale, t} = useI18n();
 const storage = props.storage ?? useQuizStorage();
 const engine = props.session ?? useQuizSession();
+const speech = props.speech ?? useSpeech();
 const engineCacheKey = toRaw(engine);
+
+const isSpeechUnavailable = computed<boolean>(
+  () =>
+    speech.availability.value === 'unsupported' ||
+    speech.availability.value === 'no-english-voice',
+);
 
 const focusPromptToken = ref<number>(0);
 const expandedOptionIds = shallowRef<ReadonlySet<number>>(new Set());
@@ -451,6 +464,9 @@ function onUpdatePrefs(patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'rou
 }
 
 function onStartRandomRound(): void {
+  if (storage.prefs.value.mode === 'listen-zh' && isSpeechUnavailable.value) {
+    return;
+  }
   expansionCacheByEngine.delete(engineCacheKey);
   void engine.startRandomRound();
 }
@@ -500,6 +516,9 @@ function confirmStartPractice(): void {
   pendingPracticeWords.value = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
+  if (speech.speaking.value) {
+    speech.cancel();
+  }
   engine.abandon();
   if (props.tab !== 'start') {
     emit('tab-change', 'start');
@@ -550,6 +569,9 @@ function onClearAllData(): QuizClearResult {
   pendingPracticeWords.value = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
+  if (speech.speaking.value) {
+    speech.cancel();
+  }
   engine.reset();
   return storage.clearAllData();
 }
@@ -563,6 +585,9 @@ function onAnswer(optionId: number): void {
 }
 
 function onNext(): void {
+  if (speech.speaking.value) {
+    speech.cancel();
+  }
   focusPromptToken.value += 1;
   void engine.next();
 }
@@ -575,6 +600,9 @@ function onAbandon(): void {
   pendingPracticeWords.value = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
+  if (speech.speaking.value) {
+    speech.cancel();
+  }
   engine.abandon();
 }
 

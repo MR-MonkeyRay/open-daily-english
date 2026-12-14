@@ -13,7 +13,7 @@ import {nextTick} from 'vue';
 import randomFixture from '../../../../api/examples/quiz-random.json';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../../composables/i18n';
 import {formatLocalDateTime, selectPracticeWords} from '../../composables/quiz_format';
-import {MASTERED_STREAK_THRESHOLD} from '../../composables/quiz_storage';
+import {MASTERED_STREAK_THRESHOLD, sanitizeQuizHistory} from '../../composables/quiz_storage';
 import type {
   QuizClearResult,
   QuizEnvelope,
@@ -82,6 +82,7 @@ function makeFixtureHistory(): QuizHistoryData {
       byKind: {
         'en-zh': {answered: 700, correct: 595},
         'zh-en': {answered: 500, correct: 365},
+        'listen-zh': {answered: 0, correct: 0},
       },
     },
     dailyTrend: [
@@ -132,6 +133,7 @@ function makeEmptyHistory(): QuizHistoryData {
       byKind: {
         'en-zh': {answered: 0, correct: 0},
         'zh-en': {answered: 0, correct: 0},
+        'listen-zh': {answered: 0, correct: 0},
       },
     },
     dailyTrend: [],
@@ -649,13 +651,15 @@ describe('F7 Quiz panels', () => {
       expect(diffBuckets[4]!.find('.quiz-bucket-pct').text()).toBe('60%');
       expect(wrapper.find('.quiz-bucket-card').text()).not.toContain('混合');
 
-      // Direction buckets: EN->ZH and ZH->EN.
+      // Direction buckets: EN->ZH, ZH->EN, and Listening.
       const kindBuckets = wrapper.findAll('[data-kind-bucket]');
-      expect(kindBuckets).toHaveLength(2);
+      expect(kindBuckets).toHaveLength(3);
       expect(kindBuckets[0]!.find('.quiz-bucket-name').text()).toBe('英→中');
       expect(kindBuckets[0]!.find('.quiz-bucket-pct').text()).toBe('85%');
       expect(kindBuckets[1]!.find('.quiz-bucket-name').text()).toBe('中→英');
       expect(kindBuckets[1]!.find('.quiz-bucket-pct').text()).toBe('73%');
+      expect(kindBuckets[2]!.find('.quiz-bucket-name').text()).toBe('听音选义');
+      expect(kindBuckets[2]!.find('.quiz-bucket-pct').text()).toBe('—');
 
       // Plain SVG daily trend (default 640px fallback without ResizeObserver) + accessible sr-only table.
       const svg = wrapper.find('svg.quiz-trend-svg');
@@ -1046,6 +1050,95 @@ describe('F7 Quiz panels', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it('renders the listen-zh history bucket and recent-round chip in both locales, and defaults legacy fixtures to 0/0', async () => {
+      // 1. Legacy schema-1 history JSON lacking byKind['listen-zh'] defaults to 0/0 cleanly.
+      const legacyRaw = {
+        aggregates: {
+          totalSessions: 2,
+          totalAnswered: 20,
+          totalCorrect: 16,
+          byDiff: {
+            1: {answered: 20, correct: 16},
+            2: {answered: 0, correct: 0},
+            3: {answered: 0, correct: 0},
+            4: {answered: 0, correct: 0},
+            5: {answered: 0, correct: 0},
+          },
+          byKind: {
+            'en-zh': {answered: 10, correct: 8},
+            'zh-en': {answered: 10, correct: 8},
+          },
+        },
+        dailyTrend: [{date: '2026-12-14', sessions: 2, answered: 20, correct: 16}],
+        recentSessions: [],
+      };
+      const sanitizedLegacy = sanitizeQuizHistory(
+        legacyRaw,
+        () => new Date(2026, 11, 14, 12, 0, 0),
+      );
+      expect(sanitizedLegacy.aggregates.byKind['listen-zh']).toEqual({answered: 0, correct: 0});
+
+      const legacyWrapper = mount(QuizHistoryPanel, {
+        props: {
+          history: sanitizedLegacy,
+          onClearHistory: () => 'ok',
+          onClearAllData: () => 'ok',
+        },
+      });
+      const legacyListenRow = legacyWrapper.find('[data-kind-bucket="listen-zh"]');
+      expect(legacyListenRow.exists()).toBe(true);
+      expect(legacyListenRow.find('.quiz-bucket-name').text()).toBe('听音选义');
+      expect(legacyListenRow.find('.quiz-bucket-counts').text()).toBe('0/0 题');
+      expect(legacyListenRow.find('.quiz-bucket-pct').text()).toBe('—');
+      legacyWrapper.unmount();
+
+      // 2. Active listen-zh bucket + listening recent round chip in zh-CN and en.
+      const listenHistory: QuizHistoryData = {
+        ...makeFixtureHistory(),
+        aggregates: {
+          ...makeFixtureHistory().aggregates,
+          byKind: {
+            'en-zh': {answered: 700, correct: 595},
+            'zh-en': {answered: 500, correct: 365},
+            'listen-zh': {answered: 10, correct: 8},
+          },
+        },
+        recentSessions: [
+          {
+            sessionId: 'sess-listen-1',
+            source: 'random',
+            mode: 'listen-zh',
+            diff: 2,
+            total: 10,
+            correct: 8,
+            durationMs: 55_000,
+            completedAt: '2026-12-14T15:00:00.000Z',
+            wrongWords: ['harbor', 'meadow'],
+          },
+        ],
+      };
+
+      const wrapper = mount(QuizHistoryPanel, {
+        props: {
+          history: listenHistory,
+          onClearHistory: () => 'ok',
+          onClearAllData: () => 'ok',
+        },
+      });
+      const listenRow = wrapper.find('[data-kind-bucket="listen-zh"]');
+      expect(listenRow.find('.quiz-bucket-name').text()).toBe('听音选义');
+      expect(listenRow.find('.quiz-bucket-counts').text()).toBe('8/10 题');
+      expect(listenRow.find('.quiz-bucket-pct').text()).toBe('80%');
+      expect(wrapper.find('[data-recent-chip="mode"]').text()).toBe('题型：听音选义');
+
+      setLocale('en');
+      await nextTick();
+      expect(listenRow.find('.quiz-bucket-name').text()).toBe('Listening');
+      expect(listenRow.find('.quiz-bucket-counts').text()).toBe('8/10');
+      expect(wrapper.find('[data-recent-chip="mode"]').text()).toBe('Direction: Listening');
+      wrapper.unmount();
     });
   });
 });

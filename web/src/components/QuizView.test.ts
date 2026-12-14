@@ -24,6 +24,11 @@ import {
   QUIZ_SCHEMA_VERSION,
   QUIZ_STORAGE_KEYS,
 } from '../composables/quiz_storage';
+import {
+  createSpeechController,
+  type SpeechSynthesisLike,
+  type SpeechUtteranceCtor,
+} from '../composables/speech';
 import {keyedMessage, rawMessage} from '../composables/ui_message';
 import type {
   QuizEnvelope,
@@ -948,5 +953,363 @@ describe('QuizView.vue', () => {
       wrapper.unmount();
       engine.dispose();
     }
+  });
+
+  describe('listening mode (listen-zh)', () => {
+    interface FakeSpeechUtterance {
+      text: string;
+      lang: string;
+      rate: number;
+      voice: SpeechSynthesisVoice | null;
+      onend: ((ev?: Event) => void) | null;
+      onerror: ((ev?: Partial<SpeechSynthesisErrorEvent>) => void) | null;
+    }
+
+    function makeSpeechEnv(
+      voices: SpeechSynthesisVoice[] | null,
+    ): {
+      controller: ReturnType<typeof createSpeechController>;
+      spoken: FakeSpeechUtterance[];
+      cancelSpy: ReturnType<typeof vi.fn>;
+    } {
+      const spoken: FakeSpeechUtterance[] = [];
+      const cancelSpy = vi.fn();
+      class FakeUtterance implements FakeSpeechUtterance {
+        text: string;
+        lang = '';
+        rate = 1;
+        voice: SpeechSynthesisVoice | null = null;
+        onend: ((ev?: Event) => void) | null = null;
+        onerror: ((ev?: Partial<SpeechSynthesisErrorEvent>) => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      }
+      const synthesis: SpeechSynthesisLike = {
+        speak: ((u: FakeSpeechUtterance) => {
+          spoken.push(u);
+        }) as unknown as SpeechSynthesis['speak'],
+        cancel: cancelSpy as unknown as SpeechSynthesis['cancel'],
+        ...(voices !== null
+          ? {
+              getVoices: () => voices,
+              addEventListener: vi.fn() as unknown as SpeechSynthesis['addEventListener'],
+              removeEventListener: vi.fn() as unknown as SpeechSynthesis['removeEventListener'],
+            }
+          : {}),
+      };
+      const controller = createSpeechController({
+        synthesis,
+        UtteranceCtor: FakeUtterance as unknown as SpeechUtteranceCtor,
+      });
+      return {controller, spoken, cancelSpy};
+    }
+
+    function makeVoice(lang: string, name: string): SpeechSynthesisVoice {
+      return {lang, name, voiceURI: name, localService: true, default: false};
+    }
+
+    it('disables Listening for unsupported and no-english-voice, blocks Start without clobbering saved prefs, and shows soft hint when voicesKnown is false', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      storage.updatePrefs({mode: 'listen-zh', diff: 1, roundSize: 10});
+      const engine = createQuizSession({storage});
+
+      // 1. Unsupported browser
+      const unsupportedSpeech = createSpeechController({synthesis: null, UtteranceCtor: null});
+      const wUnsupported = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage, speech: unsupportedSpeech},
+      });
+      const modePills = wUnsupported.findAll('.quiz-choice-pill[data-quiz-mode]');
+      expect(modePills.map((p) => p.attributes('data-quiz-mode'))).toEqual([
+        'en-zh',
+        'zh-en',
+        'listen-zh',
+        'mixed',
+      ]);
+      expect(modePills.map((p) => p.text())).toEqual(['英→中', '中→英', '听音选义', '混合']);
+
+      const listenBtn1 = wUnsupported.find('.quiz-choice-pill[data-quiz-mode="listen-zh"]');
+      expect((listenBtn1.element as HTMLButtonElement).disabled).toBe(true);
+      const hintId1 = listenBtn1.attributes('aria-describedby');
+      expect(hintId1).toBe('quiz-listen-mode-hint');
+      expect(wUnsupported.find(`#${hintId1}`).text()).toContain('不支持语音合成');
+      // Start is disabled while saved mode is listen-zh, and stored prefs are NOT clobbered.
+      expect((wUnsupported.find('.quiz-start-btn').element as HTMLButtonElement).disabled).toBe(true);
+      expect(storage.prefs.value.mode).toBe('listen-zh');
+
+      setLocale('en');
+      await nextTick();
+      expect(modePills.map((p) => p.text())).toEqual(['EN→ZH', 'ZH→EN', 'Listening', 'Mixed']);
+      expect(wUnsupported.find(`#${hintId1}`).text()).toContain('not supported');
+      setLocale('zh-CN');
+      await nextTick();
+      wUnsupported.unmount();
+      unsupportedSpeech.dispose();
+
+      // 2. Non-empty voices with no English voice -> hard-disabled with matching reason
+      const noEn = makeSpeechEnv([makeVoice('zh-CN', 'Chinese')]);
+      const wNoEn = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage, speech: noEn.controller},
+      });
+      const listenBtn2 = wNoEn.find('.quiz-choice-pill[data-quiz-mode="listen-zh"]');
+      expect((listenBtn2.element as HTMLButtonElement).disabled).toBe(true);
+      expect(wNoEn.find('#quiz-listen-mode-hint').text()).toContain('未检测到英语语音包');
+      expect((wNoEn.find('.quiz-start-btn').element as HTMLButtonElement).disabled).toBe(true);
+      expect(storage.prefs.value.mode).toBe('listen-zh');
+
+      // Picking another direction re-enables Start.
+      await wNoEn.find('.quiz-choice-pill[data-quiz-mode="en-zh"]').trigger('click');
+      expect(storage.prefs.value.mode).toBe('en-zh');
+      expect((wNoEn.find('.quiz-start-btn').element as HTMLButtonElement).disabled).toBe(false);
+      wNoEn.unmount();
+      noEn.controller.dispose();
+
+      // 3. voicesKnown=false (e.g. minimal stub / empty settled voices) -> Listening enabled with soft hint
+      const unknownVoices = makeSpeechEnv(null);
+      expect(unknownVoices.controller.availability.value).toBe('ready');
+      expect(unknownVoices.controller.voicesKnown.value).toBe(false);
+      const wUnknown = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage, speech: unknownVoices.controller},
+      });
+      const listenBtn3 = wUnknown.find('.quiz-choice-pill[data-quiz-mode="listen-zh"]');
+      expect((listenBtn3.element as HTMLButtonElement).disabled).toBe(false);
+      expect(wUnknown.find('#quiz-listen-mode-hint').text()).toContain('可能无法播放');
+      wUnknown.unmount();
+      unknownVoices.controller.dispose();
+      engine.dispose();
+    });
+
+    it('hides word and IPA before reveal, autoplays once, supports R/accent/not-allowed/fallback/reveal, respects guards, and cancels on next & abandon', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      storage.recordWrong({
+        word: 'anchor',
+        id: 777,
+        datasetVersion: 42,
+        diff: 1,
+        senses: [{pos: 'n', zh: '锚', en: 'heavy metal object'}],
+      });
+      const q1 = makeLongLabelQuestion(); // word='lot', pos='n', cefr='A1', ipa={uk:'/lɒt/', us:'/lɑːt/'}
+      const q2 = cloneJson((randomFixture as unknown as QuizEnvelope<QuizRandomData>).data.questions[0]!);
+      const fetchPage: FetchQuizPageFn = vi.fn(async () => ({
+        kind: 'ok' as const,
+        data: {
+          questions: [q1, q2],
+          page: {offset: 0, next_offset: null, candidate_total: 2, skipped: 0},
+        },
+        meta: makeMeta({count: 2}),
+      }));
+      const engine = createQuizSession({storage, fetchPage});
+      const speechEnv = makeSpeechEnv([
+        makeVoice('en-US', 'Samantha'),
+        makeVoice('en-GB', 'Daniel'),
+      ]);
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage, speech: speechEnv.controller},
+        attachTo: document.body,
+      });
+
+      try {
+        await wrapper.find('.quiz-choice-pill[data-quiz-mode="listen-zh"]').trigger('click');
+        await wrapper.find('.quiz-start-btn').trigger('click');
+        await flushPromises();
+        await nextTick();
+
+        expect(engine.phase.value).toBe('answering');
+        expect(engine.currentDirection.value).toBe('listen-zh');
+
+        // Autoplay spoke once in en-US.
+        expect(speechEnv.spoken).toHaveLength(1);
+        expect(speechEnv.spoken[0]!.text).toBe('lot');
+        expect(speechEnv.spoken[0]!.lang).toBe('en-US');
+
+        // Headword and IPA must not appear anywhere in DOM text, aria-label, or title before reveal.
+        const preRevealHtml = wrapper.html();
+        expect(preRevealHtml).not.toMatch(/\blot\b/i);
+        expect(preRevealHtml).not.toContain('/lɑːt/');
+        expect(preRevealHtml).not.toContain('/lɒt/');
+
+        // POS and CEFR are shown, and options render Chinese labels.
+        expect(wrapper.find('.quiz-prompt-card .quiz-pos-tag').text()).toBe('n');
+        expect(wrapper.find('.quiz-prompt-card .meta-badge').text()).toBe('A1');
+        expect(wrapper.findAll('.quiz-option-text')[0]!.text()).toBe('部分；一份');
+
+        // Autoplay not-allowed error shows inline prompt without failing the round.
+        speechEnv.spoken[0]!.onerror?.({error: 'not-allowed'});
+        await nextTick();
+        expect(engine.phase.value).toBe('answering');
+        expect(wrapper.find('.quiz-listen-status').text()).toBe('点击或按 R 播放发音');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-listen-status').text()).toBe('Tap or press R to play');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // R replays; Space does NOT trigger replay; UK toggle switches accent and replays.
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'r', cancelable: true}));
+        await nextTick();
+        expect(speechEnv.spoken).toHaveLength(2);
+        expect(speechEnv.spoken[1]!.lang).toBe('en-US');
+        expect(wrapper.find('.quiz-listen-status').exists()).toBe(false);
+
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: ' ', cancelable: true}));
+        await nextTick();
+        expect(speechEnv.spoken).toHaveLength(2);
+
+        await wrapper.find('.quiz-listen-accent-btn[data-listen-accent="en-GB"]').trigger('click');
+        expect(speechEnv.spoken).toHaveLength(3);
+        expect(speechEnv.spoken[2]!.lang).toBe('en-GB');
+
+        // R ignored while typing in an input.
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        input.dispatchEvent(new KeyboardEvent('keydown', {key: 'r', bubbles: true, cancelable: true}));
+        input.remove();
+        expect(speechEnv.spoken).toHaveLength(3);
+
+        // R ignored while practice confirmation (shortcutsDisabled) is open.
+        await wrapper.setProps({tab: 'wrongbook'});
+        await nextTick();
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+        await wrapper.setProps({tab: 'start'});
+        await nextTick();
+        const spokenBeforeConfirmR = speechEnv.spoken.length;
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'r', cancelable: true}));
+        expect(speechEnv.spoken).toHaveLength(spokenBeforeConfirmR);
+        await wrapper.find('.quiz-practice-confirm-cancel-btn').trigger('click');
+        await nextTick();
+
+        // Switch accent to UK -> speaks immediately in en-GB and persists to Q2.
+        await wrapper.find('.quiz-listen-accent-btn[data-listen-accent="en-GB"]').trigger('click');
+        expect(speechEnv.spoken[speechEnv.spoken.length - 1]!.lang).toBe('en-GB');
+
+        // "Can't hear? Show word" fallback reveals word and IPA inline during answering.
+        await wrapper.find('.quiz-listen-fallback-btn').trigger('click');
+        expect(wrapper.find('.quiz-listen-word').text()).toBe('lot');
+        expect(wrapper.find('.quiz-prompt-card').text()).toContain('/lɑːt/');
+        expect(wrapper.find('.quiz-listen-fallback-btn').exists()).toBe(false);
+
+        // Answering moves to revealed, shows word/IPA/replay, focuses Next, and still allows R replay.
+        await wrapper.find('.quiz-option-btn[data-option-id="5001"]').trigger('click');
+        await nextTick();
+        await nextTick();
+        expect(engine.phase.value).toBe('revealed');
+        expect(wrapper.find('.quiz-listen-word').text()).toBe('lot');
+        expect(document.activeElement).toBe(wrapper.find('.quiz-next-btn').element);
+
+        const spokenBeforeRevealedR = speechEnv.spoken.length;
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'R', cancelable: true}));
+        expect(speechEnv.spoken).toHaveLength(spokenBeforeRevealedR + 1);
+
+        // Next cancels speech, resets fallback, and autoplays Q2 once in the active accent (en-GB).
+        const spokenBeforeNext = speechEnv.spoken.length;
+        speechEnv.cancelSpy.mockClear();
+        await wrapper.find('.quiz-next-btn').trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(speechEnv.cancelSpy).toHaveBeenCalled();
+        expect(speechEnv.spoken).toHaveLength(spokenBeforeNext + 1);
+        expect(speechEnv.spoken[spokenBeforeNext]!.text).toBe(q2.prompt.word);
+        expect(speechEnv.spoken[spokenBeforeNext]!.lang).toBe('en-GB');
+        expect(wrapper.find('.quiz-listen-word').exists()).toBe(false);
+
+        // CSP check: no inline style attributes anywhere.
+        expect(wrapper.findAll('[style]')).toHaveLength(0);
+
+        // Abandon cancels speech.
+        speechEnv.cancelSpy.mockClear();
+        await wrapper.find('.quiz-abandon-btn').trigger('click');
+        await nextTick();
+        expect(speechEnv.cancelSpy).toHaveBeenCalledTimes(1);
+        expect(engine.phase.value).toBe('idle');
+      } finally {
+        wrapper.unmount();
+        speechEnv.controller.dispose();
+        engine.dispose();
+      }
+    });
+
+    it('autoplays on resume when speech is ready and auto-enables the word fallback with notice when speech is unavailable', async () => {
+      const q1 = makeLongLabelQuestion();
+      const savedSession = {
+        sessionId: 'listen-resume-1',
+        source: 'random' as const,
+        mode: 'listen-zh' as const,
+        diff: 1 as const,
+        roundSize: 10 as const,
+        deck: null,
+        questions: [{...q1, kind: 'listen-zh' as const}],
+        answers: [],
+        currentIndex: 0,
+        revealed: false,
+        pendingReviewWords: [],
+        startedAt: '2026-12-14T08:00:00.000Z',
+        updatedAt: '2026-12-14T08:00:05.000Z',
+        datasetVersion: 42,
+      };
+
+      // Part A: Resume with available speech autoplays once after Resume click.
+      const backendA = createMemoryStorage();
+      const storageA = createQuizStorage({storage: backendA});
+      storageA.updatePrefs({mode: 'listen-zh', diff: 1, roundSize: 10});
+      storageA.saveSession(savedSession);
+      const engineA = createQuizSession({storage: storageA});
+      const speechA = makeSpeechEnv([makeVoice('en-US', 'Samantha')]);
+
+      const wrapperA = mount(QuizView, {
+        props: {tab: 'start', session: engineA, storage: storageA, speech: speechA.controller},
+      });
+      expect(speechA.spoken).toHaveLength(0);
+      await wrapperA.find('.quiz-resume-continue-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(engineA.phase.value).toBe('answering');
+      expect(speechA.spoken).toHaveLength(1);
+      expect(speechA.spoken[0]!.text).toBe('lot');
+      expect(wrapperA.find('.quiz-listen-word').exists()).toBe(false);
+
+      // Unmount mid-utterance cancels speech.
+      speechA.cancelSpy.mockClear();
+      wrapperA.unmount();
+      expect(speechA.cancelSpy).toHaveBeenCalledTimes(1);
+      speechA.controller.dispose();
+      engineA.dispose();
+
+      // Part B: Resume while speech is unavailable shows notice and turns on word fallback automatically.
+      const backendB = createMemoryStorage();
+      const storageB = createQuizStorage({storage: backendB});
+      storageB.updatePrefs({mode: 'listen-zh', diff: 1, roundSize: 10});
+      storageB.saveSession(savedSession);
+      const engineB = createQuizSession({storage: storageB});
+      const speechB = makeSpeechEnv([makeVoice('zh-CN', 'Chinese')]);
+
+      const wrapperB = mount(QuizView, {
+        props: {tab: 'start', session: engineB, storage: storageB, speech: speechB.controller},
+      });
+      // Resume stays enabled even though Start is disabled.
+      expect((wrapperB.find('.quiz-start-btn').element as HTMLButtonElement).disabled).toBe(true);
+      expect((wrapperB.find('.quiz-resume-continue-btn').element as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+
+      await wrapperB.find('.quiz-resume-continue-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      expect(engineB.phase.value).toBe('answering');
+      expect(speechB.spoken).toHaveLength(0);
+      expect(wrapperB.find('.quiz-listen-unavailable-notice').exists()).toBe(true);
+      expect(wrapperB.find('.quiz-listen-word').text()).toBe('lot');
+      expect(wrapperB.find('.quiz-prompt-card').text()).toContain('/lɑːt/');
+      expect(wrapperB.find('.quiz-listen-fallback-btn').exists()).toBe(false);
+
+      wrapperB.unmount();
+      speechB.controller.dispose();
+      engineB.dispose();
+    });
   });
 });

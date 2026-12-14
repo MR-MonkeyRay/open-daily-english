@@ -211,6 +211,7 @@ export function createDefaultQuizHistory(): QuizHistoryData {
       byKind: {
         'en-zh': {answered: 0, correct: 0},
         'zh-en': {answered: 0, correct: 0},
+        'listen-zh': {answered: 0, correct: 0},
       },
     },
     dailyTrend: [],
@@ -1009,8 +1010,9 @@ export function recordCompletedSession(
     5: {...history.aggregates.byDiff[5]},
   };
   const byKind: Record<QuestionKind, QuizAccuracyBucket> = {
-    'en-zh': {...history.aggregates.byKind['en-zh']},
-    'zh-en': {...history.aggregates.byKind['zh-en']},
+    'en-zh': {...(history.aggregates.byKind['en-zh'] ?? {answered: 0, correct: 0})},
+    'zh-en': {...(history.aggregates.byKind['zh-en'] ?? {answered: 0, correct: 0})},
+    'listen-zh': {...(history.aggregates.byKind['listen-zh'] ?? {answered: 0, correct: 0})},
   };
 
   for (const outcome of input.outcomes) {

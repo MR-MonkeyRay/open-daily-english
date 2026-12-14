@@ -20,16 +20,16 @@ export type QuizDiff = 0 | QuizWordDiff;
 export const QUIZ_DIFFS: readonly QuizDiff[] = [0, 1, 2, 3, 4, 5] as const;
 
 /** User-selected quiz direction preference. */
-export type QuizMode = 'en-zh' | 'zh-en' | 'mixed';
+export type QuizMode = 'en-zh' | 'zh-en' | 'listen-zh' | 'mixed';
 
 /** All allowed quiz direction modes. */
-export const QUIZ_MODES: readonly QuizMode[] = ['en-zh', 'zh-en', 'mixed'] as const;
+export const QUIZ_MODES: readonly QuizMode[] = ['en-zh', 'zh-en', 'listen-zh', 'mixed'] as const;
 
 /** Resolved direction for a single question. */
-export type QuestionKind = 'en-zh' | 'zh-en';
+export type QuestionKind = 'en-zh' | 'zh-en' | 'listen-zh';
 
 /** All allowed per-question directions. */
-export const QUESTION_KINDS: readonly QuestionKind[] = ['en-zh', 'zh-en'] as const;
+export const QUESTION_KINDS: readonly QuestionKind[] = ['en-zh', 'zh-en', 'listen-zh'] as const;
 
 /** Origin of a quiz session. */
 export type QuizSource = 'random' | 'review' | 'retry';
