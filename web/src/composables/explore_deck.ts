@@ -158,6 +158,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
   let lookupSeq = 0;
   let lookupAbort: AbortController | null = null;
   let activeLookupWord = initialWord;
+  let resolvedLookupWord = '';
   let pendingLookupWord: string | null = null;
   let searchSuggestSeq = 0;
   let searchSuggestAbort: AbortController | null = null;
@@ -295,6 +296,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     randomTransitionName.value = 'card-fade';
     cancelLookupRequest();
     activeLookupWord = '';
+    resolvedLookupWord = '';
     lookedUpWord.value = null;
     clearLookupFeedback();
     syncWordQueryParam?.(null, 'replace');
@@ -331,6 +333,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     cancelLookupRequest();
     clearLookupFeedback();
     activeLookupWord = '';
+    resolvedLookupWord = '';
     syncWordQueryParam?.(null, 'replace');
     if (lookedUpWord.value !== null && prefetch.currentWord.value !== null) {
       lookedUpWord.value = null;
@@ -347,6 +350,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     randomTransitionName.value = 'word-next';
     cancelLookupRequest();
     activeLookupWord = '';
+    resolvedLookupWord = '';
     lookedUpWord.value = null;
     clearLookupFeedback();
     syncWordQueryParam?.(null, 'replace');
@@ -406,6 +410,9 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
       return;
     }
     // The in-flight result would answer a query the reader has already changed.
+    if (pendingLookupWord !== null) {
+      activeLookupWord = resolvedLookupWord;
+    }
     cancelLookupRequest();
     cancelPendingSuggestionSearch();
     if (!isEligibleSuggestionQuery(lookupQuery.value)) {
@@ -435,6 +442,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     clearLookupFeedback();
     lookedUpWord.value = null;
     activeLookupWord = '';
+    resolvedLookupWord = '';
   }
 
   function ensureRandomWordIfMissing(): void {
@@ -467,6 +475,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     closeSuggestions();
     // Show the suggestion immediately; the exact lookup then adds examples.
     lookedUpWord.value = item;
+    resolvedLookupWord = '';
     void performExactLookup(item.word, 'push');
   }
 
@@ -486,6 +495,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     clearLookupFeedback();
     if (!query) {
       activeLookupWord = '';
+      resolvedLookupWord = '';
       lookedUpWord.value = null;
       if (historyMode !== 'none') {
         syncWordQueryParam?.(null, 'replace');
@@ -536,6 +546,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
         return;
       }
       lookedUpWord.value = parsed.data;
+      resolvedLookupWord = query;
     } catch {
       if (reqSeq === lookupSeq) {
         lookupError.value = keyedMessage('explore.lookupError');
@@ -618,12 +629,13 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
       return;
     }
     if (
-      activeLookupWord === trimmed &&
+      resolvedLookupWord === trimmed &&
       lookedUpWord.value !== null &&
       lookupError.value === null &&
       !lookupNotFoundQuery.value &&
       pendingLookupWord === null
     ) {
+      activeLookupWord = trimmed;
       return;
     }
     void performExactLookup(trimmed, 'none');

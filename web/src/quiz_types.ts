@@ -157,6 +157,12 @@ export interface QuizStorageEnvelope<T> {
 /** Runtime persistence mode for quiz local storage. */
 export type QuizStorageMode = 'persistent' | 'memory' | 'readonly';
 
+/** Reason why quiz local storage is degraded or read-only. */
+export type QuizStorageDegradeReason = 'none' | 'unavailable' | 'write-failed' | 'future-version';
+
+/** Outcome reported by quiz local-storage clear operations. */
+export type QuizClearResult = 'ok' | 'partial' | 'failed';
+
 /** Per-difficulty deterministic deck cursor persisted in `ode-quiz-prefs`. */
 export interface DeckCursor {
   seed: string;
@@ -189,7 +195,7 @@ export interface QuizSessionQuestion extends QuizQuestion {
 
 /** Recorded answer for one question in an in-progress session. */
 export interface QuizSessionAnswer {
-  selectedOptionId: number | null;
+  selectedOptionId: number;
   correct: boolean;
   answeredAt: string;
 }

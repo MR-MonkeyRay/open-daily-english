@@ -6,9 +6,12 @@
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import randomFixture from '../../../api/examples/quiz-random.json';
+import reviewFixture from '../../../api/examples/quiz-review.json';
 import type {
   DeckCursor,
   QuizOption,
+  QuizQuestion,
   QuizSessionData,
   QuizSessionQuestion,
   QuizStorageEnvelope,
@@ -26,6 +29,7 @@ import {
   QUIZ_SCHEMA_VERSION,
   QUIZ_STORAGE_KEYS,
   QUOTA_TRIM_RECENT_SESSIONS,
+  recordCompletedSession,
   sanitizeQuizHistory,
   sanitizeQuizPrefs,
   sanitizeQuizSession,
@@ -273,6 +277,34 @@ describe('quiz_storage', () => {
             candidateTotal: 500,
             updatedAt: '2026-12-14T00:00:00.000Z',
           },
+          '0': {
+            seed: SAMPLE_SEED,
+            revision: 'q1.0',
+            nextOffset: 0,
+            candidateTotal: 500,
+            updatedAt: '2026-12-14T00:00:00.000Z',
+          },
+          '1': {
+            seed: SAMPLE_SEED,
+            revision: 'q1.18446744073709551615',
+            nextOffset: 0,
+            candidateTotal: 500,
+            updatedAt: '2026-12-14T00:00:00.000Z',
+          },
+          '4': {
+            seed: SAMPLE_SEED,
+            revision: 'q1.18446744073709551616',
+            nextOffset: 0,
+            candidateTotal: 500,
+            updatedAt: '2026-12-14T00:00:00.000Z',
+          },
+          '5': {
+            seed: SAMPLE_SEED,
+            revision: 'q1.01',
+            nextOffset: 0,
+            candidateTotal: 500,
+            updatedAt: '2026-12-14T00:00:00.000Z',
+          },
           '2': {
             seed: 'not-a-32-hex-seed',
             revision: SAMPLE_REVISION,
@@ -292,7 +324,7 @@ describe('quiz_storage', () => {
       expect(prefs.mode).toBe('en-zh');
       expect(prefs.diff).toBe(0);
       expect(prefs.roundSize).toBe(10);
-      expect(Object.keys(prefs.decks)).toEqual(['3']);
+      expect(Object.keys(prefs.decks).sort()).toEqual(['0', '1', '3']);
 
       // Corrupt session cases drop to null.
       expect(sanitizeQuizSession({...makeSampleSession(), currentIndex: 99})).toBeNull();
@@ -363,61 +395,65 @@ describe('quiz_storage', () => {
       expect(constructorEntry.senses[0]).toEqual({pos: 'n', zh: '一'});
 
       // History clamps correct <= answered, drops invalid dates, and deduplicates sessionId.
-      const hist = sanitizeQuizHistory({
-        aggregates: {
-          totalSessions: 5,
-          totalAnswered: 10,
-          totalCorrect: 99,
-          byDiff: {
-            '1': {answered: 4, correct: 10},
-            '3': {answered: -2, correct: 1},
+      const fixedNow = () => new Date(2026, 11, 14, 12, 0, 0);
+      const hist = sanitizeQuizHistory(
+        {
+          aggregates: {
+            totalSessions: 5,
+            totalAnswered: 10,
+            totalCorrect: 99,
+            byDiff: {
+              '1': {answered: 4, correct: 10},
+              '3': {answered: -2, correct: 1},
+            },
+            byKind: {
+              'en-zh': {answered: 6, correct: 5},
+              'zh-en': {answered: 4, correct: 9},
+            },
           },
-          byKind: {
-            'en-zh': {answered: 6, correct: 5},
-            'zh-en': {answered: 4, correct: 9},
-          },
+          dailyTrend: [
+            {date: '2026-02-30', sessions: 1, answered: 5, correct: 5},
+            {date: '2026-12-14', sessions: 2, answered: 10, correct: 15},
+            {date: '2026-12-10', sessions: 1, answered: 5, correct: 4},
+          ],
+          recentSessions: [
+            {
+              sessionId: 'dup',
+              source: 'random',
+              mode: 'en-zh',
+              diff: 1,
+              total: 10,
+              correct: 12,
+              durationMs: 5000,
+              completedAt: '2026-12-14T00:00:00.000Z',
+              wrongWords: ['harbor', 'harbor', ''],
+            },
+            {
+              sessionId: 'dup',
+              source: 'random',
+              mode: 'en-zh',
+              diff: 1,
+              total: 5,
+              correct: 5,
+              durationMs: 2000,
+              completedAt: '2026-12-14T01:00:00.000Z',
+              wrongWords: [],
+            },
+            {
+              sessionId: 'bad',
+              source: 'unknown',
+              mode: 'en-zh',
+              diff: 1,
+              total: 5,
+              correct: 5,
+              durationMs: 1000,
+              completedAt: 'not-a-date',
+              wrongWords: [],
+            },
+          ],
         },
-        dailyTrend: [
-          {date: '2026-02-30', sessions: 1, answered: 5, correct: 5},
-          {date: '2026-12-14', sessions: 2, answered: 10, correct: 15},
-          {date: '2026-12-10', sessions: 1, answered: 5, correct: 4},
-        ],
-        recentSessions: [
-          {
-            sessionId: 'dup',
-            source: 'random',
-            mode: 'en-zh',
-            diff: 1,
-            total: 10,
-            correct: 12,
-            durationMs: 5000,
-            completedAt: '2026-12-14T00:00:00.000Z',
-            wrongWords: ['harbor', 'harbor', ''],
-          },
-          {
-            sessionId: 'dup',
-            source: 'random',
-            mode: 'en-zh',
-            diff: 1,
-            total: 5,
-            correct: 5,
-            durationMs: 2000,
-            completedAt: '2026-12-14T01:00:00.000Z',
-            wrongWords: [],
-          },
-          {
-            sessionId: 'bad',
-            source: 'unknown',
-            mode: 'en-zh',
-            diff: 1,
-            total: 5,
-            correct: 5,
-            durationMs: 1000,
-            completedAt: 'not-a-date',
-            wrongWords: [],
-          },
-        ],
-      });
+        fixedNow,
+      );
       expect(hist.aggregates.totalCorrect).toBe(10);
       expect(hist.aggregates.byDiff[1]).toEqual({answered: 4, correct: 4});
       expect(hist.aggregates.byDiff[3]).toEqual({answered: 0, correct: 0});
@@ -429,6 +465,214 @@ describe('quiz_storage', () => {
       expect(hist.recentSessions).toHaveLength(1);
       expect(hist.recentSessions[0]!.correct).toBe(10);
       expect(hist.recentSessions[0]!.wrongWords).toEqual(['harbor']);
+    });
+
+    it('enforces shared API question invariants, answer derivation, progress consistency, and review headword policy on stored sessions using api/examples fixtures', () => {
+      const randomQuestions = (randomFixture.data.questions as unknown as QuizQuestion[]).map(
+        (q, idx): QuizSessionQuestion => ({
+          ...(JSON.parse(JSON.stringify(q)) as QuizQuestion),
+          kind: idx === 0 ? 'en-zh' : 'zh-en',
+        }),
+      );
+      const reviewQuestion: QuizSessionQuestion = {
+        ...(JSON.parse(JSON.stringify(reviewFixture.data.questions[0])) as QuizQuestion),
+        kind: 'en-zh',
+      };
+
+      // Valid sessions built directly from api/examples/quiz-random.json and quiz-review.json pass.
+      const randomSession = makeSampleSession({
+        questions: randomQuestions,
+        answers: [
+          {
+            selectedOptionId: 22507, // distractor ("meadow"), NOT answer_id 10421
+            correct: true, // forged true must be overridden to false
+            answeredAt: '2026-12-14T08:01:00.000Z',
+          },
+          {
+            selectedOptionId: 28811, // exact answer_id ("reluctant")
+            correct: false, // forged false must be overridden to true
+            answeredAt: '2026-12-14T08:02:00.000Z',
+          },
+        ],
+        currentIndex: 1,
+        revealed: true,
+      });
+      const sanitizedRandom = sanitizeQuizSession(randomSession);
+      expect(sanitizedRandom).not.toBeNull();
+      expect(sanitizedRandom!.answers[0]!.correct).toBe(false);
+      expect(sanitizedRandom!.answers[1]!.correct).toBe(true);
+
+      // Review fixture session also sanitizes pendingReviewWords using shared headword policy.
+      const reviewSession = makeSampleSession({
+        source: 'review',
+        deck: null,
+        questions: [reviewQuestion],
+        answers: [],
+        currentIndex: 0,
+        revealed: false,
+        pendingReviewWords: [
+          'Xerox',
+          '',
+          '   ',
+          'Xerox',
+          '\uD800',
+          'bad\uDC00',
+          '😀'.repeat(128),
+          '😀'.repeat(129),
+          'the',
+        ],
+      });
+      const sanitizedReview = sanitizeQuizSession(reviewSession);
+      expect(sanitizedReview).not.toBeNull();
+      expect(sanitizedReview!.pendingReviewWords).toEqual([
+        'Xerox',
+        '   ',
+        '😀'.repeat(128),
+        'the',
+      ]);
+
+      // Question invariant tamper checks on stored sessions.
+      const cloneRandomQ = (): QuizSessionQuestion =>
+        JSON.parse(JSON.stringify(randomQuestions[0])) as QuizSessionQuestion;
+
+      // 1. Duplicate option IDs.
+      const dupOptQ = cloneRandomQ();
+      dupOptQ.options[0]!.id = dupOptQ.options[2]!.id;
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({questions: [dupOptQ], answers: [], currentIndex: 0, revealed: false}),
+        ),
+      ).toBeNull();
+
+      // 2. option.diff !== prompt.diff.
+      const diffMismatchQ = cloneRandomQ();
+      diffMismatchQ.options[0]!.diff = 4;
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            questions: [diffMismatchQ],
+            answers: [],
+            currentIndex: 0,
+            revealed: false,
+          }),
+        ),
+      ).toBeNull();
+
+      // 3. prompt.pos !== answer option's label_pos.
+      const posMismatchQ = cloneRandomQ();
+      posMismatchQ.prompt.pos = 'v';
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            questions: [posMismatchQ],
+            answers: [],
+            currentIndex: 0,
+            revealed: false,
+          }),
+        ),
+      ).toBeNull();
+
+      // 4. answer_id !== prompt.id.
+      const answerIdMismatchQ = cloneRandomQ();
+      answerIdMismatchQ.answer_id = answerIdMismatchQ.options[0]!.id;
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            questions: [answerIdMismatchQ],
+            answers: [],
+            currentIndex: 0,
+            revealed: false,
+          }),
+        ),
+      ).toBeNull();
+
+      // 5. Stored answer selectedOptionId not in question's options (or null) -> rejected.
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            questions: [cloneRandomQ()],
+            answers: [{selectedOptionId: 999999, correct: false, answeredAt: '2026-12-14T08:01:00.000Z'}],
+            currentIndex: 0,
+            revealed: true,
+          }),
+        ),
+      ).toBeNull();
+      expect(
+        sanitizeQuizSession({
+          ...makeSampleSession({
+            questions: [cloneRandomQ()],
+            currentIndex: 0,
+            revealed: true,
+          }),
+          answers: [{selectedOptionId: null, correct: false, answeredAt: '2026-12-14T08:01:00.000Z'}],
+        }),
+      ).toBeNull();
+
+      // 6. Progress index / revealed / answer count inconsistencies -> rejected.
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            questions: [cloneRandomQ()],
+            answers: [],
+            currentIndex: 0,
+            revealed: true,
+          }),
+        ),
+      ).toBeNull();
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            questions: [cloneRandomQ()],
+            answers: [{selectedOptionId: 10421, correct: true, answeredAt: '2026-12-14T08:01:00.000Z'}],
+            currentIndex: 0,
+            revealed: false,
+          }),
+        ),
+      ).toBeNull();
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            questions: [cloneRandomQ()],
+            answers: [{selectedOptionId: 10421, correct: true, answeredAt: '2026-12-14T08:01:00.000Z'}],
+            currentIndex: 1,
+            revealed: true,
+          }),
+        ),
+      ).toBeNull();
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            questions: randomQuestions,
+            answers: [],
+            currentIndex: 1,
+            revealed: false,
+          }),
+        ),
+      ).toBeNull();
+      // Valid completed-all-loaded-questions state (currentIndex === questions.length, revealed === false).
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            questions: [cloneRandomQ()],
+            answers: [{selectedOptionId: 10421, correct: true, answeredAt: '2026-12-14T08:01:00.000Z'}],
+            currentIndex: 1,
+            revealed: false,
+          }),
+        ),
+      ).not.toBeNull();
+
+      // 7. Deck revision > uint64 max is rejected.
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            deck: {
+              seed: SAMPLE_SEED,
+              revision: 'q1.18446744073709551616',
+              nextOffset: 10,
+            },
+          }),
+        ),
+      ).toBeNull();
     });
   });
 
@@ -459,17 +703,139 @@ describe('quiz_storage', () => {
         decks: {},
       });
 
-      // Writes & clears must not touch localStorage in readonly mode.
+      // Normal writes and session cleanup must not touch localStorage in readonly mode.
       store.updatePrefs({mode: 'mixed'});
       store.recordWrong(makeWrongSnapshot('harbor'));
       store.completeSession(makeCompleteInput('sess-ro'));
-      store.clearHistory();
-      store.clearAllData();
+      expect(store.clearMasteredWrongWords()).toBe('failed');
+      expect(store.clearSession()).toBe('failed');
 
       expect(setSpy).not.toHaveBeenCalled();
       expect(removeSpy).not.toHaveBeenCalled();
       expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs)).toBe(futureRaw);
       expect(store.storageMode.value).toBe('readonly');
+      expect(store.storageReason.value).toBe('future-version');
+
+      // Explicit clearHistory deletes history only, keeping future-version prefs intact and staying readonly.
+      expect(store.clearHistory()).toBe('ok');
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs)).toBe(futureRaw);
+      expect(store.storageMode.value).toBe('readonly');
+
+      // Explicit clearAllData is allowed to delete even a future-version key and recovers persistence.
+      expect(store.clearAllData()).toBe('ok');
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs)).toBeNull();
+      expect(store.storageMode.value).toBe('persistent');
+      expect(store.storageReason.value).toBe('none');
+    });
+
+    it('detects a newer-version envelope written after load and switches to readonly without overwriting it', () => {
+      const store = createQuizStorage();
+      expect(store.storageMode.value).toBe('persistent');
+
+      const futureWrongBook = JSON.stringify({
+        schemaVersion: QUIZ_SCHEMA_VERSION + 1,
+        updatedAt: '2027-01-01T00:00:00.000Z',
+        data: {entries: {}, futureFlag: true},
+      });
+      window.localStorage.setItem(QUIZ_STORAGE_KEYS.wrongBook, futureWrongBook);
+
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem');
+      store.recordWrong(makeWrongSnapshot('harbor'));
+
+      expect(setSpy).not.toHaveBeenCalled();
+      expect(store.storageMode.value).toBe('readonly');
+      expect(store.storageReason.value).toBe('future-version');
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook)).toBe(futureWrongBook);
+
+      // Also guard saveSession against a newer-version session envelope written after load.
+      setSpy.mockRestore();
+      window.localStorage.removeItem(QUIZ_STORAGE_KEYS.wrongBook);
+      const store2 = createQuizStorage();
+      const futureSession = JSON.stringify({
+        schemaVersion: QUIZ_SCHEMA_VERSION + 1,
+        updatedAt: '2027-01-01T00:00:00.000Z',
+        data: {futureSession: true},
+      });
+      window.localStorage.setItem(QUIZ_STORAGE_KEYS.session, futureSession);
+
+      const setSpy2 = vi.spyOn(Storage.prototype, 'setItem');
+      const removeSpy2 = vi.spyOn(Storage.prototype, 'removeItem');
+      store2.saveSession(makeSampleSession());
+      expect(setSpy2).not.toHaveBeenCalled();
+      expect(store2.storageMode.value).toBe('readonly');
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.session)).toBe(futureSession);
+
+      expect(store2.clearSession()).toBe('failed');
+      expect(removeSpy2).not.toHaveBeenCalled();
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.session)).toBe(futureSession);
+
+      // Quota-recovery trim must not overwrite a future-version history envelope written after load.
+      setSpy2.mockRestore();
+      removeSpy2.mockRestore();
+      window.localStorage.removeItem(QUIZ_STORAGE_KEYS.session);
+      const store3 = createQuizStorage();
+      const futureHistory = JSON.stringify({
+        schemaVersion: QUIZ_SCHEMA_VERSION + 1,
+        updatedAt: '2027-01-01T00:00:00.000Z',
+        data: {aggregates: {}, dailyTrend: [], recentSessions: [], futureHistory: true},
+      });
+      window.localStorage.setItem(QUIZ_STORAGE_KEYS.history, futureHistory);
+      const quotaSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key: string) => {
+        if (key === QUIZ_STORAGE_KEYS.wrongBook) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+      });
+      store3.recordWrong(makeWrongSnapshot('harbor'));
+      expect(store3.storageMode.value).toBe('readonly');
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.history)).toBe(futureHistory);
+      expect(quotaSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('preserves concurrent updates across two controllers on one backend for wrongBook, history, and prefs', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const tabA = createQuizStorage({now: clock.now});
+      const tabB = createQuizStorage({now: clock.now});
+
+      // Two controllers each record a different wrong word -> both survive.
+      tabA.recordWrong(makeWrongSnapshot('harbor', {id: 1}));
+      clock.advanceMs(1000);
+      tabB.recordWrong(makeWrongSnapshot('meadow', {id: 2}));
+
+      expect(Object.keys(tabB.wrongBook.value.entries).sort()).toEqual(['harbor', 'meadow']);
+      tabA.reload();
+      expect(Object.keys(tabA.wrongBook.value.entries).sort()).toEqual(['harbor', 'meadow']);
+
+      // Two controllers each settle a different history round -> both survive.
+      clock.advanceMs(1000);
+      expect(tabA.completeSession(makeCompleteInput('round-tab-a'))).toBe(true);
+      clock.advanceMs(1000);
+      expect(tabB.completeSession(makeCompleteInput('round-tab-b'))).toBe(true);
+
+      expect(tabB.history.value.aggregates.totalSessions).toBe(2);
+      expect(tabB.history.value.recentSessions.map((s) => s.sessionId)).toEqual([
+        'round-tab-b',
+        'round-tab-a',
+      ]);
+      tabA.reload();
+      expect(tabA.history.value.aggregates.totalSessions).toBe(2);
+      expect(tabA.history.value.recentSessions.map((s) => s.sessionId)).toEqual([
+        'round-tab-b',
+        'round-tab-a',
+      ]);
+
+      // Two controllers update prefs and deck cursors independently -> both survive.
+      const cursor: DeckCursor = {
+        seed: SAMPLE_SEED,
+        revision: SAMPLE_REVISION,
+        nextOffset: 10,
+        candidateTotal: 1420,
+        updatedAt: clock.now().toISOString(),
+      };
+      tabA.updatePrefs({mode: 'zh-en', roundSize: 20});
+      tabB.saveDeckCursor(3, cursor);
+      expect(tabB.prefs.value.mode).toBe('zh-en');
+      expect(tabB.prefs.value.roundSize).toBe(20);
+      expect(tabB.getDeckCursor(3)).toEqual(cursor);
     });
 
     it('falls back to memory mode when Storage.prototype.getItem or setItem throws SecurityError', () => {
@@ -482,6 +848,7 @@ describe('quiz_storage', () => {
 
       const store = createQuizStorage();
       expect(store.storageMode.value).toBe('memory');
+      expect(store.storageReason.value).toBe('unavailable');
       store.updatePrefs({mode: 'mixed', diff: 2});
       store.recordWrong(makeWrongSnapshot('meadow'));
       expect(store.prefs.value.mode).toBe('mixed');
@@ -497,8 +864,10 @@ describe('quiz_storage', () => {
       });
       const store2 = createQuizStorage();
       expect(store2.storageMode.value).toBe('persistent');
+      expect(store2.storageReason.value).toBe('none');
       store2.updatePrefs({roundSize: 30});
       expect(store2.storageMode.value).toBe('memory');
+      expect(store2.storageReason.value).toBe('write-failed');
       expect(store2.prefs.value.roundSize).toBe(30);
       expect(writeBlockedSpy).toHaveBeenCalledTimes(1);
     });
@@ -551,7 +920,95 @@ describe('quiz_storage', () => {
 
       store.recordWrong(makeWrongSnapshot('orchard'));
       expect(store.storageMode.value).toBe('memory');
+      expect(store.storageReason.value).toBe('write-failed');
       expect(store.wrongBook.value.entries.orchard?.word).toBe('orchard');
+    });
+
+    it('retries once on transient QuotaExceededError with <=30 history entries, and still removes backend keys on clearAllData() even in memory mode', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const store = createQuizStorage({now: clock.now});
+
+      store.updatePrefs({mode: 'zh-en', diff: 3});
+      store.saveSession(makeSampleSession());
+      for (let i = 1; i <= 5; i += 1) {
+        clock.advanceMs(60_000);
+        store.completeSession(makeCompleteInput(`short-${i}`));
+      }
+      expect(store.history.value.recentSessions).toHaveLength(5);
+
+      // 1. Transient quota error with <=30 history entries retries once and stays persistent.
+      const originalSetItem = Storage.prototype.setItem;
+      let failedOnce = false;
+      const transientSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+        this: Storage,
+        key: string,
+        value: string,
+      ) {
+        if (key === QUIZ_STORAGE_KEYS.wrongBook && !failedOnce) {
+          failedOnce = true;
+          throw new DOMException('Transient quota hit', 'QuotaExceededError');
+        }
+        return originalSetItem.call(this, key, value);
+      });
+
+      store.recordWrong(makeWrongSnapshot('harbor'));
+      expect(store.storageMode.value).toBe('persistent');
+      expect(store.storageReason.value).toBe('none');
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook)).toContain('"harbor"');
+      transientSpy.mockRestore();
+
+      // 2. Persistent quota failure with <=30 history entries degrades to memory ('write-failed'),
+      // yet clearAllData() still removes all keys from localStorage so reload() finds nothing.
+      const permSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('Quota full', 'QuotaExceededError');
+      });
+      store.recordWrong(makeWrongSnapshot('meadow'));
+      expect(store.storageMode.value).toBe('memory');
+      expect(store.storageReason.value).toBe('write-failed');
+      permSpy.mockRestore();
+
+      expect(store.clearAllData()).toBe('ok');
+      store.reload();
+      expect(store.storageMode.value).toBe('persistent');
+      expect(store.prefs.value).toEqual(createDefaultQuizPrefs());
+      expect(store.session.value).toBeNull();
+      expect(store.wrongBook.value).toEqual(createDefaultQuizWrongBook());
+      expect(store.history.value).toEqual(createDefaultQuizHistory());
+      for (const key of Object.values(QUIZ_STORAGE_KEYS)) {
+        expect(window.localStorage.getItem(key)).toBeNull();
+      }
+    });
+
+    it('reports partial and failed clear results when removeItem throws', () => {
+      const store = createQuizStorage();
+      store.updatePrefs({mode: 'zh-en'});
+      store.saveSession(makeSampleSession());
+      store.recordWrong(makeWrongSnapshot('harbor'));
+      store.completeSession(makeCompleteInput('sess-fail-clear'));
+
+      const originalRemoveItem = Storage.prototype.removeItem;
+      const partialSpy = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (
+        this: Storage,
+        key: string,
+      ) {
+        if (key === QUIZ_STORAGE_KEYS.history) {
+          throw new DOMException('Blocked remove', 'SecurityError');
+        }
+        return originalRemoveItem.call(this, key);
+      });
+
+      expect(store.clearHistory()).toBe('failed');
+      expect(store.clearAllData()).toBe('partial');
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs)).toBeNull();
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.history)).not.toBeNull();
+      partialSpy.mockRestore();
+
+      const allFailSpy = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+        throw new DOMException('Blocked remove', 'SecurityError');
+      });
+      expect(store.clearSession()).toBe('failed');
+      expect(store.clearAllData()).toBe('failed');
+      allFailSpy.mockRestore();
     });
   });
 
@@ -720,6 +1177,73 @@ describe('quiz_storage', () => {
       expect(store.history.value.recentSessions[0]!.sessionId).toBe('sess-105');
       expect(store.history.value.recentSessions[MAX_RECENT_SESSIONS - 1]!.sessionId).toBe('sess-6');
     });
+
+    it('filters dailyTrend to the last 90 browser-local calendar days (dropping January 2025) on load and settlement without affecting lifetime aggregates', () => {
+      const today = () => new Date(2026, 11, 14, 12, 0, 0); // 2026-12-14 local noon
+      const cutoffDay = formatLocalIsoDate(new Date(2026, 11, 14 - 89, 12, 0, 0)); // 2026-09-16
+      const oneDayBeforeCutoff = formatLocalIsoDate(new Date(2026, 11, 14 - 90, 12, 0, 0)); // 2026-09-15
+
+      // Seed persisted history with a January 2025 entry, boundary entries, and lifetime aggregates.
+      const seeded = {
+        schemaVersion: QUIZ_SCHEMA_VERSION,
+        updatedAt: '2026-12-14T00:00:00.000Z',
+        data: {
+          aggregates: {
+            totalSessions: 4,
+            totalAnswered: 40,
+            totalCorrect: 32,
+            byDiff: {
+              1: {answered: 10, correct: 8},
+              2: {answered: 10, correct: 8},
+              3: {answered: 10, correct: 8},
+              4: {answered: 10, correct: 8},
+              5: {answered: 0, correct: 0},
+            },
+            byKind: {
+              'en-zh': {answered: 20, correct: 16},
+              'zh-en': {answered: 20, correct: 16},
+            },
+          },
+          dailyTrend: [
+            {date: '2025-01-15', sessions: 1, answered: 10, correct: 7},
+            {date: oneDayBeforeCutoff, sessions: 1, answered: 10, correct: 8},
+            {date: cutoffDay, sessions: 1, answered: 10, correct: 9},
+            {date: '2026-12-14', sessions: 1, answered: 10, correct: 8},
+          ],
+          recentSessions: [],
+        },
+      };
+      window.localStorage.setItem(QUIZ_STORAGE_KEYS.history, JSON.stringify(seeded));
+
+      // On load: Jan 2025 and (today - 90d) are dropped; (today - 89d) and today remain; aggregates stay intact.
+      const store = createQuizStorage({now: today});
+      expect(store.history.value.dailyTrend.map((d) => d.date)).toEqual([cutoffDay, '2026-12-14']);
+      expect(store.history.value.aggregates.totalSessions).toBe(4);
+      expect(store.history.value.aggregates.totalAnswered).toBe(40);
+      expect(store.history.value.aggregates.totalCorrect).toBe(32);
+
+      // On settlement: pure recordCompletedSession drops Jan 2025 from dailyTrend while updating lifetime aggregates.
+      const priorHistory = recordCompletedSession(
+        createDefaultQuizHistory(),
+        makeCompleteInput('sess-jan-2025', {
+          completedAt: new Date(2025, 0, 15, 12, 0, 0).toISOString(),
+        }),
+        () => new Date(2025, 0, 15, 12, 0, 0),
+      );
+      expect(priorHistory.dailyTrend.map((d) => d.date)).toEqual(['2025-01-15']);
+
+      const settledHistory = recordCompletedSession(
+        priorHistory,
+        makeCompleteInput('sess-dec-2026', {
+          completedAt: new Date(2026, 11, 14, 12, 0, 0).toISOString(),
+        }),
+        today,
+      );
+      expect(settledHistory.dailyTrend.map((d) => d.date)).toEqual(['2026-12-14']);
+      expect(settledHistory.aggregates.totalSessions).toBe(2);
+      expect(settledHistory.aggregates.totalAnswered).toBe(6);
+      expect(settledHistory.aggregates.totalCorrect).toBe(4);
+    });
   });
 
   describe('tiered clearing', () => {
@@ -735,13 +1259,13 @@ describe('quiz_storage', () => {
       store.completeSession(makeCompleteInput('sess-1'));
 
       // 1. Clear mastered wrong words only.
-      store.clearMasteredWrongWords();
+      expect(store.clearMasteredWrongWords()).toBe('ok');
       expect(Object.keys(store.wrongBook.value.entries)).toEqual(['active-word']);
       expect(store.history.value.aggregates.totalSessions).toBe(1);
       expect(store.prefs.value.mode).toBe('zh-en');
 
       // 2. Clear history only.
-      store.clearHistory();
+      expect(store.clearHistory()).toBe('ok');
       expect(store.history.value).toEqual(createDefaultQuizHistory());
       expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.history)).toBeNull();
       expect(Object.keys(store.wrongBook.value.entries)).toEqual(['active-word']);
@@ -749,7 +1273,7 @@ describe('quiz_storage', () => {
       expect(store.session.value).not.toBeNull();
 
       // 3. Clear all quiz data.
-      store.clearAllData();
+      expect(store.clearAllData()).toBe('ok');
       expect(store.prefs.value).toEqual(createDefaultQuizPrefs());
       expect(store.session.value).toBeNull();
       expect(store.wrongBook.value).toEqual(createDefaultQuizWrongBook());

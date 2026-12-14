@@ -8,16 +8,21 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import randomFixture from '../../../api/examples/quiz-random.json';
 import reviewFixture from '../../../api/examples/quiz-review.json';
+import type {QuizEnvelope, QuizRandomData} from '../quiz_types';
 import {
   buildQuizPageUrl,
+  buildQuizReviewBatches,
   buildQuizReviewUrl,
   createQuizRequestRunner,
   DEFAULT_NOT_READY_BACKOFF_MS,
   fetchQuizPage,
   fetchQuizReview,
   generateQuizSeed,
+  isQuizPage,
   isQuizRandomEnvelope,
   isQuizReviewEnvelope,
+  isValidQuizHeadword,
+  isValidQuizRevision,
   QUIZ_SEED_RE,
   type QuizPageRequest,
   type QuizReviewRequest,
@@ -59,7 +64,10 @@ describe('quiz_api', () => {
 
   describe('URL construction and client pre-assertions', () => {
     it('builds random-mode query strings with only contract parameters and Accept JSON header', async () => {
-      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(randomFixture));
+      const page10Fixture = cloneFixture(randomFixture);
+      page10Fixture.data.page.offset = 10;
+      page10Fixture.data.page.next_offset = 13;
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(page10Fixture));
       vi.stubGlobal('fetch', fetchMock);
 
       const url0 = buildQuizPageUrl({
@@ -100,12 +108,20 @@ describe('quiz_api', () => {
     });
 
     it('builds review-mode query strings with repeated verbatim word params and no random-mode params', async () => {
+      const specialUrl = buildQuizReviewUrl({
+        seed: SAMPLE_SEED,
+        words: ['harbor', 'node.json', 'C++', '   '],
+        revision: SAMPLE_REVISION,
+      });
+      const specialParsed = new URL(specialUrl, 'http://localhost');
+      expect(specialParsed.searchParams.getAll('word')).toEqual(['harbor', 'node.json', 'C++', '   ']);
+
       const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(reviewFixture));
       vi.stubGlobal('fetch', fetchMock);
 
       const res = await fetchQuizReview({
         seed: SAMPLE_SEED,
-        words: ['harbor', 'Xerox', 'node.json', 'C++'],
+        words: ['harbor', 'Xerox', 'zyzzyvas', 'the'],
         revision: SAMPLE_REVISION,
       });
       expect(res.kind).toBe('ok');
@@ -115,7 +131,7 @@ describe('quiz_api', () => {
       const parsed = new URL(String(calledUrl), 'http://localhost');
       expect(parsed.pathname).toBe('/api/v1/quiz');
       expect(parsed.searchParams.get('seed')).toBe(SAMPLE_SEED);
-      expect(parsed.searchParams.getAll('word')).toEqual(['harbor', 'Xerox', 'node.json', 'C++']);
+      expect(parsed.searchParams.getAll('word')).toEqual(['harbor', 'Xerox', 'zyzzyvas', 'the']);
       expect(parsed.searchParams.get('revision')).toBe(SAMPLE_REVISION);
       expect(parsed.searchParams.has('diff')).toBe(false);
       expect(parsed.searchParams.has('offset')).toBe(false);
@@ -123,11 +139,43 @@ describe('quiz_api', () => {
       expect(parsed.searchParams.has('ipa_variant')).toBe(false);
     });
 
-    it('rejects out-of-contract parameters before invoking fetch', async () => {
+    it('enforces shared revision range and headword policy, and never throws synchronously from fetch/runner', async () => {
       const fetchMock = vi.fn<typeof fetch>();
       vi.stubGlobal('fetch', fetchMock);
 
-      // Random mode pre-assertions.
+      // Revision guard boundary checks (uint64 range, no leading zeros except 0).
+      expect(isValidQuizRevision('q1.0')).toBe(true);
+      expect(isValidQuizRevision('q1.18446744073709551615')).toBe(true);
+      expect(isValidQuizRevision('q1.18446744073709551616')).toBe(false);
+      expect(isValidQuizRevision('q1.00')).toBe(false);
+      expect(isValidQuizRevision('q1.01')).toBe(false);
+
+      // Shared headword policy and 5-word batching.
+      expect(isValidQuizHeadword('   ')).toBe(true);
+      expect(isValidQuizHeadword('😀'.repeat(128))).toBe(true);
+      expect(isValidQuizHeadword('😀'.repeat(129))).toBe(false);
+      expect(isValidQuizHeadword('')).toBe(false);
+      expect(isValidQuizHeadword('\uD800')).toBe(false);
+      expect(isValidQuizHeadword('bad\uDC00word')).toBe(false);
+      expect(
+        buildQuizReviewBatches([
+          'harbor',
+          '',
+          '   ',
+          'harbor',
+          'bad\uD800',
+          'meadow',
+          'orchard',
+          'corridor',
+          'reluctant',
+          'fragile',
+        ]),
+      ).toEqual([
+        ['harbor', '   ', 'meadow', 'orchard', 'corridor'],
+        ['reluctant', 'fragile'],
+      ]);
+
+      // Random mode URL builder assertions.
       expect(() =>
         buildQuizPageUrl({seed: SAMPLE_SEED, diff: 1, offset: 5, count: 10}),
       ).toThrow(/revision is required/);
@@ -152,8 +200,26 @@ describe('quiz_api', () => {
           revision: 'v1.42',
         }),
       ).toThrow(/revision/i);
+      expect(() =>
+        buildQuizPageUrl({
+          seed: SAMPLE_SEED,
+          diff: 0,
+          offset: 0,
+          count: 5,
+          revision: 'q1.18446744073709551616',
+        }),
+      ).toThrow(/revision/i);
+      expect(() =>
+        buildQuizPageUrl({
+          seed: SAMPLE_SEED,
+          diff: 0,
+          offset: 0,
+          count: 5,
+          revision: 'q1.01',
+        }),
+      ).toThrow(/revision/i);
 
-      // Review mode pre-assertions.
+      // Review mode URL builder assertions.
       expect(() => buildQuizReviewUrl({seed: SAMPLE_SEED, words: []})).toThrow(/between 1 and 5/);
       expect(() =>
         buildQuizReviewUrl({
@@ -165,19 +231,35 @@ describe('quiz_api', () => {
         buildQuizReviewUrl({seed: SAMPLE_SEED, words: ['harbor', 'harbor']}),
       ).toThrow(/Duplicate/);
       expect(() =>
-        buildQuizReviewUrl({seed: SAMPLE_SEED, words: ['   ']}),
+        buildQuizReviewUrl({seed: SAMPLE_SEED, words: ['']}),
       ).toThrow(/non-empty/);
+      expect(() =>
+        buildQuizReviewUrl({seed: SAMPLE_SEED, words: ['\uD800']}),
+      ).toThrow(/well-formed/i);
       expect(() =>
         buildQuizReviewUrl({seed: SAMPLE_SEED, words: ['a'.repeat(129)]}),
       ).toThrow(/128/);
 
-      // Rejects async wrapper before calling fetch.
-      await expect(
-        fetchQuizPage({seed: SAMPLE_SEED, diff: 0, offset: 1, count: 10}),
-      ).rejects.toThrow(/revision is required/);
-      await expect(
-        fetchQuizReview({seed: SAMPLE_SEED, words: []}),
-      ).rejects.toThrow(/between 1 and 5/);
+      // Async wrappers and runner never throw synchronously; invalid input returns typed error.
+      const runner = createQuizRequestRunner();
+      const pageInvalidPromise = fetchQuizPage({seed: SAMPLE_SEED, diff: 0, offset: 1, count: 10});
+      const reviewEmptyPromise = fetchQuizReview({seed: SAMPLE_SEED, words: []});
+      const reviewSurrogatePromise = fetchQuizReview({seed: SAMPLE_SEED, words: ['\uD800']});
+      const runnerPagePromise = runner.fetchPage({
+        seed: SAMPLE_SEED,
+        diff: 0,
+        offset: 0,
+        count: 5,
+        revision: 'q1.18446744073709551616',
+      });
+      const runnerReviewPromise = runner.fetchReview({seed: SAMPLE_SEED, words: ['\uDC00']});
+
+      expect((await pageInvalidPromise).kind).toBe('error');
+      expect((await reviewEmptyPromise).kind).toBe('error');
+      expect((await reviewSurrogatePromise).kind).toBe('error');
+      expect((await runnerPagePromise).kind).toBe('error');
+      expect((await runnerReviewPromise).kind).toBe('error');
+      expect(runner.inFlight.value).toBe(false);
       expect(fetchMock).not.toHaveBeenCalled();
     });
   });
@@ -236,6 +318,12 @@ describe('quiz_api', () => {
       };
       expect(isQuizRandomEnvelope(emptyRandom)).toBe(true);
 
+      // Tolerant reader: extra additive fields on envelope/meta/data are ignored.
+      const additiveRandom = cloneFixture(randomFixture) as unknown as Record<string, unknown>;
+      (additiveRandom.meta as Record<string, unknown>).future_flag = true;
+      (additiveRandom.data as Record<string, unknown>).extra_hint = 'v2';
+      expect(isQuizRandomEnvelope(additiveRandom)).toBe(true);
+
       // All-unavailable review response (questions: []) is valid.
       const emptyReview = {
         data: {
@@ -253,6 +341,37 @@ describe('quiz_api', () => {
           name: 'invalid meta.revision format',
           mutate: (obj) => {
             (obj.meta as Record<string, unknown>).revision = 'v2.42';
+          },
+        },
+        {
+          name: 'meta.revision overflows uint64',
+          mutate: (obj) => {
+            (obj.meta as Record<string, unknown>).revision = 'q1.18446744073709551616';
+          },
+        },
+        {
+          name: 'meta.revision has leading zeros',
+          mutate: (obj) => {
+            (obj.meta as Record<string, unknown>).revision = 'q1.042';
+          },
+        },
+        {
+          name: 'meta.count is 0',
+          mutate: (obj) => {
+            (obj.meta as Record<string, unknown>).count = 0;
+          },
+        },
+        {
+          name: 'meta.count disagrees with questions.length',
+          mutate: (obj) => {
+            (obj.meta as Record<string, unknown>).count = 1;
+          },
+        },
+        {
+          name: 'option diff differs from prompt diff',
+          mutate: (obj) => {
+            const q = (obj.data as {questions: Array<{options: Array<{diff: number}>}>}).questions[0]!;
+            q.options[0]!.diff = 4;
           },
         },
         {
@@ -371,6 +490,233 @@ describe('quiz_api', () => {
         status: 200,
         message: keyedMessage('quiz.error.invalidResponse'),
       });
+
+      // meta.count = 0 on an empty page is also rejected (must be omitted when 0 questions).
+      const emptyWithZeroCount = {
+        data: {
+          questions: [],
+          page: {offset: 1420, next_offset: null, candidate_total: 1420, skipped: 0},
+        },
+        meta: {
+          dataset_version: 42,
+          server_date: '2026-12-14',
+          server_timezone: 'Asia/Shanghai',
+          revision: 'q1.42',
+          count: 0,
+        },
+      };
+      expect(isQuizRandomEnvelope(emptyWithZeroCount)).toBe(false);
+    });
+
+    it('keeps isQuizPage shape-only while enforcing random-mode page relationships in fetchQuizPage and runner', async () => {
+      // Shape-only guard accepts structurally valid cursors without request context.
+      expect(
+        isQuizPage({offset: 5, next_offset: 3, candidate_total: 1420, skipped: 1}),
+      ).toBe(true);
+
+      const baseReq: QuizPageRequest = {seed: SAMPLE_SEED, diff: 3, offset: 0, count: 10};
+      const runner = createQuizRequestRunner();
+
+      // Rejects invalid next_offset values (null, 0, 1, 2000) against the fixture page (offset=0, scanned=3, total=1420).
+      for (const badNextOffset of [null, 0, 1, 2000] as const) {
+        const tampered = cloneFixture(randomFixture as unknown as QuizEnvelope<QuizRandomData>);
+        tampered.data.page.next_offset = badNextOffset;
+        vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(tampered)));
+
+        const directRes = await fetchQuizPage(baseReq);
+        expect(directRes, `fetchQuizPage next_offset=${String(badNextOffset)}`).toEqual({
+          kind: 'error',
+          status: 200,
+          message: keyedMessage('quiz.error.invalidResponse'),
+        });
+
+        vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(tampered)));
+        const runnerRes = await runner.fetchPage(baseReq);
+        expect(runnerRes, `runner.fetchPage next_offset=${String(badNextOffset)}`).toEqual({
+          kind: 'error',
+          status: 200,
+          message: keyedMessage('quiz.error.invalidResponse'),
+        });
+      }
+
+      // Rejects page.offset mismatch and scanned > requested count.
+      const wrongOffset = cloneFixture(randomFixture);
+      wrongOffset.data.page.offset = 1;
+      wrongOffset.data.page.next_offset = 4;
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(wrongOffset)));
+      expect(await fetchQuizPage(baseReq)).toEqual({
+        kind: 'error',
+        status: 200,
+        message: keyedMessage('quiz.error.invalidResponse'),
+      });
+
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(randomFixture)));
+      expect(await fetchQuizPage({seed: SAMPLE_SEED, diff: 3, offset: 0, count: 2})).toEqual({
+        kind: 'error',
+        status: 200,
+        message: keyedMessage('quiz.error.invalidResponse'),
+      });
+
+      // Accepts an empty page where all scanned candidates were skipped (non-null next_offset).
+      const allSkipped = {
+        data: {
+          questions: [],
+          page: {offset: 0, next_offset: 5, candidate_total: 1420, skipped: 5},
+        },
+        meta: {
+          dataset_version: 42,
+          server_date: '2026-12-14',
+          server_timezone: 'Asia/Shanghai',
+          revision: 'q1.42',
+        },
+      };
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(allSkipped)));
+      expect((await fetchQuizPage({seed: SAMPLE_SEED, diff: 3, offset: 0, count: 5})).kind).toBe('ok');
+
+      // Exhausted final page must have next_offset === null; non-null next_offset is rejected.
+      const exhaustedLast = cloneFixture(randomFixture as unknown as QuizEnvelope<QuizRandomData>);
+      exhaustedLast.data.page = {
+        offset: 1417,
+        next_offset: null,
+        candidate_total: 1420,
+        skipped: 1,
+      };
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(exhaustedLast)));
+      expect(
+        (
+          await fetchQuizPage({
+            seed: SAMPLE_SEED,
+            diff: 3,
+            offset: 1417,
+            count: 10,
+            revision: SAMPLE_REVISION,
+          })
+        ).kind,
+      ).toBe('ok');
+
+      const badExhausted = cloneFixture(exhaustedLast);
+      badExhausted.data.page.next_offset = 1420;
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(badExhausted)));
+      expect(
+        (
+          await fetchQuizPage({
+            seed: SAMPLE_SEED,
+            diff: 3,
+            offset: 1417,
+            count: 10,
+            revision: SAMPLE_REVISION,
+          })
+        ).kind,
+      ).toBe('error');
+
+      // Offset >= candidate_total requires scanned=0 and next_offset=null.
+      const pastEnd = {
+        data: {
+          questions: [],
+          page: {offset: 1420, next_offset: null, candidate_total: 1420, skipped: 0},
+        },
+        meta: allSkipped.meta,
+      };
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(pastEnd)));
+      expect(
+        (
+          await fetchQuizPage({
+            seed: SAMPLE_SEED,
+            diff: 3,
+            offset: 1420,
+            count: 10,
+            revision: SAMPLE_REVISION,
+          })
+        ).kind,
+      ).toBe('ok');
+
+      const badPastEnd = {
+        data: {
+          questions: [],
+          page: {offset: 1420, next_offset: null, candidate_total: 1420, skipped: 1},
+        },
+        meta: allSkipped.meta,
+      };
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(badPastEnd)));
+      expect(
+        (
+          await fetchQuizPage({
+            seed: SAMPLE_SEED,
+            diff: 3,
+            offset: 1420,
+            count: 10,
+            revision: SAMPLE_REVISION,
+          })
+        ).kind,
+      ).toBe('error');
+    });
+
+    it('enforces exact review-mode word accounting in fetchQuizReview and runner', async () => {
+      const runner = createQuizRequestRunner();
+      const baseReq: QuizReviewRequest = {
+        seed: SAMPLE_SEED,
+        words: ['harbor', 'Xerox', 'zyzzyvas', 'the'],
+      };
+
+      // 1. Missing requested word.
+      const missingWord = cloneFixture(reviewFixture);
+      missingWord.data.unavailable.pop();
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(missingWord)));
+      expect((await fetchQuizReview(baseReq)).kind).toBe('error');
+
+      // 2. Foreign word in unavailable.
+      const foreignUnavailable = cloneFixture(reviewFixture);
+      foreignUnavailable.data.unavailable[2]!.word = 'intruder';
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(foreignUnavailable)));
+      expect((await runner.fetchReview(baseReq)).kind).toBe('error');
+
+      // 3. Duplicate word across questions and unavailable.
+      const dupAcross = cloneFixture(reviewFixture);
+      dupAcross.data.unavailable[0]!.word = 'harbor';
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(dupAcross)));
+      expect((await fetchQuizReview(baseReq)).kind).toBe('error');
+
+      // 4. Duplicate word within unavailable.
+      const dupUnavailable = cloneFixture(reviewFixture);
+      dupUnavailable.data.unavailable[1]!.word = 'Xerox';
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(dupUnavailable)));
+      expect((await fetchQuizReview(baseReq)).kind).toBe('error');
+
+      // 5. Questions out of request order.
+      const twoQuestions = {
+        data: {
+          questions: [
+            cloneFixture(randomFixture.data.questions[1]!), // reluctant
+            cloneFixture(randomFixture.data.questions[0]!), // harbor
+          ],
+          unavailable: [],
+        },
+        meta: {...reviewFixture.meta, count: 2},
+      };
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(twoQuestions)));
+      expect(
+        (await fetchQuizReview({seed: SAMPLE_SEED, words: ['harbor', 'reluctant']})).kind,
+      ).toBe('error');
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(twoQuestions)));
+      expect(
+        (await fetchQuizReview({seed: SAMPLE_SEED, words: ['reluctant', 'harbor']})).kind,
+      ).toBe('ok');
+
+      // 6. Whitespace-only word accounted verbatim in unavailable.
+      const wsReview = {
+        data: {
+          questions: [],
+          unavailable: [{word: '   ', reason: 'word_not_found'}],
+        },
+        meta: {
+          dataset_version: 42,
+          server_date: '2026-12-14',
+          server_timezone: 'Asia/Shanghai',
+          revision: 'q1.42',
+        },
+      };
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(wsReview)));
+      expect((await fetchQuizReview({seed: SAMPLE_SEED, words: ['   ']})).kind).toBe('ok');
     });
   });
 
@@ -399,11 +745,14 @@ describe('quiz_api', () => {
       const sleep = vi.fn(async (ms: number) => {
         delays.push(ms);
       });
+      const page10Fixture = cloneFixture(randomFixture);
+      page10Fixture.data.page.offset = 10;
+      page10Fixture.data.page.next_offset = 13;
       const fetchMock = vi
         .fn<typeof fetch>()
         .mockResolvedValueOnce(jsonResponse({detail: 'loading'}, 503))
         .mockResolvedValueOnce(jsonResponse({detail: 'still loading'}, 503))
-        .mockResolvedValueOnce(jsonResponse(randomFixture, 200));
+        .mockResolvedValueOnce(jsonResponse(page10Fixture, 200));
       vi.stubGlobal('fetch', fetchMock);
 
       const res = await fetchQuizPage(req, undefined, {sleep});
@@ -539,21 +888,24 @@ describe('quiz_api', () => {
       const secondPromise = runner.fetchPage({
         seed: SAMPLE_SEED,
         diff: 2,
-        offset: 0,
+        offset: 5,
         count: 10,
+        revision: SAMPLE_REVISION,
       });
       expect(pending).toHaveLength(2);
       expect(pending[0]!.signal?.aborted).toBe(true);
       expect(pending[1]!.signal?.aborted).toBe(false);
 
-      // Resolve second request first -> succeeds.
+      // Resolve second request first -> succeeds with matching cursor advancement.
       const secondFixture = cloneFixture(randomFixture);
       secondFixture.data.page.offset = 5;
+      secondFixture.data.page.next_offset = 8;
       pending[1]!.resolve(jsonResponse(secondFixture));
       const secondResult = await secondPromise;
       expect(secondResult.kind).toBe('ok');
       if (secondResult.kind === 'ok') {
         expect(secondResult.data.page.offset).toBe(5);
+        expect(secondResult.data.page.next_offset).toBe(8);
       }
       expect(runner.inFlight.value).toBe(false);
 

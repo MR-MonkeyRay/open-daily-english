@@ -722,21 +722,64 @@ describe('StatsView.vue', () => {
     wrapper.unmount();
   });
 
-  it('emits lookup-word and explore-filter on item clicks', async () => {
+  it('renders hot words as explore deep links, intercepts only plain primary clicks, and emits explore-filter on chart clicks', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => jsonResp(makeStatsEnvelope())),
+      vi.fn(async () =>
+        jsonResp(
+          makeStatsEnvelope({
+            hotWords: [
+              {name: 'serendipity', count: 57, cefr: 'C1'},
+              {name: 'C++', count: 31, cefr: null},
+              {name: 'resilience', count: 26, cefr: 'B2'},
+              {name: 'foo/bar.md', count: 21, cefr: 'C1'},
+              {name: 'lucid', count: 18, cefr: null},
+            ],
+          }),
+        ),
+      ),
     );
     const wrapper = mount(StatsView);
     await flushPromises();
 
-    const hotWordBtn = wrapper
-      .find('#stats-popular')
-      .findAll('button.ranked-row-btn')
-      .find((b) => b.text().includes('serendipity'));
-    expect(hotWordBtn).toBeDefined();
-    await hotWordBtn!.trigger('click');
-    expect(wrapper.emitted('lookup-word')).toEqual([['serendipity']]);
+    const popular = wrapper.find('#stats-popular');
+    expect(popular.findAll('button.ranked-row-btn')).toHaveLength(0);
+    const hotWordLinks = popular.findAll('a.ranked-row-btn');
+    expect(hotWordLinks).toHaveLength(5);
+
+    const serendipityLink = hotWordLinks.find((a) => a.text().includes('serendipity'))!;
+    const cppLink = hotWordLinks.find((a) => a.text().includes('C++'))!;
+    const registerLink = hotWordLinks.find((a) => a.text().includes('foo/bar.md'))!;
+    expect(serendipityLink.attributes('href')).toBe('/?view=explore&word=serendipity');
+    expect(cppLink.attributes('href')).toBe('/?view=explore&word=C%2B%2B');
+    expect(registerLink.attributes('href')).toBe('/?view=explore&word=foo%2Fbar.md');
+
+    // Modified and non-primary clicks fall through to native browser navigation.
+    for (const init of [
+      {button: 0, ctrlKey: true},
+      {button: 0, metaKey: true},
+      {button: 0, shiftKey: true},
+      {button: 0, altKey: true},
+      {button: 1},
+    ]) {
+      const ev = new MouseEvent('click', {bubbles: true, cancelable: true, ...init});
+      serendipityLink.element.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(false);
+    }
+    const alreadyPrevented = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+    alreadyPrevented.preventDefault();
+    serendipityLink.element.dispatchEvent(alreadyPrevented);
+    expect(wrapper.emitted('lookup-word')).toBeUndefined();
+
+    // Plain primary clicks prevent native navigation and emit lookup-word for podium and register links.
+    const plainPodiumEv = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+    serendipityLink.element.dispatchEvent(plainPodiumEv);
+    expect(plainPodiumEv.defaultPrevented).toBe(true);
+
+    const plainRegisterEv = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+    registerLink.element.dispatchEvent(plainRegisterEv);
+    expect(plainRegisterEv.defaultPrevented).toBe(true);
+    expect(wrapper.emitted('lookup-word')).toEqual([['serendipity'], ['foo/bar.md']]);
 
     const cefrSegment = wrapper
       .find('#stats-corpus')

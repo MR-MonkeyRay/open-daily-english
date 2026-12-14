@@ -9,7 +9,6 @@
 import {computed, shallowRef, type ComputedRef} from 'vue';
 import {
   QUESTION_KINDS,
-  QUIZ_CEFR_LEVELS,
   QUIZ_DIFFS,
   QUIZ_MODES,
   QUIZ_SOURCES,
@@ -18,6 +17,7 @@ import {
   type QuestionKind,
   type QuizAccuracyBucket,
   type QuizCefrLevel,
+  type QuizClearResult,
   type QuizDailyTrendEntry,
   type QuizDiff,
   type QuizHistoryAggregates,
@@ -33,6 +33,7 @@ import {
   type QuizSessionQuestion,
   type QuizSessionSummary,
   type QuizSource,
+  type QuizStorageDegradeReason,
   type QuizStorageEnvelope,
   type QuizStorageMode,
   type QuizWordDiff,
@@ -40,8 +41,19 @@ import {
   type WrongBookEntry,
   type WrongBookStatus,
 } from '../quiz_types';
-import type {CefrSource, IpaTranscription, WordSense} from '../types';
+import type {IpaTranscription, WordSense} from '../types';
+import {
+  isQuizCefrLevel,
+  isQuizQuestion,
+  isQuizWordDiff,
+  isValidQuizRevision,
+  QUIZ_MAX_OFFSET,
+  QUIZ_SEED_RE,
+  sanitizeReviewWords,
+} from './quiz_validation';
 import {isValidIsoDate} from './today_edition';
+
+export type {QuizClearResult, QuizStorageDegradeReason};
 
 /** Current persisted schema version shared by all four quiz keys. */
 export const QUIZ_SCHEMA_VERSION = 1;
@@ -63,20 +75,9 @@ export const MAX_DAILY_TREND_DAYS = 90;
 export const MAX_RECENT_SESSIONS = 100;
 export const QUOTA_TRIM_RECENT_SESSIONS = 30;
 
-const MAX_QUIZ_OFFSET = 2_147_483_647;
-const QUIZ_SEED_RE = /^[0-9a-f]{32}$/;
-const QUIZ_REVISION_RE = /^q1\.[0-9]{1,20}$/;
-
 const VALID_MODES: ReadonlySet<string> = new Set<string>(QUIZ_MODES);
 const VALID_KINDS: ReadonlySet<string> = new Set<string>(QUESTION_KINDS);
 const VALID_SOURCES: ReadonlySet<string> = new Set<string>(QUIZ_SOURCES);
-const VALID_CEFR_LEVELS: ReadonlySet<string> = new Set<string>(QUIZ_CEFR_LEVELS);
-const VALID_CEFR_SOURCES: ReadonlySet<string> = new Set<string>([
-  'cefrj',
-  'octanove',
-  'curated',
-  'inferred',
-]);
 const VALID_WRONG_STATUSES: ReadonlySet<string> = new Set<string>(['active', 'mastered']);
 
 const DEFAULT_NOW = (): Date => new Date();
@@ -129,10 +130,6 @@ function isQuizSource(value: unknown): value is QuizSource {
   return typeof value === 'string' && VALID_SOURCES.has(value);
 }
 
-function isQuizWordDiff(value: unknown): value is QuizWordDiff {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 5;
-}
-
 function isQuizDiff(value: unknown): value is QuizDiff {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 5;
 }
@@ -141,20 +138,12 @@ function isQuizRoundSize(value: unknown): value is QuizRoundSize {
   return value === 10 || value === 20 || value === 30;
 }
 
-function isQuizCefrLevel(value: unknown): value is QuizCefrLevel {
-  return typeof value === 'string' && VALID_CEFR_LEVELS.has(value);
-}
-
-function isCefrSource(value: unknown): value is CefrSource {
-  return typeof value === 'string' && VALID_CEFR_SOURCES.has(value);
-}
-
 function isWrongBookStatus(value: unknown): value is WrongBookStatus {
   return typeof value === 'string' && VALID_WRONG_STATUSES.has(value);
 }
 
 function isValidOffset(value: unknown): value is number {
-  return isNonNegativeInt(value) && value <= MAX_QUIZ_OFFSET;
+  return isNonNegativeInt(value) && value <= QUIZ_MAX_OFFSET;
 }
 
 function isQuotaExceededError(err: unknown): boolean {
@@ -176,6 +165,17 @@ export function formatLocalIsoDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+/** Returns the inclusive browser-local calendar cutoff (`today - 89 days`) for the 90-day trend. */
+function getDailyTrendCutoffDate(now: () => Date): string {
+  const today = now();
+  const cutoff = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() - (MAX_DAILY_TREND_DAYS - 1),
+  );
+  return formatLocalIsoDate(cutoff);
 }
 
 // --- Default Factories ---
@@ -272,8 +272,7 @@ function sanitizeDeckCursor(raw: unknown): DeckCursor | null {
   if (
     typeof raw.seed !== 'string' ||
     !QUIZ_SEED_RE.test(raw.seed) ||
-    typeof raw.revision !== 'string' ||
-    !QUIZ_REVISION_RE.test(raw.revision) ||
+    !isValidQuizRevision(raw.revision) ||
     (raw.nextOffset !== null && !isValidOffset(raw.nextOffset)) ||
     !isNonNegativeInt(raw.candidateTotal) ||
     !isValidTimestamp(raw.updatedAt)
@@ -316,117 +315,65 @@ export function sanitizeQuizPrefs(raw: unknown): QuizPrefsData {
   };
 }
 
-function sanitizeQuizPrompt(raw: unknown): QuizPrompt | null {
-  if (!isRecord(raw)) {
-    return null;
-  }
-  if (
-    !isPositiveInt(raw.id) ||
-    !isNonEmptyString(raw.word) ||
-    !isNonEmptyString(raw.pos) ||
-    !isQuizWordDiff(raw.diff)
-  ) {
-    return null;
-  }
-  const cefr = isQuizCefrLevel(raw.cefr) ? raw.cefr : undefined;
-  const cefrSource = isCefrSource(raw.cefr_source) ? raw.cefr_source : undefined;
-  const ipa = sanitizeIpa(raw.ipa);
+function cloneSanitizedPrompt(prompt: QuizPrompt): QuizPrompt {
+  const ipa = sanitizeIpa(prompt.ipa);
   return {
-    id: raw.id,
-    word: raw.word,
-    pos: raw.pos,
-    diff: raw.diff,
-    ...(cefr ? {cefr} : {}),
-    ...(cefrSource ? {cefr_source: cefrSource} : {}),
+    id: prompt.id,
+    word: prompt.word,
+    pos: prompt.pos,
+    diff: prompt.diff,
+    ...(prompt.cefr ? {cefr: prompt.cefr} : {}),
+    ...(prompt.cefr_source ? {cefr_source: prompt.cefr_source} : {}),
     ...(ipa ? {ipa} : {}),
   };
 }
 
-function sanitizeQuizOption(raw: unknown): QuizOption | null {
-  if (!isRecord(raw)) {
-    return null;
-  }
-  if (
-    !isPositiveInt(raw.id) ||
-    !isNonEmptyString(raw.word) ||
-    !isNonEmptyString(raw.label) ||
-    !isNonEmptyString(raw.label_pos) ||
-    !isNonNegativeInt(raw.label_sense_index) ||
-    !isQuizWordDiff(raw.diff) ||
-    !Array.isArray(raw.senses)
-  ) {
-    return null;
-  }
-  const senses = sanitizeSenses(raw.senses);
-  if (senses.length !== raw.senses.length || raw.label_sense_index >= senses.length) {
-    return null;
-  }
-  const labeledSense = senses[raw.label_sense_index];
-  if (!labeledSense || labeledSense.zh !== raw.label) {
-    return null;
-  }
-  const cefr = isQuizCefrLevel(raw.cefr) ? raw.cefr : undefined;
-  const cefrSource = isCefrSource(raw.cefr_source) ? raw.cefr_source : undefined;
-  const ipa = sanitizeIpa(raw.ipa);
+function cloneSanitizedOption(option: QuizOption): QuizOption {
+  const ipa = sanitizeIpa(option.ipa);
+  const senses = sanitizeSenses(option.senses);
   return {
-    id: raw.id,
-    word: raw.word,
-    label: raw.label,
-    label_pos: raw.label_pos,
-    label_sense_index: raw.label_sense_index,
-    diff: raw.diff,
-    ...(cefr ? {cefr} : {}),
-    ...(cefrSource ? {cefr_source: cefrSource} : {}),
+    id: option.id,
+    word: option.word,
+    label: option.label,
+    label_pos: option.label_pos,
+    label_sense_index: option.label_sense_index,
+    diff: option.diff,
+    ...(option.cefr ? {cefr: option.cefr} : {}),
+    ...(option.cefr_source ? {cefr_source: option.cefr_source} : {}),
     ...(ipa ? {ipa} : {}),
     senses,
   };
 }
 
 function sanitizeSessionQuestion(raw: unknown): QuizSessionQuestion | null {
-  if (!isRecord(raw) || !isQuestionKind(raw.kind) || !isPositiveInt(raw.answer_id)) {
-    return null;
-  }
-  const prompt = sanitizeQuizPrompt(raw.prompt);
-  if (!prompt || !Array.isArray(raw.options) || raw.options.length !== 4) {
-    return null;
-  }
-  const options: QuizOption[] = [];
-  let answerMatches = 0;
-  for (const item of raw.options) {
-    const opt = sanitizeQuizOption(item);
-    if (!opt) {
-      return null;
-    }
-    if (opt.id === raw.answer_id) {
-      answerMatches += 1;
-    }
-    options.push(opt);
-  }
-  if (raw.answer_id !== prompt.id || answerMatches !== 1) {
+  if (!isRecord(raw) || !isQuestionKind(raw.kind) || !isQuizQuestion(raw)) {
     return null;
   }
   return {
-    prompt,
-    options,
+    prompt: cloneSanitizedPrompt(raw.prompt),
+    options: raw.options.map(cloneSanitizedOption),
     answer_id: raw.answer_id,
     kind: raw.kind,
   };
 }
 
-function sanitizeSessionAnswer(raw: unknown): QuizSessionAnswer | null {
+function sanitizeSessionAnswer(
+  raw: unknown,
+  question: QuizSessionQuestion,
+): QuizSessionAnswer | null {
   if (!isRecord(raw)) {
     return null;
   }
-  if (
-    (raw.selectedOptionId !== null && !isPositiveInt(raw.selectedOptionId)) ||
-    typeof raw.correct !== 'boolean' ||
-    !isValidTimestamp(raw.answeredAt)
-  ) {
+  if (!isPositiveInt(raw.selectedOptionId) || !isValidTimestamp(raw.answeredAt)) {
+    return null;
+  }
+  const matchesOption = question.options.some((opt) => opt.id === raw.selectedOptionId);
+  if (!matchesOption) {
     return null;
   }
   return {
     selectedOptionId: raw.selectedOptionId,
-    correct: raw.correct,
+    correct: raw.selectedOptionId === question.answer_id,
     answeredAt: raw.answeredAt,
   };
 }
@@ -438,8 +385,7 @@ function sanitizeSessionDeck(raw: unknown): QuizSessionDeck | null {
   if (
     typeof raw.seed !== 'string' ||
     !QUIZ_SEED_RE.test(raw.seed) ||
-    typeof raw.revision !== 'string' ||
-    !QUIZ_REVISION_RE.test(raw.revision) ||
+    !isValidQuizRevision(raw.revision) ||
     (raw.nextOffset !== null && !isValidOffset(raw.nextOffset))
   ) {
     return null;
@@ -499,26 +445,22 @@ export function sanitizeQuizSession(raw: unknown): QuizSessionData | null {
   if (raw.answers.length > questions.length) {
     return null;
   }
+  const expectedAnswerCount = raw.currentIndex + (raw.revealed ? 1 : 0);
+  if (raw.answers.length !== expectedAnswerCount) {
+    return null;
+  }
   const answers: QuizSessionAnswer[] = [];
-  for (const item of raw.answers) {
-    const cleanA = sanitizeSessionAnswer(item);
+  for (let i = 0; i < raw.answers.length; i += 1) {
+    const cleanA = sanitizeSessionAnswer(raw.answers[i], questions[i]!);
     if (!cleanA) {
       return null;
     }
     answers.push(cleanA);
   }
 
-  const pendingReviewWords: string[] = [];
-  for (const word of raw.pendingReviewWords) {
-    if (isNonEmptyString(word)) {
-      pendingReviewWords.push(word);
-    }
-  }
+  const pendingReviewWords = sanitizeReviewWords(raw.pendingReviewWords);
 
   if (questions.length === 0 && pendingReviewWords.length === 0) {
-    return null;
-  }
-  if (raw.currentIndex > questions.length) {
     return null;
   }
 
@@ -736,18 +678,25 @@ function sanitizeSessionSummary(raw: unknown): QuizSessionSummary | null {
   };
 }
 
-/** Sanitizes quiz history, deduplicating days/sessions and enforcing the 90d / 100-round limits. */
-export function sanitizeQuizHistory(raw: unknown): QuizHistoryData {
+/**
+ * Sanitizes quiz history, deduplicating days/sessions, filtering the daily
+ * trend to the last 90 browser-local calendar days, and enforcing the 100-round cap.
+ */
+export function sanitizeQuizHistory(
+  raw: unknown,
+  now: () => Date = DEFAULT_NOW,
+): QuizHistoryData {
   if (!isRecord(raw)) {
     return createDefaultQuizHistory();
   }
   const aggregates = sanitizeAggregates(raw.aggregates);
+  const cutoffDate = getDailyTrendCutoffDate(now);
 
   const trendByDate = new Map<string, QuizDailyTrendEntry>();
   if (Array.isArray(raw.dailyTrend)) {
     for (const item of raw.dailyTrend) {
       const clean = sanitizeDailyTrendEntry(item);
-      if (clean) {
+      if (clean && clean.date >= cutoffDate) {
         trendByDate.set(clean.date, clean);
       }
     }
@@ -1062,22 +1011,27 @@ export function recordCompletedSession(
     byKind,
   };
 
+  const cutoffDate = getDailyTrendCutoffDate(now);
   const trendMap = new Map<string, QuizDailyTrendEntry>();
   for (const day of history.dailyTrend) {
-    trendMap.set(day.date, {...day});
+    if (day.date >= cutoffDate) {
+      trendMap.set(day.date, {...day});
+    }
   }
-  const existingDay = trendMap.get(localDate);
-  if (existingDay) {
-    existingDay.sessions += 1;
-    existingDay.answered += total;
-    existingDay.correct += correct;
-  } else {
-    trendMap.set(localDate, {
-      date: localDate,
-      sessions: 1,
-      answered: total,
-      correct,
-    });
+  if (localDate >= cutoffDate) {
+    const existingDay = trendMap.get(localDate);
+    if (existingDay) {
+      existingDay.sessions += 1;
+      existingDay.answered += total;
+      existingDay.correct += correct;
+    } else {
+      trendMap.set(localDate, {
+        date: localDate,
+        sessions: 1,
+        answered: total,
+        correct,
+      });
+    }
   }
   const dailyTrend = Array.from(trendMap.values())
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
@@ -1203,6 +1157,7 @@ export interface CreateQuizStorageOptions {
 
 export interface QuizStorageController {
   readonly storageMode: ComputedRef<QuizStorageMode>;
+  readonly storageReason: ComputedRef<QuizStorageDegradeReason>;
   readonly prefs: ComputedRef<QuizPrefsData>;
   readonly session: ComputedRef<QuizSessionData | null>;
   readonly wrongBook: ComputedRef<QuizWrongBookData>;
@@ -1218,7 +1173,7 @@ export interface QuizStorageController {
 
   // In-progress session
   saveSession: (nextSession: QuizSessionData | null) => void;
-  clearSession: () => void;
+  clearSession: () => QuizClearResult;
 
   // Wrong-answer notebook
   recordWrong: (snapshot: WrongWordSnapshot) => void;
@@ -1231,38 +1186,60 @@ export interface QuizStorageController {
   completeSession: (input: CompleteSessionInput) => boolean;
 
   // Tiered clearing
-  clearMasteredWrongWords: () => void;
-  clearHistory: () => void;
-  clearAllData: () => void;
+  clearMasteredWrongWords: () => QuizClearResult;
+  clearHistory: () => QuizClearResult;
+  clearAllData: () => QuizClearResult;
 }
 
-function resolveBackingStorage(explicit?: Storage | null): Storage | null {
+type BackendResolution =
+  | {kind: 'available'; storage: Storage}
+  | {kind: 'none'}
+  | {kind: 'unavailable'};
+
+function resolveBackingStorage(explicit?: Storage | null): BackendResolution {
   if (explicit !== undefined) {
-    return explicit;
+    return explicit === null ? {kind: 'none'} : {kind: 'available', storage: explicit};
   }
   if (typeof window === 'undefined') {
-    return null;
+    return {kind: 'none'};
   }
   try {
-    return window.localStorage;
+    return {kind: 'available', storage: window.localStorage};
   } catch {
-    return null;
+    return {kind: 'unavailable'};
   }
 }
+
+type FreshKeyRead<T> =
+  | {status: 'ok'; value: T}
+  | {status: 'future-version'; value: T}
+  | {status: 'unavailable'};
+
+type PersistWriteResult<T> =
+  | {status: 'ok'; value: T}
+  | {status: 'readonly'}
+  | {status: 'unavailable'}
+  | {status: 'write-failed'};
+
+const ALL_STORAGE_KEYS: readonly QuizStorageKeyName[] = [
+  'prefs',
+  'session',
+  'wrongBook',
+  'history',
+];
 
 /** Creates an isolated quiz persistence store backed by `localStorage` with graceful degradation. */
 export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizStorageController {
   const now = options.now ?? DEFAULT_NOW;
 
   const storageMode = shallowRef<QuizStorageMode>('persistent');
+  const storageReason = shallowRef<QuizStorageDegradeReason>('none');
   const prefs = shallowRef<QuizPrefsData>(createDefaultQuizPrefs());
   const session = shallowRef<QuizSessionData | null>(null);
   const wrongBook = shallowRef<QuizWrongBookData>(createDefaultQuizWrongBook());
   const history = shallowRef<QuizHistoryData>(createDefaultQuizHistory());
 
-  function getBackend(): Storage | null {
-    return resolveBackingStorage(options.storage);
-  }
+  const sanitizeHistoryNow = (raw: unknown): QuizHistoryData => sanitizeQuizHistory(raw, now);
 
   function serializeEnvelope<T>(data: T): string {
     const envelope: QuizStorageEnvelope<T> = {
@@ -1281,10 +1258,72 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     }
   }
 
+  function readFreshKey<T>(
+    backend: Storage,
+    keyName: QuizStorageKeyName,
+    sanitize: (data: unknown) => T,
+    fallback: () => T,
+  ): FreshKeyRead<T> {
+    const raw = readRawKey(backend, QUIZ_STORAGE_KEYS[keyName]);
+    if (!raw.ok) {
+      return {status: 'unavailable'};
+    }
+    const parsed = parseVersionedEnvelope(keyName, raw.value, sanitize, fallback);
+    if (parsed.isFutureVersion) {
+      return {status: 'future-version', value: parsed.value};
+    }
+    return {status: 'ok', value: parsed.value};
+  }
+
+  function inspectKeyVersion(
+    backend: Storage,
+    keyName: QuizStorageKeyName,
+  ): 'ok' | 'future-version' | 'unavailable' {
+    const raw = readRawKey(backend, QUIZ_STORAGE_KEYS[keyName]);
+    if (!raw.ok) {
+      return 'unavailable';
+    }
+    if (raw.value === null) {
+      return 'ok';
+    }
+    try {
+      const parsed: unknown = JSON.parse(raw.value);
+      if (
+        isRecord(parsed) &&
+        isPositiveInt(parsed.schemaVersion) &&
+        parsed.schemaVersion > QUIZ_SCHEMA_VERSION
+      ) {
+        return 'future-version';
+      }
+    } catch {
+      // Malformed JSON is not a future schema version.
+    }
+    return 'ok';
+  }
+
+  function anyKeyHasFutureVersion(backend: Storage): boolean {
+    for (const keyName of ALL_STORAGE_KEYS) {
+      if (inspectKeyVersion(backend, keyName) === 'future-version') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function enterReadonly(): void {
+    storageMode.value = 'readonly';
+    storageReason.value = 'future-version';
+  }
+
+  function enterMemory(reason: 'unavailable' | 'write-failed'): void {
+    storageMode.value = 'memory';
+    storageReason.value = reason;
+  }
+
   function reload(): void {
-    const backend = getBackend();
-    if (!backend) {
-      storageMode.value = 'memory';
+    const resolved = resolveBackingStorage(options.storage);
+    if (resolved.kind !== 'available') {
+      enterMemory('unavailable');
       prefs.value = createDefaultQuizPrefs();
       session.value = null;
       wrongBook.value = createDefaultQuizWrongBook();
@@ -1292,120 +1331,284 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
       return;
     }
 
-    const rawPrefs = readRawKey(backend, QUIZ_STORAGE_KEYS.prefs);
-    const rawSession = readRawKey(backend, QUIZ_STORAGE_KEYS.session);
-    const rawWrongBook = readRawKey(backend, QUIZ_STORAGE_KEYS.wrongBook);
-    const rawHistory = readRawKey(backend, QUIZ_STORAGE_KEYS.history);
-
-    if (!rawPrefs.ok || !rawSession.ok || !rawWrongBook.ok || !rawHistory.ok) {
-      storageMode.value = 'memory';
-      prefs.value = createDefaultQuizPrefs();
-      session.value = null;
-      wrongBook.value = createDefaultQuizWrongBook();
-      history.value = createDefaultQuizHistory();
-      return;
-    }
-
-    const parsedPrefs = parseVersionedEnvelope(
-      'prefs',
-      rawPrefs.value,
-      sanitizeQuizPrefs,
-      createDefaultQuizPrefs,
-    );
-    const parsedSession = parseVersionedEnvelope(
-      'session',
-      rawSession.value,
-      sanitizeQuizSession,
-      () => null,
-    );
-    const parsedWrongBook = parseVersionedEnvelope(
+    const backend = resolved.storage;
+    const freshPrefs = readFreshKey(backend, 'prefs', sanitizeQuizPrefs, createDefaultQuizPrefs);
+    const freshSession = readFreshKey(backend, 'session', sanitizeQuizSession, () => null);
+    const freshWrongBook = readFreshKey(
+      backend,
       'wrongBook',
-      rawWrongBook.value,
       sanitizeQuizWrongBook,
       createDefaultQuizWrongBook,
     );
-    const parsedHistory = parseVersionedEnvelope(
+    const freshHistory = readFreshKey(
+      backend,
       'history',
-      rawHistory.value,
-      sanitizeQuizHistory,
+      sanitizeHistoryNow,
       createDefaultQuizHistory,
     );
 
-    prefs.value = parsedPrefs.value;
-    session.value = parsedSession.value;
-    wrongBook.value = parsedWrongBook.value;
-    history.value = parsedHistory.value;
+    if (
+      freshPrefs.status === 'unavailable' ||
+      freshSession.status === 'unavailable' ||
+      freshWrongBook.status === 'unavailable' ||
+      freshHistory.status === 'unavailable'
+    ) {
+      enterMemory('unavailable');
+      prefs.value = createDefaultQuizPrefs();
+      session.value = null;
+      wrongBook.value = createDefaultQuizWrongBook();
+      history.value = createDefaultQuizHistory();
+      return;
+    }
+
+    prefs.value = freshPrefs.value;
+    session.value = freshSession.value;
+    wrongBook.value = freshWrongBook.value;
+    history.value = freshHistory.value;
 
     const hasFutureVersion =
-      parsedPrefs.isFutureVersion ||
-      parsedSession.isFutureVersion ||
-      parsedWrongBook.isFutureVersion ||
-      parsedHistory.isFutureVersion;
+      freshPrefs.status === 'future-version' ||
+      freshSession.status === 'future-version' ||
+      freshWrongBook.status === 'future-version' ||
+      freshHistory.status === 'future-version';
 
-    storageMode.value = hasFutureVersion ? 'readonly' : 'persistent';
+    if (hasFutureVersion) {
+      enterReadonly();
+    } else {
+      storageMode.value = 'persistent';
+      storageReason.value = 'none';
+    }
   }
 
-  function persistKey<T>(keyName: QuizStorageKeyName, data: T): void {
-    if (storageMode.value !== 'persistent') {
-      return;
-    }
-    const backend = getBackend();
-    if (!backend) {
-      storageMode.value = 'memory';
-      return;
-    }
+  function writeKeyWithQuotaRecovery<T>(
+    backend: Storage,
+    keyName: QuizStorageKeyName,
+    data: T,
+  ): PersistWriteResult<T> {
     const storageKey = QUIZ_STORAGE_KEYS[keyName];
     const payload = serializeEnvelope(data);
     try {
       backend.setItem(storageKey, payload);
-      return;
+      return {status: 'ok', value: data};
     } catch (err) {
       if (!isQuotaExceededError(err)) {
-        storageMode.value = 'memory';
-        return;
+        return {status: 'write-failed'};
       }
     }
 
-    // QuotaExceededError recovery: trim recent session history and retry once.
-    const trimmedHistory = trimHistoryForQuota(history.value, QUOTA_TRIM_RECENT_SESSIONS);
-    const didTrimHistory = trimmedHistory !== history.value;
-    if (!didTrimHistory) {
-      storageMode.value = 'memory';
-      return;
-    }
-    history.value = trimmedHistory;
-    try {
-      if (keyName === 'history') {
-        backend.setItem(storageKey, serializeEnvelope(trimmedHistory));
-        return;
+    // QuotaExceededError recovery: re-read target/history from backend, trim
+    // recent sessions when possible, and retry the write once even if nothing was trimmed.
+    if (keyName === 'history') {
+      const versionCheck = inspectKeyVersion(backend, 'history');
+      if (versionCheck === 'future-version') {
+        return {status: 'readonly'};
       }
-      backend.setItem(QUIZ_STORAGE_KEYS.history, serializeEnvelope(trimmedHistory));
+      if (versionCheck === 'unavailable') {
+        return {status: 'unavailable'};
+      }
+      const trimmed = trimHistoryForQuota(
+        data as unknown as QuizHistoryData,
+        QUOTA_TRIM_RECENT_SESSIONS,
+      );
+      try {
+        backend.setItem(storageKey, serializeEnvelope(trimmed));
+        return {status: 'ok', value: trimmed as unknown as T};
+      } catch {
+        return {status: 'write-failed'};
+      }
+    }
+
+    const freshHistory = readFreshKey(
+      backend,
+      'history',
+      sanitizeHistoryNow,
+      createDefaultQuizHistory,
+    );
+    if (freshHistory.status === 'future-version') {
+      return {status: 'readonly'};
+    }
+    if (freshHistory.status === 'unavailable') {
+      return {status: 'unavailable'};
+    }
+
+    const targetVersion = inspectKeyVersion(backend, keyName);
+    if (targetVersion === 'future-version') {
+      return {status: 'readonly'};
+    }
+    if (targetVersion === 'unavailable') {
+      return {status: 'unavailable'};
+    }
+
+    const trimmedHistory = trimHistoryForQuota(freshHistory.value, QUOTA_TRIM_RECENT_SESSIONS);
+    const didTrimHistory = trimmedHistory !== freshHistory.value;
+    try {
+      if (didTrimHistory) {
+        backend.setItem(QUIZ_STORAGE_KEYS.history, serializeEnvelope(trimmedHistory));
+        history.value = trimmedHistory;
+      }
       backend.setItem(storageKey, payload);
+      return {status: 'ok', value: data};
     } catch {
-      storageMode.value = 'memory';
+      return {status: 'write-failed'};
     }
   }
 
-  function removePersistedKey(keyName: QuizStorageKeyName): void {
+  /**
+   * Executes a read-modify-write cycle for `prefs`, `wrongBook`, or `history`
+   * so concurrent tabs do not drop each other's updates or overwrite newer schemas.
+   */
+  function mutatePersistedKey<T>(
+    keyName: Exclude<QuizStorageKeyName, 'session'>,
+    stateRef: {value: T},
+    sanitize: (data: unknown) => T,
+    fallback: () => T,
+    mutate: (current: T) => T,
+  ): {changed: boolean; persisted: boolean} {
     if (storageMode.value !== 'persistent') {
-      return;
+      const prev = stateRef.value;
+      const next = mutate(prev);
+      if (next === prev) {
+        return {changed: false, persisted: false};
+      }
+      stateRef.value = next;
+      return {changed: true, persisted: false};
     }
-    const backend = getBackend();
-    if (!backend) {
-      storageMode.value = 'memory';
-      return;
+
+    const resolved = resolveBackingStorage(options.storage);
+    if (resolved.kind !== 'available') {
+      enterMemory('unavailable');
+      const prev = stateRef.value;
+      const next = mutate(prev);
+      if (next !== prev) {
+        stateRef.value = next;
+      }
+      return {changed: next !== prev, persisted: false};
     }
-    try {
-      backend.removeItem(QUIZ_STORAGE_KEYS[keyName]);
-    } catch {
-      storageMode.value = 'memory';
+
+    const fresh = readFreshKey(resolved.storage, keyName, sanitize, fallback);
+    if (fresh.status === 'unavailable') {
+      enterMemory('unavailable');
+      const prev = stateRef.value;
+      const next = mutate(prev);
+      if (next !== prev) {
+        stateRef.value = next;
+      }
+      return {changed: next !== prev, persisted: false};
     }
+    if (fresh.status === 'future-version') {
+      enterReadonly();
+      const next = mutate(fresh.value);
+      stateRef.value = next;
+      return {changed: next !== fresh.value, persisted: false};
+    }
+
+    const next = mutate(fresh.value);
+    if (next === fresh.value) {
+      stateRef.value = fresh.value;
+      return {changed: false, persisted: true};
+    }
+
+    const writeResult = writeKeyWithQuotaRecovery(resolved.storage, keyName, next);
+    if (writeResult.status === 'ok') {
+      stateRef.value = writeResult.value;
+      return {changed: true, persisted: true};
+    }
+    if (writeResult.status === 'readonly') {
+      enterReadonly();
+      stateRef.value = next;
+      return {changed: true, persisted: false};
+    }
+    enterMemory(writeResult.status === 'unavailable' ? 'unavailable' : 'write-failed');
+    stateRef.value = next;
+    return {changed: true, persisted: false};
+  }
+
+  function removeKeysFromBackend(
+    keyNames: readonly QuizStorageKeyName[],
+    allowFutureVersion: boolean,
+  ): QuizClearResult {
+    const resolved = resolveBackingStorage(options.storage);
+    if (resolved.kind === 'none') {
+      return 'ok';
+    }
+    if (resolved.kind === 'unavailable') {
+      enterMemory('unavailable');
+      return 'failed';
+    }
+
+    const backend = resolved.storage;
+    let succeeded = 0;
+    let failed = 0;
+    let failedFutureKey = false;
+
+    for (const keyName of keyNames) {
+      const versionCheck = inspectKeyVersion(backend, keyName);
+      if (!allowFutureVersion) {
+        if (versionCheck === 'future-version') {
+          enterReadonly();
+          failed += 1;
+          continue;
+        }
+        if (storageMode.value === 'readonly') {
+          failed += 1;
+          continue;
+        }
+      }
+      try {
+        backend.removeItem(QUIZ_STORAGE_KEYS[keyName]);
+        succeeded += 1;
+      } catch {
+        failed += 1;
+        if (versionCheck === 'future-version') {
+          failedFutureKey = true;
+        }
+      }
+    }
+
+    if (failed === 0) {
+      if (
+        allowFutureVersion &&
+        storageMode.value === 'readonly' &&
+        !anyKeyHasFutureVersion(backend)
+      ) {
+        storageMode.value = 'persistent';
+        storageReason.value = 'none';
+      } else if (
+        allowFutureVersion &&
+        keyNames.length === ALL_STORAGE_KEYS.length &&
+        storageMode.value === 'memory' &&
+        storageReason.value === 'write-failed'
+      ) {
+        storageMode.value = 'persistent';
+        storageReason.value = 'none';
+      }
+      return 'ok';
+    }
+
+    if (failedFutureKey) {
+      enterReadonly();
+    } else if (storageMode.value === 'persistent') {
+      enterMemory('write-failed');
+    }
+    return succeeded === 0 ? 'failed' : 'partial';
+  }
+
+  function mutatePrefs(mutate: (current: QuizPrefsData) => QuizPrefsData): void {
+    mutatePersistedKey('prefs', prefs, sanitizeQuizPrefs, createDefaultQuizPrefs, mutate);
+  }
+
+  function mutateWrongBook(mutate: (current: QuizWrongBookData) => QuizWrongBookData): void {
+    mutatePersistedKey(
+      'wrongBook',
+      wrongBook,
+      sanitizeQuizWrongBook,
+      createDefaultQuizWrongBook,
+      mutate,
+    );
   }
 
   function updatePrefs(patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize'>>): void {
-    const next = updateQuizPrefs(prefs.value, patch);
-    prefs.value = next;
-    persistKey('prefs', next);
+    mutatePrefs((current) => updateQuizPrefs(current, patch));
   }
 
   function getDeckCursorForDiff(diff: QuizDiff): DeckCursor | null {
@@ -1420,9 +1623,7 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     if (cursor !== null && !cleanCursor) {
       return;
     }
-    const next = setDeckCursor(prefs.value, diff, cleanCursor);
-    prefs.value = next;
-    persistKey('prefs', next);
+    mutatePrefs((current) => setDeckCursor(current, diff, cleanCursor));
   }
 
   function saveSession(nextSession: QuizSessionData | null): void {
@@ -1434,99 +1635,164 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     if (!sanitized) {
       return;
     }
+    if (storageMode.value !== 'persistent') {
+      session.value = sanitized;
+      return;
+    }
+    const resolved = resolveBackingStorage(options.storage);
+    if (resolved.kind !== 'available') {
+      enterMemory('unavailable');
+      session.value = sanitized;
+      return;
+    }
+    const versionCheck = inspectKeyVersion(resolved.storage, 'session');
+    if (versionCheck === 'unavailable') {
+      enterMemory('unavailable');
+      session.value = sanitized;
+      return;
+    }
+    if (versionCheck === 'future-version') {
+      enterReadonly();
+      session.value = sanitized;
+      return;
+    }
+    const writeResult = writeKeyWithQuotaRecovery(resolved.storage, 'session', sanitized);
     session.value = sanitized;
-    persistKey('session', sanitized);
+    if (writeResult.status === 'readonly') {
+      enterReadonly();
+    } else if (writeResult.status === 'unavailable') {
+      enterMemory('unavailable');
+    } else if (writeResult.status === 'write-failed') {
+      enterMemory('write-failed');
+    }
   }
 
-  function clearSession(): void {
+  function clearSession(): QuizClearResult {
     session.value = null;
-    removePersistedKey('session');
+    return removeKeysFromBackend(['session'], false);
   }
 
   function recordWrong(snapshot: WrongWordSnapshot): void {
-    const next = recordWrongAnswer(wrongBook.value, snapshot, now);
-    if (next === wrongBook.value) {
-      return;
-    }
-    wrongBook.value = next;
-    persistKey('wrongBook', next);
+    mutateWrongBook((current) => recordWrongAnswer(current, snapshot, now));
   }
 
   function recordCorrect(word: string): void {
-    const next = recordCorrectAnswer(wrongBook.value, word, now);
-    if (next === wrongBook.value) {
-      return;
-    }
-    wrongBook.value = next;
-    persistKey('wrongBook', next);
+    mutateWrongBook((current) => recordCorrectAnswer(current, word, now));
   }
 
   function markMastered(word: string): void {
-    const next = markWrongWordMastered(wrongBook.value, word, now);
-    if (next === wrongBook.value) {
-      return;
-    }
-    wrongBook.value = next;
-    persistKey('wrongBook', next);
+    mutateWrongBook((current) => markWrongWordMastered(current, word, now));
   }
 
   function restoreActive(word: string): void {
-    const next = restoreWrongWordActive(wrongBook.value, word, now);
-    if (next === wrongBook.value) {
-      return;
-    }
-    wrongBook.value = next;
-    persistKey('wrongBook', next);
+    mutateWrongBook((current) => restoreWrongWordActive(current, word, now));
   }
 
   function deleteWrongWord(word: string): void {
-    const next = removeWrongWord(wrongBook.value, word);
-    if (next === wrongBook.value) {
-      return;
-    }
-    wrongBook.value = next;
-    persistKey('wrongBook', next);
+    mutateWrongBook((current) => removeWrongWord(current, word));
   }
 
   function completeSession(input: CompleteSessionInput): boolean {
-    const next = recordCompletedSession(history.value, input, now);
-    if (next === history.value) {
-      return false;
-    }
-    history.value = next;
-    persistKey('history', next);
-    return true;
+    const result = mutatePersistedKey(
+      'history',
+      history,
+      sanitizeHistoryNow,
+      createDefaultQuizHistory,
+      (current) => recordCompletedSession(current, input, now),
+    );
+    return result.changed;
   }
 
-  function clearMastered(): void {
-    const next = clearMasteredWrongWords(wrongBook.value);
-    if (next === wrongBook.value) {
-      return;
+  function clearMastered(): QuizClearResult {
+    if (storageMode.value === 'readonly') {
+      const next = clearMasteredWrongWords(wrongBook.value);
+      if (next !== wrongBook.value) {
+        wrongBook.value = next;
+      }
+      return 'failed';
+    }
+
+    const resolved = resolveBackingStorage(options.storage);
+    if (resolved.kind === 'none') {
+      const next = clearMasteredWrongWords(wrongBook.value);
+      if (next !== wrongBook.value) {
+        wrongBook.value = next;
+      }
+      return 'ok';
+    }
+    if (resolved.kind === 'unavailable') {
+      enterMemory('unavailable');
+      const next = clearMasteredWrongWords(wrongBook.value);
+      if (next !== wrongBook.value) {
+        wrongBook.value = next;
+      }
+      return 'failed';
+    }
+
+    const fresh = readFreshKey(
+      resolved.storage,
+      'wrongBook',
+      sanitizeQuizWrongBook,
+      createDefaultQuizWrongBook,
+    );
+    if (fresh.status === 'unavailable') {
+      enterMemory('unavailable');
+      const next = clearMasteredWrongWords(wrongBook.value);
+      if (next !== wrongBook.value) {
+        wrongBook.value = next;
+      }
+      return 'failed';
+    }
+    if (fresh.status === 'future-version') {
+      enterReadonly();
+      wrongBook.value = clearMasteredWrongWords(fresh.value);
+      return 'failed';
+    }
+
+    const next = clearMasteredWrongWords(fresh.value);
+    if (next === fresh.value) {
+      wrongBook.value = fresh.value;
+      return 'ok';
+    }
+
+    // If all entries were mastered, remove the key outright (works even at full quota).
+    if (Object.keys(next.entries).length === 0) {
+      wrongBook.value = next;
+      return removeKeysFromBackend(['wrongBook'], false);
+    }
+
+    const writeResult = writeKeyWithQuotaRecovery(resolved.storage, 'wrongBook', next);
+    if (writeResult.status === 'ok') {
+      wrongBook.value = writeResult.value;
+      return 'ok';
     }
     wrongBook.value = next;
-    persistKey('wrongBook', next);
+    if (writeResult.status === 'readonly') {
+      enterReadonly();
+    } else {
+      enterMemory(writeResult.status === 'unavailable' ? 'unavailable' : 'write-failed');
+    }
+    return 'failed';
   }
 
-  function clearHistory(): void {
+  function clearHistory(): QuizClearResult {
     history.value = createDefaultQuizHistory();
-    removePersistedKey('history');
+    return removeKeysFromBackend(['history'], true);
   }
 
-  function clearAllData(): void {
+  function clearAllData(): QuizClearResult {
     prefs.value = createDefaultQuizPrefs();
     session.value = null;
     wrongBook.value = createDefaultQuizWrongBook();
     history.value = createDefaultQuizHistory();
-    removePersistedKey('prefs');
-    removePersistedKey('session');
-    removePersistedKey('wrongBook');
-    removePersistedKey('history');
+    return removeKeysFromBackend(ALL_STORAGE_KEYS, true);
   }
 
   reload();
 
   return {
     storageMode: computed(() => storageMode.value),
+    storageReason: computed(() => storageReason.value),
     prefs: computed(() => prefs.value),
     session: computed(() => session.value),
     wrongBook: computed(() => wrongBook.value),

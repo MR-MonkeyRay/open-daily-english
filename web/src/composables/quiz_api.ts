@@ -7,48 +7,56 @@
 
 import {computed, getCurrentScope, onScopeDispose, shallowRef, type ComputedRef} from 'vue';
 import {
-  QUIZ_CEFR_LEVELS,
   QUIZ_UNAVAILABLE_REASONS,
-  type QuizCefrLevel,
   type QuizDiff,
   type QuizEnvelope,
   type QuizMeta,
-  type QuizOption,
   type QuizPage,
-  type QuizPrompt,
-  type QuizQuestion,
   type QuizRandomData,
   type QuizReviewData,
   type QuizUnavailable,
   type QuizUnavailableReason,
-  type QuizWordDiff,
 } from '../quiz_types';
-import type {CefrSource, IpaTranscription, WordSense} from '../types';
+import {
+  buildQuizReviewBatches,
+  isQuizOption,
+  isQuizPrompt,
+  isQuizQuestion,
+  isValidQuizHeadword,
+  isValidQuizRevision,
+  QUIZ_MAX_OFFSET,
+  QUIZ_MAX_REVIEW_WORDS,
+  QUIZ_MAX_WORD_CODE_POINTS,
+  QUIZ_MIN_REVIEW_WORDS,
+  QUIZ_SEED_RE,
+  sanitizeReviewWords,
+} from './quiz_validation';
 import {keyedMessage, rawMessage, type UiMessage} from './ui_message';
+
+export {
+  buildQuizReviewBatches,
+  isQuizOption,
+  isQuizPrompt,
+  isQuizQuestion,
+  isValidQuizHeadword,
+  isValidQuizRevision,
+  QUIZ_MAX_OFFSET,
+  QUIZ_MAX_REVIEW_WORDS,
+  QUIZ_MAX_WORD_CODE_POINTS,
+  QUIZ_MIN_REVIEW_WORDS,
+  QUIZ_SEED_RE,
+  sanitizeReviewWords,
+};
 
 const QUIZ_API_PATH = '/api/v1/quiz';
 const JSON_HEADERS = {Accept: 'application/json'} as const;
 
-export const QUIZ_SEED_RE = /^[0-9a-f]{32}$/;
-export const QUIZ_REVISION_RE = /^q1\.[0-9]{1,20}$/;
-
 export const QUIZ_MIN_COUNT = 1;
 export const QUIZ_MAX_COUNT = 10;
-export const QUIZ_MAX_OFFSET = 2_147_483_647;
-export const QUIZ_MIN_REVIEW_WORDS = 1;
-export const QUIZ_MAX_REVIEW_WORDS = 5;
-export const QUIZ_MAX_WORD_CODE_POINTS = 128;
 
 /** Default retry schedule (ms) when the server returns HTTP 503 Dataset Not Ready. */
 export const DEFAULT_NOT_READY_BACKOFF_MS: readonly number[] = [500, 1000, 2000] as const;
 
-const VALID_CEFR_LEVELS: ReadonlySet<string> = new Set<string>(QUIZ_CEFR_LEVELS);
-const VALID_CEFR_SOURCES: ReadonlySet<string> = new Set<string>([
-  'cefrj',
-  'octanove',
-  'curated',
-  'inferred',
-]);
 const VALID_UNAVAILABLE_REASONS: ReadonlySet<string> = new Set<string>(QUIZ_UNAVAILABLE_REASONS);
 
 // --- Request & Result Types ---
@@ -108,8 +116,8 @@ function assertValidSeed(seed: string): void {
 }
 
 function assertValidRevision(revision: string): void {
-  if (typeof revision !== 'string' || !QUIZ_REVISION_RE.test(revision)) {
-    throw new Error('Quiz revision must match ^q1\\.[0-9]{1,20}$');
+  if (!isValidQuizRevision(revision)) {
+    throw new Error('Quiz revision must be q1.<uint64> with no leading zeros');
   }
 }
 
@@ -167,13 +175,12 @@ export function buildQuizReviewUrl(params: QuizReviewRequest): string {
   }
   const seen = new Set<string>();
   for (const word of params.words) {
-    if (typeof word !== 'string' || word.trim().length === 0) {
+    if (typeof word !== 'string' || word.length === 0) {
       throw new Error('Quiz review word must be a non-empty headword');
     }
-    const codePoints = Array.from(word).length;
-    if (codePoints > QUIZ_MAX_WORD_CODE_POINTS) {
+    if (!isValidQuizHeadword(word)) {
       throw new Error(
-        `Quiz review word exceeds ${QUIZ_MAX_WORD_CODE_POINTS} Unicode code points`,
+        `Quiz review word must be 1–${QUIZ_MAX_WORD_CODE_POINTS} well-formed Unicode code points`,
       );
     }
     if (seen.has(word)) {
@@ -218,52 +225,11 @@ function isNonNegativeInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-function isQuizWordDiff(value: unknown): value is QuizWordDiff {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 5;
-}
-
-function isQuizCefrLevel(value: unknown): value is QuizCefrLevel {
-  return typeof value === 'string' && VALID_CEFR_LEVELS.has(value);
-}
-
-function isCefrSource(value: unknown): value is CefrSource {
-  return typeof value === 'string' && VALID_CEFR_SOURCES.has(value);
-}
-
 function isQuizUnavailableReason(value: unknown): value is QuizUnavailableReason {
   return typeof value === 'string' && VALID_UNAVAILABLE_REASONS.has(value);
 }
 
-function isIpaTranscription(value: unknown): value is IpaTranscription {
-  if (!isObjectRecord(value)) {
-    return false;
-  }
-  if (value.uk !== undefined && typeof value.uk !== 'string') {
-    return false;
-  }
-  if (value.us !== undefined && typeof value.us !== 'string') {
-    return false;
-  }
-  return true;
-}
-
-function isWordSense(value: unknown): value is WordSense {
-  if (!isObjectRecord(value) || !isNonEmptyString(value.pos)) {
-    return false;
-  }
-  if (value.zh !== undefined && typeof value.zh !== 'string') {
-    return false;
-  }
-  if (value.en !== undefined && typeof value.en !== 'string') {
-    return false;
-  }
-  if (value.source !== undefined && typeof value.source !== 'string') {
-    return false;
-  }
-  return true;
-}
-
-/** Validates `meta` in a `/api/v1/quiz` envelope, including `revision` format. */
+/** Validates `meta` in a `/api/v1/quiz` envelope, including `revision` range. */
 export function isQuizMeta(raw: unknown): raw is QuizMeta {
   if (!isObjectRecord(raw)) {
     return false;
@@ -272,15 +238,14 @@ export function isQuizMeta(raw: unknown): raw is QuizMeta {
     !isNonNegativeInt(raw.dataset_version) ||
     !isNonEmptyString(raw.server_date) ||
     !isNonEmptyString(raw.server_timezone) ||
-    typeof raw.revision !== 'string' ||
-    !QUIZ_REVISION_RE.test(raw.revision)
+    !isValidQuizRevision(raw.revision)
   ) {
     return false;
   }
   if (raw.utc_offset !== undefined && typeof raw.utc_offset !== 'string') {
     return false;
   }
-  if (raw.count !== undefined && !isNonNegativeInt(raw.count)) {
+  if (raw.count !== undefined && !isPositiveInt(raw.count)) {
     return false;
   }
   if (raw.license_notice !== undefined && typeof raw.license_notice !== 'string') {
@@ -295,114 +260,7 @@ export function isQuizMeta(raw: unknown): raw is QuizMeta {
   return true;
 }
 
-/** Validates `QuizPrompt`. */
-export function isQuizPrompt(raw: unknown): raw is QuizPrompt {
-  if (!isObjectRecord(raw)) {
-    return false;
-  }
-  if (
-    !isPositiveInt(raw.id) ||
-    !isNonEmptyString(raw.word) ||
-    !isNonEmptyString(raw.pos) ||
-    !isQuizWordDiff(raw.diff)
-  ) {
-    return false;
-  }
-  if (raw.cefr !== undefined && !isQuizCefrLevel(raw.cefr)) {
-    return false;
-  }
-  if (raw.cefr_source !== undefined && !isCefrSource(raw.cefr_source)) {
-    return false;
-  }
-  if (raw.ipa !== undefined && !isIpaTranscription(raw.ipa)) {
-    return false;
-  }
-  return true;
-}
-
-/** Validates `QuizOption`, including `label === senses[label_sense_index].zh`. */
-export function isQuizOption(raw: unknown): raw is QuizOption {
-  if (!isObjectRecord(raw)) {
-    return false;
-  }
-  if (
-    !isPositiveInt(raw.id) ||
-    !isNonEmptyString(raw.word) ||
-    !isNonEmptyString(raw.label) ||
-    !isNonEmptyString(raw.label_pos) ||
-    !isNonNegativeInt(raw.label_sense_index) ||
-    !isQuizWordDiff(raw.diff) ||
-    !Array.isArray(raw.senses) ||
-    raw.senses.length === 0
-  ) {
-    return false;
-  }
-  if (raw.cefr !== undefined && !isQuizCefrLevel(raw.cefr)) {
-    return false;
-  }
-  if (raw.cefr_source !== undefined && !isCefrSource(raw.cefr_source)) {
-    return false;
-  }
-  if (raw.ipa !== undefined && !isIpaTranscription(raw.ipa)) {
-    return false;
-  }
-  if (raw.label_sense_index >= raw.senses.length) {
-    return false;
-  }
-  for (const sense of raw.senses) {
-    if (!isWordSense(sense)) {
-      return false;
-    }
-  }
-  const labeledSense = raw.senses[raw.label_sense_index] as WordSense;
-  if (labeledSense.zh !== raw.label || labeledSense.pos !== raw.label_pos) {
-    return false;
-  }
-  return true;
-}
-
-/**
- * Validates `QuizQuestion`: exactly 4 options with distinct IDs,
- * `answer_id === prompt.id` matching exactly one option, and
- * `prompt.pos === correctOption.label_pos`.
- */
-export function isQuizQuestion(raw: unknown): raw is QuizQuestion {
-  if (!isObjectRecord(raw)) {
-    return false;
-  }
-  if (!isQuizPrompt(raw.prompt) || !isPositiveInt(raw.answer_id)) {
-    return false;
-  }
-  if (raw.answer_id !== raw.prompt.id) {
-    return false;
-  }
-  if (!Array.isArray(raw.options) || raw.options.length !== 4) {
-    return false;
-  }
-  const seenIds = new Set<number>();
-  let correctOption: QuizOption | null = null;
-  for (const candidate of raw.options) {
-    if (!isQuizOption(candidate)) {
-      return false;
-    }
-    if (seenIds.has(candidate.id)) {
-      return false;
-    }
-    seenIds.add(candidate.id);
-    if (candidate.id === raw.answer_id) {
-      correctOption = candidate;
-    }
-  }
-  if (correctOption === null) {
-    return false;
-  }
-  if (raw.prompt.pos !== correctOption.label_pos) {
-    return false;
-  }
-  return true;
-}
-
-/** Validates `QuizPage`. */
+/** Validates `QuizPage` shape only; request-relative cursor checks run in `fetchQuizPage`. */
 export function isQuizPage(raw: unknown): raw is QuizPage {
   if (!isObjectRecord(raw)) {
     return false;
@@ -473,14 +331,74 @@ export function isQuizReviewData(raw: unknown): raw is QuizReviewData {
   return true;
 }
 
+// Tolerant reader: validate strictly what we consume and ignore extra/unknown fields so additive server changes stay compatible.
+
 /** Validates a full random-mode `/api/v1/quiz` JSON envelope. */
 export function isQuizRandomEnvelope(raw: unknown): raw is QuizEnvelope<QuizRandomData> {
-  return isObjectRecord(raw) && isQuizMeta(raw.meta) && isQuizRandomData(raw.data);
+  if (!isObjectRecord(raw) || !isQuizMeta(raw.meta) || !isQuizRandomData(raw.data)) {
+    return false;
+  }
+  if (raw.meta.count !== undefined && raw.meta.count !== raw.data.questions.length) {
+    return false;
+  }
+  return true;
 }
 
 /** Validates a full review-mode `/api/v1/quiz` JSON envelope. */
 export function isQuizReviewEnvelope(raw: unknown): raw is QuizEnvelope<QuizReviewData> {
-  return isObjectRecord(raw) && isQuizMeta(raw.meta) && isQuizReviewData(raw.data);
+  if (!isObjectRecord(raw) || !isQuizMeta(raw.meta) || !isQuizReviewData(raw.data)) {
+    return false;
+  }
+  if (raw.meta.count !== undefined && raw.meta.count !== raw.data.questions.length) {
+    return false;
+  }
+  return true;
+}
+
+function matchesQuizPageRequest(req: QuizPageRequest, data: QuizRandomData): boolean {
+  const {page, questions} = data;
+  if (page.offset !== req.offset) {
+    return false;
+  }
+  const scanned = questions.length + page.skipped;
+  if (scanned > req.count) {
+    return false;
+  }
+  if (req.offset >= page.candidate_total) {
+    return scanned === 0 && page.next_offset === null;
+  }
+  if (scanned < 1 || req.offset + scanned > page.candidate_total) {
+    return false;
+  }
+  const expectedNextOffset =
+    req.offset + scanned === page.candidate_total ? null : req.offset + scanned;
+  return page.next_offset === expectedNextOffset;
+}
+
+function matchesQuizReviewRequest(req: QuizReviewRequest, data: QuizReviewData): boolean {
+  const indexByWord = new Map<string, number>();
+  for (let i = 0; i < req.words.length; i += 1) {
+    indexByWord.set(req.words[i]!, i);
+  }
+  const seen = new Set<string>();
+  let lastQuestionIndex = -1;
+  for (const question of data.questions) {
+    const word = question.prompt.word;
+    const reqIndex = indexByWord.get(word);
+    if (reqIndex === undefined || seen.has(word) || reqIndex <= lastQuestionIndex) {
+      return false;
+    }
+    seen.add(word);
+    lastQuestionIndex = reqIndex;
+  }
+  for (const item of data.unavailable) {
+    const word = item.word;
+    if (!indexByWord.has(word) || seen.has(word)) {
+      return false;
+    }
+    seen.add(word);
+  }
+  return seen.size === req.words.length;
 }
 
 // --- Abort, Retry-After & Fetch Execution Helpers ---
@@ -563,9 +481,17 @@ async function readProblemDetail(resp: Response): Promise<string | undefined> {
   return undefined;
 }
 
+function buildInvalidRequestResult<T>(err: unknown): QuizApiResult<T> {
+  return {
+    kind: 'error',
+    message: rawMessage(err instanceof Error ? err.message : 'Invalid quiz request'),
+  };
+}
+
 async function executeQuizRequest<T extends QuizRandomData | QuizReviewData>(
   url: string,
   validateEnvelope: (raw: unknown) => raw is QuizEnvelope<T>,
+  matchesRequest: (data: T) => boolean,
   signal?: AbortSignal,
   options: QuizRequestOptions = {},
 ): Promise<QuizApiResult<T>> {
@@ -685,7 +611,7 @@ async function executeQuizRequest<T extends QuizRandomData | QuizReviewData>(
       return {kind: 'aborted'};
     }
 
-    if (!validateEnvelope(parsed)) {
+    if (!validateEnvelope(parsed) || !matchesRequest(parsed.data)) {
       return {
         kind: 'error',
         status: resp.status,
@@ -709,8 +635,19 @@ export async function fetchQuizPage(
   signal?: AbortSignal,
   options?: QuizRequestOptions,
 ): Promise<QuizApiResult<QuizRandomData>> {
-  const url = buildQuizPageUrl(params);
-  return executeQuizRequest(url, isQuizRandomEnvelope, signal, options);
+  let url: string;
+  try {
+    url = buildQuizPageUrl(params);
+  } catch (err) {
+    return buildInvalidRequestResult(err);
+  }
+  return executeQuizRequest(
+    url,
+    isQuizRandomEnvelope,
+    (data) => matchesQuizPageRequest(params, data),
+    signal,
+    options,
+  );
 }
 
 /** Fetches a review-mode quiz batch (`GET /api/v1/quiz?seed=...&word=...`). */
@@ -719,8 +656,19 @@ export async function fetchQuizReview(
   signal?: AbortSignal,
   options?: QuizRequestOptions,
 ): Promise<QuizApiResult<QuizReviewData>> {
-  const url = buildQuizReviewUrl(params);
-  return executeQuizRequest(url, isQuizReviewEnvelope, signal, options);
+  let url: string;
+  try {
+    url = buildQuizReviewUrl(params);
+  } catch (err) {
+    return buildInvalidRequestResult(err);
+  }
+  return executeQuizRequest(
+    url,
+    isQuizReviewEnvelope,
+    (data) => matchesQuizReviewRequest(params, data),
+    signal,
+    options,
+  );
 }
 
 // --- Sequence-Guarded Request Runner ---
@@ -787,16 +735,42 @@ export function createQuizRequestRunner(): QuizRequestRunner {
     params: QuizPageRequest,
     options?: QuizRequestOptions,
   ): Promise<QuizApiResult<QuizRandomData>> {
-    const url = buildQuizPageUrl(params);
-    return run((signal) => executeQuizRequest(url, isQuizRandomEnvelope, signal, options));
+    let url: string;
+    try {
+      url = buildQuizPageUrl(params);
+    } catch (err) {
+      return Promise.resolve(buildInvalidRequestResult(err));
+    }
+    return run((signal) =>
+      executeQuizRequest(
+        url,
+        isQuizRandomEnvelope,
+        (data) => matchesQuizPageRequest(params, data),
+        signal,
+        options,
+      ),
+    );
   }
 
   function fetchReview(
     params: QuizReviewRequest,
     options?: QuizRequestOptions,
   ): Promise<QuizApiResult<QuizReviewData>> {
-    const url = buildQuizReviewUrl(params);
-    return run((signal) => executeQuizRequest(url, isQuizReviewEnvelope, signal, options));
+    let url: string;
+    try {
+      url = buildQuizReviewUrl(params);
+    } catch (err) {
+      return Promise.resolve(buildInvalidRequestResult(err));
+    }
+    return run((signal) =>
+      executeQuizRequest(
+        url,
+        isQuizReviewEnvelope,
+        (data) => matchesQuizReviewRequest(params, data),
+        signal,
+        options,
+      ),
+    );
   }
 
   if (getCurrentScope()) {

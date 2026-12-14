@@ -2370,15 +2370,26 @@ describe('App.vue integration', () => {
       const wrapper = mount(App);
       await settle();
 
-      // 1. Hot word click -> switches to Explore deep link, drops range, fetches /api/v1/dictionary/<word>.json, and skips /words/random.
+      // 1. Hot word link -> has deep-link href, lets Ctrl/Cmd/middle clicks fall through,
+      // and plain primary click switches to Explore, drops range, fetches /api/v1/dictionary/<word>.json, and skips /words/random.
       vi.mocked(fetch).mockClear();
-      const hotWordBtn = wrapper
+      const hotWordLink = wrapper
         .find('#stats-popular')
-        .findAll('button.ranked-row-btn')
-        .find((b) => b.text().includes('serendipity'));
-      expect(hotWordBtn).toBeDefined();
-      await hotWordBtn!.trigger('click');
+        .findAll('a.ranked-row-btn')
+        .find((a) => a.text().includes('serendipity'));
+      expect(hotWordLink).toBeDefined();
+      expect(hotWordLink!.attributes('href')).toBe('/?view=explore&word=serendipity');
+
+      const ctrlEv = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0, ctrlKey: true});
+      hotWordLink!.element.dispatchEvent(ctrlEv);
       await settle();
+      expect(ctrlEv.defaultPrevented).toBe(false);
+      expect(window.location.search).toBe('?view=stats&range=30d');
+
+      const plainEv = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+      hotWordLink!.element.dispatchEvent(plainEv);
+      await settle();
+      expect(plainEv.defaultPrevented).toBe(true);
       expect(window.location.search).toBe('?view=explore&word=serendipity');
       expect(fetchedUrls()).toContain('/api/v1/dictionary/serendipity.json');
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
@@ -2490,11 +2501,11 @@ describe('App.vue integration', () => {
 
         // 4. Cross-view hot-word jump uses pushState.
         pushSpy.mockClear();
-        const hotWordBtn = wrapper
+        const hotWordLink = wrapper
           .find('#stats-popular')
-          .findAll('button.ranked-row-btn')
-          .find((b) => b.text().includes('serendipity'))!;
-        await hotWordBtn.trigger('click');
+          .findAll('a.ranked-row-btn')
+          .find((a) => a.text().includes('serendipity'))!;
+        await hotWordLink.trigger('click');
         await settle();
         expect(window.location.search).toBe('?view=explore&word=serendipity');
         expect(pushSpy).toHaveBeenCalledTimes(1);
@@ -3291,6 +3302,57 @@ describe('App.vue integration', () => {
       await settle();
       expect(window.location.search).toBe('?view=explore&ref=nav');
       expect(wrapper.find('.headword').text()).toBe('resilience');
+      wrapper.unmount();
+    });
+
+    it('re-fetches ?word=beta on navigation back after an in-flight beta lookup was cancelled by editing the search input', async () => {
+      let betaCalls = 0;
+      let firstBetaSignal: AbortSignal | null | undefined;
+      overrideFetch((url, init) => {
+        if (url === '/api/v1/dictionary/beta.json') {
+          betaCalls += 1;
+          if (betaCalls === 1) {
+            firstBetaSignal = init?.signal;
+            return new Promise<Response>(() => {});
+          }
+          return jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 302, word: 'beta'},
+            meta: MOCK_DAILY.meta,
+          });
+        }
+        return undefined;
+      });
+
+      // 1. Load alpha.
+      window.history.replaceState(null, '', '/?view=explore&word=alpha');
+      const wrapper = mount(App);
+      await settle();
+      expect(wrapper.find('.headword').text()).toBe('alpha');
+
+      // 2. Submit slow lookup for beta, then edit input before beta resolves.
+      const input = wrapper.find('.search-input');
+      await input.setValue('beta');
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(window.location.search).toBe('?view=explore&word=beta');
+      expect(betaCalls).toBe(1);
+      expect(firstBetaSignal?.aborted).toBe(false);
+
+      await input.setValue('be');
+      await input.trigger('input');
+      await flushPromises();
+      expect(firstBetaSignal?.aborted).toBe(true);
+      expect(wrapper.find('.headword').text()).toBe('alpha');
+
+      // 3. Navigate away and back to ?view=explore&word=beta -> must fetch beta, not reuse alpha.
+      await switchView(wrapper, '文档');
+      expect(window.location.search).toBe('?view=docs');
+
+      window.history.replaceState(null, '', '/?view=explore&word=beta');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      await settle();
+      expect(betaCalls).toBe(2);
+      expect(wrapper.find('.headword').text()).toBe('beta');
       wrapper.unmount();
     });
   });
