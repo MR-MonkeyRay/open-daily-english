@@ -1,0 +1,1272 @@
+/**
+ * @fileoverview Vocabulary quiz session engine (`useQuizSession` /
+ * `createQuizSession`). Orchestrates random deck paging, wrong-book review
+ * batches, client-side retry rounds, background prefetching, wrong-book
+ * updates, history settlement, resume/abandon, and error recovery without
+ * direct browser dependencies.
+ */
+
+import {computed, getCurrentScope, onScopeDispose, shallowRef, type ComputedRef} from 'vue';
+import type {
+  DeckCursor,
+  QuestionKind,
+  QuizMode,
+  QuizOption,
+  QuizQuestion,
+  QuizRandomData,
+  QuizReviewData,
+  QuizRoundSize,
+  QuizSessionAnswer,
+  QuizSessionData,
+  QuizSessionDeck,
+  QuizSessionQuestion,
+  QuizSessionSummary,
+  QuizUnavailable,
+} from '../quiz_types';
+import {
+  buildQuizReviewBatches,
+  createQuizRequestRunner,
+  fetchQuizPage,
+  fetchQuizReview,
+  generateQuizSeed,
+  QUIZ_MAX_COUNT,
+  sanitizeReviewWords,
+  type QuizApiResult,
+  type QuizPageRequest,
+  type QuizRequestRunner,
+  type QuizReviewRequest,
+} from './quiz_api';
+import {
+  MAX_WRONGBOOK_SENSES,
+  useQuizStorage,
+  type CompletedQuestionOutcome,
+  type QuizStorageController,
+  type WrongWordSnapshot,
+} from './quiz_storage';
+import {rawMessage, type UiMessage} from './ui_message';
+
+/** Trigger background prefetch once remaining fetched-but-unanswered questions hit this count. */
+export const QUIZ_PREFETCH_THRESHOLD = 3;
+
+/** Maximum consecutive empty pages fetched in a random round before capping as a short round. */
+export const QUIZ_MAX_CONSECUTIVE_EMPTY_PAGES = 20;
+
+/** Lifecycle phase of the quiz session engine. */
+export type QuizSessionPhase =
+  | 'idle'
+  | 'loading'
+  | 'answering'
+  | 'revealed'
+  | 'summary'
+  | 'error';
+
+/** Stable notice codes surfaced for F6/F7 localization. */
+export type QuizSessionNotice =
+  | {code: 'deck-exhausted'}
+  | {code: 'revision-changed'}
+  | {code: 'empty-pages-limit'}
+  | {code: 'review-unavailable'; items: readonly QuizUnavailable[]};
+
+/** Stable error codes surfaced for F6/F7 localization. */
+export type QuizSessionErrorCode =
+  | 'not-ready'
+  | 'rate-limited'
+  | 'network'
+  | 'invalid-response'
+  | 'http-error'
+  | 'request-error';
+
+/** Structured error state kept while `phase === 'error'`. */
+export interface QuizSessionError {
+  code: QuizSessionErrorCode;
+  status?: number;
+  detail?: string;
+  retryAfter?: string | null;
+  retryAfterSeconds?: number | null;
+  message?: UiMessage;
+}
+
+/** Progress counters for the active or just-finished round. */
+export interface QuizSessionProgress {
+  /** Zero-based index of the current question (`0` when idle). */
+  index: number;
+  /** Number of questions answered so far. */
+  answered: number;
+  /** Number of questions currently loaded in the session. */
+  loaded: number;
+  /** Target total for the round (or finalized total once the round can no longer grow). */
+  total: number;
+  /** Number of correct answers recorded so far. */
+  correct: number;
+}
+
+export type FetchQuizPageFn = (
+  params: QuizPageRequest,
+  signal?: AbortSignal,
+) => Promise<QuizApiResult<QuizRandomData>>;
+
+export type FetchQuizReviewFn = (
+  params: QuizReviewRequest,
+  signal?: AbortSignal,
+) => Promise<QuizApiResult<QuizReviewData>>;
+
+export interface CreateQuizSessionOptions {
+  /** Quiz persistence controller (defaults to `useQuizStorage()`). */
+  storage?: QuizStorageController;
+  /** Random-mode page fetcher (defaults to `fetchQuizPage`). */
+  fetchPage?: FetchQuizPageFn;
+  /** Review-mode batch fetcher (defaults to `fetchQuizReview`). */
+  fetchReview?: FetchQuizReviewFn;
+  /** Optional request runner for abort/sequence coordination (defaults to `createQuizRequestRunner()`). */
+  runner?: QuizRequestRunner;
+  /** Clock returning current `Date` (defaults to `() => new Date()`). */
+  now?: () => Date;
+  /** Uniform random source in `[0, 1)` for mixed directions and retry option shuffles (defaults to `Math.random`). */
+  random?: () => number;
+  /** Optional 32-hex seed generator (defaults to `generateQuizSeed`). */
+  generateSeed?: () => string;
+  /** Optional session ID generator (defaults to `generateQuizSeed`). */
+  generateSessionId?: () => string;
+}
+
+export interface QuizSessionController {
+  readonly phase: ComputedRef<QuizSessionPhase>;
+  readonly session: ComputedRef<QuizSessionData | null>;
+  readonly resumableSession: ComputedRef<QuizSessionData | null>;
+  readonly hasResumableSession: ComputedRef<boolean>;
+  readonly currentQuestion: ComputedRef<QuizSessionQuestion | null>;
+  readonly currentDirection: ComputedRef<QuestionKind | null>;
+  readonly currentAnswer: ComputedRef<QuizSessionAnswer | null>;
+  readonly progress: ComputedRef<QuizSessionProgress>;
+  readonly notice: ComputedRef<QuizSessionNotice | null>;
+  readonly error: ComputedRef<QuizSessionError | null>;
+  readonly lastSummary: ComputedRef<QuizSessionSummary | null>;
+  readonly canRetryWrong: ComputedRef<boolean>;
+  readonly isPrefetching: ComputedRef<boolean>;
+
+  startRandomRound: () => Promise<void>;
+  startReviewRound: (words: readonly string[]) => Promise<void>;
+  startRetryRound: () => boolean;
+  answer: (optionId: number) => boolean;
+  next: () => Promise<void>;
+  retry: () => Promise<void>;
+  abandon: () => void;
+  resume: () => Promise<void>;
+  dispose: () => void;
+}
+
+interface RandomDeckProgress {
+  seed: string;
+  revision?: string;
+  nextOffset: number | null;
+  candidateTotal?: number;
+}
+
+const DEFAULT_NOW = (): Date => new Date();
+
+function isAbortLikeError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    (err as {name?: unknown}).name === 'AbortError'
+  );
+}
+
+function resolveQuestionKind(mode: QuizMode, random: () => number): QuestionKind {
+  if (mode === 'en-zh' || mode === 'zh-en') {
+    return mode;
+  }
+  return random() < 0.5 ? 'en-zh' : 'zh-en';
+}
+
+function shuffleOptions(options: readonly QuizOption[], random: () => number): QuizOption[] {
+  const copy = options.slice();
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const raw = random();
+    const clamped = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 0.9999999999999999) : 0;
+    const j = Math.floor(clamped * (i + 1));
+    const tmp = copy[i]!;
+    copy[i] = copy[j]!;
+    copy[j] = tmp;
+  }
+  return copy;
+}
+
+function buildWrongWordSnapshot(
+  question: QuizSessionQuestion,
+  datasetVersion: number,
+): WrongWordSnapshot {
+  const answerOption = question.options.find((opt) => opt.id === question.answer_id);
+  const {prompt} = question;
+  return {
+    word: prompt.word,
+    id: prompt.id,
+    datasetVersion,
+    diff: prompt.diff,
+    ...(prompt.cefr ? {cefr: prompt.cefr} : {}),
+    ...(prompt.ipa ? {ipa: prompt.ipa} : {}),
+    senses: (answerOption?.senses ?? []).slice(0, MAX_WRONGBOOK_SENSES),
+  };
+}
+
+function cloneSession(source: QuizSessionData): QuizSessionData {
+  return {
+    ...source,
+    deck: source.deck ? {...source.deck} : null,
+    questions: source.questions.map((q) => ({
+      ...q,
+      prompt: {...q.prompt, ...(q.prompt.ipa ? {ipa: {...q.prompt.ipa}} : {})},
+      options: q.options.map((opt) => ({
+        ...opt,
+        ...(opt.ipa ? {ipa: {...opt.ipa}} : {}),
+        senses: opt.senses.map((s) => ({...s})),
+      })),
+    })),
+    answers: source.answers.map((a) => ({...a})),
+    pendingReviewWords: [...source.pendingReviewWords],
+  };
+}
+
+function mapApiFailureToError<T>(
+  result: Exclude<QuizApiResult<T>, {kind: 'ok'} | {kind: 'aborted'}>,
+): QuizSessionError {
+  if (result.kind === 'not-ready') {
+    return {
+      code: 'not-ready',
+      ...(result.detail ? {detail: result.detail} : {}),
+    };
+  }
+  if (result.kind === 'rate-limited') {
+    return {
+      code: 'rate-limited',
+      retryAfter: result.retryAfter,
+      retryAfterSeconds: result.retryAfterSeconds,
+      ...(result.detail ? {detail: result.detail} : {}),
+    };
+  }
+  if (result.kind === 'revision-changed') {
+    return {
+      code: 'http-error',
+      status: 409,
+      ...(result.detail ? {detail: result.detail} : {}),
+    };
+  }
+  if ('key' in result.message && result.message.key === 'quiz.error.network') {
+    return {
+      code: 'network',
+      message: result.message,
+    };
+  }
+  if ('key' in result.message && result.message.key === 'quiz.error.invalidResponse') {
+    return {
+      code: 'invalid-response',
+      ...(result.status !== undefined ? {status: result.status} : {}),
+      message: result.message,
+    };
+  }
+  if (result.status !== undefined) {
+    return {
+      code: 'http-error',
+      status: result.status,
+      ...('text' in result.message ? {detail: result.message.text} : {}),
+      message: result.message,
+    };
+  }
+  return {
+    code: 'request-error',
+    ...('text' in result.message ? {detail: result.message.text} : {}),
+    message: result.message,
+  };
+}
+
+/** Creates an isolated quiz session engine backed by the injected storage, API, clock, and RNG. */
+export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizSessionController {
+  const storage = options.storage ?? useQuizStorage();
+  const runner = options.runner ?? createQuizRequestRunner();
+  const customFetchPage = options.fetchPage;
+  const customFetchReview = options.fetchReview;
+  const now = options.now ?? DEFAULT_NOW;
+  const random = options.random ?? Math.random;
+  const generateSeed = options.generateSeed ?? generateQuizSeed;
+  const generateSessionId = options.generateSessionId ?? generateQuizSeed;
+
+  const phaseState = shallowRef<QuizSessionPhase>('idle');
+  const activeSession = shallowRef<QuizSessionData | null>(null);
+  const noticeState = shallowRef<QuizSessionNotice | null>(null);
+  const errorState = shallowRef<QuizSessionError | null>(null);
+  const lastSummaryState = shallowRef<QuizSessionSummary | null>(null);
+  const lastWrongQuestionsState = shallowRef<QuizSessionQuestion[]>([]);
+  const isPrefetchingState = shallowRef<boolean>(false);
+
+  let sessionEpoch = 0;
+  let randomDeck: RandomDeckProgress | null = null;
+  const roundCappedState = shallowRef<boolean>(false);
+  let consecutiveEmptyPages = 0;
+  let reviewUnavailable: QuizUnavailable[] = [];
+  let inFlightPromise: Promise<void> | null = null;
+  let prefetchPausedAfterError = false;
+  let foregroundWaiters: Array<() => void> = [];
+  let lastRoundSize: QuizRoundSize | null = null;
+  let lastDatasetVersion: number | undefined = undefined;
+
+  function notifyForegroundWaiters(): void {
+    if (foregroundWaiters.length === 0) {
+      return;
+    }
+    const waiters = foregroundWaiters;
+    foregroundWaiters = [];
+    for (const resolve of waiters) {
+      resolve();
+    }
+  }
+
+  function resetInFlightControl(): number {
+    sessionEpoch += 1;
+    runner.cancel();
+    inFlightPromise = null;
+    isPrefetchingState.value = false;
+    prefetchPausedAfterError = false;
+    notifyForegroundWaiters();
+    return sessionEpoch;
+  }
+
+  function canFetchMore(current: QuizSessionData | null = activeSession.value): boolean {
+    if (!current || roundCappedState.value) {
+      return false;
+    }
+    if (current.source === 'random') {
+      if (current.questions.length >= current.roundSize) {
+        return false;
+      }
+      return randomDeck !== null && randomDeck.nextOffset !== null;
+    }
+    if (current.source === 'review') {
+      return current.pendingReviewWords.length > 0;
+    }
+    return false;
+  }
+
+  function needsForegroundQuestion(): boolean {
+    const current = activeSession.value;
+    return (
+      phaseState.value === 'loading' &&
+      current !== null &&
+      current.currentIndex >= current.questions.length &&
+      canFetchMore(current)
+    );
+  }
+
+  function needsBackgroundPrefetch(): boolean {
+    if (prefetchPausedAfterError) {
+      return false;
+    }
+    const current = activeSession.value;
+    if (!current || !canFetchMore(current)) {
+      return false;
+    }
+    if (phaseState.value !== 'answering' && phaseState.value !== 'revealed') {
+      return false;
+    }
+    const unansweredLoaded = current.questions.length - current.answers.length;
+    return unansweredLoaded <= QUIZ_PREFETCH_THRESHOLD;
+  }
+
+  async function executePageRequest(
+    req: QuizPageRequest,
+  ): Promise<QuizApiResult<QuizRandomData>> {
+    try {
+      if (customFetchPage) {
+        return await runner.run((signal) => customFetchPage(req, signal));
+      }
+      if (options.runner) {
+        return await runner.fetchPage(req);
+      }
+      return await runner.run((signal) => fetchQuizPage(req, signal));
+    } catch (err) {
+      if (isAbortLikeError(err)) {
+        return {kind: 'aborted'};
+      }
+      return {
+        kind: 'error',
+        message: rawMessage(err instanceof Error ? err.message : 'Quiz page request failed'),
+      };
+    }
+  }
+
+  async function executeReviewRequest(
+    req: QuizReviewRequest,
+  ): Promise<QuizApiResult<QuizReviewData>> {
+    try {
+      if (customFetchReview) {
+        return await runner.run((signal) => customFetchReview(req, signal));
+      }
+      if (options.runner) {
+        return await runner.fetchReview(req);
+      }
+      return await runner.run((signal) => fetchQuizReview(req, signal));
+    } catch (err) {
+      if (isAbortLikeError(err)) {
+        return {kind: 'aborted'};
+      }
+      return {
+        kind: 'error',
+        message: rawMessage(err instanceof Error ? err.message : 'Quiz review request failed'),
+      };
+    }
+  }
+
+  function appendDeduplicatedQuestions(
+    existing: readonly QuizSessionQuestion[],
+    incoming: readonly QuizQuestion[],
+    mode: QuizMode,
+    maxTotal?: number,
+  ): QuizSessionQuestion[] {
+    const seen = new Set<string>(existing.map((q) => q.prompt.word));
+    const added: QuizSessionQuestion[] = [];
+    for (const q of incoming) {
+      if (maxTotal !== undefined && existing.length + added.length >= maxTotal) {
+        break;
+      }
+      if (seen.has(q.prompt.word)) {
+        continue;
+      }
+      seen.add(q.prompt.word);
+      added.push({
+        prompt: q.prompt,
+        options: q.options,
+        answer_id: q.answer_id,
+        kind: resolveQuestionKind(mode, random),
+      });
+    }
+    return added;
+  }
+
+  function finishZeroQuestionRound(session: QuizSessionData): void {
+    const completedAt = now().toISOString();
+    const summary: QuizSessionSummary = {
+      sessionId: session.sessionId,
+      source: session.source,
+      mode: session.mode,
+      diff: session.diff,
+      total: 0,
+      correct: 0,
+      durationMs: 0,
+      completedAt,
+      wrongWords: [],
+    };
+    storage.clearSession();
+    activeSession.value = null;
+    randomDeck = null;
+    roundCappedState.value = true;
+    lastSummaryState.value = summary;
+    lastWrongQuestionsState.value = [];
+    lastRoundSize = session.roundSize;
+    lastDatasetVersion = session.datasetVersion;
+    phaseState.value = 'summary';
+  }
+
+  function settleCompletedSession(session: QuizSessionData): void {
+    const completedAt = now().toISOString();
+    const durationMs = Math.max(
+      0,
+      Math.round(Date.parse(completedAt) - Date.parse(session.startedAt)),
+    );
+    const total = session.questions.length;
+    if (total === 0) {
+      finishZeroQuestionRound(session);
+      return;
+    }
+
+    const outcomes: CompletedQuestionOutcome[] = [];
+    const wrongQuestions: QuizSessionQuestion[] = [];
+    const seenWrong = new Set<string>();
+    const wrongWords: string[] = [];
+    let correctCount = 0;
+
+    for (let i = 0; i < total; i += 1) {
+      const q = session.questions[i]!;
+      const ans = session.answers[i];
+      const correct = ans?.correct ?? false;
+      outcomes.push({diff: q.prompt.diff, kind: q.kind, correct});
+      if (correct) {
+        correctCount += 1;
+      } else {
+        wrongQuestions.push(q);
+        if (!seenWrong.has(q.prompt.word)) {
+          seenWrong.add(q.prompt.word);
+          wrongWords.push(q.prompt.word);
+        }
+      }
+    }
+
+    if (session.source === 'random' || session.source === 'review') {
+      storage.completeSession({
+        sessionId: session.sessionId,
+        source: session.source,
+        mode: session.mode,
+        diff: session.diff,
+        durationMs,
+        completedAt,
+        outcomes,
+        wrongWords,
+      });
+    }
+
+    const summary: QuizSessionSummary = {
+      sessionId: session.sessionId,
+      source: session.source,
+      mode: session.mode,
+      diff: session.diff,
+      total,
+      correct: correctCount,
+      durationMs,
+      completedAt,
+      wrongWords,
+    };
+
+    storage.clearSession();
+    activeSession.value = null;
+    randomDeck = null;
+    roundCappedState.value = true;
+    lastSummaryState.value = summary;
+    lastWrongQuestionsState.value = wrongQuestions;
+    lastRoundSize = session.roundSize;
+    lastDatasetVersion = session.datasetVersion;
+    phaseState.value = 'summary';
+  }
+
+  function handleRandomCapped(updatedSession: QuizSessionData): void {
+    if (updatedSession.questions.length === 0) {
+      finishZeroQuestionRound(updatedSession);
+      return;
+    }
+    if (phaseState.value === 'loading') {
+      if (updatedSession.currentIndex < updatedSession.questions.length) {
+        phaseState.value = updatedSession.revealed ? 'revealed' : 'answering';
+      } else {
+        settleCompletedSession(updatedSession);
+      }
+    }
+  }
+
+  async function fetchOneRandomPage(epoch: number): Promise<'continue' | 'stop'> {
+    const current = activeSession.value;
+    if (!current || !randomDeck || randomDeck.nextOffset === null) {
+      roundCappedState.value = true;
+      return 'stop';
+    }
+    const gap = current.roundSize - current.questions.length;
+    if (gap <= 0) {
+      roundCappedState.value = true;
+      return 'stop';
+    }
+
+    const req: QuizPageRequest = {
+      seed: randomDeck.seed,
+      diff: current.diff,
+      offset: randomDeck.nextOffset,
+      count: Math.min(QUIZ_MAX_COUNT, gap),
+      ...(randomDeck.revision !== undefined ? {revision: randomDeck.revision} : {}),
+    };
+
+    const result = await executePageRequest(req);
+    if (epoch !== sessionEpoch) {
+      return 'stop';
+    }
+
+    if (result.kind === 'aborted') {
+      return 'stop';
+    }
+
+    if (result.kind === 'revision-changed') {
+      const sessionNow = activeSession.value;
+      if (!sessionNow) {
+        return 'stop';
+      }
+      storage.saveDeckCursor(sessionNow.diff, null);
+      noticeState.value = {code: 'revision-changed'};
+      // A stale saved cursor met a new dataset before this round fetched anything:
+      // no question of the round came from the old deck, so start a fresh one now.
+      // Only a request that sent a revision can get 409, so this cannot loop.
+      if (sessionNow.questions.length === 0 && req.revision !== undefined) {
+        randomDeck = {seed: generateSeed(), nextOffset: 0};
+        activeSession.value = {...sessionNow, deck: null, updatedAt: now().toISOString()};
+        return 'continue';
+      }
+      roundCappedState.value = true;
+      if (randomDeck) {
+        randomDeck = {...randomDeck, nextOffset: null};
+      }
+      const updatedSession: QuizSessionData = {
+        ...sessionNow,
+        deck: sessionNow.deck ? {...sessionNow.deck, nextOffset: null} : null,
+        updatedAt: now().toISOString(),
+      };
+      activeSession.value = updatedSession;
+      if (updatedSession.questions.length > 0) {
+        storage.saveSession(updatedSession);
+      }
+      handleRandomCapped(updatedSession);
+      return 'stop';
+    }
+
+    if (result.kind !== 'ok') {
+      if (phaseState.value === 'loading') {
+        errorState.value = mapApiFailureToError(result);
+        phaseState.value = 'error';
+      } else {
+        prefetchPausedAfterError = true;
+      }
+      return 'stop';
+    }
+
+    prefetchPausedAfterError = false;
+    const sessionNow = activeSession.value;
+    if (!sessionNow) {
+      return 'stop';
+    }
+
+    const added = appendDeduplicatedQuestions(
+      sessionNow.questions,
+      result.data.questions,
+      sessionNow.mode,
+      sessionNow.roundSize,
+    );
+    const ts = now().toISOString();
+    const nextDeck: QuizSessionDeck = {
+      seed: req.seed,
+      revision: result.meta.revision,
+      nextOffset: result.data.page.next_offset,
+      candidateTotal: result.data.page.candidate_total,
+    };
+    randomDeck = {...nextDeck};
+
+    const cursor: DeckCursor = {
+      seed: req.seed,
+      revision: result.meta.revision,
+      nextOffset: result.data.page.next_offset,
+      candidateTotal: result.data.page.candidate_total,
+      updatedAt: ts,
+    };
+    storage.saveDeckCursor(sessionNow.diff, cursor);
+
+    const updatedSession: QuizSessionData = {
+      ...sessionNow,
+      deck: nextDeck,
+      questions: [...sessionNow.questions, ...added],
+      datasetVersion: result.meta.dataset_version,
+      updatedAt: ts,
+    };
+    activeSession.value = updatedSession;
+    if (updatedSession.questions.length > 0) {
+      storage.saveSession(updatedSession);
+    }
+
+    if (added.length === 0) {
+      consecutiveEmptyPages += 1;
+    } else {
+      consecutiveEmptyPages = 0;
+    }
+
+    if (result.data.page.next_offset === null) {
+      roundCappedState.value = true;
+      noticeState.value = {code: 'deck-exhausted'};
+    } else if (updatedSession.questions.length >= updatedSession.roundSize) {
+      roundCappedState.value = true;
+    } else if (consecutiveEmptyPages >= QUIZ_MAX_CONSECUTIVE_EMPTY_PAGES) {
+      roundCappedState.value = true;
+      noticeState.value = {code: 'empty-pages-limit'};
+    }
+
+    if (roundCappedState.value) {
+      handleRandomCapped(updatedSession);
+      return 'stop';
+    }
+
+    if (phaseState.value === 'loading' && updatedSession.currentIndex < updatedSession.questions.length) {
+      phaseState.value = updatedSession.revealed ? 'revealed' : 'answering';
+    }
+    return 'continue';
+  }
+
+  async function fetchOneReviewBatch(epoch: number): Promise<'continue' | 'stop'> {
+    const current = activeSession.value;
+    if (!current || current.pendingReviewWords.length === 0) {
+      roundCappedState.value = true;
+      return 'stop';
+    }
+
+    const batch = buildQuizReviewBatches(current.pendingReviewWords)[0];
+    if (!batch || batch.length === 0) {
+      roundCappedState.value = true;
+      if (phaseState.value === 'loading') {
+        if (current.questions.length === 0) {
+          finishZeroQuestionRound(current);
+        } else if (current.currentIndex >= current.questions.length) {
+          settleCompletedSession(current);
+        }
+      }
+      return 'stop';
+    }
+
+    const req: QuizReviewRequest = {
+      seed: generateSeed(),
+      words: batch,
+    };
+
+    const result = await executeReviewRequest(req);
+    if (epoch !== sessionEpoch) {
+      return 'stop';
+    }
+
+    if (result.kind === 'aborted') {
+      return 'stop';
+    }
+
+    if (result.kind !== 'ok') {
+      if (phaseState.value === 'loading') {
+        errorState.value = mapApiFailureToError(result);
+        phaseState.value = 'error';
+      } else {
+        prefetchPausedAfterError = true;
+      }
+      return 'stop';
+    }
+
+    prefetchPausedAfterError = false;
+    const sessionNow = activeSession.value;
+    if (!sessionNow) {
+      return 'stop';
+    }
+
+    const remainingWords = sessionNow.pendingReviewWords.slice(batch.length);
+    const added = appendDeduplicatedQuestions(
+      sessionNow.questions,
+      result.data.questions,
+      sessionNow.mode,
+    );
+
+    if (result.data.unavailable.length > 0) {
+      reviewUnavailable = [...reviewUnavailable, ...result.data.unavailable];
+      noticeState.value = {
+        code: 'review-unavailable',
+        items: [...reviewUnavailable],
+      };
+    }
+
+    const ts = now().toISOString();
+    const updatedSession: QuizSessionData = {
+      ...sessionNow,
+      questions: [...sessionNow.questions, ...added],
+      pendingReviewWords: remainingWords,
+      datasetVersion: result.meta.dataset_version,
+      updatedAt: ts,
+    };
+    activeSession.value = updatedSession;
+
+    if (updatedSession.questions.length > 0 || updatedSession.pendingReviewWords.length > 0) {
+      storage.saveSession(updatedSession);
+    }
+
+    if (updatedSession.pendingReviewWords.length === 0) {
+      roundCappedState.value = true;
+      if (updatedSession.questions.length === 0) {
+        finishZeroQuestionRound(updatedSession);
+        return 'stop';
+      }
+      if (phaseState.value === 'loading') {
+        if (updatedSession.currentIndex < updatedSession.questions.length) {
+          phaseState.value = updatedSession.revealed ? 'revealed' : 'answering';
+        } else {
+          settleCompletedSession(updatedSession);
+        }
+      }
+      return 'stop';
+    }
+
+    if (phaseState.value === 'loading' && updatedSession.currentIndex < updatedSession.questions.length) {
+      phaseState.value = updatedSession.revealed ? 'revealed' : 'answering';
+    }
+    return 'continue';
+  }
+
+  function kickPump(epoch: number): void {
+    if (inFlightPromise !== null || epoch !== sessionEpoch) {
+      return;
+    }
+    if (!needsForegroundQuestion() && !needsBackgroundPrefetch()) {
+      return;
+    }
+
+    const runLoop = async (): Promise<void> => {
+      try {
+        while (
+          epoch === sessionEpoch &&
+          (needsForegroundQuestion() || needsBackgroundPrefetch())
+        ) {
+          isPrefetchingState.value = phaseState.value !== 'loading';
+          const current = activeSession.value;
+          if (!current) {
+            return;
+          }
+          const outcome =
+            current.source === 'random'
+              ? await fetchOneRandomPage(epoch)
+              : current.source === 'review'
+                ? await fetchOneReviewBatch(epoch)
+                : 'stop';
+          if (epoch !== sessionEpoch) {
+            return;
+          }
+          if (phaseState.value !== 'loading') {
+            notifyForegroundWaiters();
+          }
+          if (outcome === 'stop') {
+            return;
+          }
+        }
+      } finally {
+        if (epoch === sessionEpoch) {
+          inFlightPromise = null;
+          isPrefetchingState.value = false;
+          notifyForegroundWaiters();
+        }
+      }
+    };
+
+    inFlightPromise = runLoop();
+  }
+
+  function waitForForegroundLoad(epoch: number): Promise<void> {
+    kickPump(epoch);
+    if (epoch !== sessionEpoch || phaseState.value !== 'loading' || inFlightPromise === null) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      foregroundWaiters.push(resolve);
+    });
+  }
+
+  // --- Public Actions ---
+
+  async function startRandomRound(): Promise<void> {
+    const epoch = resetInFlightControl();
+    const {diff, mode, roundSize} = storage.prefs.value;
+    const existingCursor = storage.getDeckCursor(diff);
+    const ts = now().toISOString();
+
+    noticeState.value = null;
+    errorState.value = null;
+    reviewUnavailable = [];
+    consecutiveEmptyPages = 0;
+    roundCappedState.value = false;
+    storage.clearSession();
+
+    let initialDeck: QuizSessionDeck | null = null;
+    if (existingCursor !== null && existingCursor.nextOffset !== null) {
+      randomDeck = {
+        seed: existingCursor.seed,
+        revision: existingCursor.revision,
+        nextOffset: existingCursor.nextOffset,
+        candidateTotal: existingCursor.candidateTotal,
+      };
+      initialDeck = {
+        seed: existingCursor.seed,
+        revision: existingCursor.revision,
+        nextOffset: existingCursor.nextOffset,
+        candidateTotal: existingCursor.candidateTotal,
+      };
+    } else {
+      randomDeck = {
+        seed: generateSeed(),
+        nextOffset: 0,
+      };
+    }
+
+    activeSession.value = {
+      sessionId: generateSessionId(),
+      source: 'random',
+      mode,
+      diff,
+      roundSize,
+      deck: initialDeck,
+      questions: [],
+      answers: [],
+      currentIndex: 0,
+      revealed: false,
+      pendingReviewWords: [],
+      startedAt: ts,
+      updatedAt: ts,
+    };
+
+    phaseState.value = 'loading';
+    await waitForForegroundLoad(epoch);
+  }
+
+  async function startReviewRound(words: readonly string[]): Promise<void> {
+    const epoch = resetInFlightControl();
+    const {mode, roundSize} = storage.prefs.value;
+    const selectedWords = sanitizeReviewWords(words).slice(0, roundSize);
+    const ts = now().toISOString();
+
+    noticeState.value = null;
+    errorState.value = null;
+    reviewUnavailable = [];
+    consecutiveEmptyPages = 0;
+    randomDeck = null;
+
+    const initialSession: QuizSessionData = {
+      sessionId: generateSessionId(),
+      source: 'review',
+      mode,
+      diff: 0,
+      roundSize,
+      deck: null,
+      questions: [],
+      answers: [],
+      currentIndex: 0,
+      revealed: false,
+      pendingReviewWords: selectedWords,
+      startedAt: ts,
+      updatedAt: ts,
+    };
+
+    if (selectedWords.length === 0) {
+      roundCappedState.value = true;
+      finishZeroQuestionRound(initialSession);
+      return;
+    }
+
+    roundCappedState.value = false;
+    activeSession.value = initialSession;
+    storage.saveSession(initialSession);
+    phaseState.value = 'loading';
+    await waitForForegroundLoad(epoch);
+  }
+
+  function startRetryRound(): boolean {
+    const wrongQuestions = lastWrongQuestionsState.value;
+    if (wrongQuestions.length === 0) {
+      return false;
+    }
+
+    resetInFlightControl();
+    const ts = now().toISOString();
+    const summary = lastSummaryState.value;
+    const prefs = storage.prefs.value;
+    const roundSize = lastRoundSize ?? prefs.roundSize;
+
+    noticeState.value = null;
+    errorState.value = null;
+    reviewUnavailable = [];
+    consecutiveEmptyPages = 0;
+    randomDeck = null;
+    roundCappedState.value = true;
+
+    const retryQuestions: QuizSessionQuestion[] = wrongQuestions.map((q) => ({
+      prompt: q.prompt,
+      options: shuffleOptions(q.options, random),
+      answer_id: q.answer_id,
+      kind: q.kind,
+    }));
+
+    const retrySession: QuizSessionData = {
+      sessionId: generateSessionId(),
+      source: 'retry',
+      mode: summary?.mode ?? prefs.mode,
+      diff: summary?.diff ?? prefs.diff,
+      roundSize,
+      deck: null,
+      questions: retryQuestions,
+      answers: [],
+      currentIndex: 0,
+      revealed: false,
+      pendingReviewWords: [],
+      startedAt: ts,
+      updatedAt: ts,
+      ...(lastDatasetVersion !== undefined ? {datasetVersion: lastDatasetVersion} : {}),
+    };
+
+    activeSession.value = retrySession;
+    storage.saveSession(retrySession);
+    phaseState.value = 'answering';
+    return true;
+  }
+
+  function answer(optionId: number): boolean {
+    if (phaseState.value !== 'answering') {
+      return false;
+    }
+    const current = activeSession.value;
+    if (!current) {
+      return false;
+    }
+    const question = current.questions[current.currentIndex];
+    if (!question) {
+      return false;
+    }
+    if (!question.options.some((opt) => opt.id === optionId)) {
+      return false;
+    }
+
+    const ts = now().toISOString();
+    const correct = optionId === question.answer_id;
+    const record: QuizSessionAnswer = {
+      selectedOptionId: optionId,
+      correct,
+      answeredAt: ts,
+    };
+
+    const updatedSession: QuizSessionData = {
+      ...current,
+      answers: [...current.answers, record],
+      revealed: true,
+      updatedAt: ts,
+    };
+    activeSession.value = updatedSession;
+    storage.saveSession(updatedSession);
+
+    if (updatedSession.source === 'random') {
+      if (!correct) {
+        storage.recordWrong(buildWrongWordSnapshot(question, updatedSession.datasetVersion ?? 0));
+      }
+    } else if (updatedSession.source === 'review') {
+      if (correct) {
+        storage.recordCorrect(question.prompt.word);
+      } else {
+        storage.recordWrong(buildWrongWordSnapshot(question, updatedSession.datasetVersion ?? 0));
+      }
+    }
+
+    phaseState.value = 'revealed';
+    kickPump(sessionEpoch);
+    return true;
+  }
+
+  async function next(): Promise<void> {
+    if (phaseState.value !== 'revealed') {
+      return;
+    }
+    const current = activeSession.value;
+    if (!current) {
+      return;
+    }
+
+    const nextIndex = current.currentIndex + 1;
+    if (nextIndex < current.questions.length) {
+      const updatedSession: QuizSessionData = {
+        ...current,
+        currentIndex: nextIndex,
+        revealed: false,
+        updatedAt: now().toISOString(),
+      };
+      activeSession.value = updatedSession;
+      storage.saveSession(updatedSession);
+      phaseState.value = 'answering';
+      kickPump(sessionEpoch);
+      return;
+    }
+
+    if (!canFetchMore(current)) {
+      settleCompletedSession(current);
+      return;
+    }
+
+    const updatedSession: QuizSessionData = {
+      ...current,
+      currentIndex: nextIndex,
+      revealed: false,
+      updatedAt: now().toISOString(),
+    };
+    activeSession.value = updatedSession;
+    storage.saveSession(updatedSession);
+    prefetchPausedAfterError = false;
+    phaseState.value = 'loading';
+    isPrefetchingState.value = false;
+    await waitForForegroundLoad(sessionEpoch);
+  }
+
+  async function retry(): Promise<void> {
+    if (phaseState.value !== 'error' || !activeSession.value) {
+      return;
+    }
+    errorState.value = null;
+    prefetchPausedAfterError = false;
+    phaseState.value = 'loading';
+    await waitForForegroundLoad(sessionEpoch);
+  }
+
+  function abandon(): void {
+    resetInFlightControl();
+    activeSession.value = null;
+    randomDeck = null;
+    roundCappedState.value = false;
+    consecutiveEmptyPages = 0;
+    reviewUnavailable = [];
+    noticeState.value = null;
+    errorState.value = null;
+    storage.clearSession();
+    phaseState.value = 'idle';
+  }
+
+  async function resume(): Promise<void> {
+    const stored = storage.session.value;
+    if (!stored) {
+      return;
+    }
+
+    const epoch = resetInFlightControl();
+    const restored = cloneSession(stored);
+
+    noticeState.value = null;
+    errorState.value = null;
+    reviewUnavailable = [];
+    consecutiveEmptyPages = 0;
+
+    if (restored.source === 'random') {
+      if (restored.deck !== null) {
+        randomDeck = {...restored.deck};
+      } else {
+        randomDeck = null;
+      }
+      roundCappedState.value =
+        restored.questions.length >= restored.roundSize ||
+        randomDeck === null ||
+        randomDeck.nextOffset === null;
+    } else if (restored.source === 'review') {
+      randomDeck = null;
+      roundCappedState.value = restored.pendingReviewWords.length === 0;
+    } else {
+      randomDeck = null;
+      roundCappedState.value = true;
+    }
+
+    activeSession.value = restored;
+
+    if (restored.currentIndex < restored.questions.length) {
+      phaseState.value = restored.revealed ? 'revealed' : 'answering';
+      kickPump(epoch);
+      return;
+    }
+
+    if (canFetchMore(restored)) {
+      phaseState.value = 'loading';
+      await waitForForegroundLoad(epoch);
+      return;
+    }
+
+    settleCompletedSession(restored);
+  }
+
+  function dispose(): void {
+    resetInFlightControl();
+  }
+
+  if (getCurrentScope()) {
+    onScopeDispose(dispose);
+  }
+
+  // --- Computed Read-Only Projections ---
+
+  const resumableSession = computed<QuizSessionData | null>(() =>
+    activeSession.value === null ? storage.session.value : null,
+  );
+
+  const hasResumableSession = computed<boolean>(() => resumableSession.value !== null);
+
+  const currentQuestion = computed<QuizSessionQuestion | null>(() => {
+    const current = activeSession.value;
+    if (!current || (phaseState.value !== 'answering' && phaseState.value !== 'revealed')) {
+      return null;
+    }
+    return current.questions[current.currentIndex] ?? null;
+  });
+
+  const currentDirection = computed<QuestionKind | null>(
+    () => currentQuestion.value?.kind ?? null,
+  );
+
+  const currentAnswer = computed<QuizSessionAnswer | null>(() => {
+    const current = activeSession.value;
+    if (!current || phaseState.value !== 'revealed') {
+      return null;
+    }
+    return current.answers[current.currentIndex] ?? null;
+  });
+
+  const progress = computed<QuizSessionProgress>(() => {
+    const current = activeSession.value;
+    if (current) {
+      const answered = current.answers.length;
+      const loaded = current.questions.length;
+      let correct = 0;
+      for (const ans of current.answers) {
+        if (ans.correct) {
+          correct += 1;
+        }
+      }
+      let total: number;
+      if (current.source === 'random') {
+        total = canFetchMore(current) ? current.roundSize : loaded;
+      } else if (current.source === 'review') {
+        total = loaded + current.pendingReviewWords.length;
+      } else {
+        total = loaded;
+      }
+      return {
+        index: current.currentIndex,
+        answered,
+        loaded,
+        total,
+        correct,
+      };
+    }
+    const summary = lastSummaryState.value;
+    if (phaseState.value === 'summary' && summary) {
+      return {
+        index: summary.total,
+        answered: summary.total,
+        loaded: summary.total,
+        total: summary.total,
+        correct: summary.correct,
+      };
+    }
+    return {
+      index: 0,
+      answered: 0,
+      loaded: 0,
+      total: 0,
+      correct: 0,
+    };
+  });
+
+  return {
+    phase: computed(() => phaseState.value),
+    session: computed(() => activeSession.value),
+    resumableSession,
+    hasResumableSession,
+    currentQuestion,
+    currentDirection,
+    currentAnswer,
+    progress,
+    notice: computed(() => noticeState.value),
+    error: computed(() => errorState.value),
+    lastSummary: computed(() => lastSummaryState.value),
+    canRetryWrong: computed(() => lastWrongQuestionsState.value.length > 0),
+    isPrefetching: computed(() => isPrefetchingState.value),
+    startRandomRound,
+    startReviewRound,
+    startRetryRound,
+    answer,
+    next,
+    retry,
+    abandon,
+    resume,
+    dispose,
+  };
+}
+
+/** Creates a quiz session engine wired to the shared quiz storage and API client. */
+export function useQuizSession(options: CreateQuizSessionOptions = {}): QuizSessionController {
+  return createQuizSession(options);
+}
