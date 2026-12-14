@@ -242,7 +242,7 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 需要 **Go `1.27+`**、**Node.js `26+`** 与 `npm`（`make lint` 另需 `golangci-lint`）。启动前先按[快速开始](#快速开始docker-compose)初始化数据库账号，运行 `make deploy-init` 生成配置文件；若直接在宿主机运行二进制，请将 `api.yaml` 的 `stats.data_file` 改为 `"./deployments/data/api/stats.json"`（或 `""`），并将 `etl.yaml` 的 `etl.data_dir` 改为 `"./deployments/data/etl"`：
 
 ```bash
-# 全量测试（Go 单测[CGO_ENABLED=1 时自动启用 -race] + 前端 lint / Vitest / vue-tsc）与完整构建
+# 全量测试（设置 TEST_MYSQL_PORT 时 Go 包串行运行；TEST_MYSQL_DB 只能指向可清空的测试库）
 make test
 make lint check-version
 make all

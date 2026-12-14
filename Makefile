@@ -23,8 +23,9 @@ check-version:
 # test-go already includes the Go ETL tests.
 test: test-go test-web
 
+# Live packages share a seeded database and reset the disposable ETL schema.
 test-go:
-	$(GO) test -v $(RACE_FLAG) ./cmd/... ./internal/...
+	$(GO) test -v $(if $(TEST_MYSQL_PORT),-p 1) $(RACE_FLAG) ./cmd/... ./internal/...
 
 test-etl:
 	$(GO) test -p 1 $(RACE_FLAG) ./internal/etl/... ./cmd/ode-etl/...
