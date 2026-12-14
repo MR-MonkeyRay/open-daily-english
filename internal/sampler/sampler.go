@@ -95,6 +95,7 @@ type Snapshot struct {
 	DailyPoolFallback bool
 	coreWordIDs       []uint32
 	coreHeadwords     []string
+	quizBuckets       [6][]uint32 // Strict core indexes into words, ordered by word ID.
 	Quotes            []QuoteEntry
 	AllQuoteIDs       []uint32
 	CEFRStats         []lexicon.TagStat
@@ -236,6 +237,7 @@ func (b *WordIndexBuilder) Snapshot(
 	s.ExampleCount = exampleCount
 	s.QuoteCount = quoteCount
 	s.UpdatedAt = updatedAt
+	s.buildQuizBuckets()
 	// Only an empty core pool is a fallback. When every word is eligible the
 	// core pool is the whole corpus, so it shares AllWordIDs but stays real.
 	s.DailyPoolFallback = len(s.DailyWordIDs) == 0 && len(s.AllWordIDs) > 0
