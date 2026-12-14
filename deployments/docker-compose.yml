@@ -22,9 +22,7 @@ name: open-daily-english
 #   docker compose up -d
 # 首次启动会先快速导入种子语料，再在后台执行 bootstrap.mode 指定的上游同步。
 # 后续手动同步：docker compose exec api-server ode-etl --mode incremental
-# 保留 etl.yaml 挂载时，必须先创建 configs/etl.yaml 普通文件再执行 docker compose up；
-# 否则 Docker 会在该路径创建空目录，跳过自动引导并使空库下 /readyz 持续返回 503（阻塞 web-gateway 启动）。
-# 如需关闭自动初始化，请删除 etl.yaml 挂载行或在 api.yaml 中设置 bootstrap.enabled: false。
+# 挂载的配置必须是已创建的普通文件。若不挂载写库凭据，请移除 etl.yaml 的整个挂载项。
 
 services:
   api-server:
@@ -48,8 +46,18 @@ services:
     stop_grace_period: 30s
     network_mode: host
     volumes:
-      - ./configs/api.yaml:/etc/open-daily-english/api.yaml:ro
-      - ./configs/etl.yaml:/etc/open-daily-english/etl.yaml:ro
+      - type: bind
+        source: ./configs/api.yaml
+        target: /etc/open-daily-english/api.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./configs/etl.yaml
+        target: /etc/open-daily-english/etl.yaml
+        read_only: true
+        bind:
+          create_host_path: false
       - ./data/api:/var/lib/open-daily-english
       - ./data/etl:/work/data
     extra_hosts:

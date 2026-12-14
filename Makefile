@@ -53,8 +53,11 @@ etl-seed: deploy-init
 
 deploy-init:
 	mkdir -p deployments/data/api deployments/data/etl
-	[ -f deployments/configs/api.yaml ] || install -m 600 deployments/configs/api.example.yaml deployments/configs/api.yaml
-	[ -f deployments/configs/etl.yaml ] || install -m 600 deployments/configs/etl.example.yaml deployments/configs/etl.yaml
+	@for name in api etl; do \
+		file=deployments/configs/$$name.yaml; \
+		if [ ! -e "$$file" ]; then install -m 600 deployments/configs/$$name.example.yaml "$$file" || exit 1; fi; \
+		[ -f "$$file" ] || { echo "$$file must be a regular file" >&2; exit 1; }; \
+	done
 
 compose-up:
 	docker compose -f $(COMPOSE_FILE) up -d api-server web-gateway

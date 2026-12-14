@@ -82,7 +82,7 @@ sudo chown 1000:1000 configs/api.yaml configs/etl.yaml
 sudo chmod 600 configs/api.yaml configs/etl.yaml
 ```
 
-> **挂载注意**：启用默认的 `etl.yaml` 挂载时，须在 `docker compose up` 前创建 `configs/etl.yaml` 普通文件；否则 Docker 会自动生成同名空目录，导致空库跳过引导、`/readyz` 持续返回 `503 Dataset Not Ready` 并阻塞 `web-gateway` 启动。若无需自动引导，请移除该挂载行或在 `api.yaml` 中设置 `bootstrap.enabled: false`。
+> **挂载注意**：Compose 不会自动创建缺失的配置文件。启动前请确认两个 YAML 路径都是普通文件。若数据库已初始化且无需挂载写库凭据，可移除 `etl.yaml` 的整个挂载项；仅设置 `bootstrap.enabled: false` 不会取消挂载。
 
 ```bash
 docker compose up -d          # 可加 ODE_VERSION=v0.2.0 锁定指定发行版镜像
