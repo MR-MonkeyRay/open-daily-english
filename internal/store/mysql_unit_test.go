@@ -109,8 +109,8 @@ func (*editionErrorConn) BeginTx(_ context.Context, opts driver.TxOptions) (driv
 }
 
 func (c *editionErrorConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
-	if query == "SELECT EXISTS(SELECT 1 FROM daily_quotes)" {
-		return editionRows([]string{"exists"}, []driver.Value{int64(1)}), nil
+	if query == "SELECT EXISTS(SELECT 1 FROM daily_quotes)" || strings.HasPrefix(query, "SELECT GET_LOCK(") || strings.HasPrefix(query, "SELECT RELEASE_LOCK(") {
+		return editionRows([]string{"result"}, []driver.Value{int64(1)}), nil
 	}
 	c.queries++
 	switch {
@@ -247,8 +247,8 @@ type editionPublishConn struct {
 }
 
 func (c *editionPublishConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
-	if query == "SELECT EXISTS(SELECT 1 FROM daily_quotes)" {
-		return editionRows([]string{"exists"}, []driver.Value{int64(1)}), nil
+	if query == "SELECT EXISTS(SELECT 1 FROM daily_quotes)" || strings.HasPrefix(query, "SELECT GET_LOCK(") || strings.HasPrefix(query, "SELECT RELEASE_LOCK(") {
+		return editionRows([]string{"result"}, []driver.Value{int64(1)}), nil
 	}
 	switch {
 	case strings.Contains(query, "WHERE edition_date = ?"):

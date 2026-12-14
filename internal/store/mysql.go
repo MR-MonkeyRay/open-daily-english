@@ -16,6 +16,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/store/dblock"
 )
 
 var nonAlphaNumRe = regexp.MustCompile(`[^a-zA-Z0-9]+`)
@@ -508,6 +509,25 @@ func fetchQuotesByIDs(ctx context.Context, q corpusQueryer, ids []uint32) ([]lex
 	return out, nil
 }
 
+func (s *MySQL) insertDailyEdition(ctx context.Context, date, tz string, wordID, quoteID uint32) (err error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	release, err := dblock.Edition(ctx, conn)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, release()) }()
+	// A full publish may have pruned IDs while we waited for the lock.
+	_, err = conn.ExecContext(ctx, `INSERT IGNORE INTO daily_editions (edition_date, word_id, quote_id, server_tz)
+		SELECT ?, w.id, q.id, ?
+		FROM words w JOIN daily_quotes q ON q.id = ?
+		WHERE w.id = ?`, date, tz, quoteID, wordID)
+	return err
+}
+
 // ResolveDailyEdition returns the DailyEdition for targetDate (YYYY-MM-DD).
 // When targetDate equals serverToday, it lazily materializes the edition via INSERT IGNORE.
 func (s *MySQL) ResolveDailyEdition(
@@ -538,15 +558,7 @@ func (s *MySQL) ResolveDailyEdition(
 				if pickW == 0 || pickQ == 0 {
 					return errors.New("lexicon or quote pool is empty")
 				}
-				// A full publish can prune IDs held by a stale snapshot.
-				if _, err := s.db.ExecContext(
-					ctx,
-					`INSERT IGNORE INTO daily_editions (edition_date, word_id, quote_id, server_tz)
-					 SELECT ?, w.id, q.id, ?
-					 FROM words w JOIN daily_quotes q ON q.id = ?
-					 WHERE w.id = ?`,
-					serverToday, serverTZ, pickQ, pickW,
-				); err != nil {
+				if err := s.insertDailyEdition(ctx, serverToday, serverTZ, pickW, pickQ); err != nil {
 					return fmt.Errorf("insert daily edition: %w", err)
 				}
 				err := s.db.QueryRowContext(ctx, editionQuery, serverToday).Scan(&edDate, &wordID, &quoteID, &tzSaved)

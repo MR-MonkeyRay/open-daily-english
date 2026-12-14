@@ -67,7 +67,10 @@ func (c *scriptedConn) next(query string, named []driver.NamedValue) (sqlStep, b
 	return step, true
 }
 
-func (c *scriptedConn) QueryContext(_ context.Context, query string, named []driver.NamedValue) (driver.Rows, error) {
+func (c *scriptedConn) QueryContext(ctx context.Context, query string, named []driver.NamedValue) (driver.Rows, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if query == "SELECT EXISTS(SELECT 1 FROM daily_quotes)" {
 		return editionRows([]string{"exists"}, []driver.Value{int64(1)}), nil
 	}
