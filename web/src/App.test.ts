@@ -449,10 +449,13 @@ describe('App.vue integration', () => {
             headers: DEFAULT_HEADERS,
           });
         }
-  if (url.startsWith('/api/v1/dictionary/')) {
-          const target = decodeURIComponent(
+        if (url.startsWith('/api/v1/dictionary/')) {
+          const rawSegment = decodeURIComponent(
             url.slice('/api/v1/dictionary/'.length).split('?')[0] ?? '',
           );
+          const target = rawSegment.endsWith('.json')
+            ? rawSegment.slice(0, -'.json'.length)
+            : rawSegment;
           if (target.toLowerCase() === 'unknownword') {
             return new Response(JSON.stringify({detail: 'not found'}), {
               status: 404,
@@ -804,14 +807,14 @@ describe('App.vue integration', () => {
 
     const fetchMock = vi.mocked(fetch);
     expect(
-      fetchMock.mock.calls.some(([u]) => String(u) === '/api/v1/dictionary/Polish'),
+      fetchMock.mock.calls.some(([u]) => String(u) === '/api/v1/dictionary/Polish.json'),
     ).toBe(true);
 
     await input.setValue('random');
     await wrapper.find('.search-form').trigger('submit');
     await flushPromises();
     expect(
-      fetchMock.mock.calls.some(([u]) => String(u) === '/api/v1/dictionary/random'),
+      fetchMock.mock.calls.some(([u]) => String(u) === '/api/v1/dictionary/random.json'),
     ).toBe(true);
     expect(wrapper.find('.headword').text()).toBe('random');
 
@@ -824,12 +827,12 @@ describe('App.vue integration', () => {
     const originalImpl = baseFetch.getMockImplementation()!;
     baseFetch.mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url === '/api/v1/dictionary/slow') {
+      if (url === '/api/v1/dictionary/slow.json') {
         return new Promise<Response>((resolve) => {
           resolveFirst = resolve;
         });
       }
-      if (url === '/api/v1/dictionary/bad') {
+      if (url === '/api/v1/dictionary/bad.json') {
         return new Response(JSON.stringify({data: []}), {
           status: 200,
           headers: DEFAULT_HEADERS,
@@ -2111,7 +2114,7 @@ describe('App.vue integration', () => {
       // Exact word lookup on submit still works when suggestions are suppressed.
       await wrapper.find('.search-form').trigger('submit');
       await flushPromises();
-      expect(fetchedUrls()).toContain(`/api/v1/dictionary/${encodeURIComponent(query65)}`);
+      expect(fetchedUrls()).toContain(`/api/v1/dictionary/${encodeURIComponent(query65)}.json`);
       expect(wrapper.find('.headword').text()).toBe(query65);
       expect(suggestQueries).toEqual([query64]);
 
@@ -2137,7 +2140,7 @@ describe('App.vue integration', () => {
       await wrapper.find('.search-input').setValue('Polish');
       await wrapper.find('.search-form').trigger('submit');
       await flushPromises();
-      expect(fetchedUrls()).toContain('/api/v1/dictionary/Polish?ipa_variant=us');
+      expect(fetchedUrls()).toContain('/api/v1/dictionary/Polish.json?ipa_variant=us');
       wrapper.unmount();
     });
 
@@ -2364,7 +2367,7 @@ describe('App.vue integration', () => {
       const wrapper = mount(App);
       await settle();
 
-      // 1. Hot word click -> switches to Explore, drops range, and fetches /api/v1/dictionary/<word>.
+      // 1. Hot word click -> switches to Explore deep link, drops range, fetches /api/v1/dictionary/<word>.json, and skips /words/random.
       vi.mocked(fetch).mockClear();
       const hotWordBtn = wrapper
         .find('#stats-popular')
@@ -2373,11 +2376,12 @@ describe('App.vue integration', () => {
       expect(hotWordBtn).toBeDefined();
       await hotWordBtn!.trigger('click');
       await settle();
-      expect(window.location.search).toBe('?view=explore');
-      expect(fetchedUrls()).toContain('/api/v1/dictionary/serendipity');
+      expect(window.location.search).toBe('?view=explore&word=serendipity');
+      expect(fetchedUrls()).toContain('/api/v1/dictionary/serendipity.json');
+      expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
       expect(wrapper.find('.headword').text()).toBe('serendipity');
 
-      // 2. CEFR segment click -> switches to Explore, drops range, clears stale search box, and requests random words with cefr=B1.
+      // 2. CEFR segment click -> switches to Explore, drops range and word, clears stale search box, and requests random words with cefr=B1.
       expect((wrapper.find('.search-input').element as HTMLInputElement).value).toBe('serendipity');
       await switchView(wrapper, '统计');
       vi.mocked(fetch).mockClear();
@@ -2391,6 +2395,7 @@ describe('App.vue integration', () => {
       const exploreParams = new URLSearchParams(window.location.search);
       expect(exploreParams.get('view')).toBe('explore');
       expect(exploreParams.get('range')).toBeNull();
+      expect(exploreParams.get('word')).toBeNull();
       expect((wrapper.find('.search-input').element as HTMLInputElement).value).toBe('');
       expect(wrapper.find('.search-clear-btn').exists()).toBe(false);
       expect(wrapper.find('.headword').text()).toBe('resilience');
@@ -2488,7 +2493,7 @@ describe('App.vue integration', () => {
           .find((b) => b.text().includes('serendipity'))!;
         await hotWordBtn.trigger('click');
         await settle();
-        expect(window.location.search).toBe('?view=explore');
+        expect(window.location.search).toBe('?view=explore&word=serendipity');
         expect(pushSpy).toHaveBeenCalledTimes(1);
 
         // 5. Browser Back (popstate) restores Stats view and 30d range without pushing new history.
@@ -3011,6 +3016,278 @@ describe('App.vue integration', () => {
 
       await banner.find('button').trigger('click');
       expect(reloadSpy).toHaveBeenCalledTimes(1);
+      wrapper.unmount();
+    });
+  });
+
+  describe('explore word deep-link (?view=explore&word=)', () => {
+    it('opens /?view=explore&word=X directly without fetching /words/random and loads random words on clearLookup', async () => {
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      const replaceSpy = vi.spyOn(window.history, 'replaceState');
+      try {
+        window.history.replaceState(null, '', '/?view=explore&word=serendipity');
+        pushSpy.mockClear();
+        replaceSpy.mockClear();
+
+        const wrapper = mount(App);
+        await settle();
+
+        expect(window.location.search).toBe('?view=explore&word=serendipity');
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(replaceSpy).not.toHaveBeenCalled();
+        expect(fetchedUrls()).toContain('/api/v1/dictionary/serendipity.json');
+        expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+        expect((wrapper.find('.search-input').element as HTMLInputElement).value).toBe('serendipity');
+
+        // Clearing lookup removes ?word= via replaceState and loads random words instead of an empty state.
+        vi.mocked(fetch).mockClear();
+        pushSpy.mockClear();
+        replaceSpy.mockClear();
+        await wrapper.find('.search-clear-btn').trigger('click');
+        await settle();
+
+        expect(window.location.search).toBe('?view=explore');
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(replaceSpy).toHaveBeenCalledTimes(1);
+        expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(true);
+        expect(wrapper.find('.headword').text()).toBe('resilience');
+        expect(wrapper.find('.empty-state-card').exists()).toBe(false);
+        wrapper.unmount();
+      } finally {
+        pushSpy.mockRestore();
+        replaceSpy.mockRestore();
+      }
+    });
+
+    it('appends outer .json and encodes headwords containing .json/.md or special characters', async () => {
+      // 1. Direct deep-link with a headword ending in `.json`.
+      window.history.replaceState(null, '', '/?view=explore&word=node.json');
+      const wrapper = mount(App);
+      await settle();
+
+      expect(window.location.search).toBe('?view=explore&word=node.json');
+      expect(fetchedUrls()).toContain('/api/v1/dictionary/node.json.json');
+      expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
+      expect(wrapper.find('.headword').text()).toBe('node.json');
+
+      // 2. Interactive lookup with `.md`, slash, and `+`, plus ipa_variant query param.
+      await wrapper.find('.filter-toggle-btn').trigger('click');
+      await wrapper.find('#filter-ipa').setValue('us');
+      await settle();
+      expect(window.location.search).toBe('?view=explore');
+
+      vi.mocked(fetch).mockClear();
+      await wrapper.find('.search-input').setValue('foo/bar.md');
+      await wrapper.find('.search-form').trigger('submit');
+      await settle();
+      expect(fetchedUrls()).toContain('/api/v1/dictionary/foo%2Fbar.md.json?ipa_variant=us');
+      expect(new URLSearchParams(window.location.search).get('word')).toBe('foo/bar.md');
+      expect(wrapper.find('.headword').text()).toBe('foo/bar.md');
+
+      vi.mocked(fetch).mockClear();
+      await wrapper.find('.search-input').setValue('node.json');
+      await wrapper.find('.search-form').trigger('submit');
+      await settle();
+      expect(fetchedUrls()).toContain('/api/v1/dictionary/node.json.json?ipa_variant=us');
+      expect(new URLSearchParams(window.location.search).get('word')).toBe('node.json');
+      expect(wrapper.find('.headword').text()).toBe('node.json');
+
+      wrapper.unmount();
+    });
+
+    it('pushes ?word= on submit/suggestion select and syncs popstate across word=a, word=b, and no word', async () => {
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      try {
+        window.history.replaceState(null, '', '/?view=explore&word=alpha');
+        const wrapper = mount(App);
+        await settle();
+        expect(wrapper.find('.headword').text()).toBe('alpha');
+        expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
+
+        // Active exact submit pushes ?word=beta.
+        pushSpy.mockClear();
+        await wrapper.find('.search-input').setValue('beta');
+        await wrapper.find('.search-form').trigger('submit');
+        await settle();
+        expect(window.location.search).toBe('?view=explore&word=beta');
+        expect(pushSpy).toHaveBeenCalledTimes(1);
+        expect(fetchedUrls()).toContain('/api/v1/dictionary/beta.json');
+        expect(wrapper.find('.headword').text()).toBe('beta');
+
+        // Selecting a fuzzy suggestion also pushes ?word=serendipity.
+        pushSpy.mockClear();
+        const input = wrapper.find('.search-input');
+        await input.setValue('ser');
+        await input.trigger('input');
+        vi.advanceTimersByTime(250);
+        await flushPromises();
+        await wrapper.find('#explore-suggestion-0').trigger('click');
+        await settle();
+        expect(window.location.search).toBe('?view=explore&word=serendipity');
+        expect(pushSpy).toHaveBeenCalledTimes(1);
+        expect(fetchedUrls()).toContain('/api/v1/dictionary/serendipity.json');
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+
+        // popstate: word=serendipity -> word=alpha (same Explore view, no pushState, no /words/random).
+        vi.mocked(fetch).mockClear();
+        pushSpy.mockClear();
+        window.history.replaceState(null, '', '/?view=explore&word=alpha');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(fetchedUrls()).toContain('/api/v1/dictionary/alpha.json');
+        expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
+        expect(wrapper.find('.headword').text()).toBe('alpha');
+        expect((input.element as HTMLInputElement).value).toBe('alpha');
+
+        // popstate: word=alpha -> no word (prefetch.currentWord was null, so random words load).
+        vi.mocked(fetch).mockClear();
+        pushSpy.mockClear();
+        window.history.replaceState(null, '', '/?view=explore');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(true);
+        expect(wrapper.find('.headword').text()).toBe('resilience');
+        expect((input.element as HTMLInputElement).value).toBe('');
+
+        // popstate: no word -> word=beta.
+        vi.mocked(fetch).mockClear();
+        pushSpy.mockClear();
+        window.history.replaceState(null, '', '/?view=explore&word=beta');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(fetchedUrls()).toContain('/api/v1/dictionary/beta.json');
+        expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
+        expect(wrapper.find('.headword').text()).toBe('beta');
+
+        // popstate: word=beta -> no word (prefetch.currentWord already exists, reuses without re-fetching random).
+        vi.mocked(fetch).mockClear();
+        pushSpy.mockClear();
+        window.history.replaceState(null, '', '/?view=explore');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
+        expect(wrapper.find('.headword').text()).toBe('resilience');
+
+        wrapper.unmount();
+
+        // Cold start on Today -> popstate directly to /?view=explore&word=Polish skips /words/random.
+        vi.mocked(fetch).mockClear();
+        window.history.replaceState(null, '', '/');
+        const wCold = mount(App);
+        await settle();
+        vi.mocked(fetch).mockClear();
+        pushSpy.mockClear();
+        window.history.replaceState(null, '', '/?view=explore&word=Polish');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(fetchedUrls()).toContain('/api/v1/dictionary/Polish.json');
+        expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
+        expect(wCold.find('.headword').text()).toBe('Polish');
+        wCold.unmount();
+      } finally {
+        pushSpy.mockRestore();
+      }
+    });
+
+    it('preserves exact requested word in URL on 404/failure and recovers via clearLookup', async () => {
+      // 1. Direct deep-link 404 keeps ?word=UnknownWord and shows notice without empty-filter card.
+      window.history.replaceState(null, '', '/?view=explore&word=UnknownWord');
+      const w404 = mount(App);
+      await settle();
+
+      expect(window.location.search).toBe('?view=explore&word=UnknownWord');
+      expect(fetchedUrls()).toContain('/api/v1/dictionary/UnknownWord.json');
+      expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
+      expect(w404.find('.notice-banner-inline').text()).toContain('未找到 “UnknownWord”');
+      expect(w404.find('.empty-state-card').exists()).toBe(false);
+
+      // Clicking "返回随机词" clears ?word= and loads random words.
+      vi.mocked(fetch).mockClear();
+      await w404.find('.notice-banner-inline button').trigger('click');
+      await settle();
+      expect(window.location.search).toBe('?view=explore');
+      expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(true);
+      expect(w404.find('.notice-banner-inline').exists()).toBe(false);
+      expect(w404.find('.headword').text()).toBe('resilience');
+      w404.unmount();
+
+      // 2. Direct deep-link 500 keeps ?word=BrokenWord and shows alert without empty-filter card.
+      vi.mocked(fetch).mockClear();
+      overrideFetch((url) => {
+        if (url === '/api/v1/dictionary/BrokenWord.json') {
+          return new Response(JSON.stringify({detail: 'database offline'}), {
+            status: 500,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        return undefined;
+      });
+      window.history.replaceState(null, '', '/?view=explore&word=BrokenWord');
+      const w500 = mount(App);
+      await settle();
+      expect(window.location.search).toBe('?view=explore&word=BrokenWord');
+      expect(w500.find('.alert-banner').text()).toContain('database offline');
+      expect(w500.find('.empty-state-card').exists()).toBe(false);
+      w500.unmount();
+    });
+
+    it('strips ?word= on non-Explore views, clears it on view exit/random stepping, and restores it on return to Explore', async () => {
+      // 1. Cold load strips ?word= on Today, Stats, /stats, Docs, and empty ?view=explore&word=.
+      window.history.replaceState(null, '', '/?word=serendipity&ref=nav#top');
+      const wToday = mount(App);
+      await settle();
+      expect(window.location.search).toBe('?ref=nav');
+      expect(window.location.hash).toBe('#top');
+      wToday.unmount();
+
+      window.history.replaceState(null, '', '/stats?word=serendipity&range=30d&ref=nav#top');
+      const wStatsPath = mount(App);
+      await settle();
+      expect(window.location.pathname).toBe('/');
+      expect(window.location.search).toBe('?view=stats&range=30d&ref=nav');
+      expect(window.location.hash).toBe('#top');
+      wStatsPath.unmount();
+
+      window.history.replaceState(null, '', '/?view=docs&word=serendipity&ref=nav#ep-daily');
+      const wDocs = mount(App);
+      await settle();
+      expect(window.location.search).toBe('?view=docs&ref=nav');
+      expect(window.location.hash).toBe('#ep-daily');
+      wDocs.unmount();
+
+      window.history.replaceState(null, '', '/?view=explore&word=%20%20&ref=nav');
+      const wEmpty = mount(App);
+      await settle();
+      expect(window.location.search).toBe('?view=explore&ref=nav');
+      expect(wEmpty.find('.headword').text()).toBe('resilience');
+      wEmpty.unmount();
+
+      // 2. Leaving Explore drops ?word=; returning restores it; stepping random clears it.
+      window.history.replaceState(null, '', '/?view=explore&word=serendipity&ref=nav');
+      const wrapper = mount(App);
+      await settle();
+      expect(wrapper.find('.headword').text()).toBe('serendipity');
+
+      await switchView(wrapper, '文档');
+      expect(window.location.search).toBe('?view=docs&ref=nav');
+
+      vi.mocked(fetch).mockClear();
+      await switchView(wrapper, '词库');
+      expect(window.location.search).toBe('?view=explore&ref=nav&word=serendipity');
+      expect(wrapper.find('.headword').text()).toBe('serendipity');
+      expect(fetchedUrls().some((u) => u.startsWith('/api/v1/dictionary/'))).toBe(false);
+
+      // Stepping to next random word clears ?word= via replaceState and fetches random words.
+      await findButton(wrapper, '换一词').trigger('click');
+      await settle();
+      expect(window.location.search).toBe('?view=explore&ref=nav');
+      expect(wrapper.find('.headword').text()).toBe('resilience');
       wrapper.unmount();
     });
   });

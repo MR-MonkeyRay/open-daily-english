@@ -63,6 +63,11 @@ function isEligibleSuggestionQuery(query: string): boolean {
   );
 }
 
+export interface UseExploreDeckOptions {
+  initialWord?: string;
+  syncWordQueryParam?: (word: string | null, mode?: 'push' | 'replace') => void;
+}
+
 export interface ExploreDeckController {
   filters: RandomFilterOptions;
   filterDrawerOpen: Ref<boolean>;
@@ -84,7 +89,12 @@ export interface ExploreDeckController {
   canGoNextRandom: ComputedRef<boolean>;
   exploreAlertText: ComputedRef<string>;
   suggestionsListVisible: ComputedRef<boolean>;
-  ensureLoaded: (options?: {skipWords?: boolean}) => void;
+  getUrlWordParam: () => string | null;
+  ensureLoaded: (options?: {skipWords?: boolean; word?: string}) => void;
+  handlePopState: (
+    targetWord: string,
+    activateExplore: (skipExploreWords: boolean) => void,
+  ) => void;
   onLeaveView: () => void;
   requestSearchFocus: () => void;
   consumeSearchFocus: () => boolean;
@@ -105,7 +115,7 @@ export interface ExploreDeckController {
   clearLookup: () => void;
   lookupExactWord: () => Promise<void>;
   loadRandomQuote: () => Promise<void>;
-  openFromStatsWord: (word: string, activateExplore: () => void) => void;
+  openFromStatsWord: (word: string, activateExplore: (targetWord: string) => void) => void;
   openFromStatsFilter: (
     filter: {cefr?: string; tag?: string},
     activateExplore: () => void,
@@ -117,8 +127,10 @@ export interface ExploreDeckController {
  * word history, lookup state, and quotes survive tab switches while
  * `ExploreView` mounts and unmounts cleanly.
  */
-export function useExploreDeck(): ExploreDeckController {
+export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeckController {
   const {t} = useI18n();
+  const initialWord = options.initialWord?.trim() ?? '';
+  const syncWordQueryParam = options.syncWordQueryParam;
 
   const filters = reactive<RandomFilterOptions>({
     cefr: '',
@@ -136,7 +148,7 @@ export function useExploreDeck(): ExploreDeckController {
 
   const prefetch = useWordPrefetchQueue(filters);
   const lookedUpWord = ref<LexicalWord | null>(null);
-  const lookupQuery = ref<string>('');
+  const lookupQuery = ref<string>(initialWord);
   const lookupError = ref<UiMessage | null>(null);
   const lookupNotFoundQuery = ref<string>('');
   const isLookingUp = ref<boolean>(false);
@@ -145,6 +157,8 @@ export function useExploreDeck(): ExploreDeckController {
 
   let lookupSeq = 0;
   let lookupAbort: AbortController | null = null;
+  let activeLookupWord = initialWord;
+  let pendingLookupWord: string | null = null;
   let searchSuggestSeq = 0;
   let searchSuggestAbort: AbortController | null = null;
   let searchDebounceTimer: number | null = null;
@@ -204,11 +218,16 @@ export function useExploreDeck(): ExploreDeckController {
     () => suggestionsOpen.value && searchSuggestions.value.length > 0,
   );
 
+  function getUrlWordParam(): string | null {
+    return activeLookupWord || null;
+  }
+
   /** Abandons any in-flight exact lookup and releases the lookup button. */
   function cancelLookupRequest(): void {
     lookupSeq += 1;
     lookupAbort?.abort();
     lookupAbort = null;
+    pendingLookupWord = null;
     isLookingUp.value = false;
   }
 
@@ -275,8 +294,10 @@ export function useExploreDeck(): ExploreDeckController {
   async function applyRandomFilters(): Promise<void> {
     randomTransitionName.value = 'card-fade';
     cancelLookupRequest();
+    activeLookupWord = '';
     lookedUpWord.value = null;
     clearLookupFeedback();
+    syncWordQueryParam?.(null, 'replace');
     await prefetch.resetWithFilters(filters);
   }
 
@@ -309,6 +330,8 @@ export function useExploreDeck(): ExploreDeckController {
     randomTransitionName.value = 'word-prev';
     cancelLookupRequest();
     clearLookupFeedback();
+    activeLookupWord = '';
+    syncWordQueryParam?.(null, 'replace');
     if (lookedUpWord.value !== null && prefetch.currentWord.value !== null) {
       lookedUpWord.value = null;
       return;
@@ -323,8 +346,10 @@ export function useExploreDeck(): ExploreDeckController {
     }
     randomTransitionName.value = 'word-next';
     cancelLookupRequest();
+    activeLookupWord = '';
     lookedUpWord.value = null;
     clearLookupFeedback();
+    syncWordQueryParam?.(null, 'replace');
     await prefetch.nextWord();
   }
 
@@ -401,17 +426,7 @@ export function useExploreDeck(): ExploreDeckController {
     }
   }
 
-  function selectSearchSuggestion(item: LexicalWord): void {
-    cancelPendingSuggestionSearch();
-    lookupQuery.value = item.word;
-    searchSuggestions.value = [];
-    closeSuggestions();
-    // Show the suggestion immediately; the exact lookup then adds examples.
-    lookedUpWord.value = item;
-    void lookupExactWord();
-  }
-
-  function clearLookup(): void {
+  function resetLookupState(): void {
     cancelPendingSuggestionSearch();
     cancelLookupRequest();
     searchSuggestions.value = [];
@@ -419,27 +434,79 @@ export function useExploreDeck(): ExploreDeckController {
     lookupQuery.value = '';
     clearLookupFeedback();
     lookedUpWord.value = null;
+    activeLookupWord = '';
   }
 
-  async function lookupExactWord(): Promise<void> {
+  function ensureRandomWordIfMissing(): void {
+    if (
+      prefetch.currentWord.value === null &&
+      !prefetch.isLoading.value &&
+      !prefetch.isEmpty.value
+    ) {
+      void prefetch.resetWithFilters(filters);
+    }
+  }
+
+  function clearLookupState(clearOptions: {
+    historyMode: 'push' | 'replace' | 'none';
+    ensureRandom: boolean;
+  }): void {
+    resetLookupState();
+    if (clearOptions.historyMode !== 'none') {
+      syncWordQueryParam?.(null, clearOptions.historyMode);
+    }
+    if (clearOptions.ensureRandom) {
+      ensureRandomWordIfMissing();
+    }
+  }
+
+  function selectSearchSuggestion(item: LexicalWord): void {
+    cancelPendingSuggestionSearch();
+    lookupQuery.value = item.word;
+    searchSuggestions.value = [];
+    closeSuggestions();
+    // Show the suggestion immediately; the exact lookup then adds examples.
+    lookedUpWord.value = item;
+    void performExactLookup(item.word, 'push');
+  }
+
+  function clearLookup(): void {
+    clearLookupState({historyMode: 'replace', ensureRandom: true});
+  }
+
+  async function performExactLookup(
+    rawQuery: string,
+    historyMode: 'push' | 'replace' | 'none',
+  ): Promise<void> {
     cancelPendingSuggestionSearch();
     closeSuggestions();
     cancelLookupRequest();
     const reqSeq = lookupSeq;
-    const query = lookupQuery.value;
+    const query = rawQuery.trim();
     clearLookupFeedback();
     if (!query) {
+      activeLookupWord = '';
       lookedUpWord.value = null;
+      if (historyMode !== 'none') {
+        syncWordQueryParam?.(null, 'replace');
+      }
+      ensureRandomWordIfMissing();
       return;
+    }
+    activeLookupWord = query;
+    if (historyMode !== 'none') {
+      syncWordQueryParam?.(query, historyMode);
     }
     randomTransitionName.value = 'card-fade';
     isLookingUp.value = true;
+    pendingLookupWord = query;
     const controller = new AbortController();
     lookupAbort = controller;
     try {
       const variant = ipaVariantQuery();
       const suffix = variant ? `?ipa_variant=${variant}` : '';
-      const resp = await fetch(`/api/v1/dictionary/${encodeURIComponent(query)}${suffix}`, {
+      // Always append outer `.json` so headwords ending in `.json`/`.md` are not stripped as format.
+      const resp = await fetch(`/api/v1/dictionary/${encodeURIComponent(query)}.json${suffix}`, {
         headers: JSON_HEADERS,
         signal: controller.signal,
       });
@@ -477,8 +544,13 @@ export function useExploreDeck(): ExploreDeckController {
       if (reqSeq === lookupSeq) {
         isLookingUp.value = false;
         lookupAbort = null;
+        pendingLookupWord = null;
       }
     }
+  }
+
+  async function lookupExactWord(): Promise<void> {
+    await performExactLookup(lookupQuery.value, 'push');
   }
 
   async function loadRandomQuote(): Promise<void> {
@@ -500,26 +572,74 @@ export function useExploreDeck(): ExploreDeckController {
     }
   }
 
-  function ensureLoaded(options: {skipWords?: boolean} = {}): void {
+  function ensureLoaded(initOptions: {skipWords?: boolean; word?: string} = {}): void {
     if (exploreInitialized) {
       return;
     }
     exploreInitialized = true;
+    const targetWord = initOptions.word?.trim() ?? '';
     const tasks: Array<Promise<void>> = [loadRandomQuote()];
-    if (!options.skipWords) {
+    if (targetWord) {
+      lookupQuery.value = targetWord;
+      tasks.unshift(performExactLookup(targetWord, 'none'));
+    } else if (!initOptions.skipWords) {
       tasks.unshift(prefetch.resetWithFilters(filters));
     }
     void Promise.all(tasks);
   }
 
-  function openFromStatsWord(word: string, activateExplore: () => void): void {
+  function handlePopState(
+    targetWord: string,
+    activateExplore: (skipExploreWords: boolean) => void,
+  ): void {
+    const trimmed = targetWord.trim();
+    if (!exploreInitialized) {
+      if (trimmed) {
+        lookupQuery.value = trimmed;
+        activateExplore(true);
+        void performExactLookup(trimmed, 'none');
+        return;
+      }
+      resetLookupState();
+      activateExplore(false);
+      return;
+    }
+
+    activateExplore(true);
+
+    if (!trimmed) {
+      clearLookupState({historyMode: 'none', ensureRandom: true});
+      return;
+    }
+
+    lookupQuery.value = trimmed;
+    if (pendingLookupWord === trimmed) {
+      activeLookupWord = trimmed;
+      return;
+    }
+    if (
+      activeLookupWord === trimmed &&
+      lookedUpWord.value !== null &&
+      lookupError.value === null &&
+      !lookupNotFoundQuery.value &&
+      pendingLookupWord === null
+    ) {
+      return;
+    }
+    void performExactLookup(trimmed, 'none');
+  }
+
+  function openFromStatsWord(
+    word: string,
+    activateExplore: (targetWord: string) => void,
+  ): void {
     const trimmed = word.trim();
     if (!trimmed) {
       return;
     }
-    activateExplore();
+    activateExplore(trimmed);
     lookupQuery.value = trimmed;
-    void lookupExactWord();
+    void performExactLookup(trimmed, 'none');
   }
 
   function openFromStatsFilter(
@@ -530,7 +650,7 @@ export function useExploreDeck(): ExploreDeckController {
     filters.pos = '';
     filters.tag = filter.tag ?? '';
     filters.ipaVariant = 'both';
-    clearLookup();
+    resetLookupState();
     activateExplore();
     void applyRandomFilters();
   }
@@ -561,7 +681,9 @@ export function useExploreDeck(): ExploreDeckController {
     canGoNextRandom,
     exploreAlertText,
     suggestionsListVisible,
+    getUrlWordParam,
     ensureLoaded,
+    handlePopState,
     onLeaveView,
     requestSearchFocus,
     consumeSearchFocus,

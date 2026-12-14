@@ -207,6 +207,9 @@ interface InitialRouteState {
   statsRange: StatsRange;
   hadInvalidRange: boolean;
   fromStatsPathname: boolean;
+  exploreWord: string;
+  hasWordParam: boolean;
+  hadUntrimmedWord: boolean;
 }
 
 function readInitialRouteFromUrl(): InitialRouteState {
@@ -216,6 +219,9 @@ function readInitialRouteFromUrl(): InitialRouteState {
       statsRange: DEFAULT_STATS_RANGE,
       hadInvalidRange: false,
       fromStatsPathname: false,
+      exploreWord: '',
+      hasWordParam: false,
+      hadUntrimmedWord: false,
     };
   }
   const params = new URLSearchParams(window.location.search);
@@ -233,29 +239,33 @@ function readInitialRouteFromUrl(): InitialRouteState {
     view = rawView;
   }
 
+  const rawWord = params.get('word');
+  const hasWordParam = rawWord !== null;
+  const trimmedWord = rawWord?.trim() ?? '';
+  const exploreWord = view === 'explore' ? trimmedWord : '';
+  const hadUntrimmedWord =
+    view === 'explore' && trimmedWord.length > 0 && rawWord !== trimmedWord;
+
+  let statsRange: StatsRange = DEFAULT_STATS_RANGE;
+  let hadInvalidRange = false;
   const rawRange = params.get('range');
-  if (rawRange === null) {
-    return {
-      view,
-      statsRange: DEFAULT_STATS_RANGE,
-      hadInvalidRange: false,
-      fromStatsPathname,
-    };
+  if (rawRange !== null) {
+    const trimmed = rawRange.trim();
+    if (isValidStatsRange(trimmed)) {
+      statsRange = trimmed;
+    } else {
+      hadInvalidRange = true;
+    }
   }
-  const trimmed = rawRange.trim();
-  if (isValidStatsRange(trimmed)) {
-    return {
-      view,
-      statsRange: trimmed,
-      hadInvalidRange: false,
-      fromStatsPathname,
-    };
-  }
+
   return {
     view,
-    statsRange: DEFAULT_STATS_RANGE,
-    hadInvalidRange: true,
+    statsRange,
+    hadInvalidRange,
     fromStatsPathname,
+    exploreWord,
+    hasWordParam,
+    hadUntrimmedWord,
   };
 }
 
@@ -394,13 +404,26 @@ function syncStatsRangeQueryParam(range: StatsRange | null): void {
   );
 }
 
+function syncWordQueryParam(
+  word: string | null,
+  mode: 'push' | 'replace' = 'replace',
+): void {
+  if (activeView.value !== 'explore') {
+    return;
+  }
+  updateHistoryParams({word: word || null}, mode);
+}
+
 const today = useTodayEdition({
   initialSelectedDate: initialRoute.view === 'today' ? initialDate.date : '',
   serviceMeta,
   syncDateQueryParam,
 });
 
-const explore = useExploreDeck();
+const explore = useExploreDeck({
+  initialWord: initialRoute.view === 'explore' ? initialRoute.exploreWord : '',
+  syncWordQueryParam,
+});
 
 const nextThemeLabel = computed<string>(() =>
   translateThemeLabel(theme.effectiveTheme.value === 'dark' ? 'light' : 'dark'),
@@ -425,6 +448,7 @@ const availableTags = computed<TagStat[]>(
 
 function normalizeRouteUrl(route: InitialRouteState, dateInfo: InitialDateState): void {
   const stripDate = dateInfo.hadInvalid || (route.view !== 'today' && dateInfo.hasDateParam);
+  const stripWord = route.hasWordParam && !route.exploreWord;
   if (route.fromStatsPathname) {
     if (typeof window === 'undefined' || !window.history?.replaceState) {
       return;
@@ -437,7 +461,8 @@ function normalizeRouteUrl(route: InitialRouteState, dateInfo: InitialDateState)
       if (
         key === 'view' ||
         (key === 'date' && stripDate) ||
-        (key === 'range' && route.hadInvalidRange)
+        (key === 'range' && route.hadInvalidRange) ||
+        (key === 'word' && stripWord)
       ) {
         continue;
       }
@@ -458,6 +483,11 @@ function normalizeRouteUrl(route: InitialRouteState, dateInfo: InitialDateState)
   if (route.hadInvalidRange) {
     updates.range = null;
   }
+  if (stripWord) {
+    updates.word = null;
+  } else if (route.hadUntrimmedWord) {
+    updates.word = route.exploreWord;
+  }
   if (Object.keys(updates).length > 0) {
     updateHistoryParams(updates, 'replace');
   }
@@ -474,6 +504,7 @@ interface SetViewOptions {
   historyMode?: 'push' | 'replace' | 'none';
   skipTodayEdition?: boolean;
   skipExploreWords?: boolean;
+  word?: string | null;
 }
 
 function setView(view: ActiveView, options: SetViewOptions = {}): void {
@@ -485,6 +516,10 @@ function setView(view: ActiveView, options: SetViewOptions = {}): void {
 
   const historyMode = options.historyMode ?? 'push';
   if (historyMode !== 'none') {
+    const wordParam =
+      view === 'explore'
+        ? (options.word !== undefined ? options.word : explore.getUrlWordParam())
+        : null;
     const updates: Record<string, string | null> = {
       view: view === 'today' ? null : view,
       range:
@@ -492,6 +527,7 @@ function setView(view: ActiveView, options: SetViewOptions = {}): void {
           ? statsRange.value
           : null,
       date: view === 'today' ? today.getUrlDateParam() : null,
+      word: wordParam,
     };
     updateHistoryParams(updates, historyMode);
   }
@@ -518,6 +554,13 @@ function handlePopState(): void {
     return;
   }
 
+  if (route.view === 'explore') {
+    explore.handlePopState(route.exploreWord, (skipExploreWords) => {
+      setView('explore', {historyMode: 'none', skipExploreWords});
+    });
+    return;
+  }
+
   setView(route.view, {historyMode: 'none'});
 }
 
@@ -529,11 +572,15 @@ function onStatsRangeChange(nextRange: StatsRange): void {
 }
 
 function onStatsLookupWord(word: string): void {
-  explore.openFromStatsWord(word, () => setView('explore'));
+  explore.openFromStatsWord(word, (targetWord) =>
+    setView('explore', {skipExploreWords: true, word: targetWord}),
+  );
 }
 
 function onStatsExploreFilter(filter: {cefr?: string; tag?: string}): void {
-  explore.openFromStatsFilter(filter, () => setView('explore', {skipExploreWords: true}));
+  explore.openFromStatsFilter(filter, () =>
+    setView('explore', {skipExploreWords: true, word: null}),
+  );
 }
 
 function focusQuickSearch(): void {
@@ -596,7 +643,7 @@ onMounted(() => {
       fromInitialUrl: initialDate.date.length > 0,
     });
   } else if (activeView.value === 'explore') {
-    explore.ensureLoaded();
+    explore.ensureLoaded({word: initialRoute.exploreWord});
   }
 
   today.startClock();

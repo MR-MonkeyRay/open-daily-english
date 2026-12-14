@@ -263,7 +263,7 @@
             <WordCard :word="explore.displayedRandomWord.value" />
           </div>
           <WordCardSkeleton
-            v-else-if="explore.prefetch.isLoading.value"
+            v-else-if="explore.prefetch.isLoading.value || explore.isLookingUp.value"
             key="random-skeleton"
             :label="t('explore.loadingAria')"
           />
@@ -286,7 +286,7 @@
             </button>
           </div>
           <div
-            v-else
+            v-else-if="explore.prefetch.isEmpty.value"
             key="random-empty"
             class="empty-state-card"
             role="status"
