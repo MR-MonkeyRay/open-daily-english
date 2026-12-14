@@ -143,6 +143,25 @@ describe('EndpointDomainChart.vue', () => {
     wrapper.unmount();
   });
 
+  it('labels calendar traffic as part of the ratio to all /daily requests in both languages', async () => {
+    const wrapper = mount(EndpointDomainChart, {
+      props: {
+        items: [
+          {name: 'daily', label: 'Daily Word', count: 400},
+          {name: 'daily_calendar', label: 'Daily Calendar', count: 40},
+        ],
+      },
+    });
+    const ratio = wrapper.get('.endpoint-funnel-card:last-child');
+    expect(ratio.get('dt').text()).toBe('(History + Calendar) ÷ /daily');
+    expect(ratio.get('dd').text()).toBe('10%');
+    setLocale('zh-CN');
+    await wrapper.vm.$nextTick();
+    expect(ratio.get('dt').text()).toBe('（历史列表＋日历）÷ /daily');
+    expect(ratio.get('dd').text()).toBe('10%');
+    wrapper.unmount();
+  });
+
   it('handles zero-denominator funnel ratios gracefully', () => {
     const wrapper = mount(EndpointDomainChart, {
       props: {

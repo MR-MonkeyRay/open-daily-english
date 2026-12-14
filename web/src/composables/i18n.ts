@@ -420,7 +420,7 @@ const MESSAGES = {
     'stats.domain.lookup': '查词',
     'stats.domain.random': '随机',
     'stats.domain.lookupDepth': '查词/搜索',
-    'stats.domain.archiveDepth': '往期/今日',
+    'stats.domain.archiveDepth': '（历史列表＋日历）÷ /daily',
 
     'stats.radar.clearFilter': '重置 {cefr}',
     'stats.radar.matchedWords': '联动命中 {n} 词',
@@ -889,7 +889,7 @@ const MESSAGES = {
     'stats.domain.lookup': 'Lookup',
     'stats.domain.random': 'Random',
     'stats.domain.lookupDepth': 'Lookup / Search',
-    'stats.domain.archiveDepth': 'History / Daily',
+    'stats.domain.archiveDepth': '(History + Calendar) ÷ /daily',
 
     'stats.radar.clearFilter': 'Clear {cefr}',
     'stats.radar.matchedWords': '{n} matching hot words',
