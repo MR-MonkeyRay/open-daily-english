@@ -354,7 +354,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue';
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import {formatInteger} from '../../composables/format';
 import {useI18n, type MessageKey} from '../../composables/i18n';
 import {
@@ -500,8 +500,78 @@ watch(
   {immediate: true, flush: 'post'},
 );
 
+const resolveNow = (): Date => (props.now ?? DEFAULT_NOW)();
+const todayKey = ref<string>(formatLocalIsoDate(resolveNow()));
+
+let midnightTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearMidnightTimer(): void {
+  if (midnightTimer !== null) {
+    clearTimeout(midnightTimer);
+    midnightTimer = null;
+  }
+}
+
+function msUntilNextLocalMidnight(anchor: Date): number {
+  const nextMidnight = new Date(
+    anchor.getFullYear(),
+    anchor.getMonth(),
+    anchor.getDate() + 1,
+    0,
+    0,
+    0,
+    50,
+  );
+  return Math.max(1000, nextMidnight.getTime() - anchor.getTime());
+}
+
+function refreshToday(): void {
+  const nextKey = formatLocalIsoDate(resolveNow());
+  if (nextKey !== todayKey.value) {
+    todayKey.value = nextKey;
+  }
+}
+
+function scheduleMidnightRefresh(): void {
+  clearMidnightTimer();
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const delay = msUntilNextLocalMidnight(resolveNow());
+  midnightTimer = setTimeout(() => {
+    midnightTimer = null;
+    refreshToday();
+    scheduleMidnightRefresh();
+  }, delay);
+}
+
+function handleVisibilityChange(): void {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    refreshToday();
+    scheduleMidnightRefresh();
+  }
+}
+
+watch(
+  [() => props.history, () => props.history.dailyTrend],
+  () => {
+    refreshToday();
+  },
+);
+
+onMounted(() => {
+  scheduleMidnightRefresh();
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+  }
+});
+
 onBeforeUnmount(() => {
   detachResizeObserver();
+  clearMidnightTimer();
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }
 });
 
 const isEmpty = computed<boolean>(
@@ -559,14 +629,13 @@ const kindRows = computed(() =>
 );
 
 const calendarDates = computed<string[]>(() => {
-  const anchor = (props.now ?? DEFAULT_NOW)();
+  const [yearStr, monthStr, dayStr] = todayKey.value.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr) - 1;
+  const dayNum = Number(dayStr);
   const dates: string[] = [];
   for (let i = 0; i < MAX_DAILY_TREND_DAYS; i++) {
-    const day = new Date(
-      anchor.getFullYear(),
-      anchor.getMonth(),
-      anchor.getDate() - (MAX_DAILY_TREND_DAYS - 1) + i,
-    );
+    const day = new Date(year, month, dayNum - (MAX_DAILY_TREND_DAYS - 1) + i);
     dates.push(formatLocalIsoDate(day));
   }
   return dates;

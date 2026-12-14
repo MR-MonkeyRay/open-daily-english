@@ -1,5 +1,5 @@
 <template>
-  <div class="quiz-arena">
+  <div ref="arenaRef" class="quiz-arena">
     <!-- Top progress strip -->
     <div class="quiz-arena-bar">
       <div class="quiz-arena-stats tabular-nums">
@@ -217,18 +217,25 @@ import type {
 } from '../../quiz_types';
 import QuizOptionDetail from './QuizOptionDetail.vue';
 
-const props = defineProps<{
-  phase: 'answering' | 'revealed';
-  question: QuizSessionQuestion;
-  direction: QuestionKind;
-  answer: QuizSessionAnswer | null;
-  progress: QuizSessionProgress;
-  questionKey: string;
-  expandedOptionIds: ReadonlySet<number>;
-  isLastQuestion: boolean;
-  /** Monotonic counter incremented when advancing via `next()` so focus moves to the new prompt. */
-  focusPromptToken: number;
-}>();
+const props = withDefaults(
+  defineProps<{
+    phase: 'answering' | 'revealed';
+    question: QuizSessionQuestion;
+    direction: QuestionKind;
+    answer: QuizSessionAnswer | null;
+    progress: QuizSessionProgress;
+    questionKey: string;
+    expandedOptionIds: ReadonlySet<number>;
+    isLastQuestion: boolean;
+    /** Monotonic counter incremented when advancing via `next()` so focus moves to the new prompt. */
+    focusPromptToken: number;
+    /** Disables keyboard shortcuts while a confirmation overlay/region is open. */
+    shortcutsDisabled?: boolean;
+  }>(),
+  {
+    shortcutsDisabled: false,
+  },
+);
 
 const emit = defineEmits<{
   answer: [optionId: number];
@@ -238,7 +245,11 @@ const emit = defineEmits<{
   abandon: [];
 }>();
 
+const INTERACTIVE_ENTER_SELECTOR =
+  'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [contenteditable]:not([contenteditable="false"])';
+
 const {t} = useI18n();
+const arenaRef = ref<HTMLElement | null>(null);
 const promptFocusRef = ref<HTMLElement | null>(null);
 let lastHandledFocusToken = 0;
 
@@ -339,15 +350,48 @@ watch(
   },
 );
 
+// On reveal, move focus to Next instead of letting it fall to body. Next keeps
+// the "1–4 then Enter" flow: focusing the chosen option would make Enter
+// toggle its details instead of advancing.
+watch(
+  () => props.phase,
+  async (nextPhase, prevPhase) => {
+    if (prevPhase !== 'answering' || nextPhase !== 'revealed') {
+      return;
+    }
+    await nextTick();
+    if (props.phase !== 'revealed') {
+      return;
+    }
+    arenaRef.value
+      ?.querySelector<HTMLButtonElement>('.quiz-next-btn')
+      ?.focus({preventScroll: prefersReducedMotion()});
+  },
+);
+
 function handleKeydown(event: KeyboardEvent): void {
-  const target = event.target as HTMLElement | null;
-  const tagName = target?.tagName;
+  if (
+    props.shortcutsDisabled ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.repeat ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey
+  ) {
+    return;
+  }
+
+  const targetEl = event.target instanceof Element ? event.target : null;
+  const targetHtml = event.target instanceof HTMLElement ? event.target : null;
+  const tagName = targetEl?.tagName;
   const isTyping =
     tagName === 'INPUT' ||
     tagName === 'TEXTAREA' ||
     tagName === 'SELECT' ||
-    target?.isContentEditable;
-  if (isTyping || event.metaKey || event.ctrlKey || event.altKey) {
+    Boolean(targetHtml?.isContentEditable) ||
+    Boolean(targetEl?.closest('[contenteditable]:not([contenteditable="false"])'));
+  if (isTyping) {
     return;
   }
 
@@ -367,8 +411,7 @@ function handleKeydown(event: KeyboardEvent): void {
   }
 
   if (event.key === 'Enter' && props.phase === 'revealed') {
-    const targetEl = event.target instanceof Element ? event.target : null;
-    if (targetEl?.closest('a[href]') || targetEl?.closest('.quiz-abandon-btn')) {
+    if (targetEl?.closest(INTERACTIVE_ENTER_SELECTOR)) {
       return;
     }
     event.preventDefault();

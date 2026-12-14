@@ -46,12 +46,13 @@ import {
 } from './quiz_api';
 import {
   MAX_WRONGBOOK_SENSES,
+  QUIZ_STORAGE_KEYS,
   useQuizStorage,
   type CompletedQuestionOutcome,
   type QuizStorageController,
   type WrongWordSnapshot,
 } from './quiz_storage';
-import {rawMessage, type UiMessage} from './ui_message';
+import {keyedMessage, rawMessage, type UiMessage} from './ui_message';
 
 /** Trigger background prefetch once remaining fetched-but-unanswered questions hit this count. */
 export const QUIZ_PREFETCH_THRESHOLD = 3;
@@ -72,6 +73,8 @@ export type QuizSessionPhase =
 export type QuizSessionNotice =
   | {code: 'deck-exhausted'}
   | {code: 'revision-changed'}
+  | {code: 'revision-changed-mid-round'}
+  | {code: 'session-changed-externally'}
   | {code: 'empty-pages-limit'}
   | {code: 'review-unavailable'; items: readonly QuizUnavailable[]};
 
@@ -160,6 +163,8 @@ export interface QuizSessionController {
   next: () => Promise<void>;
   retry: () => Promise<void>;
   abandon: () => void;
+  /** Fully resets all in-memory session, summary, retry, notice, and error state without touching storage. */
+  reset: () => void;
   resume: () => Promise<void>;
   dispose: () => void;
 }
@@ -339,6 +344,66 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     return sessionEpoch;
   }
 
+  function hasPersistedSessionChanged(
+    current: QuizSessionData,
+    persisted: QuizSessionData | null,
+  ): boolean {
+    if (persisted === null) {
+      return true;
+    }
+    if (persisted.sessionId !== current.sessionId) {
+      return true;
+    }
+    return (
+      persisted.answers.length !== current.answers.length ||
+      persisted.currentIndex !== current.currentIndex
+    );
+  }
+
+  function stopForExternalSessionChange(): void {
+    resetInFlightControl();
+    activeSession.value = null;
+    randomDeck = null;
+    roundCappedState.value = false;
+    consecutiveEmptyPages = 0;
+    reviewUnavailable = [];
+    errorState.value = null;
+    noticeState.value = {code: 'session-changed-externally'};
+    phaseState.value = 'idle';
+  }
+
+  function handleStorageEvent(event: StorageEvent): void {
+    if (event.key !== null && event.key !== QUIZ_STORAGE_KEYS.session) {
+      return;
+    }
+    if (event.storageArea !== null && !storage.matchesStorageArea(event.storageArea)) {
+      return;
+    }
+    if (event.key === null) {
+      storage.reload();
+    } else {
+      storage.reloadSession();
+    }
+
+    if (
+      phaseState.value !== 'loading' &&
+      phaseState.value !== 'answering' &&
+      phaseState.value !== 'revealed'
+    ) {
+      return;
+    }
+    const current = activeSession.value;
+    if (current && hasPersistedSessionChanged(current, storage.session.value)) {
+      stopForExternalSessionChange();
+    }
+  }
+
+  let storageListenerAttached = false;
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', handleStorageEvent);
+    storageListenerAttached = true;
+  }
+
   function canFetchMore(current: QuizSessionData | null = activeSession.value): boolean {
     if (!current || roundCappedState.value) {
       return false;
@@ -508,8 +573,9 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       }
     }
 
+    let shouldClearSession = true;
     if (session.source === 'random' || session.source === 'review') {
-      storage.completeSession({
+      const settlement = storage.completeSession({
         sessionId: session.sessionId,
         source: session.source,
         mode: session.mode,
@@ -519,6 +585,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
         outcomes,
         wrongWords,
       });
+      shouldClearSession = settlement.persisted;
     }
 
     const summary: QuizSessionSummary = {
@@ -533,7 +600,9 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       wrongWords,
     };
 
-    storage.clearSession();
+    if (shouldClearSession) {
+      storage.clearSession();
+    }
     activeSession.value = null;
     randomDeck = null;
     roundCappedState.value = true;
@@ -584,6 +653,15 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     }
 
     if (result.kind === 'aborted') {
+      if (phaseState.value === 'loading') {
+        errorState.value = {
+          code: 'network',
+          message: keyedMessage('quiz.error.network'),
+        };
+        phaseState.value = 'error';
+      } else {
+        prefetchPausedAfterError = true;
+      }
       return 'stop';
     }
 
@@ -593,15 +671,33 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
         return 'stop';
       }
       storage.saveDeckCursor(sessionNow.diff, null);
-      noticeState.value = {code: 'revision-changed'};
-      // A stale saved cursor met a new dataset before this round fetched anything:
-      // no question of the round came from the old deck, so start a fresh one now.
-      // Only a request that sent a revision can get 409, so this cannot loop.
-      if (sessionNow.questions.length === 0 && req.revision !== undefined) {
+      // Zero answers recorded yet: discard any buffered questions and start a fresh deck
+      // from offset=0 without revision (only requests that sent revision get 409, so this cannot loop).
+      if (sessionNow.answers.length === 0 && req.revision !== undefined) {
+        noticeState.value = {code: 'revision-changed'};
         randomDeck = {seed: generateSeed(), nextOffset: 0};
-        activeSession.value = {...sessionNow, deck: null, updatedAt: now().toISOString()};
+        consecutiveEmptyPages = 0;
+        const restartedSession: QuizSessionData = {
+          ...sessionNow,
+          deck: null,
+          questions: [],
+          answers: [],
+          currentIndex: 0,
+          revealed: false,
+          updatedAt: now().toISOString(),
+        };
+        activeSession.value = restartedSession;
+        storage.clearSession();
+        if (phaseState.value !== 'loading') {
+          phaseState.value = 'loading';
+          isPrefetchingState.value = false;
+        }
         return 'continue';
       }
+      noticeState.value =
+        sessionNow.answers.length > 0
+          ? {code: 'revision-changed-mid-round'}
+          : {code: 'revision-changed'};
       roundCappedState.value = true;
       if (randomDeck) {
         randomDeck = {...randomDeck, nextOffset: null};
@@ -729,6 +825,15 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     }
 
     if (result.kind === 'aborted') {
+      if (phaseState.value === 'loading') {
+        errorState.value = {
+          code: 'network',
+          message: keyedMessage('quiz.error.network'),
+        };
+        phaseState.value = 'error';
+      } else {
+        prefetchPausedAfterError = true;
+      }
       return 'stop';
     }
 
@@ -954,6 +1059,9 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
   }
 
   function startRetryRound(): boolean {
+    if (phaseState.value !== 'summary') {
+      return false;
+    }
     const wrongQuestions = lastWrongQuestionsState.value;
     if (wrongQuestions.length === 0) {
       return false;
@@ -1016,6 +1124,18 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     }
     if (!question.options.some((opt) => opt.id === optionId)) {
       return false;
+    }
+
+    // Cross-tab guard: before recording an answer, verify the persisted session still matches.
+    if (storage.storageMode.value === 'persistent') {
+      const fresh = storage.reloadSession();
+      if (
+        (fresh.status === 'ok' || fresh.status === 'future-version') &&
+        hasPersistedSessionChanged(current, fresh.session)
+      ) {
+        stopForExternalSessionChange();
+        return false;
+      }
     }
 
     const ts = now().toISOString();
@@ -1118,6 +1238,22 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     phaseState.value = 'idle';
   }
 
+  function reset(): void {
+    resetInFlightControl();
+    activeSession.value = null;
+    randomDeck = null;
+    roundCappedState.value = false;
+    consecutiveEmptyPages = 0;
+    reviewUnavailable = [];
+    noticeState.value = null;
+    errorState.value = null;
+    lastSummaryState.value = null;
+    lastWrongQuestionsState.value = [];
+    lastRoundSize = null;
+    lastDatasetVersion = undefined;
+    phaseState.value = 'idle';
+  }
+
   async function resume(): Promise<void> {
     const stored = storage.session.value;
     if (!stored) {
@@ -1152,6 +1288,15 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
 
     activeSession.value = restored;
 
+    if (
+      restored.questions.length > 0 &&
+      restored.answers.length >= restored.questions.length &&
+      !canFetchMore(restored)
+    ) {
+      settleCompletedSession(restored);
+      return;
+    }
+
     if (restored.currentIndex < restored.questions.length) {
       phaseState.value = restored.revealed ? 'revealed' : 'answering';
       kickPump(epoch);
@@ -1169,6 +1314,10 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
 
   function dispose(): void {
     resetInFlightControl();
+    if (storageListenerAttached && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('storage', handleStorageEvent);
+      storageListenerAttached = false;
+    }
   }
 
   if (getCurrentScope()) {
@@ -1262,7 +1411,9 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     error: computed(() => errorState.value),
     lastSummary: computed(() => lastSummaryState.value),
     lastWrongQuestions: computed(() => lastWrongQuestionsState.value),
-    canRetryWrong: computed(() => lastWrongQuestionsState.value.length > 0),
+    canRetryWrong: computed(
+      () => phaseState.value === 'summary' && lastWrongQuestionsState.value.length > 0,
+    ),
     isPrefetching: computed(() => isPrefetchingState.value),
     startRandomRound,
     startReviewRound,
@@ -1271,6 +1422,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     next,
     retry,
     abandon,
+    reset,
     resume,
     dispose,
   };

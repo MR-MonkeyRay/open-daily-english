@@ -33,6 +33,34 @@
       <span>{{ storageNoticeText }}</span>
     </div>
 
+    <!-- Two-step confirmation before starting practice when an unfinished round exists -->
+    <div
+      v-if="pendingPracticeWords && unfinishedRoundInfo"
+      class="quiz-confirm-box quiz-practice-confirm-box"
+      role="region"
+      :aria-label="practiceConfirmPromptText"
+      @keydown.esc.stop.prevent="cancelPracticeConfirm"
+    >
+      <p class="quiz-confirm-prompt">{{ practiceConfirmPromptText }}</p>
+      <div class="quiz-confirm-actions">
+        <button
+          ref="practiceConfirmBtnRef"
+          type="button"
+          class="btn btn-danger quiz-practice-confirm-submit-btn"
+          @click="confirmStartPractice"
+        >
+          {{ t('quiz.wrongBook.confirmPracticeBtn') }}
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost quiz-practice-confirm-cancel-btn"
+          @click="cancelPracticeConfirm"
+        >
+          {{ t('quiz.wrongBook.cancelBtn') }}
+        </button>
+      </div>
+    </div>
+
     <!-- Start / Active Quiz sub-tab -->
     <template v-if="props.tab === 'start'">
       <!-- Engine notice (exhausted deck, 409 revision change, empty-pages limit, unavailable review words) -->
@@ -67,6 +95,13 @@
           <AppIcon name="graduation-cap" :size="20" class="empty-state-icon" />
         </span>
         <p class="empty-state-text">{{ t('quiz.arena.loadingText') }}</p>
+        <button
+          type="button"
+          class="btn btn-ghost quiz-loading-abandon-btn"
+          @click="onAbandon"
+        >
+          {{ t('quiz.arena.loadingAbandonBtn') }}
+        </button>
       </div>
 
       <!-- Error state with Retry -->
@@ -114,6 +149,7 @@
         :expanded-option-ids="expandedOptionIds"
         :is-last-question="isLastQuestion"
         :focus-prompt-token="focusPromptToken"
+        :shortcuts-disabled="pendingPracticeWords !== null"
         @answer="onAnswer"
         @next="onNext"
         @toggle-option="onToggleOption"
@@ -177,7 +213,8 @@ const expansionCacheByEngine = new WeakMap<QuizSessionController, ExpansionCache
 <script setup lang="ts">
 import '../styles/quiz.css';
 
-import {computed, ref, shallowRef, toRaw, watch} from 'vue';
+import {computed, nextTick, ref, shallowRef, toRaw, watch} from 'vue';
+import {formatInteger} from '../composables/format';
 import {useI18n, type MessageKey} from '../composables/i18n';
 import {selectPracticeWords} from '../composables/quiz_format';
 import {useQuizSession} from '../composables/quiz_session';
@@ -224,10 +261,66 @@ const engineCacheKey = toRaw(engine);
 
 const focusPromptToken = ref<number>(0);
 const expandedOptionIds = shallowRef<ReadonlySet<number>>(new Set());
+const pendingPracticeWords = ref<string[] | null>(null);
+const practiceConfirmBtnRef = ref<HTMLButtonElement | null>(null);
+let practiceConfirmReturnFocus: HTMLElement | null = null;
 
 const hasActiveWrongWords = computed<boolean>(() =>
   Object.values(storage.wrongBook.value.entries).some((entry) => entry.status === 'active'),
 );
+
+const unfinishedRoundInfo = computed<{answered: number; total: number} | null>(() => {
+  const active = engine.session.value;
+  if (
+    active &&
+    (engine.phase.value === 'loading' ||
+      engine.phase.value === 'answering' ||
+      engine.phase.value === 'revealed' ||
+      engine.phase.value === 'error')
+  ) {
+    const p = engine.progress.value;
+    return {
+      answered: p.answered,
+      total: Math.max(p.total, p.loaded, p.answered),
+    };
+  }
+  const resumable = engine.resumableSession.value;
+  if (resumable) {
+    let total: number;
+    if (resumable.source === 'review') {
+      total = resumable.questions.length + resumable.pendingReviewWords.length;
+    } else if (resumable.source === 'random') {
+      total =
+        resumable.deck !== null && resumable.deck.nextOffset !== null
+          ? resumable.roundSize
+          : Math.max(resumable.questions.length, resumable.answers.length);
+    } else {
+      total = resumable.questions.length;
+    }
+    return {
+      answered: resumable.answers.length,
+      total: Math.max(total, resumable.answers.length),
+    };
+  }
+  return null;
+});
+
+const practiceConfirmPromptText = computed<string>(() => {
+  const info = unfinishedRoundInfo.value;
+  if (!info) {
+    return '';
+  }
+  return t('quiz.wrongBook.confirmPracticePrompt', {
+    answered: formatInteger(info.answered, locale.value),
+    total: formatInteger(info.total, locale.value),
+  });
+});
+
+watch(unfinishedRoundInfo, (info) => {
+  if (!info && pendingPracticeWords.value !== null) {
+    pendingPracticeWords.value = null;
+  }
+});
 
 const activeQuestionKey = computed<string>(() => {
   const s = engine.session.value;
@@ -291,6 +384,12 @@ const sessionNoticeText = computed<string>(() => {
   }
   if (notice.code === 'revision-changed') {
     return t('quiz.notice.revisionChanged');
+  }
+  if (notice.code === 'revision-changed-mid-round') {
+    return t('quiz.notice.revisionChangedMidRound');
+  }
+  if (notice.code === 'session-changed-externally') {
+    return t('quiz.notice.sessionChangedExternally');
   }
   if (notice.code === 'empty-pages-limit') {
     return t('quiz.notice.emptyPagesLimit');
@@ -361,15 +460,62 @@ function onStartRetryRound(): void {
   engine.startRetryRound();
 }
 
-function onStartPracticeWords(words: string[]): void {
+function beginPracticeWords(words: string[]): void {
   if (words.length === 0) {
     return;
   }
+  pendingPracticeWords.value = null;
+  practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (props.tab !== 'start') {
     emit('tab-change', 'start');
   }
   void engine.startReviewRound(words);
+}
+
+function onStartPracticeWords(words: string[]): void {
+  if (words.length === 0) {
+    return;
+  }
+  if (unfinishedRoundInfo.value) {
+    practiceConfirmReturnFocus =
+      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    pendingPracticeWords.value = [...words];
+    void nextTick(() => {
+      practiceConfirmBtnRef.value?.focus();
+    });
+    return;
+  }
+  beginPracticeWords(words);
+}
+
+function confirmStartPractice(): void {
+  const words = pendingPracticeWords.value;
+  if (!words || words.length === 0) {
+    pendingPracticeWords.value = null;
+    return;
+  }
+  pendingPracticeWords.value = null;
+  practiceConfirmReturnFocus = null;
+  expansionCacheByEngine.delete(engineCacheKey);
+  engine.abandon();
+  if (props.tab !== 'start') {
+    emit('tab-change', 'start');
+  }
+  void engine.startReviewRound(words);
+}
+
+function cancelPracticeConfirm(): void {
+  pendingPracticeWords.value = null;
+  const returnEl = practiceConfirmReturnFocus;
+  practiceConfirmReturnFocus = null;
+  void nextTick(() => {
+    if (returnEl && returnEl.isConnected) {
+      returnEl.focus();
+    }
+  });
 }
 
 function onPracticeWrongBookFromSummary(): void {
@@ -401,8 +547,10 @@ function onClearHistory(): QuizClearResult {
 }
 
 function onClearAllData(): QuizClearResult {
+  pendingPracticeWords.value = null;
+  practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
-  engine.abandon();
+  engine.reset();
   return storage.clearAllData();
 }
 
@@ -424,6 +572,8 @@ function onRetry(): void {
 }
 
 function onAbandon(): void {
+  pendingPracticeWords.value = null;
+  practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   engine.abandon();
 }

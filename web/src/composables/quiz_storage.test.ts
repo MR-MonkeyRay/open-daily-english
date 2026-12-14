@@ -217,7 +217,10 @@ describe('quiz_storage', () => {
       const sampleSession = makeSampleSession();
       store.saveSession(sampleSession);
       store.recordWrong(makeWrongSnapshot('harbor'));
-      expect(store.completeSession(makeCompleteInput('round-1'))).toBe(true);
+      expect(store.completeSession(makeCompleteInput('round-1'))).toEqual({
+        recorded: true,
+        persisted: true,
+      });
 
       // Verify persisted envelope structure for all 4 keys.
       for (const key of Object.values(QUIZ_STORAGE_KEYS)) {
@@ -502,7 +505,7 @@ describe('quiz_storage', () => {
       expect(sanitizedRandom!.answers[0]!.correct).toBe(false);
       expect(sanitizedRandom!.answers[1]!.correct).toBe(true);
 
-      // Review fixture session also sanitizes pendingReviewWords using shared headword policy.
+      // Review fixture session drops invalid pendingReviewWords while keeping valid verbatim words.
       const reviewSession = makeSampleSession({
         source: 'review',
         deck: null,
@@ -514,7 +517,6 @@ describe('quiz_storage', () => {
           'Xerox',
           '',
           '   ',
-          'Xerox',
           '\uD800',
           'bad\uDC00',
           '😀'.repeat(128),
@@ -530,6 +532,68 @@ describe('quiz_storage', () => {
         '😀'.repeat(128),
         'the',
       ]);
+
+      // Inconsistent saved sessions are rejected cleanly as null (no crash, no resume card).
+      // 1. questions.length + pendingReviewWords.length > roundSize.
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            source: 'review',
+            deck: null,
+            roundSize: 10,
+            questions: [reviewQuestion],
+            answers: [],
+            currentIndex: 0,
+            revealed: false,
+            pendingReviewWords: Array.from({length: 10}, (_, i) => `extra-${i}`),
+          }),
+        ),
+      ).toBeNull();
+
+      // 2. Duplicate prompt headword across loaded questions.
+      const dupQuestionCopy: QuizSessionQuestion = JSON.parse(
+        JSON.stringify(randomQuestions[0]),
+      ) as QuizSessionQuestion;
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            questions: [randomQuestions[0]!, dupQuestionCopy],
+            answers: [],
+            currentIndex: 0,
+            revealed: false,
+          }),
+        ),
+      ).toBeNull();
+
+      // 3. Repeated pendingReviewWords.
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            source: 'review',
+            deck: null,
+            questions: [reviewQuestion],
+            answers: [],
+            currentIndex: 0,
+            revealed: false,
+            pendingReviewWords: ['Xerox', 'Xerox'],
+          }),
+        ),
+      ).toBeNull();
+
+      // 4. pendingReviewWords overlaps a loaded question's prompt word.
+      expect(
+        sanitizeQuizSession(
+          makeSampleSession({
+            source: 'review',
+            deck: null,
+            questions: [reviewQuestion],
+            answers: [],
+            currentIndex: 0,
+            revealed: false,
+            pendingReviewWords: [reviewQuestion.prompt.word, 'the'],
+          }),
+        ),
+      ).toBeNull();
 
       // Question invariant tamper checks on stored sessions.
       const cloneRandomQ = (): QuizSessionQuestion =>
@@ -807,9 +871,15 @@ describe('quiz_storage', () => {
 
       // Two controllers each settle a different history round -> both survive.
       clock.advanceMs(1000);
-      expect(tabA.completeSession(makeCompleteInput('round-tab-a'))).toBe(true);
+      expect(tabA.completeSession(makeCompleteInput('round-tab-a'))).toEqual({
+        recorded: true,
+        persisted: true,
+      });
       clock.advanceMs(1000);
-      expect(tabB.completeSession(makeCompleteInput('round-tab-b'))).toBe(true);
+      expect(tabB.completeSession(makeCompleteInput('round-tab-b'))).toEqual({
+        recorded: true,
+        persisted: true,
+      });
 
       expect(tabB.history.value.aggregates.totalSessions).toBe(2);
       expect(tabB.history.value.recentSessions.map((s) => s.sessionId)).toEqual([
@@ -1146,10 +1216,10 @@ describe('quiz_storage', () => {
       let current = new Date(startDate.getTime());
       const store = createQuizStorage({now: () => new Date(current.getTime())});
 
-      // Duplicate sessionId settlement is ignored.
+      // Duplicate sessionId settlement is ignored (already durably persisted).
       const firstInput = makeCompleteInput('sess-dup');
-      expect(store.completeSession(firstInput)).toBe(true);
-      expect(store.completeSession(firstInput)).toBe(false);
+      expect(store.completeSession(firstInput)).toEqual({recorded: true, persisted: true});
+      expect(store.completeSession(firstInput)).toEqual({recorded: false, persisted: true});
       expect(store.history.value.aggregates.totalSessions).toBe(1);
       expect(store.history.value.aggregates.totalAnswered).toBe(3);
       expect(store.history.value.aggregates.totalCorrect).toBe(2);
@@ -1161,7 +1231,10 @@ describe('quiz_storage', () => {
       // Add 105 more sessions across 105 consecutive local days (total 106 sessions, 106 days).
       for (let day = 1; day <= 105; day += 1) {
         current = new Date(2026, 0, 1 + day, 12, 0, 0);
-        expect(store.completeSession(makeCompleteInput(`sess-${day}`))).toBe(true);
+        expect(store.completeSession(makeCompleteInput(`sess-${day}`))).toEqual({
+          recorded: true,
+          persisted: true,
+        });
       }
 
       expect(store.history.value.aggregates.totalSessions).toBe(106);
@@ -1281,6 +1354,19 @@ describe('quiz_storage', () => {
       for (const key of Object.values(QUIZ_STORAGE_KEYS)) {
         expect(window.localStorage.getItem(key)).toBeNull();
       }
+    });
+
+    it('reports persisted=false from completeSession when writing history fails', () => {
+      const store = createQuizStorage();
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      });
+
+      const outcome = store.completeSession(makeCompleteInput('sess-write-fail'));
+      expect(outcome).toEqual({recorded: true, persisted: false});
+      expect(store.storageMode.value).toBe('memory');
+      expect(store.storageReason.value).toBe('write-failed');
+      setSpy.mockRestore();
     });
   });
 });

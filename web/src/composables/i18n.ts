@@ -517,6 +517,7 @@ const MESSAGES = {
     'quiz.arena.correctCount': '答对 {count}',
     'quiz.arena.progressBarAria': '测验进度：第 {current} 题，共 {total} 题',
     'quiz.arena.loadingText': '正在准备题目…',
+    'quiz.arena.loadingAbandonBtn': '放弃',
     'quiz.arena.promptEnZhHint': '选择最贴切的中文释义',
     'quiz.arena.promptZhEnHint': '选择对应的英文单词',
     'quiz.arena.optionsAria': '题目选项',
@@ -555,6 +556,8 @@ const MESSAGES = {
     'quiz.wrongBook.sortRecent': '最近答错',
     'quiz.wrongBook.sortFrequent': '答错最多',
     'quiz.wrongBook.practiceBtn': '错题专练',
+    'quiz.wrongBook.confirmPracticePrompt': '开始错题专练会放弃未完成的测验（已答 {answered}/{total} 题）。',
+    'quiz.wrongBook.confirmPracticeBtn': '放弃并开始专练',
     'quiz.wrongBook.clearMasteredBtn': '清除已掌握',
     'quiz.wrongBook.statusActive': '待巩固',
     'quiz.wrongBook.statusMastered': '已掌握',
@@ -616,6 +619,8 @@ const MESSAGES = {
     'quiz.clear.all.failed': '清除全部测验数据失败，本地存储无法删除。',
     'quiz.notice.deckExhausted': '当前难度词库已全部抽完，下一轮将重新洗牌。',
     'quiz.notice.revisionChanged': '词库数据已更新，已切换为新的随机顺序。',
+    'quiz.notice.revisionChangedMidRound': '词库数据已更新，本轮将在已加载的题目答完后结束。',
+    'quiz.notice.sessionChangedExternally': '这轮测验已在其他标签页中更新或清除。',
     'quiz.notice.emptyPagesLimit': '当前难度连续多页无可用题目，本轮已提前结束。',
     'quiz.notice.reviewUnavailable': '以下单词暂无法出题，仍保留在错题本中：{items}',
     'quiz.unavailable.word_not_found': '词库未收录',
@@ -1152,6 +1157,7 @@ const MESSAGES = {
     'quiz.arena.correctCount': '{count} correct',
     'quiz.arena.progressBarAria': 'Quiz progress: question {current} of {total}',
     'quiz.arena.loadingText': 'Preparing questions…',
+    'quiz.arena.loadingAbandonBtn': 'Abandon',
     'quiz.arena.promptEnZhHint': 'Choose the matching Chinese meaning',
     'quiz.arena.promptZhEnHint': 'Choose the matching English word',
     'quiz.arena.optionsAria': 'Answer choices',
@@ -1190,6 +1196,8 @@ const MESSAGES = {
     'quiz.wrongBook.sortRecent': 'Recently missed',
     'quiz.wrongBook.sortFrequent': 'Most missed',
     'quiz.wrongBook.practiceBtn': 'Practice',
+    'quiz.wrongBook.confirmPracticePrompt': 'Starting wrong-book practice will discard your unfinished round ({answered} of {total} answered).',
+    'quiz.wrongBook.confirmPracticeBtn': 'Discard & start practice',
     'quiz.wrongBook.clearMasteredBtn': 'Clear mastered',
     'quiz.wrongBook.statusActive': 'Active',
     'quiz.wrongBook.statusMastered': 'Mastered',
@@ -1251,6 +1259,8 @@ const MESSAGES = {
     'quiz.clear.all.failed': 'Could not remove quiz data from local storage.',
     'quiz.notice.deckExhausted': 'You have finished this difficulty deck. The next round will reshuffle.',
     'quiz.notice.revisionChanged': 'The dataset was updated, so a fresh shuffle is now used.',
+    'quiz.notice.revisionChangedMidRound': 'The dataset was updated, so this round ends after the questions already loaded.',
+    'quiz.notice.sessionChangedExternally': 'This round was updated or cleared in another tab.',
     'quiz.notice.emptyPagesLimit': 'Not enough eligible questions were found, so this round ended early.',
     'quiz.notice.reviewUnavailable': 'Skipped words (kept in your wrong book): {items}',
     'quiz.unavailable.word_not_found': 'not found in dictionary',
@@ -1400,7 +1410,7 @@ export function translate(
   let text: string = table[key] ?? MESSAGES['zh-CN'][key] ?? key;
   if (params) {
     for (const [k, v] of Object.entries(params)) {
-      text = text.replaceAll(`{${k}}`, String(v));
+      text = text.replaceAll(`{${k}}`, () => String(v));
     }
   }
   return text;

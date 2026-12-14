@@ -541,6 +541,78 @@ describe('F7 Quiz panels', () => {
       expect(senses[1]!.find('.sense-en').text()).toBe('attract and fix');
       wrapper.unmount();
     });
+
+    it('keeps sensible keyboard focus after mark-mastered and restore-active move rows out of the active filter', async () => {
+      const entries: Record<string, WrongBookEntry> = {
+        alpha: makeWrongEntry({
+          word: 'alpha',
+          status: 'active',
+          lastWrongAt: '2026-12-14T10:00:00.000Z',
+        }),
+        beta: makeWrongEntry({
+          word: 'beta',
+          status: 'active',
+          lastWrongAt: '2026-12-13T10:00:00.000Z',
+        }),
+      };
+
+      const wrapper = mount(QuizWrongBook, {
+        attachTo: document.body,
+        props: {
+          wrongBook: {entries: {...entries}},
+          roundSize: 10,
+          onClearMastered: () => 'ok',
+          onMarkMastered: (word: string) => {
+            entries[word] = {...entries[word]!, status: 'mastered'};
+            void wrapper.setProps({wrongBook: {entries: {...entries}}});
+          },
+          onRestoreActive: (word: string) => {
+            entries[word] = {...entries[word]!, status: 'active'};
+            void wrapper.setProps({wrongBook: {entries: {...entries}}});
+          },
+        },
+      });
+
+      try {
+        // 1. Mark 'alpha' mastered while filtered to 'active' -> focus moves to neighbour 'beta' link.
+        const alphaBtn = wrapper.find('.quiz-wrongbook-item[data-entry-word="alpha"] .quiz-wrongbook-master-btn');
+        (alphaBtn.element as HTMLElement).focus();
+        await alphaBtn.trigger('click');
+        await nextTick();
+        await nextTick();
+        expect(document.activeElement).toBe(
+          wrapper.find('.quiz-wrongbook-item[data-entry-word="beta"] .quiz-wrongbook-word-link').element,
+        );
+
+        // 2. Mark the last active word 'beta' mastered -> focus moves to the empty-filter state card.
+        await wrapper.find('.quiz-wrongbook-item[data-entry-word="beta"] .quiz-wrongbook-master-btn').trigger('click');
+        await nextTick();
+        await nextTick();
+        expect(document.activeElement).toBe(wrapper.find('.quiz-wrongbook-empty-filter').element);
+
+        // 3. Switch to 'mastered' and restore 'alpha' -> focus moves to neighbour 'beta'.
+        await wrapper.find('.quiz-filter-btn[data-filter="mastered"]').trigger('click');
+        await nextTick();
+        await wrapper.find('.quiz-wrongbook-item[data-entry-word="alpha"] .quiz-wrongbook-restore-btn').trigger('click');
+        await nextTick();
+        await nextTick();
+        expect(document.activeElement).toBe(
+          wrapper.find('.quiz-wrongbook-item[data-entry-word="beta"] .quiz-wrongbook-word-link').element,
+        );
+
+        // 4. Switch to 'all' and restore 'beta' -> row stays rendered, focus moves to its swapped mark-mastered button.
+        await wrapper.find('.quiz-filter-btn[data-filter="all"]').trigger('click');
+        await nextTick();
+        await wrapper.find('.quiz-wrongbook-item[data-entry-word="beta"] .quiz-wrongbook-restore-btn').trigger('click');
+        await nextTick();
+        await nextTick();
+        expect(document.activeElement).toBe(
+          wrapper.find('.quiz-wrongbook-item[data-entry-word="beta"] .quiz-wrongbook-master-btn').element,
+        );
+      } finally {
+        wrapper.unmount();
+      }
+    });
   });
 
   describe('QuizHistoryPanel.vue', () => {
@@ -915,6 +987,65 @@ describe('F7 Quiz panels', () => {
       await wrapper.find('.quiz-history-empty-cta').trigger('click');
       expect(wrapper.emitted('go-to-start')).toHaveLength(1);
       wrapper.unmount();
+    });
+
+    it('refreshes the 90-day calendar window at local midnight, on visibilitychange to visible, and when history changes, and clears timer on unmount', async () => {
+      vi.useFakeTimers();
+      try {
+        // Start 2 seconds before local midnight on 2026-12-14.
+        vi.setSystemTime(new Date(2026, 11, 14, 23, 59, 58));
+
+        const wrapper = mount(QuizHistoryPanel, {
+          props: {
+            history: makeFixtureHistory(),
+            onClearHistory: () => 'ok',
+            onClearAllData: () => 'ok',
+          },
+        });
+
+        const getLastTickDate = () => {
+          const ticks = wrapper.findAll('text.quiz-trend-axis-label[data-date]');
+          return ticks[ticks.length - 1]?.attributes('data-date');
+        };
+        expect(getLastTickDate()).toBe('2026-12-14');
+
+        // 1. Midnight timer advances the 90-day window automatically to 2026-12-15.
+        await vi.advanceTimersByTimeAsync(2500);
+        await nextTick();
+        expect(getLastTickDate()).toBe('2026-12-15');
+
+        // 2. visibilitychange to visible refreshes immediately when wall clock moved to 2026-12-16.
+        vi.setSystemTime(new Date(2026, 11, 16, 8, 0, 0));
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value: 'visible',
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+        await nextTick();
+        expect(getLastTickDate()).toBe('2026-12-16');
+
+        // 3. History prop change refreshes immediately when wall clock moved to 2026-12-17.
+        vi.setSystemTime(new Date(2026, 11, 17, 9, 0, 0));
+        await wrapper.setProps({
+          history: {
+            ...makeFixtureHistory(),
+            dailyTrend: [
+              ...makeFixtureHistory().dailyTrend,
+              {date: '2026-12-17', sessions: 1, answered: 10, correct: 10},
+            ],
+          },
+        });
+        await nextTick();
+        expect(getLastTickDate()).toBe('2026-12-17');
+
+        // 4. Unmount clears the scheduled midnight timer and removes visibilitychange listener.
+        const removeDocSpy = vi.spyOn(document, 'removeEventListener');
+        wrapper.unmount();
+        expect(removeDocSpy).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

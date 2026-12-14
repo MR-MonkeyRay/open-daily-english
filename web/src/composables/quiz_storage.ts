@@ -46,10 +46,10 @@ import {
   isQuizCefrLevel,
   isQuizQuestion,
   isQuizWordDiff,
+  isValidQuizHeadword,
   isValidQuizRevision,
   QUIZ_MAX_OFFSET,
   QUIZ_SEED_RE,
-  sanitizeReviewWords,
 } from './quiz_validation';
 import {isValidIsoDate} from './today_edition';
 
@@ -434,11 +434,16 @@ export function sanitizeQuizSession(raw: unknown): QuizSessionData | null {
   }
 
   const questions: QuizSessionQuestion[] = [];
+  const seenQuestionWords = new Set<string>();
   for (const item of raw.questions) {
     const cleanQ = sanitizeSessionQuestion(item);
     if (!cleanQ) {
       return null;
     }
+    if (seenQuestionWords.has(cleanQ.prompt.word)) {
+      return null;
+    }
+    seenQuestionWords.add(cleanQ.prompt.word);
     questions.push(cleanQ);
   }
 
@@ -458,7 +463,22 @@ export function sanitizeQuizSession(raw: unknown): QuizSessionData | null {
     answers.push(cleanA);
   }
 
-  const pendingReviewWords = sanitizeReviewWords(raw.pendingReviewWords);
+  const pendingReviewWords: string[] = [];
+  const seenPendingWords = new Set<string>();
+  for (const item of raw.pendingReviewWords) {
+    if (!isValidQuizHeadword(item)) {
+      continue;
+    }
+    if (seenPendingWords.has(item) || seenQuestionWords.has(item)) {
+      return null;
+    }
+    seenPendingWords.add(item);
+    pendingReviewWords.push(item);
+  }
+
+  if (questions.length + pendingReviewWords.length > raw.roundSize) {
+    return null;
+  }
 
   if (questions.length === 0 && pendingReviewWords.length === 0) {
     return null;
@@ -1155,6 +1175,18 @@ export interface CreateQuizStorageOptions {
   storage?: Storage | null;
 }
 
+export interface CompleteSessionResult {
+  /** True when the session was newly added to history (false for duplicate `sessionId` or 0 outcomes). */
+  recorded: boolean;
+  /** True when history durably holds this session in backing storage (written now or already present). */
+  persisted: boolean;
+}
+
+export type ReloadSessionResult =
+  | {status: 'ok'; session: QuizSessionData | null}
+  | {status: 'future-version'; session: QuizSessionData | null}
+  | {status: 'unavailable'};
+
 export interface QuizStorageController {
   readonly storageMode: ComputedRef<QuizStorageMode>;
   readonly storageReason: ComputedRef<QuizStorageDegradeReason>;
@@ -1163,8 +1195,12 @@ export interface QuizStorageController {
   readonly wrongBook: ComputedRef<QuizWrongBookData>;
   readonly history: ComputedRef<QuizHistoryData>;
 
-  /** Re-reads all four keys from backing storage (prepared for future cross-tab sync). */
+  /** Re-reads all four keys from backing storage. */
   reload: () => void;
+  /** Re-reads only `ode-quiz-session` from backing storage without writing or clearing. */
+  reloadSession: () => ReloadSessionResult;
+  /** Checks whether a `StorageEvent.storageArea` refers to this store's backing `Storage`. */
+  matchesStorageArea: (area: Storage | null) => boolean;
 
   // Prefs & deck cursors
   updatePrefs: (patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize'>>) => void;
@@ -1183,7 +1219,7 @@ export interface QuizStorageController {
   deleteWrongWord: (word: string) => void;
 
   // History settlement
-  completeSession: (input: CompleteSessionInput) => boolean;
+  completeSession: (input: CompleteSessionInput) => CompleteSessionResult;
 
   // Tiered clearing
   clearMasteredWrongWords: () => QuizClearResult;
@@ -1378,6 +1414,36 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
       storageMode.value = 'persistent';
       storageReason.value = 'none';
     }
+  }
+
+  function reloadSession(): ReloadSessionResult {
+    const resolved = resolveBackingStorage(options.storage);
+    if (resolved.kind === 'none') {
+      return {status: 'ok', session: session.value};
+    }
+    if (resolved.kind === 'unavailable') {
+      enterMemory('unavailable');
+      return {status: 'unavailable'};
+    }
+    const fresh = readFreshKey(resolved.storage, 'session', sanitizeQuizSession, () => null);
+    if (fresh.status === 'unavailable') {
+      enterMemory('unavailable');
+      return {status: 'unavailable'};
+    }
+    session.value = fresh.value;
+    if (fresh.status === 'future-version') {
+      enterReadonly();
+      return {status: 'future-version', session: fresh.value};
+    }
+    return {status: 'ok', session: fresh.value};
+  }
+
+  function matchesStorageArea(area: Storage | null): boolean {
+    if (area === null) {
+      return true;
+    }
+    const resolved = resolveBackingStorage(options.storage);
+    return resolved.kind === 'available' && resolved.storage === area;
   }
 
   function writeKeyWithQuotaRecovery<T>(
@@ -1692,7 +1758,10 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     mutateWrongBook((current) => removeWrongWord(current, word));
   }
 
-  function completeSession(input: CompleteSessionInput): boolean {
+  function completeSession(input: CompleteSessionInput): CompleteSessionResult {
+    if (input.outcomes.length === 0) {
+      return {recorded: false, persisted: false};
+    }
     const result = mutatePersistedKey(
       'history',
       history,
@@ -1700,7 +1769,10 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
       createDefaultQuizHistory,
       (current) => recordCompletedSession(current, input, now),
     );
-    return result.changed;
+    return {
+      recorded: result.changed,
+      persisted: result.persisted,
+    };
   }
 
   function clearMastered(): QuizClearResult {
@@ -1798,6 +1870,8 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     wrongBook: computed(() => wrongBook.value),
     history: computed(() => history.value),
     reload,
+    reloadSession,
+    matchesStorageArea,
     updatePrefs,
     getDeckCursor: getDeckCursorForDiff,
     saveDeckCursor,

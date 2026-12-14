@@ -242,7 +242,7 @@
               v-if="entry.status === 'active'"
               type="button"
               class="btn btn-secondary btn-sm quiz-wrongbook-master-btn"
-              @click="emit('mark-mastered', entry.word)"
+              @click="onToggleStatus(entry.word, 'mastered')"
             >
               {{ t('quiz.wrongBook.markMasteredBtn') }}
             </button>
@@ -250,7 +250,7 @@
               v-else
               type="button"
               class="btn btn-secondary btn-sm quiz-wrongbook-restore-btn"
-              @click="emit('restore-active', entry.word)"
+              @click="onToggleStatus(entry.word, 'active')"
             >
               {{ t('quiz.wrongBook.restoreActiveBtn') }}
             </button>
@@ -484,18 +484,20 @@ function cancelDelete(word: string): void {
   });
 }
 
-function confirmDelete(word: string): void {
-  const currentList = filteredEntries.value;
-  const idx = currentList.findIndex((entry) => entry.word === word);
-  const nextFocusWord =
-    idx >= 0
-      ? (currentList[idx + 1]?.word ?? currentList[idx - 1]?.word ?? null)
-      : null;
-
-  pendingDeleteWord.value = null;
-  emit('delete-word', word);
-
+function restoreFocusAfterRowUpdate(
+  word: string,
+  nextFocusWord: string | null,
+  sameRowSelector?: string,
+): void {
   void nextTick(() => {
+    if (sameRowSelector) {
+      const sameItem = findEntryElement(word);
+      const sameTarget = sameItem?.querySelector<HTMLElement>(sameRowSelector);
+      if (sameTarget) {
+        sameTarget.focus();
+        return;
+      }
+    }
     if (nextFocusWord) {
       const nextItem = findEntryElement(nextFocusWord);
       const target = nextItem?.querySelector<HTMLElement>(
@@ -519,6 +521,39 @@ function confirmDelete(word: string): void {
     );
     activeFilterBtn?.focus();
   });
+}
+
+function getNeighborWord(word: string): string | null {
+  const currentList = filteredEntries.value;
+  const idx = currentList.findIndex((entry) => entry.word === word);
+  if (idx < 0) {
+    return null;
+  }
+  return currentList[idx + 1]?.word ?? currentList[idx - 1]?.word ?? null;
+}
+
+function onToggleStatus(word: string, nextStatus: 'active' | 'mastered'): void {
+  const nextFocusWord = getNeighborWord(word);
+  if (pendingDeleteWord.value === word) {
+    pendingDeleteWord.value = null;
+  }
+  if (nextStatus === 'mastered') {
+    emit('mark-mastered', word);
+  } else {
+    emit('restore-active', word);
+  }
+  restoreFocusAfterRowUpdate(
+    word,
+    nextFocusWord,
+    nextStatus === 'mastered' ? '.quiz-wrongbook-restore-btn' : '.quiz-wrongbook-master-btn',
+  );
+}
+
+function confirmDelete(word: string): void {
+  const nextFocusWord = getNeighborWord(word);
+  pendingDeleteWord.value = null;
+  emit('delete-word', word);
+  restoreFocusAfterRowUpdate(word, nextFocusWord);
 }
 
 function onWordLinkClick(event: MouseEvent, word: string): void {
