@@ -1,0 +1,160 @@
+{
+  "data": {
+    "questions": [
+      {
+        "prompt": {
+          "id": 10421,
+          "word": "harbor",
+          "pos": "n",
+          "diff": 3,
+          "cefr": "B1",
+          "cefr_source": "cefrj",
+          "ipa": {"uk": "/ˈhɑː.bə/", "us": "/ˈhɑːr.bɚ/"}
+        },
+        "options": [
+          {
+            "id": 22507,
+            "word": "meadow",
+            "label": "草地；牧场",
+            "label_pos": "n",
+            "label_sense_index": 0,
+            "diff": 3,
+            "cefr": "B1",
+            "cefr_source": "cefrj",
+            "ipa": {"uk": "/ˈmed.əʊ/", "us": "/ˈmed.oʊ/"},
+            "senses": [
+              {"pos": "n", "zh": "草地；牧场", "en": "a field covered in grass", "source": "ecdict"}
+            ]
+          },
+          {
+            "id": 10421,
+            "word": "harbor",
+            "label": "港口；港湾",
+            "label_pos": "n",
+            "label_sense_index": 0,
+            "diff": 3,
+            "cefr": "B1",
+            "cefr_source": "cefrj",
+            "ipa": {"uk": "/ˈhɑː.bə/", "us": "/ˈhɑːr.bɚ/"},
+            "senses": [
+              {"pos": "n", "zh": "港口；港湾", "en": "a sheltered area of water where ships can stay safely", "source": "ecdict"},
+              {"pos": "v", "zh": "庇护；怀有（想法）", "en": "to keep a thought or feeling in your mind for a long time", "source": "ecdict"}
+            ]
+          },
+          {
+            "id": 7316,
+            "word": "corridor",
+            "label": "走廊；通道",
+            "label_pos": "n",
+            "label_sense_index": 0,
+            "diff": 3,
+            "cefr": "B1",
+            "cefr_source": "cefrj",
+            "ipa": {"uk": "/ˈkɒr.ɪ.dɔː/", "us": "/ˈkɔːr.ə.dɚ/"},
+            "senses": [
+              {"pos": "n", "zh": "走廊；通道", "en": "a long passage in a building", "source": "ecdict"}
+            ]
+          },
+          {
+            "id": 24980,
+            "word": "orchard",
+            "label": "果园",
+            "label_pos": "n",
+            "label_sense_index": 0,
+            "diff": 3,
+            "cefr": "B1",
+            "cefr_source": "inferred",
+            "senses": [
+              {"pos": "n", "zh": "果园", "en": "a piece of land planted with fruit trees", "source": "ecdict"}
+            ]
+          }
+        ],
+        "answer_id": 10421
+      },
+      {
+        "prompt": {
+          "id": 28811,
+          "word": "reluctant",
+          "pos": "adj",
+          "diff": 3,
+          "cefr": "B1",
+          "cefr_source": "cefrj",
+          "ipa": {"uk": "/rɪˈlʌk.tənt/", "us": "/rɪˈlʌk.tənt/"}
+        },
+        "options": [
+          {
+            "id": 13950,
+            "word": "fragile",
+            "label": "易碎的；脆弱的",
+            "label_pos": "adj",
+            "label_sense_index": 0,
+            "diff": 3,
+            "cefr": "B1",
+            "cefr_source": "cefrj",
+            "ipa": {"uk": "/ˈfrædʒ.aɪl/", "us": "/ˈfrædʒ.əl/"},
+            "senses": [
+              {"pos": "adj", "zh": "易碎的；脆弱的", "en": "easily damaged or broken", "source": "ecdict"}
+            ]
+          },
+          {
+            "id": 14702,
+            "word": "generous",
+            "label": "慷慨的；大方的",
+            "label_pos": "adj",
+            "label_sense_index": 0,
+            "diff": 3,
+            "senses": [
+              {"pos": "adj", "zh": "慷慨的；大方的", "en": "willing to give money, help or time freely", "source": "ecdict"},
+              {"pos": "adj", "zh": "宽厚的；宽宏大量的", "source": "ecdict"}
+            ]
+          },
+          {
+            "id": 101,
+            "word": "abundant",
+            "label": "丰富的；充裕的",
+            "label_pos": "adj",
+            "label_sense_index": 0,
+            "diff": 3,
+            "cefr": "B1",
+            "cefr_source": "octanove",
+            "ipa": {"uk": "/əˈbʌn.dənt/", "us": "/əˈbʌn.dənt/"},
+            "senses": [
+              {"pos": "adj", "zh": "丰富的；充裕的", "en": "existing in large quantities", "source": "ecdict"}
+            ]
+          },
+          {
+            "id": 28811,
+            "word": "reluctant",
+            "label": "不情愿的；勉强的",
+            "label_pos": "adj",
+            "label_sense_index": 1,
+            "diff": 3,
+            "cefr": "B1",
+            "cefr_source": "cefrj",
+            "ipa": {"uk": "/rɪˈlʌk.tənt/", "us": "/rɪˈlʌk.tənt/"},
+            "senses": [
+              {"pos": "adj", "zh": "难驾驭的", "source": "ecdict"},
+              {"pos": "adj", "zh": "不情愿的；勉强的", "en": "not willing to do something", "source": "ecdict"}
+            ]
+          }
+        ],
+        "answer_id": 28811
+      }
+    ],
+    "page": {
+      "offset": 0,
+      "next_offset": 3,
+      "candidate_total": 1420,
+      "skipped": 1
+    }
+  },
+  "meta": {
+    "dataset_version": 42,
+    "server_date": "2026-12-14",
+    "server_timezone": "Asia/Shanghai",
+    "utc_offset": "+08:00",
+    "count": 2,
+    "revision": "q1.42",
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
+  }
+}
