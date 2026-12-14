@@ -131,7 +131,6 @@ export function useTodayEdition(
   let rolloverRefreshInFlight = false;
   let rolloverRefreshPending = false;
   let clockRefreshInFlight = false;
-  let serverClockVerified = false;
   let dailySeq = 0;
   let dailyAbort: AbortController | null = null;
   let pendingDailyDate: string | null = null;
@@ -169,19 +168,14 @@ export function useTodayEdition(
 
   const dailyErrorText = computed<string>(() => renderUiMessage(dailyError.value));
 
+  // A cached edition can report its own date as today until the live clock arrives.
+  function isConfirmedToday(date: string): boolean {
+    return rolloverDeadlineMs !== null && date === maxSelectableDate.value;
+  }
+
   function getUrlDateParam(): string | null {
-    if (pendingDailyDate !== null) {
-      return pendingDailyDate && pendingDailyDate !== maxSelectableDate.value
-        ? pendingDailyDate
-        : null;
-    }
-    if (!selectedDate.value) {
-      return null;
-    }
-    if (maxSelectableDate.value && selectedDate.value === maxSelectableDate.value) {
-      return null;
-    }
-    return selectedDate.value;
+    const date = lastDailyRequest.dateParam;
+    return date && !isConfirmedToday(date) ? date : null;
   }
 
   async function loadDailyHistory(
@@ -201,6 +195,7 @@ export function useTodayEdition(
         return;
       }
       if (Array.isArray(env.data)) {
+        applyServerClock(env.meta);
         historyEditions.value = env.data.map((item) => ({
           date: item.date,
           word: item.word?.word ?? '',
@@ -232,7 +227,6 @@ export function useTodayEdition(
       typeof meta.next_rollover_in_sec === 'number' &&
       Number.isFinite(meta.next_rollover_in_sec)
     ) {
-      serverClockVerified = true;
       const remaining = Math.max(1, Math.floor(meta.next_rollover_in_sec));
       rolloverDeadlineMs = Date.now() + remaining * 1000;
       rolloverRemainingSec.value = remaining;
@@ -275,6 +269,9 @@ export function useTodayEdition(
       }
       const env = (await resp.json()) as ApiEnvelope<DailyEdition>;
       applyServerClock(env.meta, {countdown: true});
+      if (isConfirmedToday(lastDailyRequest.dateParam)) {
+        syncDateQueryParam(null);
+      }
     } catch {
       // Retried on the next visibilitychange via rolloverRefreshPending.
     }
@@ -315,7 +312,7 @@ export function useTodayEdition(
       return;
     }
     // Point the URL at the requested date now, so a failed load still links to it.
-    syncDateQueryParam(dateParam && dateParam !== maxSelectableDate.value ? dateParam : null);
+    syncDateQueryParam(getUrlDateParam());
     const query = dateParam ? `?date=${encodeURIComponent(dateParam)}` : '';
     try {
       const resp = await fetch(`/api/v1/daily${query}`, {
@@ -361,11 +358,7 @@ export function useTodayEdition(
       dailyEdition.value = env.data;
       dailyFallbackFrom.value = env.meta.fallback_from_date ?? '';
       selectedDate.value = dateParam || env.data.date;
-      syncDateQueryParam(
-        !dateParam || (maxSelectableDate.value && dateParam === maxSelectableDate.value)
-          ? null
-          : dateParam,
-      );
+      syncDateQueryParam(getUrlDateParam());
       if (dateParam) {
         ensureServerClock();
       }
@@ -411,12 +404,9 @@ export function useTodayEdition(
       return;
     }
     activateToday(false);
-    const targetIsToday =
-      !targetDate ||
-      (Boolean(maxSelectableDate.value) && targetDate === maxSelectableDate.value);
+    const targetIsToday = !targetDate || isConfirmedToday(targetDate);
     const currentIsToday =
-      !isViewingHistoryDate.value &&
-      (!selectedDate.value || selectedDate.value === maxSelectableDate.value) &&
+      getUrlDateParam() === null &&
       dailyEdition.value !== null &&
       !dailyError.value &&
       pendingDailyDate === null;
@@ -461,12 +451,7 @@ export function useTodayEdition(
     onValidStep?.();
     dailyTransitionName.value = delta < 0 ? 'word-prev' : 'word-next';
     selectedDate.value = target;
-    if (maxSelectableDate.value && target === maxSelectableDate.value) {
-      syncDateQueryParam(null);
-      void loadDailyEdition('');
-    } else {
-      void loadDailyEdition(target);
-    }
+    void loadDailyEdition(isConfirmedToday(target) ? '' : target);
   }
 
   function selectHistoryDate(dateStr: string): void {
@@ -476,18 +461,12 @@ export function useTodayEdition(
       dailyTransitionName.value = 'card-fade';
     }
     selectedDate.value = dateStr;
-    if (maxSelectableDate.value && dateStr === maxSelectableDate.value) {
-      syncDateQueryParam(null);
-      void loadDailyEdition('');
-    } else {
-      void loadDailyEdition(dateStr);
-    }
+    void loadDailyEdition(isConfirmedToday(dateStr) ? '' : dateStr);
   }
 
   function resetToToday(): void {
     dailyTransitionName.value = 'word-next';
     selectedDate.value = maxSelectableDate.value;
-    syncDateQueryParam(null);
     void loadDailyEdition('');
   }
 
@@ -495,13 +474,8 @@ export function useTodayEdition(
     if (rolloverRefreshInFlight) {
       return;
     }
-    // Readers on today's edition move to the new day; readers browsing an older
-    // date keep their page and only get a fresh server clock and history list.
-    const followToday =
-      !selectedDate.value ||
-      (serverClockVerified &&
-        Boolean(maxSelectableDate.value) &&
-        selectedDate.value === maxSelectableDate.value);
+    // An undated request follows today even if the request or the clock check failed.
+    const followToday = getUrlDateParam() === null;
     rolloverDeadlineMs = null;
     rolloverRemainingSec.value = 0;
     rolloverRefreshInFlight = true;

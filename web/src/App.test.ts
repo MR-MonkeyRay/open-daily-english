@@ -1296,13 +1296,13 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
       wrapper.unmount();
 
-      // If /api/v1/meta and the initial clock check fail while viewing a historical date,
+      // If only the cached historical edition supplies a date and the initial clock check fails,
       // a subsequent visibilitychange retry must still refresh only the clock, not replace 2026-11-28 with today.
       let failClock = true;
       const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
       try {
         overrideFetch((url) => {
-          if (url.startsWith('/api/v1/meta')) {
+          if (url.startsWith('/api/v1/meta') || url.startsWith('/api/v1/daily/history')) {
             return new Response('unavailable', {status: 503});
           }
           if (url === '/api/v1/daily') {
@@ -1336,8 +1336,85 @@ describe('App.vue integration', () => {
         await flushPromises();
         expect(wStale.find('.headword').text()).toBe('pragmatic');
         expect(wStale.find('.edition-rollover').text()).toContain('24:00:00');
+        expect(window.location.search).toBe('?date=2026-11-28');
         wStale.unmount();
       } finally {
+        visibilitySpy.mockRestore();
+      }
+    });
+
+    it('opens yesterday from fresh history while the midnight clock refresh is still pending', async () => {
+      let resolveClock!: (resp: Response) => void;
+      const nextDay = {
+        data: {...MOCK_DAILY.data, date: '2026-11-30', word: {...MOCK_DAILY.data.word, word: 'ephemeral'}},
+        meta: {...MOCK_DAILY.meta, server_date: '2026-11-30', next_rollover_in_sec: 86400},
+      };
+      let todayCalls = 0;
+      overrideFetch((url, init) => {
+        if (url === '/api/v1/daily') {
+          todayCalls += 1;
+          if (todayCalls === 1) {
+            return jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 1}});
+          }
+          return new Promise<Response>((resolve) => {
+            resolveClock = resolve;
+          });
+        }
+        if (url.startsWith('/api/v1/daily/history') && init?.cache === 'no-cache') {
+          return jsonResponse({data: [nextDay.data, MOCK_DAILY.data], meta: nextDay.meta});
+        }
+        return undefined;
+      });
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const wrapper = mount(App);
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushPromises();
+
+      await wrapper.get('.edition-date-trigger').trigger('click');
+      const rows = wrapper.findAll('.edition-history-row');
+      expect(rows[0]!.get('.history-row-tag').text()).toBe('今日');
+      expect(rows[1]!.text()).toContain('11-29');
+      await rows[1]!.trigger('click');
+      await flushPromises();
+      expect(fetchedUrls()).toContain('/api/v1/daily?date=2026-11-29');
+      expect(window.location.search).toBe('?date=2026-11-29');
+
+      resolveClock(jsonResponse(nextDay));
+      await flushPromises();
+      expect(todayCalls).toBe(2);
+      expect(wrapper.get('.headword').text()).toBe('serendipity');
+      expect(wrapper.get('.edition-date-label').text()).toBe('2026年11月29日');
+      expect(window.location.search).toBe('?date=2026-11-29');
+      wrapper.unmount();
+    });
+
+    it('retries the card on visibilitychange after both the deep-link clock and back-to-today request fail', async () => {
+      const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      let todayCalls = 0;
+      overrideFetch((url) => {
+        if (url === '/api/v1/daily' && ++todayCalls <= 2) {
+          return jsonResponse({detail: 'Temporary outage'}, 503);
+        }
+        return undefined;
+      });
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const wrapper = mount(App);
+      try {
+        await flushPromises();
+        expect(wrapper.get('.headword').text()).toBe('pragmatic');
+        await wrapper.get('.edition-today-pill').trigger('click');
+        await flushPromises();
+        expect(wrapper.get('.alert-banner').text()).toContain('Temporary outage');
+        expect(wrapper.find('.headword').exists()).toBe(false);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await flushPromises();
+        expect(todayCalls).toBe(3);
+        expect(wrapper.find('.alert-banner').exists()).toBe(false);
+        expect(wrapper.get('.headword').text()).toBe('serendipity');
+        expect(window.location.search).toBe('');
+      } finally {
+        wrapper.unmount();
         visibilitySpy.mockRestore();
       }
     });
