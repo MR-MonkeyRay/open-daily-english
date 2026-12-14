@@ -102,9 +102,10 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onUnmounted, ref} from 'vue';
+import {computed} from 'vue';
 import {examTagLabel} from '../composables/exam_tags';
 import {useI18n, type MessageKey} from '../composables/i18n';
+import {useSpeech} from '../composables/speech';
 import type {CefrSource, ExampleSentence, LexicalWord} from '../types';
 import AppIcon from './AppIcon.vue';
 
@@ -131,10 +132,7 @@ const props = defineProps<{
 }>();
 
 const {t} = useI18n();
-const speakingAccent = ref<'en-GB' | 'en-US' | null>(null);
-let speakResetTimer: number | null = null;
-/** The utterance whose events may still update `speakingAccent`. */
-let activeUtterance: SpeechSynthesisUtterance | null = null;
+const {speakingAccent, speak: speakWord} = useSpeech();
 
 const isInferredCefr = computed<boolean>(
   () => props.word.cefr_source === 'inferred',
@@ -239,57 +237,4 @@ function formatFullAttribution(ex: ExampleSentence): string {
   }
   return parts.join(' · ');
 }
-
-function clearSpeakTimer(): void {
-  if (speakResetTimer !== null) {
-    window.clearTimeout(speakResetTimer);
-    speakResetTimer = null;
-  }
-}
-
-function speakWord(text: string, lang: 'en-GB' | 'en-US'): void {
-  if (
-    typeof window === 'undefined' ||
-    typeof window.speechSynthesis === 'undefined' ||
-    typeof SpeechSynthesisUtterance === 'undefined'
-  ) {
-    return;
-  }
-  clearSpeakTimer();
-  // cancel() fires `error`/`end` on the previous utterance asynchronously; the
-  // identity check below keeps those late events from clearing the new state.
-  activeUtterance = null;
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = lang;
-  utterance.rate = 0.92;
-  activeUtterance = utterance;
-  speakingAccent.value = lang;
-  const finish = (): void => {
-    if (activeUtterance !== utterance) {
-      return;
-    }
-    activeUtterance = null;
-    speakingAccent.value = null;
-    clearSpeakTimer();
-  };
-  utterance.onend = finish;
-  utterance.onerror = finish;
-  speakResetTimer = window.setTimeout(() => {
-    if (activeUtterance === utterance) {
-      speakingAccent.value = null;
-    }
-    speakResetTimer = null;
-  }, 2600);
-  window.speechSynthesis.speak(utterance);
-}
-
-onUnmounted(() => {
-  clearSpeakTimer();
-  // Stop reading a word whose card is no longer on screen.
-  if (activeUtterance !== null && typeof window !== 'undefined' && window.speechSynthesis) {
-    activeUtterance = null;
-    window.speechSynthesis.cancel();
-  }
-});
 </script>
