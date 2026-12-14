@@ -1,0 +1,952 @@
+/**
+ * @fileoverview Component tests for QuizView, QuizSetupPanel, QuizArena,
+ * QuizOptionDetail, QuizSummary, QuizWrongBook, and QuizHistoryPanel: setup &
+ * prefs persistence, EN->ZH and ZH->EN rendering, mouse & keyboard
+ * answering/reveal/expand/next/focus, input key guard, notices, errors & retry,
+ * resume card, storage degradation notices, word-link click interception,
+ * expansion survival across unmount, wrong-book practice handoff, and CSP.
+ */
+
+import {flushPromises, mount} from '@vue/test-utils';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {nextTick} from 'vue';
+import randomFixture from '../../../api/examples/quiz-random.json';
+import reviewFixture from '../../../api/examples/quiz-review.json';
+import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composables/i18n';
+import type {QuizApiResult} from '../composables/quiz_api';
+import {
+  createQuizSession,
+  type FetchQuizPageFn,
+  type FetchQuizReviewFn,
+} from '../composables/quiz_session';
+import {
+  createQuizStorage,
+  QUIZ_SCHEMA_VERSION,
+  QUIZ_STORAGE_KEYS,
+} from '../composables/quiz_storage';
+import {keyedMessage, rawMessage} from '../composables/ui_message';
+import type {
+  QuizEnvelope,
+  QuizMeta,
+  QuizOption,
+  QuizQuestion,
+  QuizRandomData,
+  QuizReviewData,
+} from '../quiz_types';
+import QuizView from './QuizView.vue';
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length(): number {
+      return map.size;
+    },
+    clear(): void {
+      map.clear();
+    },
+    getItem(key: string): string | null {
+      return map.has(key) ? (map.get(key) ?? null) : null;
+    },
+    key(index: number): string | null {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    removeItem(key: string): void {
+      map.delete(key);
+    },
+    setItem(key: string, value: string): void {
+      map.set(key, value);
+    },
+  };
+}
+
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function makeMeta(overrides: Partial<QuizMeta> = {}): QuizMeta {
+  return {
+    dataset_version: 42,
+    server_date: '2026-12-14',
+    server_timezone: 'Asia/Shanghai',
+    revision: 'q1.42',
+    ...overrides,
+  };
+}
+
+function makeLongLabelQuestion(): QuizQuestion {
+  const longLabel = '运气, 签, 抽签, 份额, 许多, 一堆, 命运, 场地';
+  const answerOpt: QuizOption = {
+    id: 5001,
+    word: 'lot',
+    label: longLabel,
+    label_pos: 'n',
+    label_sense_index: 1,
+    diff: 1,
+    cefr: 'A1',
+    cefr_source: 'cefrj',
+    ipa: {uk: '/lɒt/', us: '/lɑːt/'},
+    senses: [
+      {pos: 'pron', zh: '大量；许多', en: 'a large number or amount'},
+      {pos: 'n', zh: longLabel, en: 'a person’s luck or situation in life'},
+    ],
+  };
+  const d = (id: number, word: string, zh: string): QuizOption => ({
+    id,
+    word,
+    label: zh,
+    label_pos: 'n',
+    label_sense_index: 0,
+    diff: 1,
+    cefr: 'A1',
+    senses: [{pos: 'n', zh, en: `${word} definition`}],
+  });
+  return {
+    prompt: {
+      id: 5001,
+      word: 'lot',
+      pos: 'n',
+      diff: 1,
+      cefr: 'A1',
+      cefr_source: 'cefrj',
+      ipa: {uk: '/lɒt/', us: '/lɑːt/'},
+    },
+    options: [
+      d(5002, 'portion', '部分；一份'),
+      answerOpt,
+      d(5003, 'chance', '机会；可能性'),
+      d(5004, 'crowd', '人群；群众'),
+    ],
+    answer_id: 5001,
+  };
+}
+
+function makeRandomFixtureOk(): QuizApiResult<QuizRandomData> {
+  const f = cloneJson(randomFixture as unknown as QuizEnvelope<QuizRandomData>);
+  f.data.page.next_offset = null;
+  f.data.page.candidate_total = 2;
+  f.data.page.skipped = 0;
+  return {
+    kind: 'ok',
+    data: f.data,
+    meta: f.meta,
+  };
+}
+
+describe('QuizView.vue', () => {
+  beforeEach(() => {
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    Object.defineProperty(navigator, 'languages', {configurable: true, value: ['zh-CN']});
+    Object.defineProperty(navigator, 'language', {configurable: true, value: 'zh-CN'});
+    initLocalePreference();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    initLocalePreference();
+  });
+
+  it('completes setup -> start -> click & key answer -> reveal marks -> expand/collapse -> Enter next with prompt focus & CSP compliance', async () => {
+    const backend = createMemoryStorage();
+    const storage = createQuizStorage({storage: backend});
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk());
+    const engine = createQuizSession({
+      storage,
+      fetchPage,
+      now: () => new Date('2026-12-14T08:00:00.000Z'),
+      random: () => 0.1,
+    });
+
+    const wrapper = mount(QuizView, {
+      attachTo: document.body,
+      props: {tab: 'start', session: engine, storage},
+    });
+
+    try {
+      // 1. Setup panel persists difficulty, mode, and round size choices into storage prefs.
+      expect(wrapper.find('.quiz-setup-panel').exists()).toBe(true);
+      await wrapper.find('.quiz-diff-pill[data-quiz-diff="3"]').trigger('click');
+      await wrapper.find('.quiz-choice-pill[data-quiz-mode="en-zh"]').trigger('click');
+      await wrapper.find('.quiz-choice-pill[data-quiz-size="20"]').trigger('click');
+      expect(storage.prefs.value).toMatchObject({diff: 3, mode: 'en-zh', roundSize: 20});
+
+      // 2. Start random round -> renders EN->ZH prompt with US IPA first, then UK, pos, and CEFR pill.
+      await wrapper.find('.quiz-start-btn').trigger('click');
+      await flushPromises();
+
+      expect(wrapper.find('.quiz-prompt-word').text()).toBe('harbor');
+      expect(wrapper.find('.quiz-pos-tag').text()).toBe('n');
+      expect(wrapper.find('.meta-badge[data-cefr="B1"]').text()).toBe('B1');
+      const ipaRegions = wrapper.findAll('.quiz-prompt-card .ipa-region').map((el) => el.text());
+      expect(ipaRegions).toEqual(['US', 'UK']);
+
+      const optionBtns = wrapper.findAll('.quiz-option-btn');
+      expect(optionBtns).toHaveLength(4);
+      expect(optionBtns[0]!.text()).toContain('草地；牧场');
+      expect(optionBtns[0]!.find('.quiz-option-pos').text()).toBe('n');
+
+      // 3. Answer Q1 WRONG by clicking option 1 (meadow, id=22507; answer is harbor, id=10421).
+      await optionBtns[0]!.trigger('click');
+      await nextTick();
+
+      // Reveal marks: colour class + icon SVG + text label on both wrong pick and correct option.
+      const cards = wrapper.findAll('.quiz-option-card');
+      expect(cards[0]!.classes()).toContain('is-wrong');
+      expect(cards[0]!.find('.quiz-option-badge.is-wrong').text()).toContain('你的选择');
+      expect(cards[0]!.find('.quiz-option-badge.is-wrong svg').exists()).toBe(true);
+      expect(cards[1]!.classes()).toContain('is-correct');
+      expect(cards[1]!.find('.quiz-option-badge.is-correct').text()).toContain('正确答案');
+      expect(cards[1]!.find('.quiz-option-badge.is-correct svg').exists()).toBe(true);
+
+      // Live region announces the result politely.
+      const liveRegion = wrapper.find('.quiz-live-region');
+      expect(liveRegion.attributes('aria-live')).toBe('polite');
+      expect(liveRegion.text()).toContain('回答错误');
+      expect(liveRegion.text()).toContain('harbor');
+
+      // Correct option (idx 1) and wrong pick (idx 0) start expanded; distractors (idx 2, 3) start collapsed.
+      expect(cards[0]!.find('.quiz-option-detail').exists()).toBe(true);
+      expect(cards[1]!.find('.quiz-option-detail').exists()).toBe(true);
+      expect(cards[2]!.find('.quiz-option-detail').exists()).toBe(false);
+      expect(cards[3]!.find('.quiz-option-detail').exists()).toBe(false);
+
+      // Expanded detail lists all senses using .sense-list and highlights label_sense_index.
+      const harborDetail = cards[1]!.find('.quiz-option-detail');
+      expect(harborDetail.findAll('.sense-list .sense-item')).toHaveLength(2);
+      expect(harborDetail.findAll('.sense-item')[0]!.classes()).toContain('is-tested-sense');
+      expect(harborDetail.findAll('.sense-item')[0]!.find('.quiz-tested-sense-tag').text()).toBe(
+        '本题考察义项',
+      );
+      expect(harborDetail.findAll('.sense-item')[1]!.classes()).not.toContain('is-tested-sense');
+
+      // Keys 1-4 toggle expansion after reveal; click also toggles.
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '3', cancelable: true}));
+      await nextTick();
+      expect(wrapper.findAll('.quiz-option-card')[2]!.find('.quiz-option-detail').exists()).toBe(true);
+
+      await wrapper.findAll('.quiz-option-btn')[0]!.trigger('click');
+      await nextTick();
+      expect(wrapper.findAll('.quiz-option-card')[0]!.find('.quiz-option-detail').exists()).toBe(false);
+
+      // Strict CSP check: no inline style attributes anywhere in QuizView.
+      expect(wrapper.findAll('[style]')).toHaveLength(0);
+
+      // 4. Press Enter -> advances to Q2 ('reluctant') and moves focus to the new prompt heading.
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
+      await flushPromises();
+      await nextTick();
+
+      const promptEl = wrapper.find('.quiz-prompt-focus').element as HTMLElement;
+      expect(promptEl.textContent?.trim()).toBe('reluctant');
+      expect(document.activeElement).toBe(promptEl);
+
+      // 5. Answer Q2 CORRECT by pressing key '4' (reluctant is option index 3, label_sense_index=1).
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '4', cancelable: true}));
+      await nextTick();
+
+      const q2Cards = wrapper.findAll('.quiz-option-card');
+      expect(q2Cards[3]!.classes()).toContain('is-correct');
+      expect(q2Cards[3]!.find('.quiz-option-badge.is-correct').text()).toContain('回答正确');
+      // Only the correct option is expanded when answered right, and sense index 1 is highlighted!
+      expect(q2Cards[0]!.find('.quiz-option-detail').exists()).toBe(false);
+      expect(q2Cards[3]!.find('.quiz-option-detail').exists()).toBe(true);
+      const relSenses = q2Cards[3]!.findAll('.sense-item');
+      expect(relSenses).toHaveLength(2);
+      expect(relSenses[0]!.classes()).not.toContain('is-tested-sense');
+      expect(relSenses[1]!.classes()).toContain('is-tested-sense');
+      expect(wrapper.find('.quiz-live-region').text()).toContain('回答正确');
+
+      // 6. Press Enter after last question -> minimal summary with score + next round + retest wrong answers.
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
+      await flushPromises();
+      await nextTick();
+
+      expect(wrapper.find('.quiz-summary-card').exists()).toBe(true);
+      expect(wrapper.find('.quiz-summary-score').text()).toContain('1 / 2');
+      expect(wrapper.find('.quiz-summary-next-btn').exists()).toBe(true);
+      expect(wrapper.find('.quiz-summary-retry-wrong-btn').exists()).toBe(true);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('renders ZH->EN prompt with full long comma-list label and English option words', async () => {
+    const backend = createMemoryStorage();
+    const storage = createQuizStorage({storage: backend});
+    storage.updatePrefs({diff: 1, mode: 'zh-en', roundSize: 10});
+
+    const longQ = makeLongLabelQuestion();
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () => ({
+      kind: 'ok',
+      data: {
+        questions: [longQ],
+        page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+      },
+      meta: makeMeta({count: 1}),
+    }));
+    const engine = createQuizSession({storage, fetchPage});
+    await engine.startRandomRound();
+
+    const wrapper = mount(QuizView, {
+      props: {tab: 'start', session: engine, storage},
+    });
+
+    expect(wrapper.find('.quiz-prompt-zh').text()).toBe(
+      '运气, 签, 抽签, 份额, 许多, 一堆, 命运, 场地',
+    );
+    expect(wrapper.find('.quiz-pos-tag').text()).toBe('n');
+    expect(wrapper.findAll('.quiz-option-text').map((el) => el.text())).toEqual([
+      'portion',
+      'lot',
+      'chance',
+      'crowd',
+    ]);
+    // Options do not show label_pos chips in ZH->EN mode.
+    expect(wrapper.findAll('.quiz-option-pos')).toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  it('ignores keyboard shortcuts while typing in inputs/editable elements or when on another sub-tab', async () => {
+    const backend = createMemoryStorage();
+    const storage = createQuizStorage({storage: backend});
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk());
+    const engine = createQuizSession({storage, fetchPage});
+    await engine.startRandomRound();
+
+    const externalInput = document.createElement('input');
+    document.body.appendChild(externalInput);
+    const wrapper = mount(QuizView, {
+      attachTo: document.body,
+      props: {tab: 'start', session: engine, storage},
+    });
+
+    try {
+      // Typing '1' inside an <input> must NOT answer the question.
+      externalInput.dispatchEvent(new KeyboardEvent('keydown', {key: '1', bubbles: true, cancelable: true}));
+      await nextTick();
+      expect(engine.phase.value).toBe('answering');
+
+      // Switching to wrongbook sub-tab unmounts QuizArena so keys do not fire.
+      await wrapper.setProps({tab: 'wrongbook'});
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '1', cancelable: true}));
+      await nextTick();
+      expect(engine.phase.value).toBe('answering');
+
+      // Returning to start tab re-enables keyboard answering; Enter inside <input> after reveal is also ignored.
+      await wrapper.setProps({tab: 'start'});
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '2', cancelable: true}));
+      await nextTick();
+      expect(engine.phase.value).toBe('revealed');
+
+      externalInput.dispatchEvent(
+        new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}),
+      );
+      await nextTick();
+      expect(engine.phase.value).toBe('revealed');
+      expect(engine.progress.value.index).toBe(0);
+    } finally {
+      wrapper.unmount();
+      externalInput.remove();
+    }
+  });
+
+  it('maps every notice and error code in both locales and retries cleanly on Retry click', async () => {
+    const backend = createMemoryStorage();
+    const storage = createQuizStorage({storage: backend});
+    let pageCalls = 0;
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () => {
+      pageCalls += 1;
+      if (pageCalls === 1) {
+        return {kind: 'not-ready'};
+      }
+      if (pageCalls === 2) {
+        return {kind: 'rate-limited', retryAfter: '12', retryAfterSeconds: 12};
+      }
+      if (pageCalls === 3) {
+        return {kind: 'error', message: keyedMessage('quiz.error.network')};
+      }
+      if (pageCalls === 4) {
+        return {kind: 'error', status: 502, message: rawMessage('upstream unavailable')};
+      }
+      return makeRandomFixtureOk();
+    });
+
+    const fixtureReview = cloneJson(reviewFixture as unknown as QuizEnvelope<QuizReviewData>);
+    const fetchReview = vi.fn<FetchQuizReviewFn>(async () => ({
+      kind: 'ok',
+      data: fixtureReview.data,
+      meta: fixtureReview.meta,
+    }));
+
+    const engine = createQuizSession({storage, fetchPage, fetchReview});
+    const wrapper = mount(QuizView, {
+      props: {tab: 'start', session: engine, storage},
+    });
+
+    // 1. not-ready error -> Retry -> rate-limited -> Retry -> network -> Retry -> http-error -> Retry -> ok + deck-exhausted notice.
+    await engine.startRandomRound();
+    await nextTick();
+    expect(wrapper.find('.quiz-error-card[role="alert"]').text()).toContain('词库正在准备中');
+
+    await wrapper.find('.quiz-retry-btn').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.quiz-error-card').text()).toContain('12 秒');
+
+    setLocale('en');
+    await nextTick();
+    expect(wrapper.find('.quiz-error-card').text()).toContain('12s');
+
+    await wrapper.find('.quiz-retry-btn').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.quiz-error-card').text()).toContain("Can't reach the server");
+
+    await wrapper.find('.quiz-retry-btn').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.quiz-error-card').text()).toContain('upstream unavailable');
+
+    await wrapper.find('.quiz-retry-btn').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.quiz-arena').exists()).toBe(true);
+    expect(wrapper.find('.quiz-session-notice').text()).toContain('finished this difficulty deck');
+
+    // 2. review-unavailable notice lists words and localized reasons in both locales.
+    await engine.startReviewRound(['harbor', 'Xerox', 'zyzzyvas', 'the']);
+    await flushPromises();
+    const enNotice = wrapper.find('.quiz-session-notice').text();
+    expect(enNotice).toContain('Xerox (not in core quiz pool)');
+    expect(enNotice).toContain('zyzzyvas (not found in dictionary)');
+    expect(enNotice).toContain('the (not enough distractors)');
+
+    setLocale('zh-CN');
+    await nextTick();
+    const zhNotice = wrapper.find('.quiz-session-notice').text();
+    expect(zhNotice).toContain('Xerox（不在核心测验词库）');
+    expect(zhNotice).toContain('zyzzyvas（词库未收录）');
+    expect(zhNotice).toContain('the（干扰项不足）');
+
+    // 3. revision-changed (0 answers -> fresh shuffle), revision-changed-mid-round (>=1 answer -> ends after loaded), and empty-pages-limit notices map cleanly.
+    let revCall = 0;
+    const engineRev = createQuizSession({
+      storage,
+      fetchPage: vi.fn<FetchQuizPageFn>(async () => {
+        revCall += 1;
+        if (revCall === 1) {
+          return {
+            kind: 'ok',
+            data: {
+              questions: [makeLongLabelQuestion()],
+              page: {offset: 0, next_offset: 1, candidate_total: 100, skipped: 0},
+            },
+            meta: makeMeta({count: 1}),
+          };
+        }
+        if (revCall === 2) {
+          return {kind: 'revision-changed'};
+        }
+        return {
+          kind: 'ok',
+          data: {
+            questions: [makeLongLabelQuestion()],
+            page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+          },
+          meta: makeMeta({count: 1, revision: 'q1.43', dataset_version: 43}),
+        };
+      }),
+    });
+    const wrapperRev = mount(QuizView, {
+      props: {tab: 'start', session: engineRev, storage},
+    });
+    await engineRev.startRandomRound();
+    await flushPromises();
+    expect(wrapperRev.find('.quiz-session-notice').text()).toContain('当前难度词库已全部抽完');
+    wrapperRev.unmount();
+
+    // Mid-round 409 after answering Q0 maps revision-changed-mid-round in both locales.
+    let midCall = 0;
+    const engineMid = createQuizSession({
+      storage,
+      fetchPage: vi.fn<FetchQuizPageFn>(async () => {
+        midCall += 1;
+        if (midCall === 1) {
+          const f = cloneJson(randomFixture as unknown as QuizEnvelope<QuizRandomData>);
+          const four = [
+            f.data.questions[0]!,
+            f.data.questions[1]!,
+            makeLongLabelQuestion(),
+            {
+              ...makeLongLabelQuestion(),
+              prompt: {...makeLongLabelQuestion().prompt, id: 5099, word: 'extra'},
+              options: makeLongLabelQuestion().options.map((o) =>
+                o.id === 5001 ? {...o, id: 5099, word: 'extra'} : o,
+              ),
+              answer_id: 5099,
+            },
+          ];
+          return {
+            kind: 'ok',
+            data: {
+              questions: four,
+              page: {offset: 0, next_offset: 4, candidate_total: 100, skipped: 0},
+            },
+            meta: makeMeta({count: 4}),
+          };
+        }
+        return {kind: 'revision-changed'};
+      }),
+    });
+    const wrapperMid = mount(QuizView, {
+      props: {tab: 'start', session: engineMid, storage},
+    });
+    await engineMid.startRandomRound();
+    engineMid.answer(engineMid.currentQuestion.value!.answer_id);
+    await flushPromises();
+    expect(wrapperMid.find('.quiz-session-notice').text()).toContain(
+      '词库数据已更新，本轮将在已加载的题目答完后结束。',
+    );
+    setLocale('en');
+    await nextTick();
+    expect(wrapperMid.find('.quiz-session-notice').text()).toContain(
+      'The dataset was updated, so this round ends after the questions already loaded.',
+    );
+    setLocale('zh-CN');
+    wrapperMid.unmount();
+
+    const engineEmpty = createQuizSession({
+      storage,
+      fetchPage: vi.fn<FetchQuizPageFn>(async (req) => ({
+        kind: 'ok',
+        data: {
+          questions: [],
+          page: {offset: req.offset, next_offset: req.offset + req.count, candidate_total: 9999, skipped: req.count},
+        },
+        meta: makeMeta(),
+      })),
+    });
+    const wrapperEmpty = mount(QuizView, {
+      props: {tab: 'start', session: engineEmpty, storage},
+    });
+    await engineEmpty.startRandomRound();
+    await flushPromises();
+    expect(wrapperEmpty.find('.quiz-session-notice').text()).toContain('连续多页无可用题目');
+    wrapperEmpty.unmount();
+
+    wrapper.unmount();
+  });
+
+  it('shows the resume card with source/difficulty/progress, explicit discard-and-start label, and supports Resume and Discard', async () => {
+    const backend = createMemoryStorage();
+    const storage1 = createQuizStorage({storage: backend});
+    storage1.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10});
+
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk());
+    const engine1 = createQuizSession({storage: storage1, fetchPage});
+    await engine1.startRandomRound();
+    engine1.answer(10421); // answered 1 of 2
+    engine1.dispose();
+
+    // Fresh engine on same backend exposes resumable session without auto-starting.
+    const storage2 = createQuizStorage({storage: backend});
+    const engine2 = createQuizSession({storage: storage2, fetchPage});
+    const wrapper = mount(QuizView, {
+      props: {tab: 'start', session: engine2, storage: storage2},
+    });
+
+    const resumeCard = wrapper.find('.quiz-resume-card');
+    expect(resumeCard.exists()).toBe(true);
+    expect(resumeCard.text()).toContain('随机测验');
+    expect(resumeCard.text()).toContain('B1');
+    expect(resumeCard.text()).toContain('已答 1/2 题');
+    // Start button explicitly states that starting a new round discards saved progress.
+    expect(wrapper.find('.quiz-start-btn').text()).toContain('放弃上次进度并开始新测验');
+
+    // Resume restores revealed state on Q1.
+    await wrapper.find('.quiz-resume-continue-btn').trigger('click');
+    await flushPromises();
+    expect(engine2.phase.value).toBe('revealed');
+    expect(wrapper.find('.quiz-prompt-word').text()).toBe('harbor');
+    wrapper.unmount();
+
+    // Fresh engine + Discard clears stored session and hides resume card.
+    const storage3 = createQuizStorage({storage: backend});
+    const engine3 = createQuizSession({storage: storage3, fetchPage});
+    const wrapper3 = mount(QuizView, {
+      props: {tab: 'start', session: engine3, storage: storage3},
+    });
+    expect(wrapper3.find('.quiz-resume-card').exists()).toBe(true);
+    await wrapper3.find('.quiz-resume-discard-btn').trigger('click');
+    await nextTick();
+    expect(wrapper3.find('.quiz-resume-card').exists()).toBe(false);
+    expect(storage3.session.value).toBeNull();
+    expect(wrapper3.find('.quiz-start-btn').text()).toBe('开始测验');
+    wrapper3.unmount();
+  });
+
+  it('displays persistent storage notices in memory and readonly storage modes', async () => {
+    // 1. memory mode (storage: null)
+    const memStorage = createQuizStorage({storage: null});
+    const memEngine = createQuizSession({storage: memStorage});
+    const memWrapper = mount(QuizView, {
+      props: {tab: 'start', session: memEngine, storage: memStorage},
+    });
+    expect(memWrapper.find('.quiz-storage-notice').text()).toContain('本地存储不可用');
+    setLocale('en');
+    await nextTick();
+    expect(memWrapper.find('.quiz-storage-notice').text()).toContain('Local storage is unavailable');
+    memWrapper.unmount();
+
+    // 2. readonly mode (future schemaVersion)
+    setLocale('zh-CN');
+    const backend = createMemoryStorage();
+    backend.setItem(
+      QUIZ_STORAGE_KEYS.prefs,
+      JSON.stringify({
+        schemaVersion: QUIZ_SCHEMA_VERSION + 1,
+        updatedAt: '2027-01-01T00:00:00.000Z',
+        data: {mode: 'en-zh', diff: 0, roundSize: 10, decks: {}},
+      }),
+    );
+    const roStorage = createQuizStorage({storage: backend});
+    const roEngine = createQuizSession({storage: roStorage});
+    const roWrapper = mount(QuizView, {
+      props: {tab: 'start', session: roEngine, storage: roStorage},
+    });
+    expect(roWrapper.find('.quiz-storage-notice').text()).toContain('更高版本');
+    setLocale('en');
+    await nextTick();
+    expect(roWrapper.find('.quiz-storage-notice').text()).toContain('newer version is protected');
+    roWrapper.unmount();
+  });
+
+  it('intercepts plain clicks on word links to emit open-word, lets modified clicks fall through, and preserves expansions across unmount/remount', async () => {
+    const backend = createMemoryStorage();
+    const storage = createQuizStorage({storage: backend});
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk());
+    const engine = createQuizSession({storage, fetchPage});
+    await engine.startRandomRound();
+    engine.answer(22507); // pick meadow (wrong), answer harbor
+
+    const wrapper = mount(QuizView, {
+      props: {tab: 'start', session: engine, storage},
+    });
+
+    // Expand option #3 ('corridor') so we can also verify expansion survival across unmount/remount.
+    await wrapper.findAll('.quiz-option-btn')[2]!.trigger('click');
+    await nextTick();
+    expect(wrapper.findAll('.quiz-option-card')[2]!.find('.quiz-option-detail').exists()).toBe(true);
+
+    const meadowLink = wrapper.findAll('.quiz-option-entry-link')[0]!;
+    expect(meadowLink.attributes('href')).toBe('/?view=explore&word=meadow');
+
+    // Modified and middle clicks must NOT be intercepted.
+    for (const init of [
+      {button: 0, ctrlKey: true},
+      {button: 0, metaKey: true},
+      {button: 0, shiftKey: true},
+      {button: 0, altKey: true},
+      {button: 1},
+    ]) {
+      const ev = new MouseEvent('click', {bubbles: true, cancelable: true, ...init});
+      meadowLink.element.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(false);
+    }
+    expect(wrapper.emitted('open-word')).toBeUndefined();
+
+    // Plain primary click prevents default and emits open-word with tab, 1-based index & round total.
+    const plainEv = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+    meadowLink.element.dispatchEvent(plainEv);
+    expect(plainEv.defaultPrevented).toBe(true);
+    expect(wrapper.emitted('open-word')).toEqual([
+      [{word: 'meadow', tab: 'start', index: 1, total: 2}],
+    ]);
+
+    // Unmount QuizView (without disposing engine!) and remount -> exact phase, question, and custom expansions survive.
+    wrapper.unmount();
+    const remounted = mount(QuizView, {
+      props: {tab: 'start', session: engine, storage},
+    });
+    expect(remounted.find('.quiz-prompt-word').text()).toBe('harbor');
+    const remountCards = remounted.findAll('.quiz-option-card');
+    expect(remountCards[0]!.find('.quiz-option-detail').exists()).toBe(true);
+    expect(remountCards[1]!.find('.quiz-option-detail').exists()).toBe(true);
+    expect(remountCards[2]!.find('.quiz-option-detail').exists()).toBe(true);
+    expect(remountCards[3]!.find('.quiz-option-detail').exists()).toBe(false);
+    remounted.unmount();
+  });
+
+  it('starts wrong-book practice in priority order, switches to the start tab, and emits tab-scoped open-word from summary and wrongbook', async () => {
+    const backend = createMemoryStorage();
+    let tick = 0;
+    const timestamps = [
+      '2026-12-01T10:00:00.000Z',
+      '2026-12-02T10:00:00.000Z',
+      '2026-12-03T10:00:00.000Z',
+      '2026-12-04T10:00:00.000Z',
+      '2026-12-05T10:00:00.000Z',
+      '2026-12-06T10:00:00.000Z',
+    ];
+    const storage = createQuizStorage({
+      storage: backend,
+      now: () => new Date(timestamps[Math.min(tick++, timestamps.length - 1)]!),
+    });
+    // Record 3 active wrong words with distinct streak / wrongCount / lastSeenAt:
+    // - 'alpha': streak 1, wrong 1 -> 3rd priority
+    // - 'gamma': streak 0, wrong 2, older lastSeenAt -> 1st priority
+    // - 'beta':  streak 0, wrong 1 -> 2nd priority
+    storage.recordWrong({
+      word: 'gamma',
+      id: 1,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'n', zh: '伽马'}],
+    });
+    storage.recordWrong({
+      word: 'gamma',
+      id: 1,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'n', zh: '伽马'}],
+    });
+    storage.recordWrong({
+      word: 'alpha',
+      id: 2,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'n', zh: '阿尔法'}],
+    });
+    storage.recordCorrect('alpha'); // correctStreak = 1
+    storage.recordWrong({
+      word: 'beta',
+      id: 3,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'n', zh: '贝塔'}],
+    });
+
+    const fixtureReview = cloneJson(reviewFixture as unknown as QuizEnvelope<QuizReviewData>);
+    const fetchReview = vi.fn<FetchQuizReviewFn>(async () => ({
+      kind: 'ok',
+      data: fixtureReview.data,
+      meta: fixtureReview.meta,
+    }));
+    const engine = createQuizSession({storage, fetchReview});
+    const startReviewSpy = vi.spyOn(engine, 'startReviewRound');
+
+    const wrapper = mount(QuizView, {
+      props: {tab: 'wrongbook', session: engine, storage},
+    });
+
+    // Clicking a word link in WrongBook emits {word, tab: 'wrongbook'} without index/total.
+    const firstWordLink = wrapper.find('.quiz-wrongbook-word-link');
+    const firstWord = wrapper.find('.quiz-wrongbook-word').text();
+    const linkEv = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+    firstWordLink.element.dispatchEvent(linkEv);
+    expect(linkEv.defaultPrevented).toBe(true);
+    expect(wrapper.emitted('open-word')).toEqual([[{word: firstWord, tab: 'wrongbook'}]]);
+
+    // Clicking Practice switches to start tab and calls startReviewRound with prioritized words.
+    await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted('tab-change')).toEqual([['start']]);
+    expect(startReviewSpy).toHaveBeenCalledWith(['gamma', 'beta', 'alpha']);
+    expect(fetchReview).toHaveBeenCalledWith(
+      expect.objectContaining({words: ['gamma', 'beta', 'alpha']}),
+      expect.any(AbortSignal),
+    );
+    wrapper.unmount();
+  });
+
+  it('requires two-step confirmation before starting practice when an unfinished round exists, disables 1-4 shortcuts while open, and supports Abandon on loading + full engine reset on Clear all', async () => {
+    const backend = createMemoryStorage();
+    const storage = createQuizStorage({storage: backend});
+    storage.recordWrong({
+      word: 'harbor',
+      id: 10421,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'n', zh: '港口；港湾'}],
+    });
+
+    let resolvePendingPage: ((res: QuizApiResult<QuizRandomData>) => void) | null = null;
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () => {
+      if (resolvePendingPage === null) {
+        return makeRandomFixtureOk();
+      }
+      return await new Promise<QuizApiResult<QuizRandomData>>((resolve) => {
+        resolvePendingPage = resolve;
+      });
+    });
+    const fixtureReview = cloneJson(reviewFixture as unknown as QuizEnvelope<QuizReviewData>);
+    const fetchReview = vi.fn<FetchQuizReviewFn>(async () => ({
+      kind: 'ok',
+      data: fixtureReview.data,
+      meta: fixtureReview.meta,
+    }));
+
+    const engine = createQuizSession({storage, fetchPage, fetchReview});
+    const wrapper = mount(QuizView, {
+      attachTo: document.body,
+      props: {tab: 'start', session: engine, storage},
+    });
+
+    try {
+      // 1. Active round in progress (1 of 2 answered) -> switch to wrongbook -> clicking Practice opens two-step confirmation naming progress.
+      await engine.startRandomRound();
+      engine.answer(10421); // answered 1/2
+      await engine.next();
+      await nextTick();
+      expect(engine.phase.value).toBe('answering');
+
+      await wrapper.setProps({tab: 'wrongbook'});
+      const practiceBtn = wrapper.find('.quiz-wrongbook-practice-btn');
+      (practiceBtn.element as HTMLElement).focus();
+      await practiceBtn.trigger('click');
+      await nextTick();
+
+      const confirmBox = wrapper.find('.quiz-practice-confirm-box');
+      expect(confirmBox.exists()).toBe(true);
+      expect(confirmBox.text()).toContain('开始错题专练会放弃未完成的测验（已答 1/2 题）。');
+      expect(fetchReview).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(wrapper.find('.quiz-practice-confirm-submit-btn').element);
+
+      // While confirmation is open, even if QuizArena is mounted on the start tab, keys 1-4 are ignored.
+      await wrapper.setProps({tab: 'start'});
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '1', cancelable: true}));
+      await nextTick();
+      expect(engine.phase.value).toBe('answering');
+      expect(engine.progress.value.answered).toBe(1);
+
+      // English wording + Escape cancels confirmation without abandoning the active round.
+      setLocale('en');
+      await nextTick();
+      expect(wrapper.find('.quiz-practice-confirm-box').text()).toContain(
+        'Starting wrong-book practice will discard your unfinished round (1 of 2 answered).',
+      );
+      await wrapper.find('.quiz-practice-confirm-box').trigger('keydown', {key: 'Escape'});
+      await nextTick();
+      expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
+      expect(engine.phase.value).toBe('answering');
+
+      // Confirming abandons the unfinished round, switches to start, and starts review practice.
+      await wrapper.setProps({tab: 'wrongbook'});
+      await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+      await nextTick();
+      await wrapper.find('.quiz-practice-confirm-submit-btn').trigger('click');
+      await flushPromises();
+      expect(wrapper.emitted('tab-change')).toContainEqual(['start']);
+      expect(fetchReview).toHaveBeenCalledTimes(1);
+
+      // 2. Finish the review round wrong -> summary has lastWrongQuestions -> Clear all resets the entire engine.
+      await wrapper.setProps({tab: 'start'});
+      const q0 = engine.currentQuestion.value!;
+      const wrongOpt = q0.options.find((o) => o.id !== q0.answer_id)!.id;
+      engine.answer(wrongOpt);
+      await engine.next();
+      await flushPromises();
+      expect(engine.phase.value).toBe('summary');
+      expect(engine.canRetryWrong.value).toBe(true);
+
+      await wrapper.setProps({tab: 'history'});
+      await wrapper.find('.quiz-clear-all-btn').trigger('click');
+      await nextTick();
+      await wrapper.find('.quiz-confirm-submit-btn').trigger('click');
+      await nextTick();
+      expect(engine.phase.value).toBe('idle');
+      expect(engine.lastSummary.value).toBeNull();
+      expect(engine.lastWrongQuestions.value).toEqual([]);
+      expect(engine.canRetryWrong.value).toBe(false);
+      expect(engine.startRetryRound()).toBe(false);
+
+      // 3. Loading screen shows Abandon button that cancels loading and returns to setup.
+      resolvePendingPage = () => {};
+      await wrapper.setProps({tab: 'start'});
+      const loadPromise = engine.startRandomRound();
+      await nextTick();
+      expect(engine.phase.value).toBe('loading');
+      const abandonLoadingBtn = wrapper.find('.quiz-loading-abandon-btn');
+      expect(abandonLoadingBtn.exists()).toBe(true);
+      expect(abandonLoadingBtn.text()).toBe('Abandon');
+
+      await abandonLoadingBtn.trigger('click');
+      await loadPromise;
+      expect(engine.phase.value).toBe('idle');
+    } finally {
+      wrapper.unmount();
+      engine.dispose();
+    }
+  });
+
+  it('moves focus to Next on reveal, ignores Enter on interactive controls, and ignores defaultPrevented/isComposing/repeat key events', async () => {
+    const backend = createMemoryStorage();
+    const storage = createQuizStorage({storage: backend});
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk());
+    const engine = createQuizSession({storage, fetchPage});
+    await engine.startRandomRound();
+
+    const wrapper = mount(QuizView, {
+      attachTo: document.body,
+      props: {tab: 'start', session: engine, storage},
+    });
+
+    try {
+      // Ignored keydown events during answering: repeat, isComposing, and defaultPrevented.
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '1', repeat: true, cancelable: true}));
+      const composingEv = new KeyboardEvent('keydown', {key: '1', cancelable: true});
+      Object.defineProperty(composingEv, 'isComposing', {value: true});
+      window.dispatchEvent(composingEv);
+      const preventedEv = new KeyboardEvent('keydown', {key: '1', cancelable: true});
+      preventedEv.preventDefault();
+      window.dispatchEvent(preventedEv);
+      await nextTick();
+      expect(engine.phase.value).toBe('answering');
+
+      // Answer option 1 ('meadow', id=22507) -> focus moves to Next (not body), so Enter advances natively.
+      await wrapper.findAll('.quiz-option-btn')[0]!.trigger('click');
+      await nextTick();
+      await nextTick();
+      expect(engine.phase.value).toBe('revealed');
+      expect(document.activeElement).toBe(wrapper.find('.quiz-next-btn').element);
+      const revealedChosenBtn = wrapper.find(
+        '.quiz-option-btn.is-revealed[data-option-id="22507"]',
+      ).element;
+
+      // Enter fired while target is an interactive control (revealed option button, link, role=tab, contenteditable) must NOT hijack Enter to advance!
+      revealedChosenBtn.dispatchEvent(
+        new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}),
+      );
+      await nextTick();
+      expect(engine.progress.value.index).toBe(0);
+
+      const entryLink = wrapper.find('.quiz-option-entry-link').element;
+      entryLink.dispatchEvent(
+        new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}),
+      );
+      await nextTick();
+      expect(engine.progress.value.index).toBe(0);
+
+      const roleTab = document.createElement('div');
+      roleTab.setAttribute('role', 'tab');
+      document.body.appendChild(roleTab);
+      roleTab.dispatchEvent(
+        new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}),
+      );
+      roleTab.remove();
+      await nextTick();
+      expect(engine.progress.value.index).toBe(0);
+
+      // Repeated Enter on non-interactive target is ignored; plain Enter on non-interactive target advances!
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {key: 'Enter', repeat: true, cancelable: true}),
+      );
+      await nextTick();
+      expect(engine.progress.value.index).toBe(0);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
+      await flushPromises();
+      await nextTick();
+      expect(engine.progress.value.index).toBe(1);
+    } finally {
+      wrapper.unmount();
+      engine.dispose();
+    }
+  });
+});

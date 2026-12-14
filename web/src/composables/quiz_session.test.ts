@@ -1,0 +1,1802 @@
+/**
+ * @fileoverview Unit tests for the quiz session engine (`quiz_session.ts`):
+ * random deck paging & continuation, empty-page handling & 20-page cap,
+ * mid-round exhaustion & 409 revision-changed, in-round dedupe, mixed
+ * directions, single-flight prefetching, review batches & unavailable notices,
+ * client-side retry rounds, wrong-book & history settlement, reload/resume,
+ * abandon/error/retry, and stale-response cancellation on abandon/dispose.
+ */
+
+import {describe, expect, it, vi} from 'vitest';
+import {effectScope} from 'vue';
+import randomFixture from '../../../api/examples/quiz-random.json';
+import reviewFixture from '../../../api/examples/quiz-review.json';
+import type {
+  QuizEnvelope,
+  QuizMeta,
+  QuizOption,
+  QuizQuestion,
+  QuizRandomData,
+  QuizReviewData,
+  QuizUnavailable,
+  QuizWordDiff,
+} from '../quiz_types';
+import {
+  QUIZ_MAX_CONSECUTIVE_EMPTY_PAGES,
+  createQuizSession,
+  resetSharedQuizSession,
+  useQuizSession,
+  type FetchQuizPageFn,
+  type FetchQuizReviewFn,
+} from './quiz_session';
+import {createQuizStorage, QUIZ_STORAGE_KEYS} from './quiz_storage';
+import type {QuizApiResult, QuizPageRequest, QuizReviewRequest} from './quiz_api';
+import {keyedMessage, rawMessage} from './ui_message';
+
+// --- Deterministic Test Doubles (No Browser / No Network) ---
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length(): number {
+      return map.size;
+    },
+    clear(): void {
+      map.clear();
+    },
+    getItem(key: string): string | null {
+      return map.has(key) ? (map.get(key) ?? null) : null;
+    },
+    key(index: number): string | null {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    removeItem(key: string): void {
+      map.delete(key);
+    },
+    setItem(key: string, value: string): void {
+      map.set(key, value);
+    },
+  };
+}
+
+function makeClock(initialIso = '2026-12-14T08:00:00.000Z') {
+  let ms = Date.parse(initialIso);
+  return {
+    now: () => new Date(ms),
+    advanceMs: (delta: number) => {
+      ms += delta;
+    },
+  };
+}
+
+function makeSeededRandom(seed = 42): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+}
+
+function makeSeedGenerator(prefix = '000000000000000000000000000000'): () => string {
+  let n = 0;
+  return () => {
+    n += 1;
+    return `${prefix}${n.toString(16).padStart(2, '0')}`;
+  };
+}
+
+function makeMeta(overrides: Partial<QuizMeta> = {}): QuizMeta {
+  return {
+    dataset_version: 42,
+    server_date: '2026-12-14',
+    server_timezone: 'Asia/Shanghai',
+    revision: 'q1.42',
+    ...overrides,
+  };
+}
+
+function makeQuestion(
+  id: number,
+  word: string,
+  diff: QuizWordDiff = 3,
+  extraSenses = false,
+): QuizQuestion {
+  const baseId = id * 10;
+  const answerOpt: QuizOption = {
+    id: baseId,
+    word,
+    label: `${word}的释义`,
+    label_pos: 'n',
+    label_sense_index: 0,
+    diff,
+    cefr: 'B1',
+    cefr_source: 'cefrj',
+    ipa: {uk: `/${word}/`, us: `/${word}/`},
+    senses: extraSenses
+      ? [
+          {pos: 'n', zh: `${word}的释义`, en: `${word} sense 1`},
+          {pos: 'v', zh: `${word}动词`, en: `${word} sense 2`},
+          {pos: 'adj', zh: `${word}形容词`, en: `${word} sense 3`},
+          {pos: 'adv', zh: `${word}副词`, en: `${word} sense 4`},
+        ]
+      : [{pos: 'n', zh: `${word}的释义`, en: `${word} gloss`}],
+  };
+  const distractors: QuizOption[] = [1, 2, 3].map((k) => ({
+    id: baseId + k,
+    word: `${word}-d${k}`,
+    label: `干扰项${id}-${k}`,
+    label_pos: 'n',
+    label_sense_index: 0,
+    diff,
+    cefr: 'B1',
+    senses: [{pos: 'n', zh: `干扰项${id}-${k}`}],
+  }));
+  return {
+    prompt: {
+      id: baseId,
+      word,
+      pos: 'n',
+      diff,
+      cefr: 'B1',
+      cefr_source: 'cefrj',
+      ipa: {uk: `/${word}/`, us: `/${word}/`},
+    },
+    options: [distractors[0]!, answerOpt, distractors[1]!, distractors[2]!],
+    answer_id: baseId,
+  };
+}
+
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function makeRandomOk(
+  questions: QuizQuestion[],
+  page: QuizRandomData['page'],
+  metaOverrides: Partial<QuizMeta> = {},
+): QuizApiResult<QuizRandomData> {
+  return {
+    kind: 'ok',
+    data: {questions, page},
+    meta: makeMeta({
+      ...(questions.length > 0 ? {count: questions.length} : {}),
+      ...metaOverrides,
+    }),
+  };
+}
+
+function makeReviewOk(
+  questions: QuizQuestion[],
+  unavailable: QuizUnavailable[] = [],
+  metaOverrides: Partial<QuizMeta> = {},
+): QuizApiResult<QuizReviewData> {
+  return {
+    kind: 'ok',
+    data: {questions, unavailable},
+    meta: makeMeta({
+      ...(questions.length > 0 ? {count: questions.length} : {}),
+      ...metaOverrides,
+    }),
+  };
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+describe('quiz_session', () => {
+  it('runs a full multi-page random round with count=min(10, gap), persists deck cursor after each page, and continues the same deck in round 2', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+    storage.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 20});
+
+    const fixtureRandom = cloneJson(randomFixture as unknown as QuizEnvelope<QuizRandomData>);
+    // Build a 35-word deterministic deck starting with the shared random fixture questions.
+    const deckWords: QuizQuestion[] = [
+      fixtureRandom.data.questions[0]!,
+      fixtureRandom.data.questions[1]!,
+      ...Array.from({length: 33}, (_, i) => makeQuestion(100 + i, `word-${i + 3}`, 3)),
+    ];
+
+    const pageRequests: QuizPageRequest[] = [];
+    const fetchPage = vi.fn<FetchQuizPageFn>(async (req) => {
+      pageRequests.push({...req});
+      // Serve slightly smaller chunks on the first two pages (7, then 8) to exercise count=min(10, gap)=5 on page 3.
+      const chunkCap = req.offset === 0 ? 7 : req.offset === 7 ? 8 : req.count;
+      const take = Math.min(req.count, chunkCap, deckWords.length - req.offset);
+      const slice = deckWords.slice(req.offset, req.offset + take);
+      const nextOffset = req.offset + take < deckWords.length ? req.offset + take : null;
+      return makeRandomOk(slice, {
+        offset: req.offset,
+        next_offset: nextOffset,
+        candidate_total: deckWords.length,
+        skipped: 0,
+      });
+    });
+
+    const engine = createQuizSession({
+      storage,
+      fetchPage,
+      now: clock.now,
+      random: makeSeededRandom(1),
+      generateSeed: makeSeedGenerator(),
+      generateSessionId: () => 'round-id-1',
+    });
+
+    await engine.startRandomRound();
+
+    // Page 1: fresh deck -> offset 0, count 10, no revision; returned 7 questions; cursor persisted.
+    expect(engine.phase.value).toBe('answering');
+    expect(pageRequests).toHaveLength(1);
+    expect(pageRequests[0]).toEqual({
+      seed: '00000000000000000000000000000001',
+      diff: 3,
+      offset: 0,
+      count: 10,
+    });
+    expect(storage.getDeckCursor(3)).toEqual({
+      seed: '00000000000000000000000000000001',
+      revision: 'q1.42',
+      nextOffset: 7,
+      candidateTotal: 35,
+      updatedAt: clock.now().toISOString(),
+    });
+    // Server option order is preserved verbatim.
+    expect(engine.currentQuestion.value?.options.map((o) => o.id)).toEqual(
+      fixtureRandom.data.questions[0]!.options.map((o) => o.id),
+    );
+    expect(engine.progress.value).toEqual({
+      index: 0,
+      answered: 0,
+      loaded: 7,
+      total: 20,
+      correct: 0,
+    });
+
+    // Answer all 20 questions across pages 1 (7), 2 (8), and 3 (5).
+    for (let i = 0; i < 20; i += 1) {
+      clock.advanceMs(1500);
+      const q = engine.currentQuestion.value!;
+      expect(engine.currentDirection.value).toBe('en-zh');
+      // Miss question 0 and 5; answer the rest correctly.
+      const chosenId =
+        i === 0 || i === 5
+          ? q.options.find((opt) => opt.id !== q.answer_id)!.id
+          : q.answer_id;
+      expect(engine.answer(chosenId)).toBe(true);
+      expect(engine.phase.value).toBe('revealed');
+      expect(engine.currentAnswer.value?.correct).toBe(i !== 0 && i !== 5);
+      await engine.next();
+      await flushMicrotasks();
+    }
+
+    expect(engine.phase.value).toBe('summary');
+    expect(engine.lastSummary.value).toMatchObject({
+      sessionId: 'round-id-1',
+      source: 'random',
+      mode: 'en-zh',
+      diff: 3,
+      total: 20,
+      correct: 18,
+      durationMs: 30_000,
+      wrongWords: ['harbor', 'word-6'],
+    });
+    expect(engine.canRetryWrong.value).toBe(true);
+    expect(storage.session.value).toBeNull();
+
+    // Verify exact paging sequence: count=10 -> count=10 -> count=min(10, 20-15)=5 with same seed & revision.
+    expect(pageRequests).toEqual([
+      {seed: '00000000000000000000000000000001', diff: 3, offset: 0, count: 10},
+      {seed: '00000000000000000000000000000001', diff: 3, offset: 7, count: 10, revision: 'q1.42'},
+      {seed: '00000000000000000000000000000001', diff: 3, offset: 15, count: 5, revision: 'q1.42'},
+    ]);
+    expect(storage.getDeckCursor(3)?.nextOffset).toBe(20);
+
+    // Round 2 continues the same deck (same seed, same revision, starting at offset 20).
+    storage.updatePrefs({roundSize: 10});
+    await engine.startRandomRound();
+    expect(pageRequests[3]).toEqual({
+      seed: '00000000000000000000000000000001',
+      diff: 3,
+      offset: 20,
+      count: 10,
+      revision: 'q1.42',
+    });
+    expect(engine.currentQuestion.value?.prompt.word).toBe('word-21');
+    engine.dispose();
+  });
+
+  it('follows empty pages with non-null next_offset and stops after 20 consecutive empty pages', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+    storage.updatePrefs({diff: 1, mode: 'en-zh', roundSize: 10});
+
+    // 1. Two empty pages followed by a populated page -> keeps fetching and enters answering.
+    let calls = 0;
+    const fetchSomeEmpty = vi.fn<FetchQuizPageFn>(async (req) => {
+      calls += 1;
+      if (calls <= 2) {
+        return makeRandomOk([], {
+          offset: req.offset,
+          next_offset: req.offset + req.count,
+          candidate_total: 1000,
+          skipped: req.count,
+        });
+      }
+      const qs = Array.from({length: 10}, (_, i) => makeQuestion(200 + i, `ok-${i}`, 1));
+      return makeRandomOk(qs, {
+        offset: req.offset,
+        next_offset: req.offset + 10,
+        candidate_total: 1000,
+        skipped: 0,
+      });
+    });
+
+    const engine1 = createQuizSession({
+      storage,
+      fetchPage: fetchSomeEmpty,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+    await engine1.startRandomRound();
+    expect(calls).toBe(3);
+    expect(engine1.phase.value).toBe('answering');
+    expect(engine1.notice.value).toBeNull();
+    expect(storage.getDeckCursor(1)?.nextOffset).toBe(30);
+    engine1.abandon();
+
+    // 2. 20 consecutive empty pages from the start -> stops at 20, 0-question summary, no history recorded.
+    let emptyCount = 0;
+    const fetchAllEmpty = vi.fn<FetchQuizPageFn>(async (req) => {
+      emptyCount += 1;
+      return makeRandomOk([], {
+        offset: req.offset,
+        next_offset: req.offset + req.count,
+        candidate_total: 10_000,
+        skipped: req.count,
+      });
+    });
+
+    storage.updatePrefs({diff: 2, roundSize: 10});
+    const engine2 = createQuizSession({
+      storage,
+      fetchPage: fetchAllEmpty,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+    await engine2.startRandomRound();
+
+    expect(emptyCount).toBe(QUIZ_MAX_CONSECUTIVE_EMPTY_PAGES);
+    expect(engine2.phase.value).toBe('summary');
+    expect(engine2.lastSummary.value?.total).toBe(0);
+    expect(engine2.notice.value).toEqual({code: 'empty-pages-limit'});
+    expect(storage.history.value.aggregates.totalSessions).toBe(0);
+    expect(storage.getDeckCursor(2)?.nextOffset).toBe(200);
+  });
+
+  it('handles deck exhaustion mid-round as a short round, keeps nextOffset=null, and starts a new seed on the next round', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+    storage.updatePrefs({diff: 4, mode: 'en-zh', roundSize: 10});
+
+    const seenSeeds: string[] = [];
+    const fetchPage = vi.fn<FetchQuizPageFn>(async (req) => {
+      seenSeeds.push(req.seed);
+      if (seenSeeds.length === 1) {
+        return makeRandomOk(
+          [makeQuestion(1, 'alpha', 4), makeQuestion(2, 'beta', 4), makeQuestion(3, 'gamma', 4)],
+          {offset: 0, next_offset: 3, candidate_total: 5, skipped: 0},
+        );
+      }
+      if (seenSeeds.length === 2) {
+        return makeRandomOk(
+          [makeQuestion(4, 'delta', 4), makeQuestion(5, 'epsilon', 4)],
+          {offset: 3, next_offset: null, candidate_total: 5, skipped: 0},
+        );
+      }
+      return makeRandomOk(
+        Array.from({length: 10}, (_, i) => makeQuestion(50 + i, `fresh-${i}`, 4)),
+        {offset: 0, next_offset: 10, candidate_total: 100, skipped: 0},
+      );
+    });
+
+    const engine = createQuizSession({
+      storage,
+      fetchPage,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+
+    await engine.startRandomRound();
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    // Prefetch already grabbed page 2 (exhausting deck at 5 questions < roundSize 10).
+    expect(seenSeeds).toEqual([
+      '00000000000000000000000000000001',
+      '00000000000000000000000000000001',
+    ]);
+    expect(engine.notice.value).toEqual({code: 'deck-exhausted'});
+    expect(engine.progress.value.total).toBe(5);
+    expect(storage.getDeckCursor(4)).toMatchObject({
+      seed: '00000000000000000000000000000001',
+      revision: 'q1.42',
+      nextOffset: null,
+      candidateTotal: 5,
+    });
+
+    // Finish the 5-question short round.
+    for (let i = 0; i < 5; i += 1) {
+      engine.answer(engine.currentQuestion.value!.answer_id);
+      await engine.next();
+    }
+    expect(engine.phase.value).toBe('summary');
+    expect(engine.lastSummary.value?.total).toBe(5);
+    expect(engine.notice.value).toEqual({code: 'deck-exhausted'});
+    expect(storage.history.value.aggregates.totalSessions).toBe(1);
+
+    // Next round starts a brand-new deck with a fresh seed at offset 0 and no revision.
+    await engine.startRandomRound();
+    expect(fetchPage).toHaveBeenLastCalledWith(
+      {seed: '00000000000000000000000000000002', diff: 4, offset: 0, count: 10},
+      expect.any(AbortSignal),
+    );
+    expect(engine.notice.value).toBeNull();
+  });
+
+  it('handles HTTP 409 revision-changed mid-round without switching seeds, drops cursor, and handles 0-question 409 cleanly', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+    storage.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10});
+
+    const requests: QuizPageRequest[] = [];
+    let call = 0;
+    const fetchPage = vi.fn<FetchQuizPageFn>(async (req) => {
+      requests.push({...req});
+      call += 1;
+      if (call === 1) {
+        return makeRandomOk(
+          [
+            makeQuestion(1, 'w1', 3),
+            makeQuestion(2, 'w2', 3),
+            makeQuestion(3, 'w3', 3),
+            makeQuestion(4, 'w4', 3),
+          ],
+          {offset: 0, next_offset: 4, candidate_total: 100, skipped: 0},
+        );
+      }
+      if (call === 2) {
+        return {kind: 'revision-changed', detail: 'dataset updated'};
+      }
+      return makeRandomOk(
+        Array.from({length: 10}, (_, i) => makeQuestion(30 + i, `new-${i}`, 3)),
+        {offset: 0, next_offset: 10, candidate_total: 100, skipped: 0},
+        {revision: 'q1.43', dataset_version: 43},
+      );
+    });
+
+    const engine = createQuizSession({
+      storage,
+      fetchPage,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+
+    await engine.startRandomRound();
+    // Answer Q0 -> remaining unanswered loaded = 3 -> triggers prefetch of page 2 -> 409!
+    engine.answer(engine.currentQuestion.value!.answer_id);
+    await flushMicrotasks();
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.seed).toBe(requests[0]!.seed);
+    expect(storage.getDeckCursor(3)).toBeNull();
+    expect(engine.notice.value).toEqual({code: 'revision-changed-mid-round'});
+    expect(engine.progress.value.total).toBe(4);
+    expect(engine.session.value?.deck?.nextOffset).toBeNull();
+
+    // Finish remaining 3 questions of the short round -> NO extra page fetch, NO seed switch!
+    await engine.next();
+    for (let i = 1; i < 4; i += 1) {
+      engine.answer(engine.currentQuestion.value!.answer_id);
+      await engine.next();
+    }
+    expect(requests).toHaveLength(2);
+    expect(engine.phase.value).toBe('summary');
+    expect(engine.lastSummary.value?.total).toBe(4);
+    expect(engine.notice.value).toEqual({code: 'revision-changed-mid-round'});
+
+    // Next round starts fresh with a new seed and no revision.
+    await engine.startRandomRound();
+    expect(requests[2]).toEqual({
+      seed: '00000000000000000000000000000002',
+      diff: 3,
+      offset: 0,
+      count: 10,
+    });
+    engine.abandon();
+
+    // A stale saved cursor meeting a new dataset before the round fetched anything
+    // starts a fresh deck in the same round instead of ending it empty.
+    const historyCountBefore = storage.history.value.aggregates.totalSessions;
+    const staleCursor = storage.getDeckCursor(3);
+    expect(staleCursor?.revision).toBe('q1.43');
+    const staleRequests: QuizPageRequest[] = [];
+    const fetchStale = vi.fn<FetchQuizPageFn>(async (req) => {
+      staleRequests.push({...req});
+      if (req.revision !== undefined) {
+        return {kind: 'revision-changed'};
+      }
+      return makeRandomOk(
+        Array.from({length: 10}, (_, i) => makeQuestion(60 + i, `fresh-${i}`, 3)),
+        {offset: 0, next_offset: 10, candidate_total: 100, skipped: 0},
+        {revision: 'q1.44', dataset_version: 44},
+      );
+    });
+    const engineStale = createQuizSession({
+      storage,
+      fetchPage: fetchStale,
+      now: clock.now,
+      generateSeed: () => 'ffffffffffffffffffffffffffffffff',
+    });
+    await engineStale.startRandomRound();
+    expect(staleRequests).toHaveLength(2);
+    expect(staleRequests[0]).toMatchObject({seed: staleCursor!.seed, revision: 'q1.43'});
+    expect(staleRequests[1]).toEqual({
+      seed: 'ffffffffffffffffffffffffffffffff',
+      diff: 3,
+      offset: 0,
+      count: 10,
+    });
+    expect(engineStale.phase.value).toBe('answering');
+    expect(engineStale.progress.value.total).toBe(10);
+    expect(engineStale.notice.value).toEqual({code: 'revision-changed'});
+    expect(storage.getDeckCursor(3)).toMatchObject({
+      seed: 'ffffffffffffffffffffffffffffffff',
+      revision: 'q1.44',
+      nextOffset: 10,
+    });
+    expect(storage.history.value.aggregates.totalSessions).toBe(historyCountBefore);
+    engineStale.abandon();
+
+    // A 409 for a request that sent no revision cannot come from the server; it
+    // must still end the round instead of restarting forever.
+    storage.updatePrefs({diff: 4});
+    const fetch409 = vi.fn<FetchQuizPageFn>(async () => ({kind: 'revision-changed'}));
+    const engine409 = createQuizSession({
+      storage,
+      fetchPage: fetch409,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+    await engine409.startRandomRound();
+    expect(fetch409).toHaveBeenCalledTimes(1);
+    expect(engine409.phase.value).toBe('summary');
+    expect(engine409.lastSummary.value?.total).toBe(0);
+    expect(engine409.notice.value).toEqual({code: 'revision-changed'});
+    expect(storage.getDeckCursor(4)).toBeNull();
+    expect(storage.history.value.aggregates.totalSessions).toBe(historyCountBefore);
+  });
+
+  it('deduplicates repeated verbatim prompt words within a round and fetches to fill the gap', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+    storage.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10});
+
+    const requests: QuizPageRequest[] = [];
+    let pageNo = 0;
+    const fetchPage = vi.fn<FetchQuizPageFn>(async (req) => {
+      requests.push({...req});
+      pageNo += 1;
+      if (pageNo === 1) {
+        // 8 questions where 'dup' appears twice on page 1 -> 7 unique (also tests case-sensitive 'Polish' vs 'polish').
+        return makeRandomOk(
+          [
+            makeQuestion(1, 'dup', 3),
+            makeQuestion(2, 'Polish', 3),
+            makeQuestion(3, 'polish', 3),
+            makeQuestion(4, 'dup', 3),
+            makeQuestion(5, 'u4', 3),
+            makeQuestion(6, 'u5', 3),
+            makeQuestion(7, 'u6', 3),
+            makeQuestion(8, 'u7', 3),
+          ],
+          {offset: 0, next_offset: 8, candidate_total: 100, skipped: 2},
+        );
+      }
+      if (pageNo === 2) {
+        // Requested count = 10 - 7 = 3; returns 1 duplicate ('u4') + 2 new -> total 9.
+        return makeRandomOk(
+          [makeQuestion(5, 'u4', 3), makeQuestion(9, 'u8', 3), makeQuestion(10, 'u9', 3)],
+          {offset: 8, next_offset: 11, candidate_total: 100, skipped: 0},
+        );
+      }
+      // Requested count = 10 - 9 = 1 -> fills the final 1-question gap.
+      return makeRandomOk([makeQuestion(11, 'u10', 3)], {
+        offset: 11,
+        next_offset: 12,
+        candidate_total: 100,
+        skipped: 0,
+      });
+    });
+
+    const engine = createQuizSession({
+      storage,
+      fetchPage,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+
+    await engine.startRandomRound();
+    expect(engine.session.value?.questions.map((q) => q.prompt.word)).toEqual([
+      'dup',
+      'Polish',
+      'polish',
+      'u4',
+      'u5',
+      'u6',
+      'u7',
+    ]);
+
+    // Answer through Q3 (unanswered loaded drops from 7 -> 3) -> prefetches page 2 (count=3).
+    for (let i = 0; i < 4; i += 1) {
+      engine.answer(engine.currentQuestion.value!.answer_id);
+      await engine.next();
+    }
+    await flushMicrotasks();
+    expect(requests[1]?.count).toBe(3);
+    expect(engine.session.value?.questions).toHaveLength(9);
+
+    // Continue until unanswered loaded hits 3 again (after Q5 answered -> 9-6=3) -> prefetches page 3 (count=1).
+    for (let i = 4; i < 6; i += 1) {
+      engine.answer(engine.currentQuestion.value!.answer_id);
+      await engine.next();
+    }
+    await flushMicrotasks();
+    expect(requests[2]?.count).toBe(1);
+    expect(engine.session.value?.questions.map((q) => q.prompt.word)).toEqual([
+      'dup',
+      'Polish',
+      'polish',
+      'u4',
+      'u5',
+      'u6',
+      'u7',
+      'u8',
+      'u9',
+      'u10',
+    ]);
+  });
+
+  it('persists mixed-mode directions and restores them verbatim on reload and resume', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage1 = createQuizStorage({storage: backend, now: clock.now});
+    storage1.updatePrefs({diff: 3, mode: 'mixed', roundSize: 10});
+
+    // Deterministic alternating sequence: <0.5 => en-zh, >=0.5 => zh-en.
+    const rngValues = [0.1, 0.9, 0.2, 0.8, 0.7, 0.3, 0.6, 0.4, 0.9, 0.1];
+    let rngIdx = 0;
+    const rng = () => rngValues[rngIdx++ % rngValues.length]!;
+
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk(
+        Array.from({length: 10}, (_, i) => makeQuestion(1 + i, `mix-${i}`, 3)),
+        {offset: 0, next_offset: 10, candidate_total: 100, skipped: 0},
+      ),
+    );
+
+    const engine1 = createQuizSession({
+      storage: storage1,
+      fetchPage,
+      now: clock.now,
+      random: rng,
+      generateSeed: makeSeedGenerator(),
+    });
+
+    await engine1.startRandomRound();
+    const expectedKinds = [
+      'en-zh',
+      'zh-en',
+      'en-zh',
+      'zh-en',
+      'zh-en',
+      'en-zh',
+      'zh-en',
+      'en-zh',
+      'zh-en',
+      'en-zh',
+    ];
+    expect(engine1.session.value?.questions.map((q) => q.kind)).toEqual(expectedKinds);
+
+    // Answer Q0 and Q1, staying on Q1 in the revealed state, then simulate page reload.
+    engine1.answer(engine1.currentQuestion.value!.answer_id);
+    await engine1.next();
+    engine1.answer(engine1.currentQuestion.value!.answer_id);
+    expect(engine1.phase.value).toBe('revealed');
+    engine1.dispose();
+
+    // Fresh storage + fresh engine (with a completely different RNG) must expose resumable session without auto-starting.
+    const storage2 = createQuizStorage({storage: backend, now: clock.now});
+    const engine2 = createQuizSession({
+      storage: storage2,
+      fetchPage,
+      now: clock.now,
+      random: () => 0.99,
+    });
+    expect(engine2.phase.value).toBe('idle');
+    expect(engine2.hasResumableSession.value).toBe(true);
+    expect(engine2.resumableSession.value?.currentIndex).toBe(1);
+
+    await engine2.resume();
+    expect(engine2.phase.value).toBe('revealed');
+    expect(engine2.progress.value).toEqual({
+      index: 1,
+      answered: 2,
+      loaded: 10,
+      total: 10,
+      correct: 2,
+    });
+    expect(engine2.currentDirection.value).toBe('zh-en');
+    expect(engine2.session.value?.questions.map((q) => q.kind)).toEqual(expectedKinds);
+  });
+
+  it('prefetches in the background at the last 3 unanswered questions without blocking answering or issuing concurrent page requests', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+    storage.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 20});
+
+    let resolvePage2: ((res: QuizApiResult<QuizRandomData>) => void) | null = null;
+    let activeRequests = 0;
+    let maxConcurrent = 0;
+    const fetchPage = vi.fn<FetchQuizPageFn>((req) => {
+      activeRequests += 1;
+      maxConcurrent = Math.max(maxConcurrent, activeRequests);
+      if (req.offset === 0) {
+        activeRequests -= 1;
+        return Promise.resolve(
+          makeRandomOk(
+            Array.from({length: 10}, (_, i) => makeQuestion(1 + i, `p1-${i}`, 3)),
+            {offset: 0, next_offset: 10, candidate_total: 100, skipped: 0},
+          ),
+        );
+      }
+      return new Promise<QuizApiResult<QuizRandomData>>((resolve) => {
+        resolvePage2 = (res) => {
+          activeRequests -= 1;
+          resolve(res);
+        };
+      });
+    });
+
+    const engine = createQuizSession({
+      storage,
+      fetchPage,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+
+    await engine.startRandomRound();
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+
+    // Answer Q0..Q5 -> remaining unanswered loaded = 4 (>3) -> no prefetch yet.
+    for (let i = 0; i < 6; i += 1) {
+      engine.answer(engine.currentQuestion.value!.answer_id);
+      await engine.next();
+    }
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    expect(engine.isPrefetching.value).toBe(false);
+
+    // Answer Q6 -> remaining unanswered loaded = 10 - 7 = 3 -> triggers single background prefetch!
+    engine.answer(engine.currentQuestion.value!.answer_id);
+    expect(fetchPage).toHaveBeenCalledTimes(2);
+    expect(engine.phase.value).toBe('revealed');
+    expect(engine.isPrefetching.value).toBe(true);
+
+    // Answering Q7, Q8, Q9 stays completely unblocked while page 2 is still in flight, and NEVER starts a 3rd request.
+    await engine.next();
+    expect(engine.phase.value).toBe('answering');
+    for (let i = 7; i <= 9; i += 1) {
+      expect(engine.answer(engine.currentQuestion.value!.answer_id)).toBe(true);
+      if (i < 9) {
+        await engine.next();
+      }
+    }
+    expect(fetchPage).toHaveBeenCalledTimes(2);
+    expect(maxConcurrent).toBe(1);
+
+    // Advancing past Q9 before page 2 resolves transitions to loading and joins the existing in-flight request.
+    const waitNext = engine.next();
+    expect(engine.phase.value).toBe('loading');
+    expect(fetchPage).toHaveBeenCalledTimes(2);
+
+    resolvePage2!(
+      makeRandomOk(
+        Array.from({length: 10}, (_, i) => makeQuestion(11 + i, `p2-${i}`, 3)),
+        {offset: 10, next_offset: 20, candidate_total: 100, skipped: 0},
+      ),
+    );
+    await waitNext;
+    expect(engine.phase.value).toBe('answering');
+    expect(engine.currentQuestion.value?.prompt.word).toBe('p2-0');
+    expect(engine.progress.value).toEqual({
+      index: 10,
+      answered: 10,
+      loaded: 20,
+      total: 20,
+      correct: 10,
+    });
+  });
+
+  it('applies wrong-book and history rules across random, review (batches of 5 + mastery + unavailable), and retry rounds', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+    storage.updatePrefs({diff: 3, mode: 'mixed', roundSize: 10});
+
+    // --- 1. Random round: miss 2 words (one with 4 senses -> capped to 3), get 1 right ---
+    const randomQs = [
+      makeQuestion(1, 'harbor', 3, true), // 4 senses on answer option
+      makeQuestion(2, 'meadow', 3),
+      makeQuestion(3, 'orchard', 3),
+    ];
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk(randomQs, {offset: 0, next_offset: null, candidate_total: 3, skipped: 0}, {dataset_version: 55}),
+    );
+
+    const reviewBatches: QuizReviewRequest[] = [];
+    const fixtureReview = cloneJson(reviewFixture as unknown as QuizEnvelope<QuizReviewData>);
+    const fetchReview = vi.fn<FetchQuizReviewFn>(async (req) => {
+      reviewBatches.push({...req, words: [...req.words]});
+      if (req.words.includes('Xerox')) {
+        // Return shared fixture matching ['harbor', 'Xerox', 'zyzzyvas', 'the'] plus extra 5th word if requested.
+        const extraAvailable = req.words
+          .filter((w) => !['harbor', 'Xerox', 'zyzzyvas', 'the'].includes(w))
+          .map((w, idx) => makeQuestion(300 + idx, w, 2));
+        return makeReviewOk(
+          [fixtureReview.data.questions[0]!, ...extraAvailable],
+          fixtureReview.data.unavailable,
+          {dataset_version: 56},
+        );
+      }
+      return makeReviewOk(
+        req.words.map((w, idx) => makeQuestion(400 + idx, w, 4)),
+        [],
+        {dataset_version: 56},
+      );
+    });
+
+    const engine = createQuizSession({
+      storage,
+      fetchPage,
+      fetchReview,
+      now: clock.now,
+      random: makeSeededRandom(7),
+      generateSeed: makeSeedGenerator(),
+    });
+
+    await engine.startRandomRound();
+    // Miss 'harbor' (Q0), get 'meadow' right (Q1), miss 'orchard' (Q2).
+    const q0 = engine.currentQuestion.value!;
+    engine.answer(q0.options.find((o) => o.id !== q0.answer_id)!.id);
+    await engine.next();
+    engine.answer(engine.currentQuestion.value!.answer_id);
+    await engine.next();
+    const q2 = engine.currentQuestion.value!;
+    engine.answer(q2.options.find((o) => o.id !== q2.answer_id)!.id);
+    await engine.next();
+
+    expect(engine.phase.value).toBe('summary');
+    // Random round: wrong answers added to wrongBook with datasetVersion=55 and <=3 senses; correct word NOT added.
+    expect(Object.keys(storage.wrongBook.value.entries).sort()).toEqual(['harbor', 'orchard']);
+    expect(storage.wrongBook.value.entries.harbor).toMatchObject({
+      word: 'harbor',
+      id: 10,
+      datasetVersion: 55,
+      diff: 3,
+      cefr: 'B1',
+      wrongCount: 1,
+      correctStreak: 0,
+      status: 'active',
+    });
+    expect(storage.wrongBook.value.entries.harbor!.senses).toHaveLength(3);
+    expect(storage.history.value.aggregates.totalSessions).toBe(1);
+    expect(storage.history.value.aggregates.totalAnswered).toBe(3);
+    expect(storage.history.value.aggregates.totalCorrect).toBe(1);
+
+    // --- 2. Retry round: no network, reshuffled options, same directions, no wrongBook/history updates ---
+    const origHarborKind = q0.kind;
+    const origOrchardKind = q2.kind;
+    const origHarborOrder = q0.options.map((o) => o.id);
+
+    const fetchPageCallsBeforeRetry = fetchPage.mock.calls.length;
+    const fetchReviewCallsBeforeRetry = fetchReview.mock.calls.length;
+    expect(engine.startRetryRound()).toBe(true);
+    expect(engine.phase.value).toBe('answering');
+    expect(fetchPage).toHaveBeenCalledTimes(fetchPageCallsBeforeRetry);
+    expect(fetchReview).toHaveBeenCalledTimes(fetchReviewCallsBeforeRetry);
+    expect(engine.session.value?.source).toBe('retry');
+    expect(engine.session.value?.questions.map((q) => q.kind)).toEqual([
+      origHarborKind,
+      origOrchardKind,
+    ]);
+    // Options are client-side reshuffled (same 4 IDs, reordered with seeded RNG).
+    const retryHarborOrder = engine.currentQuestion.value!.options.map((o) => o.id);
+    expect([...retryHarborOrder].sort((a, b) => a - b)).toEqual(
+      [...origHarborOrder].sort((a, b) => a - b),
+    );
+    expect(retryHarborOrder).not.toEqual(origHarborOrder);
+    // Persisted so a reload can resume the retry session.
+    expect(storage.session.value?.source).toBe('retry');
+
+    // Answer both retry questions correctly -> wrongBook & history MUST remain untouched!
+    engine.answer(engine.currentQuestion.value!.answer_id);
+    await engine.next();
+    engine.answer(engine.currentQuestion.value!.answer_id);
+    await engine.next();
+    expect(engine.phase.value).toBe('summary');
+    expect(engine.lastSummary.value?.source).toBe('retry');
+    expect(engine.lastSummary.value?.total).toBe(2);
+    expect(engine.lastSummary.value?.correct).toBe(2);
+    expect(engine.canRetryWrong.value).toBe(false);
+    expect(storage.wrongBook.value.entries.harbor!.correctStreak).toBe(0);
+    expect(storage.wrongBook.value.entries.harbor!.status).toBe('active');
+    expect(storage.history.value.aggregates.totalSessions).toBe(1);
+
+    // --- 3. Review round: 7 words -> batches of 5 + 2, fresh seeds, no revision, unavailable reported & kept in wrongBook ---
+    // Seed 'Xerox' into wrongBook to confirm unavailable words are NOT automatically deleted.
+    storage.recordWrong({
+      word: 'Xerox',
+      id: 901,
+      datasetVersion: 55,
+      diff: 5,
+      senses: [{pos: 'n', zh: '施乐'}],
+    });
+
+    await engine.startReviewRound([
+      'harbor',
+      'Xerox',
+      'zyzzyvas',
+      'the',
+      'orchard',
+      'extra1',
+      'extra2',
+    ]);
+    await flushMicrotasks();
+
+    // Batch 1 (5 words) returned 2 questions ('harbor', 'orchard') + 3 unavailable, so remaining unanswered <= 3 -> batch 2 (2 words) prefetched!
+    expect(reviewBatches).toHaveLength(2);
+    expect(reviewBatches[0]!.words).toEqual(['harbor', 'Xerox', 'zyzzyvas', 'the', 'orchard']);
+    expect(reviewBatches[1]!.words).toEqual(['extra1', 'extra2']);
+    expect(reviewBatches[0]!.seed).not.toBe(reviewBatches[1]!.seed);
+    expect(reviewBatches[0]!.revision).toBeUndefined();
+    expect(reviewBatches[1]!.revision).toBeUndefined();
+    expect(engine.notice.value).toEqual({
+      code: 'review-unavailable',
+      items: fixtureReview.data.unavailable,
+    });
+    expect(storage.wrongBook.value.entries.Xerox).toBeDefined();
+
+    // Answer 'harbor' correctly (streak -> 1), miss 'orchard' (wrongCount -> 2), answer extras correctly.
+    expect(engine.currentQuestion.value?.prompt.word).toBe('harbor');
+    engine.answer(engine.currentQuestion.value!.answer_id);
+    await engine.next();
+    expect(engine.currentQuestion.value?.prompt.word).toBe('orchard');
+    const orchardQ = engine.currentQuestion.value!;
+    engine.answer(orchardQ.options.find((o) => o.id !== orchardQ.answer_id)!.id);
+    await engine.next();
+    engine.answer(engine.currentQuestion.value!.answer_id);
+    await engine.next();
+    engine.answer(engine.currentQuestion.value!.answer_id);
+    await engine.next();
+
+    expect(engine.phase.value).toBe('summary');
+    expect(storage.wrongBook.value.entries.harbor!.correctStreak).toBe(1);
+    expect(storage.wrongBook.value.entries.harbor!.status).toBe('active');
+    expect(storage.wrongBook.value.entries.orchard!.wrongCount).toBe(2);
+    expect(storage.wrongBook.value.entries.Xerox).toBeDefined();
+    expect(storage.history.value.aggregates.totalSessions).toBe(2);
+
+    // Practice 'harbor' a 2nd time and answer correctly -> mastered!
+    await engine.startReviewRound(['harbor']);
+    engine.answer(engine.currentQuestion.value!.answer_id);
+    await engine.next();
+    expect(storage.wrongBook.value.entries.harbor!.correctStreak).toBe(2);
+    expect(storage.wrongBook.value.entries.harbor!.status).toBe('mastered');
+    expect(storage.history.value.aggregates.totalSessions).toBe(3);
+
+    // All-unavailable review round -> 0-question summary with notice, no completeSession.
+    const fetchAllUnavail = vi.fn<FetchQuizReviewFn>(async (req) =>
+      makeReviewOk(
+        [],
+        req.words.map((word) => ({word, reason: 'word_not_found' as const})),
+      ),
+    );
+    const engineUnavail = createQuizSession({
+      storage,
+      fetchReview: fetchAllUnavail,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+    await engineUnavail.startReviewRound(['Xerox', 'ghost']);
+    expect(engineUnavail.phase.value).toBe('summary');
+    expect(engineUnavail.lastSummary.value?.total).toBe(0);
+    expect(engineUnavail.notice.value).toEqual({
+      code: 'review-unavailable',
+      items: [
+        {word: 'Xerox', reason: 'word_not_found'},
+        {word: 'ghost', reason: 'word_not_found'},
+      ],
+    });
+    expect(storage.history.value.aggregates.totalSessions).toBe(3);
+    expect(storage.wrongBook.value.entries.Xerox).toBeDefined();
+  });
+
+  it('resumes a mid-round session that still needs additional pages', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage1 = createQuizStorage({storage: backend, now: clock.now});
+    storage1.updatePrefs({diff: 2, mode: 'en-zh', roundSize: 10});
+
+    const pageCalls: QuizPageRequest[] = [];
+    const fetchPage = vi.fn<FetchQuizPageFn>(async (req) => {
+      pageCalls.push({...req});
+      if (req.offset === 0) {
+        return makeRandomOk(
+          Array.from({length: 5}, (_, i) => makeQuestion(1 + i, `r1-${i}`, 2)),
+          {offset: 0, next_offset: 5, candidate_total: 100, skipped: 0},
+        );
+      }
+      return makeRandomOk(
+        Array.from({length: 5}, (_, i) => makeQuestion(6 + i, `r2-${i}`, 2)),
+        {offset: 5, next_offset: 10, candidate_total: 100, skipped: 0},
+      );
+    });
+
+    const engine1 = createQuizSession({
+      storage: storage1,
+      fetchPage,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+
+    await engine1.startRandomRound();
+    // Answer Q0 -> remaining unanswered = 4 (>3, so page 2 not yet fetched).
+    engine1.answer(engine1.currentQuestion.value!.answer_id);
+    await engine1.next();
+    expect(pageCalls).toHaveLength(1);
+    engine1.dispose();
+
+    // Reload on Q1 (answering), resume, then answer Q1 -> remaining unanswered = 3 -> fetches page 2!
+    const storage2 = createQuizStorage({storage: backend, now: clock.now});
+    const engine2 = createQuizSession({
+      storage: storage2,
+      fetchPage,
+      now: clock.now,
+    });
+    expect(engine2.phase.value).toBe('idle');
+    expect(engine2.hasResumableSession.value).toBe(true);
+
+    await engine2.resume();
+    expect(engine2.phase.value).toBe('answering');
+    expect(engine2.currentQuestion.value?.prompt.word).toBe('r1-1');
+    engine2.answer(engine2.currentQuestion.value!.answer_id);
+    await flushMicrotasks();
+
+    expect(pageCalls).toHaveLength(2);
+    expect(pageCalls[1]).toEqual({
+      seed: '00000000000000000000000000000001',
+      diff: 2,
+      offset: 5,
+      count: 5,
+      revision: 'q1.42',
+    });
+    expect(engine2.session.value?.questions).toHaveLength(10);
+
+    // Also test resuming when reloaded right after advancing past all loaded questions (currentIndex === questions.length).
+    engine2.dispose();
+    const rawSession = JSON.parse(backend.getItem(QUIZ_STORAGE_KEYS.session)!);
+    rawSession.data.questions = rawSession.data.questions.slice(0, 5);
+    rawSession.data.answers = Array.from({length: 5}, (_, i) => ({
+      selectedOptionId: rawSession.data.questions[i].answer_id,
+      correct: true,
+      answeredAt: clock.now().toISOString(),
+    }));
+    rawSession.data.currentIndex = 5;
+    rawSession.data.revealed = false;
+    rawSession.data.deck.nextOffset = 5;
+    backend.setItem(QUIZ_STORAGE_KEYS.session, JSON.stringify(rawSession));
+
+    const storage3 = createQuizStorage({storage: backend, now: clock.now});
+    const engine3 = createQuizSession({storage: storage3, fetchPage, now: clock.now});
+    await engine3.resume();
+    expect(engine3.phase.value).toBe('answering');
+    expect(engine3.currentQuestion.value?.prompt.word).toBe('r2-0');
+    expect(engine3.progress.value.index).toBe(5);
+  });
+
+  it('supports abandon() without recording history or reverting deck cursor, and error -> retry() repeating the same request', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+    storage.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10});
+
+    const requests: QuizPageRequest[] = [];
+    let attempt = 0;
+    const fetchPage = vi.fn<FetchQuizPageFn>(async (req) => {
+      requests.push({...req});
+      attempt += 1;
+      if (attempt === 1) {
+        return {kind: 'not-ready', detail: 'dataset warming'};
+      }
+      if (attempt === 2) {
+        return {
+          kind: 'rate-limited',
+          retryAfter: '15',
+          retryAfterSeconds: 15,
+          detail: 'slow down',
+        };
+      }
+      if (attempt === 3) {
+        return {kind: 'error', message: keyedMessage('quiz.error.network')};
+      }
+      if (attempt === 4) {
+        return {kind: 'error', status: 500, message: rawMessage('internal failure')};
+      }
+      return makeRandomOk(
+        Array.from({length: 10}, (_, i) => makeQuestion(1 + i, `ok-${req.offset}-${i}`, 3)),
+        {offset: req.offset, next_offset: req.offset + 10, candidate_total: 100, skipped: 0},
+      );
+    });
+
+    const engine = createQuizSession({
+      storage,
+      fetchPage,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+
+    // 1. not-ready -> error phase, retry repeats the EXACT same seed/offset/count.
+    await engine.startRandomRound();
+    expect(engine.phase.value).toBe('error');
+    expect(engine.error.value).toEqual({code: 'not-ready', detail: 'dataset warming'});
+
+    // 2. rate-limited -> error phase with retryAfter metadata.
+    await engine.retry();
+    expect(engine.phase.value).toBe('error');
+    expect(engine.error.value).toEqual({
+      code: 'rate-limited',
+      retryAfter: '15',
+      retryAfterSeconds: 15,
+      detail: 'slow down',
+    });
+
+    // 3. network error.
+    await engine.retry();
+    expect(engine.phase.value).toBe('error');
+    expect(engine.error.value?.code).toBe('network');
+
+    // 4. http error.
+    await engine.retry();
+    expect(engine.phase.value).toBe('error');
+    expect(engine.error.value).toMatchObject({
+      code: 'http-error',
+      status: 500,
+      detail: 'internal failure',
+    });
+
+    // 5. retry succeeds with the exact same request parameters as attempt 1!
+    await engine.retry();
+    expect(engine.phase.value).toBe('answering');
+    expect(engine.error.value).toBeNull();
+    expect(requests.every((r) => r.seed === requests[0]!.seed && r.offset === 0 && r.count === 10)).toBe(
+      true,
+    );
+
+    // Invalid option IDs are ignored while answering; answer() outside answering is ignored.
+    expect(engine.answer(999_999)).toBe(false);
+    expect(engine.phase.value).toBe('answering');
+    expect(engine.answer(engine.currentQuestion.value!.answer_id)).toBe(true);
+    expect(engine.answer(engine.currentQuestion.value!.answer_id)).toBe(false);
+
+    // Abandon clears session without recording history, while keeping deck cursor at offset 10.
+    engine.abandon();
+    expect(engine.phase.value).toBe('idle');
+    expect(storage.session.value).toBeNull();
+    expect(storage.history.value.aggregates.totalSessions).toBe(0);
+    expect(storage.getDeckCursor(3)?.nextOffset).toBe(10);
+
+    // Starting a new round continues at offset 10 (fetched questions from abandoned round were consumed).
+    await engine.startRandomRound();
+    expect(requests[5]).toEqual({
+      seed: requests[0]!.seed,
+      diff: 3,
+      offset: 10,
+      count: 10,
+      revision: 'q1.42',
+    });
+  });
+
+  it('ignores stale responses resolving after abandon() or dispose() and aborts in-flight signals', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+    storage.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10});
+
+    const pending: Array<{
+      resolve: (res: QuizApiResult<QuizRandomData>) => void;
+      signal?: AbortSignal;
+    }> = [];
+    const fetchPage = vi.fn<FetchQuizPageFn>((_req, signal) => {
+      return new Promise<QuizApiResult<QuizRandomData>>((resolve) => {
+        pending.push({resolve, signal});
+      });
+    });
+
+    const engine = createQuizSession({
+      storage,
+      fetchPage,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+
+    // 1. abandon() aborts signal and ignores late ok resolution.
+    const p1 = engine.startRandomRound();
+    expect(engine.phase.value).toBe('loading');
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.signal?.aborted).toBe(false);
+
+    engine.abandon();
+    await p1;
+    expect(pending[0]!.signal?.aborted).toBe(true);
+    expect(engine.phase.value).toBe('idle');
+
+    pending[0]!.resolve(
+      makeRandomOk(
+        [makeQuestion(1, 'stale', 3)],
+        {offset: 0, next_offset: 1, candidate_total: 10, skipped: 0},
+      ),
+    );
+    await flushMicrotasks();
+    expect(engine.phase.value).toBe('idle');
+    expect(engine.session.value).toBeNull();
+    expect(storage.session.value).toBeNull();
+    expect(storage.getDeckCursor(3)).toBeNull();
+
+    // 2. dispose() aborts signal and ignores late resolution without wiping state unnecessarily.
+    const p2 = engine.startRandomRound();
+    expect(pending).toHaveLength(2);
+    expect(pending[1]!.signal?.aborted).toBe(false);
+
+    engine.dispose();
+    await p2;
+    expect(pending[1]!.signal?.aborted).toBe(true);
+
+    pending[1]!.resolve({kind: 'error', message: keyedMessage('quiz.error.network')});
+    await flushMicrotasks();
+    expect(engine.phase.value).toBe('loading');
+    expect(engine.error.value).toBeNull();
+    expect(storage.getDeckCursor(3)).toBeNull();
+  });
+
+  it('records exact completeSession outcomes across mixed diffs/kinds, handles review error->retry and background prefetch error recovery', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+    storage.updatePrefs({diff: 0, mode: 'mixed', roundSize: 10});
+
+    const completeSpy = vi.spyOn(storage, 'completeSession');
+
+    // 1. Mixed-difficulty random round (diff=0) with 2 questions (diff 1 and diff 5) -> verify exact outcomes & 0-question exhaustion.
+    const rngSeq = [0.1, 0.9]; // q0 -> en-zh, q1 -> zh-en
+    let rngIdx = 0;
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk(
+        [makeQuestion(1, 'easy', 1), makeQuestion(2, 'hard', 5)],
+        {offset: 0, next_offset: null, candidate_total: 2, skipped: 0},
+      ),
+    );
+    const engine = createQuizSession({
+      storage,
+      fetchPage,
+      now: clock.now,
+      random: () => rngSeq[rngIdx++ % rngSeq.length]!,
+      generateSeed: makeSeedGenerator(),
+      generateSessionId: () => 'mixed-diff-round',
+    });
+
+    await engine.startRandomRound();
+    clock.advanceMs(2000);
+    engine.answer(engine.currentQuestion.value!.answer_id); // diff 1, en-zh, true
+    await engine.next();
+    clock.advanceMs(3000);
+    const q1 = engine.currentQuestion.value!;
+    engine.answer(q1.options.find((o) => o.id !== q1.answer_id)!.id); // diff 5, zh-en, false
+    await engine.next();
+
+    expect(completeSpy).toHaveBeenCalledTimes(1);
+    expect(completeSpy).toHaveBeenCalledWith({
+      sessionId: 'mixed-diff-round',
+      source: 'random',
+      mode: 'mixed',
+      diff: 0,
+      durationMs: 5000,
+      completedAt: clock.now().toISOString(),
+      outcomes: [
+        {diff: 1, kind: 'en-zh', correct: true},
+        {diff: 5, kind: 'zh-en', correct: false},
+      ],
+      wrongWords: ['hard'],
+    });
+
+    // 2. 0-question exhaustion -> summary total=0, completeSession NOT called.
+    const fetchEmptyExhausted = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk([], {offset: 0, next_offset: null, candidate_total: 0, skipped: 0}),
+    );
+    const engineEmpty = createQuizSession({
+      storage,
+      fetchPage: fetchEmptyExhausted,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+    await engineEmpty.startRandomRound();
+    expect(engineEmpty.phase.value).toBe('summary');
+    expect(engineEmpty.lastSummary.value?.total).toBe(0);
+    expect(engineEmpty.notice.value).toEqual({code: 'deck-exhausted'});
+    expect(completeSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Review error keeps pendingReviewWords intact; retry() repeats the same batch cleanly.
+    let reviewAttempts = 0;
+    const reviewWordsSent: string[][] = [];
+    const fetchReview = vi.fn<FetchQuizReviewFn>(async (req) => {
+      reviewWordsSent.push([...req.words]);
+      reviewAttempts += 1;
+      if (reviewAttempts === 1) {
+        return {kind: 'error', status: 200, message: keyedMessage('quiz.error.invalidResponse')};
+      }
+      return makeReviewOk([makeQuestion(10, 'hard', 5)], []);
+    });
+    const engineReview = createQuizSession({
+      storage,
+      fetchReview,
+      now: clock.now,
+      random: () => 0.1,
+      generateSeed: makeSeedGenerator(),
+    });
+    await engineReview.startReviewRound(['hard']);
+    expect(engineReview.phase.value).toBe('error');
+    expect(engineReview.error.value?.code).toBe('invalid-response');
+    expect(storage.session.value?.pendingReviewWords).toEqual(['hard']);
+
+    await engineReview.retry();
+    expect(engineReview.phase.value).toBe('answering');
+    expect(reviewWordsSent).toEqual([['hard'], ['hard']]);
+
+    // 4. Background prefetch failure does not interrupt answering; advancing past loaded questions surfaces error and retry() recovers.
+    storage.updatePrefs({diff: 5, mode: 'en-zh', roundSize: 10});
+    let page2Attempts = 0;
+    const fetchPrefetchFail = vi.fn<FetchQuizPageFn>(async (req) => {
+      if (req.offset === 0) {
+        return makeRandomOk(
+          [makeQuestion(21, 'q1', 5), makeQuestion(22, 'q2', 5), makeQuestion(23, 'q3', 5)],
+          {offset: 0, next_offset: 3, candidate_total: 100, skipped: 0},
+        );
+      }
+      page2Attempts += 1;
+      if (page2Attempts <= 2) {
+        return {kind: 'error', message: keyedMessage('quiz.error.network')};
+      }
+      return makeRandomOk(
+        Array.from({length: 7}, (_, i) => makeQuestion(30 + i, `q${i + 4}`, 5)),
+        {offset: 3, next_offset: 10, candidate_total: 100, skipped: 0},
+      );
+    });
+    const enginePrefetch = createQuizSession({
+      storage,
+      fetchPage: fetchPrefetchFail,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+
+    await enginePrefetch.startRandomRound();
+    await flushMicrotasks();
+    // Background prefetch failed (attempt 1), yet answering Q0..Q2 stays uninterrupted!
+    expect(page2Attempts).toBe(1);
+    expect(enginePrefetch.phase.value).toBe('answering');
+    for (let i = 0; i < 3; i += 1) {
+      expect(enginePrefetch.answer(enginePrefetch.currentQuestion.value!.answer_id)).toBe(true);
+      if (i < 2) {
+        await enginePrefetch.next();
+      }
+    }
+    // Advancing past Q2 tries foreground page 2 (attempt 2 fails) -> error phase -> retry() (attempt 3 succeeds!).
+    await enginePrefetch.next();
+    expect(page2Attempts).toBe(2);
+    expect(enginePrefetch.phase.value).toBe('error');
+    expect(enginePrefetch.error.value?.code).toBe('network');
+
+    await enginePrefetch.retry();
+    expect(page2Attempts).toBe(3);
+    expect(enginePrefetch.phase.value).toBe('answering');
+    expect(enginePrefetch.currentQuestion.value?.prompt.word).toBe('q4');
+  });
+
+  it('returns one shared detached useQuizSession() instance that survives caller effectScope disposal', () => {
+    resetSharedQuizSession();
+    try {
+      let fromFirstScope: ReturnType<typeof useQuizSession> | undefined;
+      const scopeA = effectScope();
+      scopeA.run(() => {
+        fromFirstScope = useQuizSession();
+      });
+      // Stopping the caller's component scope must NOT dispose the shared detached session.
+      scopeA.stop();
+
+      const fromSecondCall = useQuizSession();
+      expect(fromSecondCall).toBe(fromFirstScope);
+    } finally {
+      resetSharedQuizSession();
+    }
+  });
+
+  it('restarts with a fresh deck on 409 when questions are buffered but zero answers have been recorded', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+    storage.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10});
+
+    const requests: QuizPageRequest[] = [];
+    let call = 0;
+    const fetchPage = vi.fn<FetchQuizPageFn>(async (req) => {
+      requests.push({...req});
+      call += 1;
+      // Page 1 returns 3 questions (<= prefetch threshold 3) -> immediate prefetch of page 2 while answers.length === 0.
+      if (call === 1) {
+        return makeRandomOk(
+          [makeQuestion(1, 'old-0', 3), makeQuestion(2, 'old-1', 3), makeQuestion(3, 'old-2', 3)],
+          {offset: 0, next_offset: 3, candidate_total: 100, skipped: 0},
+          {revision: 'q1.42', dataset_version: 42},
+        );
+      }
+      // Page 2 returns 409 before the user has answered anything!
+      if (call === 2) {
+        return {kind: 'revision-changed'};
+      }
+      // Restarted fresh deck (new seed, offset 0, no revision).
+      return makeRandomOk(
+        Array.from({length: 10}, (_, i) => makeQuestion(100 + i, `new-${i}`, 3)),
+        {offset: 0, next_offset: 10, candidate_total: 100, skipped: 0},
+        {revision: 'q1.43', dataset_version: 43},
+      );
+    });
+
+    const engine = createQuizSession({
+      storage,
+      fetchPage,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+
+    await engine.startRandomRound();
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(requests).toHaveLength(3);
+    expect(requests[2]!.seed).not.toBe(requests[0]!.seed);
+    expect(requests[2]!.offset).toBe(0);
+    expect(requests[2]!.revision).toBeUndefined();
+    expect(engine.phase.value).toBe('answering');
+    expect(engine.notice.value).toEqual({code: 'revision-changed'});
+    expect(engine.currentQuestion.value?.prompt.word).toBe('new-0');
+    expect(engine.session.value?.questions.map((q) => q.prompt.word)).toHaveLength(10);
+    expect(engine.session.value?.questions.some((q) => q.prompt.word.startsWith('old-'))).toBe(false);
+    engine.dispose();
+  });
+
+  it('guards against cross-tab session changes via storage events and pre-answer verification, and detaches listeners on dispose', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storageA = createQuizStorage({storage: backend, now: clock.now});
+    const storageB = createQuizStorage({storage: backend, now: clock.now});
+    storageA.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10});
+
+    const page = makeRandomOk(
+      [makeQuestion(1, 'alpha', 3), makeQuestion(2, 'beta', 3)],
+      {offset: 0, next_offset: null, candidate_total: 2, skipped: 0},
+    );
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () => page);
+
+    const engineA = createQuizSession({
+      storage: storageA,
+      fetchPage,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+    const engineB = createQuizSession({
+      storage: storageB,
+      fetchPage,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+
+    try {
+      // 1. Both tabs hold the same saved round; Tab B answers Q0 first -> Tab A's pre-answer check stops without double-counting wrong book.
+      await engineA.startRandomRound();
+      storageB.reload();
+      await engineB.resume();
+
+      const q0 = engineB.currentQuestion.value!;
+      const wrongOptId = q0.options.find((o) => o.id !== q0.answer_id)!.id;
+      expect(engineB.answer(wrongOptId)).toBe(true);
+      expect(storageB.wrongBook.value.entries['alpha']?.wrongCount).toBe(1);
+
+      // Tab A tries to answer Q0 before receiving a storage event -> detects updated answers.length, stops cleanly, does not write or double-count!
+      const rawBeforeTabA = backend.getItem(QUIZ_STORAGE_KEYS.session);
+      expect(engineA.answer(wrongOptId)).toBe(false);
+      expect(engineA.phase.value).toBe('idle');
+      expect(engineA.notice.value).toEqual({code: 'session-changed-externally'});
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawBeforeTabA);
+      storageA.reload();
+      expect(storageA.wrongBook.value.entries['alpha']?.wrongCount).toBe(1);
+      expect(engineA.resumableSession.value?.answers).toHaveLength(1);
+
+      // 2. Storage event for key removal (Clear all in Tab B) stops an active loading round in Tab A without recreating ode-quiz-session.
+      let resolveSlow!: (res: QuizApiResult<QuizRandomData>) => void;
+      const slowEngine = createQuizSession({
+        storage: storageA,
+        fetchPage: vi.fn<FetchQuizPageFn>(
+          () =>
+            new Promise((resolve) => {
+              resolveSlow = resolve;
+            }),
+        ),
+        now: clock.now,
+      });
+      const loadingPromise = slowEngine.startRandomRound();
+      expect(slowEngine.phase.value).toBe('loading');
+
+      backend.removeItem(QUIZ_STORAGE_KEYS.session);
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: QUIZ_STORAGE_KEYS.session,
+          oldValue: rawBeforeTabA,
+          newValue: null,
+        }),
+      );
+      await loadingPromise;
+
+      expect(slowEngine.phase.value).toBe('idle');
+      expect(slowEngine.notice.value).toEqual({code: 'session-changed-externally'});
+
+      // Even if the cancelled request resolves later, it must NOT recreate ode-quiz-session.
+      resolveSlow(page);
+      await flushMicrotasks();
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+      slowEngine.dispose();
+
+      // 3. Storage event with key === null (localStorage.clear()) stops a revealed round without writing.
+      backend.clear();
+      storageB.reload();
+      await engineB.startRandomRound();
+      expect(engineB.answer(engineB.currentQuestion.value!.answer_id)).toBe(true);
+      expect(engineB.phase.value).toBe('revealed');
+
+      backend.clear();
+      window.dispatchEvent(new StorageEvent('storage', {key: null}));
+      expect(engineB.phase.value).toBe('idle');
+      expect(engineB.notice.value).toEqual({code: 'session-changed-externally'});
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+
+      // 4. Listener removal on resetSharedQuizSession().
+      const removeSpy = vi.spyOn(window, 'removeEventListener');
+      resetSharedQuizSession();
+      useQuizSession();
+      resetSharedQuizSession();
+      expect(removeSpy).toHaveBeenCalledWith('storage', expect.any(Function));
+    } finally {
+      engineA.dispose();
+      engineB.dispose();
+      resetSharedQuizSession();
+    }
+  });
+
+  it('keeps a fully answered session when history persistence fails and settles idempotently on resume without re-counting wrong book', async () => {
+    const map = new Map<string, string>();
+    let failHistoryWrite = false;
+    const flakyBackend: Storage = {
+      get length(): number {
+        return map.size;
+      },
+      clear(): void {
+        map.clear();
+      },
+      getItem(key: string): string | null {
+        return map.has(key) ? (map.get(key) ?? null) : null;
+      },
+      key(index: number): string | null {
+        return Array.from(map.keys())[index] ?? null;
+      },
+      removeItem(key: string): void {
+        map.delete(key);
+      },
+      setItem(key: string, value: string): void {
+        if (failHistoryWrite && key === QUIZ_STORAGE_KEYS.history) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        map.set(key, value);
+      },
+    };
+
+    const clock = makeClock();
+    const storage1 = createQuizStorage({storage: flakyBackend, now: clock.now});
+    storage1.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10});
+
+    const q0 = makeQuestion(1, 'harbor', 3);
+    const wrongOpt = q0.options.find((o) => o.id !== q0.answer_id)!.id;
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk([q0], {offset: 0, next_offset: null, candidate_total: 1, skipped: 0}),
+    );
+
+    const engine1 = createQuizSession({storage: storage1, fetchPage, now: clock.now});
+    await engine1.startRandomRound();
+    engine1.answer(wrongOpt);
+    expect(storage1.wrongBook.value.entries['harbor']?.wrongCount).toBe(1);
+
+    // Fail history write during settlement -> summary still displays, storage degrades, and saved session stays intact!
+    failHistoryWrite = true;
+    await engine1.next();
+    expect(engine1.phase.value).toBe('summary');
+    expect(engine1.lastSummary.value?.total).toBe(1);
+    expect(storage1.storageMode.value).toBe('memory');
+    expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).not.toBeNull();
+    expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.history)).toBeNull();
+    engine1.dispose();
+
+    // Later reload after storage recovers: resume settles idempotently, writes history, clears session, and never re-counts wrong book.
+    failHistoryWrite = false;
+    const storage2 = createQuizStorage({storage: flakyBackend, now: clock.now});
+    const engine2 = createQuizSession({storage: storage2, fetchPage, now: clock.now});
+    expect(engine2.hasResumableSession.value).toBe(true);
+    await engine2.resume();
+
+    expect(engine2.phase.value).toBe('summary');
+    expect(engine2.lastSummary.value?.total).toBe(1);
+    expect(storage2.history.value.aggregates.totalSessions).toBe(1);
+    expect(storage2.wrongBook.value.entries['harbor']?.wrongCount).toBe(1);
+    expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+    expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.history)).not.toBeNull();
+    engine2.dispose();
+  });
+
+  it('clears saved session if history already durably contains sessionId and ignores inconsistent saved sessions on reload', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const q0 = makeQuestion(1, 'harbor', 3);
+
+    // 1. Pre-populate history and matching fully-answered session with same sessionId.
+    const storage1 = createQuizStorage({storage: backend, now: clock.now});
+    storage1.completeSession({
+      sessionId: 'dup-sess-1',
+      source: 'random',
+      mode: 'en-zh',
+      diff: 3,
+      durationMs: 1000,
+      completedAt: clock.now().toISOString(),
+      outcomes: [{diff: 3, kind: 'en-zh', correct: true}],
+      wrongWords: [],
+    });
+    storage1.saveSession({
+      sessionId: 'dup-sess-1',
+      source: 'random',
+      mode: 'en-zh',
+      diff: 3,
+      roundSize: 10,
+      deck: {seed: '00000000000000000000000000000001', revision: 'q1.42', nextOffset: null},
+      questions: [{...q0, kind: 'en-zh'}],
+      answers: [{selectedOptionId: q0.answer_id, correct: true, answeredAt: clock.now().toISOString()}],
+      currentIndex: 0,
+      revealed: true,
+      pendingReviewWords: [],
+      startedAt: clock.now().toISOString(),
+      updatedAt: clock.now().toISOString(),
+    });
+
+    const engine1 = createQuizSession({storage: storage1, now: clock.now});
+    await engine1.resume();
+    expect(engine1.phase.value).toBe('summary');
+    expect(storage1.history.value.aggregates.totalSessions).toBe(1);
+    expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+    engine1.dispose();
+
+    // 2. Inconsistent saved session (duplicate prompt words) -> no resume card, no writes until user starts a round.
+    const inconsistentRaw = JSON.stringify({
+      schemaVersion: 1,
+      updatedAt: clock.now().toISOString(),
+      data: {
+        sessionId: 'bad-dup-q',
+        source: 'random',
+        mode: 'en-zh',
+        diff: 3,
+        roundSize: 10,
+        deck: null,
+        questions: [
+          {...q0, kind: 'en-zh'},
+          {...q0, kind: 'en-zh'},
+        ],
+        answers: [],
+        currentIndex: 0,
+        revealed: false,
+        pendingReviewWords: [],
+        startedAt: clock.now().toISOString(),
+        updatedAt: clock.now().toISOString(),
+      },
+    });
+    backend.setItem(QUIZ_STORAGE_KEYS.session, inconsistentRaw);
+    const setSpy = vi.spyOn(backend, 'setItem');
+    const storage2 = createQuizStorage({storage: backend, now: clock.now});
+    const engine2 = createQuizSession({storage: storage2, now: clock.now});
+    expect(engine2.hasResumableSession.value).toBe(false);
+    expect(engine2.resumableSession.value).toBeNull();
+    expect(setSpy).not.toHaveBeenCalled();
+    engine2.dispose();
+  });
+
+  it('transitions to network error on unexpected foreground abort so retry works, while ignoring stale aborts, and supports full reset() + startRetryRound() phase guard', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+
+    let pageCalls = 0;
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () => {
+      pageCalls += 1;
+      if (pageCalls === 1) {
+        return {kind: 'aborted'};
+      }
+      return makeRandomOk(
+        [makeQuestion(1, 'harbor', 3)],
+        {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+      );
+    });
+
+    const engine = createQuizSession({storage, fetchPage, now: clock.now});
+    await engine.startRandomRound();
+    // Foreground abort on current epoch -> error phase with network code (not stuck in loading!).
+    expect(engine.phase.value).toBe('error');
+    expect(engine.error.value?.code).toBe('network');
+
+    // Retry succeeds.
+    await engine.retry();
+    expect(engine.phase.value).toBe('answering');
+    const q0 = engine.currentQuestion.value!;
+    const wrongOpt = q0.options.find((o) => o.id !== q0.answer_id)!.id;
+
+    // startRetryRound() must do nothing outside 'summary'.
+    expect(engine.startRetryRound()).toBe(false);
+    expect(engine.canRetryWrong.value).toBe(false);
+
+    engine.answer(wrongOpt);
+    await engine.next();
+    expect(engine.phase.value).toBe('summary');
+    expect(engine.canRetryWrong.value).toBe(true);
+    expect(engine.lastSummary.value).not.toBeNull();
+    expect(engine.lastWrongQuestions.value).toHaveLength(1);
+
+    // Full reset() wipes summary, wrong questions, notice, error, and returns to idle.
+    engine.reset();
+    expect(engine.phase.value).toBe('idle');
+    expect(engine.lastSummary.value).toBeNull();
+    expect(engine.lastWrongQuestions.value).toEqual([]);
+    expect(engine.canRetryWrong.value).toBe(false);
+    expect(engine.notice.value).toBeNull();
+    expect(engine.error.value).toBeNull();
+    expect(engine.startRetryRound()).toBe(false);
+    engine.dispose();
+  });
+});

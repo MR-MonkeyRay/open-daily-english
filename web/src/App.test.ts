@@ -4,9 +4,12 @@
 
 import {flushPromises, mount, type VueWrapper} from '@vue/test-utils';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import randomQuizFixture from '../../api/examples/quiz-random.json';
 import App from './App.vue';
 import {asyncViewRuntime} from './composables/async_view';
 import {initLocalePreference, LOCALE_STORAGE_KEY} from './composables/i18n';
+import {resetSharedQuizSession} from './composables/quiz_session';
+import {QUIZ_STORAGE_KEYS, useQuizStorage} from './composables/quiz_storage';
 import {clearStatsCache} from './composables/stats';
 import {initThemePreference, THEME_STORAGE_KEY} from './composables/theme';
 import type {StatsRange} from './types';
@@ -313,6 +316,15 @@ describe('App.vue integration', () => {
 
   beforeEach(() => {
     clearStatsCache();
+    resetSharedQuizSession();
+    try {
+      for (const key of Object.values(QUIZ_STORAGE_KEYS)) {
+        window.localStorage.removeItem(key);
+      }
+      useQuizStorage().reload();
+    } catch {
+      // Ignore if storage is stubbed.
+    }
     window.history.replaceState(null, '', '/');
     document.documentElement.removeAttribute('data-theme');
     Object.defineProperty(navigator, 'languages', {configurable: true, value: ['zh-CN']});
@@ -472,6 +484,18 @@ describe('App.vue integration', () => {
             }),
             {status: 200, headers: DEFAULT_HEADERS},
           );
+        }
+        if (url.startsWith('/api/v1/quiz')) {
+          const fixture = JSON.parse(JSON.stringify(randomQuizFixture)) as {
+            data: {page: {next_offset: number | null; candidate_total: number; skipped: number}};
+          };
+          fixture.data.page.next_offset = null;
+          fixture.data.page.candidate_total = 2;
+          fixture.data.page.skipped = 0;
+          return new Response(JSON.stringify(fixture), {
+            status: 200,
+            headers: DEFAULT_HEADERS,
+          });
         }
         return new Response('not found', {status: 404});
       }),
@@ -3364,7 +3388,7 @@ describe('App.vue integration', () => {
       vi.restoreAllMocks();
     });
 
-    it('lazily mounts placeholder QuizView on /?view=quiz without firing /api/v1/quiz or other view APIs', async () => {
+    it('lazily mounts QuizView on /?view=quiz without firing /api/v1/quiz or other view APIs', async () => {
       window.history.replaceState(null, '', '/?view=quiz');
       const wrapper = mount(App);
       await settle();
@@ -3377,12 +3401,23 @@ describe('App.vue integration', () => {
       const tabButtons = wrapper.findAll('.quiz-subtab');
       expect(tabButtons.map((b) => b.text().trim())).toEqual(['开始测验', '错题本', '成绩历史']);
       expect(wrapper.find('.quiz-subtab[data-quiz-tab="start"]').attributes('aria-pressed')).toBe('true');
-      expect(wrapper.find('.quiz-placeholder-card').text()).toContain('即将上线');
+      expect(wrapper.find('.quiz-setup-panel').exists()).toBe(true);
+      expect(wrapper.find('.quiz-start-btn').text()).toBe('开始测验');
 
       expect(fetchedUrls()).toEqual(['/api/v1/meta']);
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/quiz'))).toBe(false);
 
-      // Locale toggle updates placeholder QuizView copy live.
+      // Wrong-book and history sub-tabs render their real panels (empty states on fresh storage).
+      await wrapper.find('.quiz-subtab[data-quiz-tab="wrongbook"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.quiz-placeholder-card').exists()).toBe(false);
+      expect(wrapper.find('.quiz-wrongbook-empty').text()).toContain('错题本还是空的');
+
+      await wrapper.find('.quiz-subtab[data-quiz-tab="history"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.quiz-history-empty').text()).toContain('还没有测验记录');
+
+      // Locale toggle updates QuizView copy live.
       await wrapper.find('.locale-toggle-btn').trigger('click');
       await flushPromises();
       expect(wrapper.find('.quiz-page-title').text()).toBe('Vocabulary Quiz');
@@ -3391,6 +3426,167 @@ describe('App.vue integration', () => {
         'Wrong Book',
         'History',
       ]);
+      wrapper.unmount();
+    });
+
+    it('opens Explore with a localized return-to-quiz banner from option details, preserves quiz state on return, and clears banner when leaving Explore', async () => {
+      window.history.replaceState(null, '', '/?view=quiz');
+      const wrapper = mount(App);
+      await settle();
+
+      // 1. Start a round and answer Q1 wrong, then expand a 3rd option ('corridor').
+      await wrapper.find('.quiz-start-btn').trigger('click');
+      await settle();
+      expect(wrapper.find('.quiz-prompt-word').text()).toBe('harbor');
+
+      await wrapper.findAll('.quiz-option-btn')[0]!.trigger('click'); // pick meadow (wrong)
+      await flushPromises();
+      await wrapper.findAll('.quiz-option-btn')[2]!.trigger('click'); // expand corridor
+      await flushPromises();
+      expect(wrapper.findAll('.quiz-option-card')[2]!.find('.quiz-option-detail').exists()).toBe(true);
+
+      // Modified click on "查看完整词条" must NOT leave QuizView.
+      const meadowLink = wrapper.findAll('.quiz-option-entry-link')[0]!;
+      expect(meadowLink.attributes('href')).toBe('/?view=explore&word=meadow');
+      const ctrlClick = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0, ctrlKey: true});
+      meadowLink.element.dispatchEvent(ctrlClick);
+      await settle();
+      expect(ctrlClick.defaultPrevented).toBe(false);
+      expect(window.location.search).toBe('?view=quiz');
+
+      // 2. Plain primary click opens Explore deep link and shows the return banner above ExploreView.
+      vi.mocked(fetch).mockClear();
+      const plainClick = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+      meadowLink.element.dispatchEvent(plainClick);
+      await settle();
+      expect(plainClick.defaultPrevented).toBe(true);
+      expect(window.location.search).toBe('?view=explore&word=meadow');
+      expect(fetchedUrls()).toContain('/api/v1/dictionary/meadow.json');
+      expect(wrapper.find('.headword').text()).toBe('meadow');
+
+      const banner = wrapper.find('.quiz-return-banner');
+      expect(banner.exists()).toBe(true);
+      expect(banner.text()).toContain('← 返回测验（第 1/2 题）');
+
+      // Locale switch updates the banner copy live.
+      await wrapper.find('.locale-toggle-btn').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.quiz-return-banner').text()).toContain('← Back to quiz (question 1 of 2)');
+
+      // 3. Clicking the banner switches back to ?view=quiz, clears the banner, and preserves exact reveal state & expansions.
+      vi.mocked(fetch).mockClear();
+      await wrapper.find('.quiz-return-btn').trigger('click');
+      await settle();
+      expect(window.location.search).toBe('?view=quiz');
+      expect(wrapper.find('.quiz-return-banner').exists()).toBe(false);
+      expect(fetchedUrls().some((u) => u.startsWith('/api/v1/quiz'))).toBe(false);
+      expect(wrapper.find('.quiz-prompt-word').text()).toBe('harbor');
+      const cardsBack = wrapper.findAll('.quiz-option-card');
+      expect(cardsBack[0]!.classes()).toContain('is-wrong');
+      expect(cardsBack[1]!.classes()).toContain('is-correct');
+      expect(cardsBack[2]!.find('.quiz-option-detail').exists()).toBe(true);
+
+      // 4. Open word again -> switch to Docs (a view other than Explore) -> banner is cleared even upon returning to Explore.
+      const againClick = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+      wrapper.findAll('.quiz-option-entry-link')[0]!.element.dispatchEvent(againClick);
+      await settle();
+      expect(wrapper.find('.quiz-return-banner').exists()).toBe(true);
+
+      const docsTab = wrapper
+        .findAll('.primary-nav .nav-link')
+        .find((btn) => btn.text().trim() === 'Docs')!;
+      await docsTab.trigger('click');
+      await settle();
+      expect(wrapper.find('.quiz-return-banner').exists()).toBe(false);
+
+      const exploreTab = wrapper
+        .findAll('.primary-nav .nav-link')
+        .find((btn) => btn.text().trim() === 'Explore')!;
+      await exploreTab.trigger('click');
+      await settle();
+      expect(wrapper.find('.quiz-return-banner').exists()).toBe(false);
+
+      wrapper.unmount();
+    });
+
+    it('generalizes the Explore return banner for QuizSummary (start tab) and QuizWrongBook (wrongbook tab)', async () => {
+      window.history.replaceState(null, '', '/?view=quiz');
+      const wrapper = mount(App);
+      await settle();
+
+      // Ensure we start a fresh 2-question round regardless of prior shared-engine state.
+      if (wrapper.find('.quiz-abandon-btn').exists()) {
+        await wrapper.find('.quiz-abandon-btn').trigger('click');
+        await flushPromises();
+      }
+      if (wrapper.find('.quiz-summary-setup-btn').exists()) {
+        await wrapper.find('.quiz-summary-setup-btn').trigger('click');
+        await flushPromises();
+      }
+
+      // Complete a 2-question round: Q1 ('harbor') wrong -> recorded in wrong book; Q2 ('reluctant') right -> summary.
+      await wrapper.find('.quiz-start-btn').trigger('click');
+      await settle();
+      await wrapper.findAll('.quiz-option-btn')[0]!.trigger('click'); // wrong pick on harbor
+      await flushPromises();
+      await wrapper.find('.quiz-next-btn').trigger('click');
+      await settle();
+      await wrapper.findAll('.quiz-option-btn')[3]!.trigger('click'); // correct pick on reluctant
+      await flushPromises();
+      await wrapper.find('.quiz-next-btn').trigger('click');
+      await settle();
+
+      expect(wrapper.find('.quiz-summary-card').exists()).toBe(true);
+
+      // 1. Open 'harbor' from QuizSummary -> banner shows "← 返回测验" / "← Back to quiz" and returns to ?view=quiz.
+      const summaryLink = wrapper.find('.quiz-summary-word-link');
+      expect(summaryLink.attributes('href')).toBe('/?view=explore&word=harbor');
+      summaryLink.element.dispatchEvent(
+        new MouseEvent('click', {bubbles: true, cancelable: true, button: 0}),
+      );
+      await settle();
+      expect(window.location.search).toBe('?view=explore&word=harbor');
+      expect(wrapper.find('.quiz-return-banner').text()).toBe('← 返回测验');
+
+      await wrapper.find('.locale-toggle-btn').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.quiz-return-banner').text()).toBe('← Back to quiz');
+
+      await wrapper.find('.quiz-return-btn').trigger('click');
+      await settle();
+      expect(window.location.search).toBe('?view=quiz');
+      expect(wrapper.find('.quiz-return-banner').exists()).toBe(false);
+      expect(wrapper.find('.quiz-summary-card').exists()).toBe(true);
+
+      // Switch back to zh-CN, open Wrong Book sub-tab -> 'harbor' is listed.
+      await wrapper.find('.locale-toggle-btn').trigger('click');
+      await flushPromises();
+      await wrapper.find('.quiz-subtab[data-quiz-tab="wrongbook"]').trigger('click');
+      await flushPromises();
+      expect(window.location.search).toBe('?view=quiz&tab=wrongbook');
+      expect(wrapper.find('.quiz-wrongbook-word').text()).toBe('harbor');
+
+      // 2. Open 'harbor' from QuizWrongBook -> banner shows "← 返回错题本" / "← Back to wrong book" and returns to ?view=quiz&tab=wrongbook.
+      const wbLink = wrapper.find('.quiz-wrongbook-word-link');
+      expect(wbLink.attributes('href')).toBe('/?view=explore&word=harbor');
+      wbLink.element.dispatchEvent(
+        new MouseEvent('click', {bubbles: true, cancelable: true, button: 0}),
+      );
+      await settle();
+      expect(window.location.search).toBe('?view=explore&word=harbor');
+      expect(wrapper.find('.quiz-return-banner').text()).toBe('← 返回错题本');
+
+      await wrapper.find('.locale-toggle-btn').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.quiz-return-banner').text()).toBe('← Back to wrong book');
+
+      await wrapper.find('.quiz-return-btn').trigger('click');
+      await settle();
+      expect(window.location.search).toBe('?view=quiz&tab=wrongbook');
+      expect(wrapper.find('.quiz-return-banner').exists()).toBe(false);
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="wrongbook"]').attributes('aria-pressed')).toBe('true');
+      expect(wrapper.find('.quiz-wrongbook').exists()).toBe(true);
+
       wrapper.unmount();
     });
 

@@ -33,17 +33,31 @@ describe('DocsView.vue', () => {
     document.execCommand = originalExecCommand;
   });
 
-  it('lists all 9 endpoints including fuzzy search, calendar, and stats and matches backend JSON fields', async () => {
+  it('lists all 10 endpoints including quiz, fuzzy search, calendar, and stats and matches backend JSON fields', async () => {
     const wrapper = mount(DocsView);
 
-    expect(wrapper.findAll('.endpoint-card')).toHaveLength(9);
-    expect(wrapper.text()).toContain('9 个只读接口，点击查看参数和示例。');
+    const cards = wrapper.findAll('.endpoint-card');
+    expect(cards).toHaveLength(10);
+    expect(cards.map((c) => c.attributes('id'))).toEqual([
+      'ep-daily',
+      'ep-history',
+      'ep-calendar',
+      'ep-words-random',
+      'ep-quiz',
+      'ep-quotes-random',
+      'ep-dictionary-search',
+      'ep-dictionary',
+      'ep-meta',
+      'ep-stats',
+    ]);
+    expect(wrapper.text()).toContain('10 个只读接口，点击查看参数和示例。');
     expect(wrapper.find('#ep-calendar').text()).toContain('/api/v1/daily/calendar');
+    expect(wrapper.find('#ep-quiz').text()).toContain('/api/v1/quiz');
     expect(wrapper.find('#ep-stats').text()).toContain('/api/v1/stats');
 
     setLocale('en');
     await flushPromises();
-    expect(wrapper.text()).toContain('9 read-only endpoints. Click one for parameters and examples.');
+    expect(wrapper.text()).toContain('10 read-only endpoints. Click one for parameters and examples.');
 
     // Expand fuzzy search endpoint
     const searchCard = wrapper.find('#ep-dictionary-search');
@@ -93,6 +107,7 @@ describe('DocsView.vue', () => {
     expect(statsCard.text()).toContain('cached 5 min');
     expect(statsCard.text()).toContain('ETag/304');
     expect(statsCard.text()).toContain('not counted itself');
+    expect(statsCard.text()).toContain('/api/v1/quiz');
     expect(statsCard.find('.code-viewer-sample').text()).toContain('/api/v1/stats.yaml?range=30d');
 
     await statsCard.find('#ep-stats-tab-response').trigger('click');
@@ -181,7 +196,95 @@ describe('DocsView.vue', () => {
     expect(searchCard.text()).toContain('去首尾空白后至少含 3 个 ASCII 字母、至多 64 个 Unicode 码点，否则返回 400');
     expect(statsCard.text()).toContain('公开统计（缓存 5 分钟）');
     expect(statsCard.text()).toContain('仅接受 range 与 format；缓存 5 分钟并支持 ETag/304，自身不计入统计。');
+    expect(statsCard.text()).toContain('/api/v1/quiz');
     expect(quotesCard.find('.common-params-summary').text()).not.toContain('条件请求');
+
+    wrapper.unmount();
+  });
+
+  it('documents GET /api/v1/quiz with all parameters, JSON-only cURL/Fetch/Python examples, privacy/caching notes, and the 409 error row', async () => {
+    const wrapper = mount(DocsView);
+
+    const quizCard = wrapper.find('#ep-quiz');
+    expect(quizCard.exists()).toBe(true);
+    expect(quizCard.text()).toContain('/api/v1/quiz');
+    await quizCard.find('.endpoint-card-trigger').trigger('click');
+    await flushPromises();
+
+    // All 7 parameters from docs/api.md §4.11 are documented and format is JSON only.
+    const paramNames = quizCard.findAll('.param-code').map((el) => el.text());
+    expect(paramNames).toEqual(['seed', 'revision', 'diff', 'offset', 'count', 'word', 'format']);
+    expect(quizCard.find('.common-params-details').exists()).toBe(false);
+    expect(quizCard.text()).toContain('no-store');
+    expect(quizCard.text()).toContain('localStorage');
+    expect(quizCard.text()).toContain('/api/v1/stats');
+
+    // Request tab provides JSON-only examples for both modes (random + review with two word=) in cURL, Fetch, and Python.
+    const assertJsonOnlyBothModes = (sampleText: string) => {
+      expect(sampleText).toContain('/api/v1/quiz');
+      expect(sampleText).toContain('harbor');
+      expect(sampleText).toContain('reluctant');
+      expect(sampleText).not.toMatch(/\.(md|yaml|yml|csv|svg|txt|xml|js)\b/);
+    };
+
+    expect(quizCard.find('.code-viewer-sample code.hljs.language-bash').exists()).toBe(true);
+    assertJsonOnlyBothModes(quizCard.find('.code-viewer-sample').text());
+
+    await quizCard.find('[data-sample-lang="fetch"]').trigger('click');
+    await flushPromises();
+    expect(quizCard.find('.code-viewer-sample code.hljs.language-javascript').exists()).toBe(true);
+    assertJsonOnlyBothModes(quizCard.find('.code-viewer-sample').text());
+
+    await quizCard.find('[data-sample-lang="python"]').trigger('click');
+    await flushPromises();
+    expect(quizCard.find('.code-viewer-sample code.hljs.language-python').exists()).toBe(true);
+    assertJsonOnlyBothModes(quizCard.find('.code-viewer-sample').text());
+
+    // Response tab offers valid JSON for both random and review modes.
+    await quizCard.find('#ep-quiz-tab-response').trigger('click');
+    await flushPromises();
+    const randomResp = JSON.parse(quizCard.find('.code-viewer-sample code.hljs.language-json').text()) as {
+      data: {questions: unknown[]; page: {next_offset: number | null}};
+      meta: {revision: string};
+    };
+    expect(randomResp.data.questions.length).toBeGreaterThan(0);
+    expect(randomResp.data.page.next_offset).toBe(3);
+    expect(randomResp.meta.revision).toBe('q1.42');
+
+    await quizCard.find('[data-response-variant="review"]').trigger('click');
+    await flushPromises();
+    const reviewResp = JSON.parse(quizCard.find('.code-viewer-sample code.hljs.language-json').text()) as {
+      data: {questions: unknown[]; unavailable: Array<{word: string; reason: string}>};
+      meta: {revision: string};
+    };
+    expect(reviewResp.data.questions.length).toBeGreaterThan(0);
+    expect(reviewResp.data.unavailable.map((u) => u.reason)).toEqual([
+      'not_in_core',
+      'word_not_found',
+      'not_enough_options',
+    ]);
+    expect(reviewResp.meta.revision).toBe('q1.42');
+
+    // Error table includes 409 Quiz Revision Changed and quiz 400 titles in both locales.
+    const row400 = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '400');
+    expect(row400).toBeDefined();
+    expect(row400!.text()).toContain('Invalid Diff Parameter');
+    expect(row400!.text()).toContain('Invalid Count Parameter');
+    expect(row400!.text()).toContain('Unsupported Format');
+
+    const row409 = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '409');
+    expect(row409).toBeDefined();
+    expect(row409!.text()).toContain('Quiz Revision Changed');
+    expect(row409!.text()).toContain('offset=0');
+    expect(row409!.text()).toContain('revision');
+
+    setLocale('en');
+    await flushPromises();
+    expect(quizCard.text()).toContain('JSON only');
+    expect(quizCard.text()).toContain('localStorage');
+    expect(row409!.text()).toContain('Quiz Revision Changed');
+    expect(row409!.text()).toContain('restart the deck with a new seed from offset=0 and no revision');
+    expect(row409!.text()).toContain('resend the same words without revision');
 
     wrapper.unmount();
   });

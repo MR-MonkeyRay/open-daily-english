@@ -79,6 +79,20 @@
           {{ t('asyncView.reload') }}
         </button>
       </div>
+      <div
+        v-if="activeView === 'explore' && quizReturn"
+        class="notice-banner notice-banner-inline quiz-return-banner"
+        role="region"
+        :aria-label="t('quiz.returnBannerAria')"
+      >
+        <button
+          type="button"
+          class="btn-link quiz-return-btn"
+          @click="returnToQuiz"
+        >
+          {{ quizReturnBannerText }}
+        </button>
+      </div>
       <Transition name="view-fade" mode="out-in" @after-leave="onViewAfterLeave">
         <!-- View 1: Today -->
         <TodayView
@@ -103,6 +117,7 @@
           :key="asyncViews.viewKey('quiz')"
           :tab="quizTab"
           @tab-change="onQuizTabChange"
+          @open-word="onQuizOpenWord"
         />
 
         <!-- View 4: Public Statistics -->
@@ -332,9 +347,30 @@ const theme = useTheme();
 // never renders (and then animates away) the Today view first.
 const initialDate = readInitialDateFromUrl();
 const initialRoute = readInitialRouteFromUrl();
+interface QuizReturnState {
+  tab: QuizTab;
+  index?: number;
+  total?: number;
+}
+
 const activeView = ref<ActiveView>(initialRoute.view);
 const statsRange = ref<StatsRange>(initialRoute.statsRange);
 const quizTab = ref<QuizTab>(initialRoute.quizTab);
+const quizReturn = ref<QuizReturnState | null>(null);
+
+const quizReturnBannerText = computed<string>(() => {
+  const ret = quizReturn.value;
+  if (!ret) {
+    return '';
+  }
+  if (ret.index !== undefined && ret.total !== undefined) {
+    return t('quiz.returnBanner', {index: ret.index, total: ret.total});
+  }
+  if (ret.tab === 'wrongbook') {
+    return t('quiz.returnBannerWrongBook');
+  }
+  return t('quiz.returnBannerQuiz');
+});
 
 const asyncViews = useAsyncViewRecovery();
 
@@ -568,6 +604,7 @@ function setView(view: ActiveView, options: SetViewOptions = {}): void {
   todayViewRef.value?.closeDateMenu();
   if (view !== 'explore') {
     explore.onLeaveView();
+    quizReturn.value = null;
   }
   activeView.value = view;
 
@@ -631,6 +668,33 @@ function handlePopState(): void {
 function onQuizTabChange(nextTab: QuizTab): void {
   quizTab.value = nextTab;
   syncQuizTabQueryParam(nextTab);
+}
+
+function onQuizOpenWord(payload: {
+  word: string;
+  tab?: QuizTab;
+  index?: number;
+  total?: number;
+}): void {
+  const trimmed = payload.word.trim();
+  if (!trimmed) {
+    return;
+  }
+  const targetTab: QuizTab = payload.tab ?? quizTab.value;
+  quizReturn.value =
+    payload.index !== undefined && payload.total !== undefined
+      ? {tab: targetTab, index: payload.index, total: payload.total}
+      : {tab: targetTab};
+  explore.openFromStatsWord(trimmed, (targetWord) =>
+    setView('explore', {skipExploreWords: true, word: targetWord}),
+  );
+}
+
+function returnToQuiz(): void {
+  const targetTab = quizReturn.value?.tab ?? DEFAULT_QUIZ_TAB;
+  quizReturn.value = null;
+  quizTab.value = targetTab;
+  setView('quiz');
 }
 
 function onStatsRangeChange(nextRange: StatsRange): void {
