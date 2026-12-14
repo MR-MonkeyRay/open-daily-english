@@ -844,7 +844,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     responseJson: `{
   "data": {
     "service": "open-daily-english",
-    "version": "v0.2.0",
+    "version": "v0.2.1",
     "dataset_version": 1,
     "word_count": 3240,
     "example_count": 6480,

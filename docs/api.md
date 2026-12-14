@@ -1,6 +1,6 @@
 # Open Daily English HTTP API 参考手册
 
-本文档定义 Open Daily English **`v0.2.0`** 的公共 HTTP API 契约，与仓库内的 OpenAPI 3.1 规范 [`api/openapi.yaml`](../api/openapi.yaml)（网关同步发布于 `GET /openapi.yaml`，`application/yaml`，`max-age=3600`）一一对应。
+本文档定义 Open Daily English **`v0.2.1`** 的公共 HTTP API 契约，与仓库内的 OpenAPI 3.1 规范 [`api/openapi.yaml`](../api/openapi.yaml)（网关同步发布于 `GET /openapi.yaml`，`application/yaml`，`max-age=3600`）一一对应。
 
 ## 目录
 
@@ -32,7 +32,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 
 | 响应头 | 示例值 | 输出条件与说明 |
 | :--- | :--- | :--- |
-| `X-Service-Version` | `v0.2.0` | 当前运行的服务版本号（始终返回）。 |
+| `X-Service-Version` | `v0.2.1` | 当前运行的服务版本号（始终返回）。 |
 | `X-Dataset-Version` | `42` | 当前活跃内存快照的 `dataset_meta.version`；**仅在内存快照指针尚未初始化时省略**（已初始化的空快照及对应 `503 Dataset Not Ready` 响应均输出 `0`）。 |
 | `X-Server-Timezone` | `Asia/Shanghai` | 服务端活跃 IANA 时区名（始终返回）。 |
 | `X-Request-ID` | `8f3b2c9a1d4e7f0a` | 请求追踪 ID（仅当直连对端命中 `security.trusted_proxy_cidrs` 且传入单值 1–64 位 `[A-Za-z0-9._-]` 时复用，否则随机生成）。 |
@@ -480,7 +480,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 ### 4.10 运维探针与指标
 
 - **`GET /livez`**：存活探针（忽略查询参数，不连库），固定返回 `200 OK` 与 `{"status":"ok"}`。
-- **`GET /readyz` · `GET /healthz`**（等价，忽略查询参数）：先校验内存词库快照（未初始化、版本为 `0`、词条或名言为空均返回 `503 Dataset Not Ready`），再执行 `min(2s, database.query_timeout)` 超时且并发合并（结果复用 `1s`）的数据库探测（失败返回 `503 Database Unavailable`）；就绪返回 `{"status":"ok","version":"v0.2.0","dataset_version":42,"server_timezone":"Asia/Shanghai"}`。
+- **`GET /readyz` · `GET /healthz`**（等价，忽略查询参数）：先校验内存词库快照（未初始化、版本为 `0`、词条或名言为空均返回 `503 Dataset Not Ready`），再执行 `min(2s, database.query_timeout)` 超时且并发合并（结果复用 `1s`）的数据库探测（失败返回 `503 Database Unavailable`）；就绪返回 `{"status":"ok","version":"v0.2.1","dataset_version":42,"server_timezone":"Asia/Shanghai"}`。
 - **`GET /metrics`**：以 Prometheus `text/plain; version=0.0.4` 暴露 11 项指标（忽略查询参数；Nginx 网关固定返回 `404`，请抓取 `127.0.0.1:10621/metrics`）：
 
 | 指标名 | 类型 | 说明 |
