@@ -76,6 +76,7 @@ export type QuizSessionNotice =
   | {code: 'revision-changed-mid-round'}
   | {code: 'session-changed-externally'}
   | {code: 'empty-pages-limit'}
+  | {code: 'mastered-skipped-short-round'}
   | {code: 'review-unavailable'; items: readonly QuizUnavailable[]};
 
 /** Stable error codes surfaced for F6/F7 localization. */
@@ -317,6 +318,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
   let randomDeck: RandomDeckProgress | null = null;
   const roundCappedState = shallowRef<boolean>(false);
   let consecutiveEmptyPages = 0;
+  let masteredWordsToSkip: ReadonlySet<string> = new Set();
+  let skippedMasteredCount = 0;
   let reviewUnavailable: QuizUnavailable[] = [];
   let inFlightPromise: Promise<void> | null = null;
   let prefetchPausedAfterError = false;
@@ -361,12 +364,27 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     );
   }
 
+  function snapshotMasteredWords(): ReadonlySet<string> {
+    if (!storage.prefs.value.avoidMastered) {
+      return new Set();
+    }
+    const mastered = new Set<string>();
+    for (const entry of Object.values(storage.wrongBook.value.entries)) {
+      if (entry.status === 'mastered') {
+        mastered.add(entry.word);
+      }
+    }
+    return mastered;
+  }
+
   function stopForExternalSessionChange(): void {
     resetInFlightControl();
     activeSession.value = null;
     randomDeck = null;
     roundCappedState.value = false;
     consecutiveEmptyPages = 0;
+    masteredWordsToSkip = new Set();
+    skippedMasteredCount = 0;
     reviewUnavailable = [];
     errorState.value = null;
     noticeState.value = {code: 'session-changed-externally'};
@@ -495,14 +513,20 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     incoming: readonly QuizQuestion[],
     mode: QuizMode,
     maxTotal?: number,
-  ): QuizSessionQuestion[] {
+    excludedWords?: ReadonlySet<string>,
+  ): {added: QuizSessionQuestion[]; skippedExcluded: number} {
     const seen = new Set<string>(existing.map((q) => q.prompt.word));
     const added: QuizSessionQuestion[] = [];
+    let skippedExcluded = 0;
     for (const q of incoming) {
       if (maxTotal !== undefined && existing.length + added.length >= maxTotal) {
         break;
       }
       if (seen.has(q.prompt.word)) {
+        continue;
+      }
+      if (excludedWords && excludedWords.has(q.prompt.word)) {
+        skippedExcluded += 1;
         continue;
       }
       seen.add(q.prompt.word);
@@ -513,7 +537,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
         kind: resolveQuestionKind(mode, random),
       });
     }
-    return added;
+    return {added, skippedExcluded};
   }
 
   function finishZeroQuestionRound(session: QuizSessionData): void {
@@ -678,6 +702,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
         noticeState.value = {code: 'revision-changed'};
         randomDeck = {seed: generateSeed(), nextOffset: 0};
         consecutiveEmptyPages = 0;
+        skippedMasteredCount = 0;
         const restartedSession: QuizSessionData = {
           ...sessionNow,
           deck: null,
@@ -732,12 +757,14 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       return 'stop';
     }
 
-    const added = appendDeduplicatedQuestions(
+    const {added, skippedExcluded} = appendDeduplicatedQuestions(
       sessionNow.questions,
       result.data.questions,
       sessionNow.mode,
       sessionNow.roundSize,
+      masteredWordsToSkip,
     );
+    skippedMasteredCount += skippedExcluded;
     const ts = now().toISOString();
     const nextDeck: QuizSessionDeck = {
       seed: req.seed,
@@ -776,12 +803,18 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
 
     if (result.data.page.next_offset === null) {
       roundCappedState.value = true;
-      noticeState.value = {code: 'deck-exhausted'};
+      noticeState.value =
+        skippedMasteredCount > 0 && updatedSession.questions.length < updatedSession.roundSize
+          ? {code: 'mastered-skipped-short-round'}
+          : {code: 'deck-exhausted'};
     } else if (updatedSession.questions.length >= updatedSession.roundSize) {
       roundCappedState.value = true;
     } else if (consecutiveEmptyPages >= QUIZ_MAX_CONSECUTIVE_EMPTY_PAGES) {
       roundCappedState.value = true;
-      noticeState.value = {code: 'empty-pages-limit'};
+      noticeState.value =
+        skippedMasteredCount > 0
+          ? {code: 'mastered-skipped-short-round'}
+          : {code: 'empty-pages-limit'};
     }
 
     if (roundCappedState.value) {
@@ -855,7 +888,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     }
 
     const remainingWords = sessionNow.pendingReviewWords.slice(batch.length);
-    const added = appendDeduplicatedQuestions(
+    const {added} = appendDeduplicatedQuestions(
       sessionNow.questions,
       result.data.questions,
       sessionNow.mode,
@@ -974,6 +1007,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     errorState.value = null;
     reviewUnavailable = [];
     consecutiveEmptyPages = 0;
+    masteredWordsToSkip = snapshotMasteredWords();
+    skippedMasteredCount = 0;
     roundCappedState.value = false;
     storage.clearSession();
 
@@ -1028,6 +1063,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     errorState.value = null;
     reviewUnavailable = [];
     consecutiveEmptyPages = 0;
+    masteredWordsToSkip = new Set();
+    skippedMasteredCount = 0;
     randomDeck = null;
 
     const initialSession: QuizSessionData = {
@@ -1078,6 +1115,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     errorState.value = null;
     reviewUnavailable = [];
     consecutiveEmptyPages = 0;
+    masteredWordsToSkip = new Set();
+    skippedMasteredCount = 0;
     randomDeck = null;
     roundCappedState.value = true;
 
@@ -1232,6 +1271,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     randomDeck = null;
     roundCappedState.value = false;
     consecutiveEmptyPages = 0;
+    masteredWordsToSkip = new Set();
+    skippedMasteredCount = 0;
     reviewUnavailable = [];
     noticeState.value = null;
     errorState.value = null;
@@ -1245,6 +1286,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     randomDeck = null;
     roundCappedState.value = false;
     consecutiveEmptyPages = 0;
+    masteredWordsToSkip = new Set();
+    skippedMasteredCount = 0;
     reviewUnavailable = [];
     noticeState.value = null;
     errorState.value = null;
@@ -1268,8 +1311,10 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     errorState.value = null;
     reviewUnavailable = [];
     consecutiveEmptyPages = 0;
+    skippedMasteredCount = 0;
 
     if (restored.source === 'random') {
+      masteredWordsToSkip = snapshotMasteredWords();
       if (restored.deck !== null) {
         randomDeck = {...restored.deck};
       } else {
@@ -1280,9 +1325,11 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
         randomDeck === null ||
         randomDeck.nextOffset === null;
     } else if (restored.source === 'review') {
+      masteredWordsToSkip = new Set();
       randomDeck = null;
       roundCappedState.value = restored.pendingReviewWords.length === 0;
     } else {
+      masteredWordsToSkip = new Set();
       randomDeck = null;
       roundCappedState.value = true;
     }

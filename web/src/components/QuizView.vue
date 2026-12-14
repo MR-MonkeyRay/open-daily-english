@@ -80,6 +80,7 @@
         :resumable-session="engine.resumableSession.value"
         :speech-availability="speech.availability.value"
         :speech-voices-known="speech.voicesKnown.value"
+        :mastered-count="masteredWrongWordCount"
         @update-prefs="onUpdatePrefs"
         @start="onStartRandomRound"
         @resume="onResume"
@@ -282,6 +283,16 @@ const hasActiveWrongWords = computed<boolean>(() =>
   Object.values(storage.wrongBook.value.entries).some((entry) => entry.status === 'active'),
 );
 
+const masteredWrongWordCount = computed<number>(() => {
+  let count = 0;
+  for (const entry of Object.values(storage.wrongBook.value.entries)) {
+    if (entry.status === 'mastered') {
+      count += 1;
+    }
+  }
+  return count;
+});
+
 const unfinishedRoundInfo = computed<{answered: number; total: number} | null>(() => {
   const active = engine.session.value;
   if (
@@ -407,6 +418,9 @@ const sessionNoticeText = computed<string>(() => {
   if (notice.code === 'empty-pages-limit') {
     return t('quiz.notice.emptyPagesLimit');
   }
+  if (notice.code === 'mastered-skipped-short-round') {
+    return t('quiz.notice.masteredSkippedShortRound');
+  }
   const isZh = locale.value === 'zh-CN';
   const sep = isZh ? '、' : ', ';
   const formatted = notice.items
@@ -459,7 +473,9 @@ function selectTab(nextTab: QuizTab): void {
   }
 }
 
-function onUpdatePrefs(patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize'>>): void {
+function onUpdatePrefs(
+  patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize' | 'avoidMastered'>>,
+): void {
   storage.updatePrefs(patch);
 }
 

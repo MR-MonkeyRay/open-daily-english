@@ -1312,4 +1312,92 @@ describe('QuizView.vue', () => {
       engineB.dispose();
     });
   });
+
+  describe('skip mastered words toggle and notice (avoidMastered)', () => {
+    it('renders the dimmed toggle with empty hint when no words are mastered, shows mastered count, toggles prefs, and displays mastered-skipped notice in both locales', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      const q1 = makeLongLabelQuestion(); // word = 'lot'
+      const fetchPage: FetchQuizPageFn = vi.fn(async () => ({
+        kind: 'ok' as const,
+        data: {
+          questions: [q1],
+          page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+        },
+        meta: makeMeta({count: 1}),
+      }));
+      const engine = createQuizSession({storage, fetchPage});
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage},
+      });
+
+      try {
+        // 1. Zero mastered words -> toggle is on by default, dimmed, and shows empty hint in both locales.
+        const toggle = () => wrapper.find('.quiz-avoid-mastered-toggle');
+        expect(toggle().exists()).toBe(true);
+        expect(toggle().attributes('aria-pressed')).toBe('true');
+        expect(toggle().classes()).toContain('is-dimmed');
+        expect(toggle().text()).toContain('跳过已掌握错词');
+        expect(toggle().text()).toContain('已掌握 0 词');
+        const hintId = toggle().attributes('aria-describedby');
+        expect(hintId).toBe('quiz-avoid-mastered-hint');
+        expect(wrapper.find(`#${hintId}`).text()).toContain('暂无已掌握错词');
+
+        setLocale('en');
+        await nextTick();
+        expect(toggle().text()).toContain('Skip mastered words');
+        expect(toggle().text()).toContain('0 mastered');
+        expect(wrapper.find(`#${hintId}`).text()).toContain('No mastered words yet');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 2. Toggle off and back on updates prefs and aria-pressed.
+        await toggle().trigger('click');
+        expect(storage.prefs.value.avoidMastered).toBe(false);
+        expect(toggle().attributes('aria-pressed')).toBe('false');
+        await toggle().trigger('click');
+        expect(storage.prefs.value.avoidMastered).toBe(true);
+        expect(toggle().attributes('aria-pressed')).toBe('true');
+
+        // 3. Add a mastered word ('lot') -> toggle is no longer dimmed, empty hint disappears, count updates.
+        storage.recordWrong({
+          word: 'lot',
+          id: 5001,
+          datasetVersion: 42,
+          diff: 1,
+          senses: [{pos: 'n', zh: '运气', en: 'luck'}],
+        });
+        storage.markMastered('lot');
+        await nextTick();
+        expect(toggle().classes()).not.toContain('is-dimmed');
+        expect(wrapper.find('#quiz-avoid-mastered-hint').exists()).toBe(false);
+        expect(toggle().text()).toContain('已掌握 1 词');
+
+        setLocale('en');
+        await nextTick();
+        expect(toggle().text()).toContain('1 mastered');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 4. Starting a random round where all candidates are mastered shows the mastered-specific notice in both locales.
+        await wrapper.find('.quiz-start-btn').trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('summary');
+        expect(wrapper.find('.quiz-summary-notice').text()).toBe(
+          '本轮跳过了已掌握的词，可用题目不足。可在设置中关闭「跳过已掌握错词」。',
+        );
+
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-summary-notice').text()).toBe(
+          'Mastered words were skipped and not enough questions remained. You can turn off "Skip mastered words" in settings.',
+        );
+        expect(wrapper.findAll('[style]')).toHaveLength(0);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
+  });
 });

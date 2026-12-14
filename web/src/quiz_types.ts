@@ -177,6 +177,8 @@ export interface QuizPrefsData {
   mode: QuizMode;
   diff: QuizDiff;
   roundSize: QuizRoundSize;
+  /** Whether random rounds skip words marked `mastered` in the local wrong book. */
+  avoidMastered: boolean;
   decks: Partial<Record<QuizDiff, DeckCursor>>;
 }
 

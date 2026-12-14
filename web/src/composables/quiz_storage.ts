@@ -185,6 +185,7 @@ export function createDefaultQuizPrefs(): QuizPrefsData {
     mode: 'en-zh',
     diff: 0,
     roundSize: 10,
+    avoidMastered: true,
     decks: {},
   };
 }
@@ -312,6 +313,8 @@ export function sanitizeQuizPrefs(raw: unknown): QuizPrefsData {
     mode: isQuizMode(raw.mode) ? raw.mode : defaults.mode,
     diff: isQuizDiff(raw.diff) ? raw.diff : defaults.diff,
     roundSize: isQuizRoundSize(raw.roundSize) ? raw.roundSize : defaults.roundSize,
+    avoidMastered:
+      typeof raw.avoidMastered === 'boolean' ? raw.avoidMastered : defaults.avoidMastered,
     decks,
   };
 }
@@ -780,10 +783,10 @@ export interface CompleteSessionInput {
   wrongWords: readonly string[];
 }
 
-/** Updates preference fields (`mode`, `diff`, `roundSize`) while preserving deck cursors. */
+/** Updates preference fields (`mode`, `diff`, `roundSize`, `avoidMastered`) while preserving deck cursors. */
 export function updateQuizPrefs(
   prefs: QuizPrefsData,
-  patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize'>>,
+  patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize' | 'avoidMastered'>>,
 ): QuizPrefsData {
   return {
     mode: patch.mode !== undefined && isQuizMode(patch.mode) ? patch.mode : prefs.mode,
@@ -792,6 +795,8 @@ export function updateQuizPrefs(
       patch.roundSize !== undefined && isQuizRoundSize(patch.roundSize)
         ? patch.roundSize
         : prefs.roundSize,
+    avoidMastered:
+      typeof patch.avoidMastered === 'boolean' ? patch.avoidMastered : prefs.avoidMastered,
     decks: {...prefs.decks},
   };
 }
@@ -1205,7 +1210,9 @@ export interface QuizStorageController {
   matchesStorageArea: (area: Storage | null) => boolean;
 
   // Prefs & deck cursors
-  updatePrefs: (patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize'>>) => void;
+  updatePrefs: (
+    patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize' | 'avoidMastered'>>,
+  ) => void;
   getDeckCursor: (diff: QuizDiff) => DeckCursor | null;
   saveDeckCursor: (diff: QuizDiff, cursor: DeckCursor | null) => void;
 
@@ -1675,7 +1682,9 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     );
   }
 
-  function updatePrefs(patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize'>>): void {
+  function updatePrefs(
+    patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize' | 'avoidMastered'>>,
+  ): void {
     mutatePrefs((current) => updateQuizPrefs(current, patch));
   }
 

@@ -764,6 +764,7 @@ describe('quiz_storage', () => {
         mode: 'zh-en',
         diff: 4,
         roundSize: 30,
+        avoidMastered: true,
         decks: {},
       });
 
@@ -1372,6 +1373,31 @@ describe('quiz_storage', () => {
       expect(store.storageMode.value).toBe('memory');
       expect(store.storageReason.value).toBe('write-failed');
       setSpy.mockRestore();
+    });
+
+    it('defaults avoidMastered to true, persists false, and rejects non-boolean values', () => {
+      // Missing field in legacy schema-1 payload defaults to true.
+      expect(sanitizeQuizPrefs({mode: 'en-zh', diff: 1, roundSize: 10, decks: {}}).avoidMastered).toBe(
+        true,
+      );
+      // Non-boolean values fall back to default (true).
+      expect(sanitizeQuizPrefs({avoidMastered: 'false'}).avoidMastered).toBe(true);
+      expect(sanitizeQuizPrefs({avoidMastered: 0}).avoidMastered).toBe(true);
+      expect(sanitizeQuizPrefs({avoidMastered: null}).avoidMastered).toBe(true);
+      expect(sanitizeQuizPrefs({avoidMastered: false}).avoidMastered).toBe(false);
+
+      const store = createQuizStorage();
+      expect(store.prefs.value.avoidMastered).toBe(true);
+      store.updatePrefs({avoidMastered: false});
+      expect(store.prefs.value.avoidMastered).toBe(false);
+
+      // Runtime non-boolean patch is ignored, keeping current value.
+      store.updatePrefs({avoidMastered: 'yes' as unknown as boolean});
+      expect(store.prefs.value.avoidMastered).toBe(false);
+
+      // Persists across reload.
+      const reloaded = createQuizStorage();
+      expect(reloaded.prefs.value.avoidMastered).toBe(false);
     });
   });
 });

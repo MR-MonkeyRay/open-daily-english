@@ -121,6 +121,36 @@
         </div>
       </div>
 
+      <div class="quiz-setup-group">
+        <span class="quiz-setup-label">{{ t('quiz.setup.optionsLabel') }}</span>
+        <div class="quiz-choice-rail quiz-toggle-rail">
+          <button
+            type="button"
+            class="cefr-pill quiz-choice-pill quiz-avoid-mastered-toggle"
+            :class="{
+              'is-active': prefs.avoidMastered,
+              'is-dimmed': masteredCount === 0,
+            }"
+            :aria-pressed="prefs.avoidMastered"
+            :aria-describedby="masteredCount === 0 ? AVOID_MASTERED_HINT_ID : undefined"
+            @click="emit('update-prefs', {avoidMastered: !prefs.avoidMastered})"
+          >
+            <span class="quiz-toggle-indicator" aria-hidden="true" />
+            <span>{{ t('quiz.setup.avoidMasteredLabel') }}</span>
+            <span class="quiz-toggle-count tabular-nums">
+              {{ t('quiz.setup.avoidMasteredCount', {count: formattedMasteredCount}) }}
+            </span>
+          </button>
+        </div>
+        <p
+          v-if="masteredCount === 0"
+          :id="AVOID_MASTERED_HINT_ID"
+          class="quiz-mode-hint quiz-avoid-mastered-hint"
+        >
+          {{ t('quiz.setup.avoidMasteredEmptyHint', {target: MASTERED_STREAK_THRESHOLD}) }}
+        </p>
+      </div>
+
       <div class="quiz-setup-footer">
         <button
           type="button"
@@ -147,7 +177,9 @@
 
 <script setup lang="ts">
 import {computed} from 'vue';
+import {formatInteger} from '../../composables/format';
 import {useI18n, type MessageKey} from '../../composables/i18n';
+import {MASTERED_STREAK_THRESHOLD} from '../../composables/quiz_storage';
 import type {SpeechAvailability} from '../../composables/speech';
 import {
   QUIZ_ROUND_SIZES,
@@ -160,6 +192,7 @@ import {
 
 const LISTEN_MODE_HINT_ID = 'quiz-listen-mode-hint';
 const START_BLOCKED_HINT_ID = 'quiz-start-blocked-hint';
+const AVOID_MASTERED_HINT_ID = 'quiz-avoid-mastered-hint';
 
 const props = withDefaults(
   defineProps<{
@@ -168,16 +201,20 @@ const props = withDefaults(
     busy?: boolean;
     speechAvailability?: SpeechAvailability;
     speechVoicesKnown?: boolean;
+    masteredCount?: number;
   }>(),
   {
     busy: false,
     speechAvailability: 'ready',
     speechVoicesKnown: true,
+    masteredCount: 0,
   },
 );
 
 const emit = defineEmits<{
-  'update-prefs': [patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize'>>];
+  'update-prefs': [
+    patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize' | 'avoidMastered'>>,
+  ];
   start: [];
   resume: [];
   discard: [];
@@ -205,7 +242,11 @@ const SOURCE_LABEL_KEYS: Record<QuizSource, MessageKey> = {
   retry: 'quiz.source.retry',
 };
 
-const {t} = useI18n();
+const {locale, t} = useI18n();
+
+const formattedMasteredCount = computed<string>(() =>
+  formatInteger(Math.max(0, props.masteredCount), locale.value),
+);
 
 const isListeningUnavailable = computed<boolean>(
   () =>

@@ -1867,4 +1867,211 @@ describe('quiz_session', () => {
     expect(storage.history.value.recentSessions[0]?.mode).toBe('listen-zh');
     listenEngine.dispose();
   });
+
+  describe('skip mastered words in random rounds (avoidMastered)', () => {
+    it('drops mastered words verbatim, keeps active words, fetches extra pages to fill the round, advances cursor, and respects avoidMastered=false', async () => {
+      const backend = createMemoryStorage();
+      const clock = makeClock();
+      const storage = createQuizStorage({storage: backend, now: clock.now});
+      storage.updatePrefs({diff: 2, mode: 'en-zh', roundSize: 10, avoidMastered: true});
+
+      // Mark w-1 and w-3 as mastered; keep w-2 active.
+      for (const word of ['w-1', 'w-2', 'w-3']) {
+        storage.recordWrong({
+          word,
+          id: Number(word.slice(2)),
+          datasetVersion: 42,
+          diff: 2,
+          senses: [{pos: 'n', zh: `${word} 含义`, en: `${word} def`}],
+        });
+      }
+      storage.markMastered('w-1');
+      storage.markMastered('w-3');
+
+      const requestedOffsets: Array<{offset: number; count: number}> = [];
+      const fetchPage = vi.fn<FetchQuizPageFn>(async (req) => {
+        requestedOffsets.push({offset: req.offset, count: req.count});
+        if (req.offset === 0) {
+          return makeRandomOk(
+            Array.from({length: 10}, (_, i) => makeQuestion(i + 1, `w-${i + 1}`, 2)),
+            {offset: 0, next_offset: 10, candidate_total: 20, skipped: 0},
+          );
+        }
+        return makeRandomOk(
+          Array.from({length: req.count}, (_, i) => makeQuestion(11 + i, `w-${11 + i}`, 2)),
+          {offset: 10, next_offset: 10 + req.count, candidate_total: 20, skipped: 0},
+        );
+      });
+
+      const engine = createQuizSession({storage, fetchPage, now: clock.now});
+      await engine.startRandomRound();
+
+      // Page 1 dropped w-1 & w-3 (kept active w-2 -> 8 loaded), leaving a gap of 2;
+      // background prefetch or foreground follow-up fetches offset=10, count=2 on answer/next.
+      expect(engine.phase.value).toBe('answering');
+      const loadedWords = engine.session.value!.questions.map((q) => q.prompt.word);
+      expect(loadedWords).not.toContain('w-1');
+      expect(loadedWords).not.toContain('w-3');
+      expect(loadedWords).toContain('w-2');
+      // Cursor advanced past the skipped words to offset 10 (and then 12 once page 2 fills the gap).
+      expect(requestedOffsets[0]).toEqual({offset: 0, count: 10});
+
+      // Advance until prefetch fills the remaining 2 questions to reach 10.
+      for (let i = 0; i < 6; i += 1) {
+        engine.answer(engine.currentQuestion.value!.answer_id);
+        await engine.next();
+      }
+      await Promise.resolve();
+      const allWords = engine.session.value!.questions.map((q) => q.prompt.word);
+      expect(allWords).toHaveLength(10);
+      expect(allWords).toContain('w-11');
+      expect(allWords).toContain('w-12');
+      expect(allWords).not.toContain('w-1');
+      expect(allWords).not.toContain('w-3');
+      expect(requestedOffsets[1]).toEqual({offset: 10, count: 2});
+      expect(storage.getDeckCursor(2)?.nextOffset).toBe(12);
+      // Full round filled -> no mastered-skipped-short-round notice.
+      expect(engine.notice.value).toBeNull();
+      engine.abandon();
+      engine.dispose();
+
+      // With avoidMastered=false, mastered words appear in random rounds.
+      storage.saveDeckCursor(2, null);
+      storage.updatePrefs({avoidMastered: false});
+      const engineOff = createQuizSession({storage, fetchPage, now: clock.now});
+      await engineOff.startRandomRound();
+      const wordsWithPrefOff = engineOff.session.value!.questions.map((q) => q.prompt.word);
+      expect(wordsWithPrefOff).toContain('w-1');
+      expect(wordsWithPrefOff).toContain('w-3');
+      expect(wordsWithPrefOff).toHaveLength(10);
+      engineOff.abandon();
+      engineOff.dispose();
+    });
+
+    it('emits mastered-skipped-short-round on short or empty finish via exhaustion or empty-page cap, and leaves review & retry unaffected', async () => {
+      const backend = createMemoryStorage();
+      const clock = makeClock();
+      const storage = createQuizStorage({storage: backend, now: clock.now});
+      storage.updatePrefs({diff: 1, mode: 'en-zh', roundSize: 10, avoidMastered: true});
+
+      // Mark m-0..m-9 as mastered.
+      for (let i = 0; i < 10; i += 1) {
+        storage.recordWrong({
+          word: `m-${i}`,
+          id: 500 + i,
+          datasetVersion: 42,
+          diff: 1,
+          senses: [{pos: 'n', zh: '词义', en: 'meaning'}],
+        });
+        storage.markMastered(`m-${i}`);
+      }
+
+      // 1. Exhaustion leaving 0 questions because all candidates were mastered.
+      const fetchAllMastered = vi.fn<FetchQuizPageFn>(async () =>
+        makeRandomOk(
+          [makeQuestion(500, 'm-0', 1), makeQuestion(501, 'm-1', 1)],
+          {offset: 0, next_offset: null, candidate_total: 2, skipped: 0},
+        ),
+      );
+      const engineEmpty = createQuizSession({storage, fetchPage: fetchAllMastered, now: clock.now});
+      await engineEmpty.startRandomRound();
+      expect(engineEmpty.phase.value).toBe('summary');
+      expect(engineEmpty.lastSummary.value?.total).toBe(0);
+      expect(engineEmpty.notice.value).toEqual({code: 'mastered-skipped-short-round'});
+      expect(storage.history.value.aggregates.totalSessions).toBe(0);
+      engineEmpty.dispose();
+
+      // 2. Empty-page cap tripped after 20 pages of mastered words -> mastered-specific notice.
+      let capOffset = 0;
+      const fetchCapMastered = vi.fn<FetchQuizPageFn>(async (req) => {
+        capOffset = req.offset;
+        return makeRandomOk(
+          [makeQuestion(500 + (capOffset % 10), `m-${capOffset % 10}`, 1)],
+          {offset: req.offset, next_offset: req.offset + 1, candidate_total: 500, skipped: 0},
+        );
+      });
+      storage.saveDeckCursor(1, null);
+      const engineCap = createQuizSession({storage, fetchPage: fetchCapMastered, now: clock.now});
+      await engineCap.startRandomRound();
+      expect(fetchCapMastered).toHaveBeenCalledTimes(QUIZ_MAX_CONSECUTIVE_EMPTY_PAGES);
+      expect(engineCap.phase.value).toBe('summary');
+      expect(engineCap.notice.value).toEqual({code: 'mastered-skipped-short-round'});
+      engineCap.dispose();
+
+      // 3. Review (practice) and retry rounds are NEVER filtered by mastered words.
+      const fetchReview = vi.fn<FetchQuizReviewFn>(async () =>
+        makeReviewOk([makeQuestion(500, 'm-0', 1)], []),
+      );
+      const engineReview = createQuizSession({storage, fetchReview, now: clock.now});
+      await engineReview.startReviewRound(['m-0']);
+      expect(engineReview.phase.value).toBe('answering');
+      expect(engineReview.currentQuestion.value?.prompt.word).toBe('m-0');
+
+      // Miss m-0 in review, mark it mastered again, and retry -> retry round still includes m-0!
+      const wrongOpt = engineReview.currentQuestion.value!.options.find(
+        (o) => o.id !== engineReview.currentQuestion.value!.answer_id,
+      )!.id;
+      engineReview.answer(wrongOpt);
+      await engineReview.next();
+      expect(engineReview.phase.value).toBe('summary');
+      storage.markMastered('m-0');
+      expect(engineReview.startRetryRound()).toBe(true);
+      expect(engineReview.phase.value).toBe('answering');
+      expect(engineReview.currentQuestion.value?.prompt.word).toBe('m-0');
+      engineReview.dispose();
+
+      // 4. Resume snapshots mastered words for subsequent random pages.
+      const backendResume = createMemoryStorage();
+      const storageResume = createQuizStorage({storage: backendResume, now: clock.now});
+      storageResume.updatePrefs({diff: 2, mode: 'en-zh', roundSize: 10, avoidMastered: true});
+      storageResume.recordWrong({
+        word: 'skip-on-resume',
+        id: 801,
+        datasetVersion: 42,
+        diff: 2,
+        senses: [{pos: 'n', zh: '跳过', en: 'skip'}],
+      });
+      storageResume.markMastered('skip-on-resume');
+      storageResume.saveSession({
+        sessionId: 'resume-mastered-1',
+        source: 'random',
+        mode: 'en-zh',
+        diff: 2,
+        roundSize: 10,
+        deck: {
+          seed: '00000000000000000000000000000009',
+          revision: 'q1.42',
+          nextOffset: 1,
+          candidateTotal: 3,
+        },
+        questions: [{...makeQuestion(800, 'initial-q', 2), kind: 'en-zh'}],
+        answers: [],
+        currentIndex: 0,
+        revealed: false,
+        pendingReviewWords: [],
+        startedAt: clock.now().toISOString(),
+        updatedAt: clock.now().toISOString(),
+        datasetVersion: 42,
+      });
+      const fetchResume = vi.fn<FetchQuizPageFn>(async () =>
+        makeRandomOk(
+          [makeQuestion(801, 'skip-on-resume', 2), makeQuestion(802, 'fresh-after-resume', 2)],
+          {offset: 1, next_offset: null, candidate_total: 3, skipped: 0},
+        ),
+      );
+      const engineResume = createQuizSession({
+        storage: storageResume,
+        fetchPage: fetchResume,
+        now: clock.now,
+      });
+      await engineResume.resume();
+      engineResume.answer(engineResume.currentQuestion.value!.answer_id);
+      await engineResume.next();
+      const resumedWords = engineResume.session.value!.questions.map((q) => q.prompt.word);
+      expect(resumedWords).toEqual(['initial-q', 'fresh-after-resume']);
+      expect(engineResume.currentQuestion.value?.prompt.word).toBe('fresh-after-resume');
+      expect(engineResume.notice.value).toEqual({code: 'mastered-skipped-short-round'});
+      engineResume.dispose();
+    });
+  });
 });
