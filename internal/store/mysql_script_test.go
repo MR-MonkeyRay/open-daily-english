@@ -30,6 +30,7 @@ type scriptedConn struct {
 	begins           int
 	commits          int
 	rollbacks        int
+	beginErr         error
 	commitErr        error
 }
 
@@ -61,6 +62,10 @@ func newScriptedMySQL(t *testing.T, conn *scriptedConn) *MySQL {
 
 func (c *scriptedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	tx, err := c.editionErrorConn.BeginTx(ctx, opts)
+	if err == nil && c.beginErr != nil {
+		// Inject only after the options check, so it cannot mask a bad TxOptions.
+		return nil, c.beginErr
+	}
 	if err != nil || !c.checkTransaction {
 		return tx, err
 	}

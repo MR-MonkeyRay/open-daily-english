@@ -193,6 +193,10 @@ func TestWithQuizReadClassifiesSQLErrorsWithoutRetry(t *testing.T) {
 			{query: resolve, args: headwordArgs, err: fmt.Errorf("server: %w", changed)}}, changed, true, true},
 		{"headword diagnostic redacted", []sqlStep{quizVersionRows(42), quizPinRows(),
 			{query: resolve, args: headwordArgs, err: badHeadword}}, badHeadword, false, true},
+		{"headword iteration changed", []sqlStep{quizVersionRows(42), quizPinRows(),
+			rowsWithError(sqlRows(resolve, headwordArgs, "word id", []driver.Value{privateWord, int64(7)}), changed)}, changed, true, true},
+		{"headword iteration diagnostic redacted", []sqlStep{quizVersionRows(42), quizPinRows(),
+			rowsWithError(sqlRows(resolve, headwordArgs, "word id", []driver.Value{privateWord, int64(7)}), badHeadword)}, badHeadword, false, true},
 		{"hydrate schema error is not retried", []sqlStep{quizVersionRows(42), quizPinRows(),
 			sqlRows(resolve, headwordArgs, "word id", []driver.Value{privateWord, int64(7)}),
 			{query: hydrate, args: idArgs, err: badSchema}}, badSchema, false, true},
@@ -217,6 +221,27 @@ func TestWithQuizReadClassifiesSQLErrorsWithoutRetry(t *testing.T) {
 				t.Errorf("WithQuizRead prints private input: %v", err)
 			}
 		})
+	}
+}
+
+func TestWithQuizReadReturnsBeginFailure(t *testing.T) {
+	beginErr := errors.New("begin failed")
+	conn := &scriptedConn{checkTransaction: true, beginErr: beginErr}
+	s := newScriptedMySQL(t, conn)
+	called := false
+	err := s.WithQuizRead(t.Context(), 42, func(quiz.Reader) error {
+		called = true
+		return nil
+	})
+	if called {
+		t.Error("callback ran after BeginTx failed")
+	}
+	if !errors.Is(err, beginErr) || errors.Is(err, quiz.ErrSnapshotMismatch) {
+		t.Errorf("WithQuizRead = %v, want ordinary wrapped BeginTx error", err)
+	}
+	if conn.inTransaction || conn.begins != 0 || conn.commits != 0 || conn.rollbacks != 0 {
+		t.Errorf("transaction after BeginTx failure: active=%t, begins=%d, commits=%d, rollbacks=%d; want all zero",
+			conn.inTransaction, conn.begins, conn.commits, conn.rollbacks)
 	}
 }
 

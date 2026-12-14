@@ -781,10 +781,12 @@ func (a *API) serveRequest(w http.ResponseWriter, r *http.Request, clientIP stri
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Server-Timezone", a.clk.TimezoneName())
 	w.Header().Set("X-Service-Version", version.Current().Version)
-	if r.URL.Path == quizPath {
-		// The quiz's requireDataset wrapper captures and reports its sole snapshot.
+	// Unclean paths can still have a suffix: withPathExtension only strips it
+	// from an exact endpoint match. Cover ServeMux redirects without rerouting.
+	if clean := path.Clean(r.URL.Path); strings.TrimSuffix(clean, path.Ext(clean)) == quizPath {
 		w.Header().Set("Cache-Control", "no-store")
-	} else if snap := a.mgr.Snapshot(); snap != nil {
+	}
+	if snap := a.mgr.Snapshot(); snap != nil {
 		w.Header().Set("X-Dataset-Version", strconv.FormatUint(snap.Version, 10))
 	}
 

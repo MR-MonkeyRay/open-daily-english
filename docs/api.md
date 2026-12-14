@@ -55,7 +55,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 
 > **模糊搜索路由注意**：`GET /api/v1/dictionary` 仅通过 `Accept` 协商输出 `json`。该路径不剥离格式后缀，访问 `/api/v1/dictionary.json` 会作为未注册路径返回 `404 page not found`（`text/plain`）；传入 `?format=json` 则触发白名单拦截返回 `400 Invalid Query Parameter`。
 
-> **测验格式注意**：`GET /api/v1/quiz` 只支持 JSON；即使有路径后缀，传入 `format` 时也必须是字面值 `json`，空串或其他值返回 `400 Unsupported Format`。
+> **测验格式注意**：`GET /api/v1/quiz` 只支持 JSON；即使有路径后缀，传入 `format` 时也必须能归一化为 `json`（忽略大小写和首尾空白），空串或其他值返回 `400 Unsupported Format`。
 
 ### 标准格式与媒体类型对照表
 

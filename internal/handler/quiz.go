@@ -15,6 +15,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/go-sql-driver/mysql"
+
 	"github.com/MR-MonkeyRay/open-daily-english/internal/formatter"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/quiz"
@@ -121,9 +123,9 @@ func (a *API) handleQuiz(w http.ResponseWriter, r *http.Request, snap *sampler.S
 		formatter.WriteProblem(w, http.StatusBadRequest, problem.title, problem.detail)
 		return
 	}
-	explicit := query.Get("format")
+	explicit, ok := formatter.Normalize(query.Get("format"))
 	// An explicit query format still has to be valid when a suffix is supplied.
-	if query.Has("format") && explicit != formatter.FormatJSON {
+	if query.Has("format") && (!ok || explicit != formatter.FormatJSON) {
 		writeNegotiationProblem(w, formatter.ErrUnsupportedFormat)
 		return
 	}
@@ -286,14 +288,28 @@ func writeQuizReadError(w http.ResponseWriter, r *http.Request, version uint64, 
 		return
 	}
 	// A storage diagnostic could contain request input. Log only safe context.
-	slog.ErrorContext(r.Context(), "Quiz read failed", "dataset_version", version, "request_id", requestID(r.Context()))
+	attrs := []any{"dataset_version", version, "request_id", requestID(r.Context())}
+	category := "other"
+	var mysqlErr *mysql.MySQLError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		category = "timeout"
+	case errors.Is(err, context.Canceled):
+		category = "canceled"
+	case errors.As(err, &mysqlErr):
+		category = "mysql"
+		attrs = append(attrs, "mysql_errno", uint(mysqlErr.Number))
+	}
+	slog.ErrorContext(r.Context(), "Quiz read failed", append(attrs, "category", category)...)
 	writeServerError(w, r, http.StatusInternalServerError, "Word Query Error", "quiz read", nil)
 }
 
 func writeQuizJSON(w http.ResponseWriter, r *http.Request, env any) {
+	w.Header().Set("Cache-Control", "no-store")
 	// Encode before writing and never hand the quiz payload to the ETag path.
 	body, err := json.Marshal(env)
 	if err != nil {
+		slog.ErrorContext(r.Context(), "Quiz response encoding failed", "request_id", requestID(r.Context()), "category", "other")
 		writeServerError(w, r, http.StatusInternalServerError, "Response Encoding Error", "quiz response encoding", nil)
 		return
 	}
