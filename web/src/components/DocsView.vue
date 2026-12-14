@@ -321,7 +321,45 @@
                     :class="getSampleTab(ep.id) === 'response' ? 'sample-code-response' : 'sample-code-request'"
                   >
                     <div class="code-card-head">
-                      <span class="code-card-label">
+                      <div
+                        v-if="getSampleTab(ep.id) === 'request' && ep.requestExamples"
+                        class="code-tabs"
+                        role="group"
+                        :aria-label="t('docs.codeTabsAria')"
+                      >
+                        <button
+                          v-for="tab in QUICKSTART_TABS"
+                          :key="tab.id"
+                          type="button"
+                          class="code-tab"
+                          :class="{'code-tab-active': getEndpointRequestLang(ep.id) === tab.id}"
+                          :data-sample-lang="tab.id"
+                          :aria-pressed="getEndpointRequestLang(ep.id) === tab.id"
+                          @click="selectEndpointRequestLang(ep.id, tab.id)"
+                        >
+                          {{ tab.label }}
+                        </button>
+                      </div>
+                      <div
+                        v-else-if="getSampleTab(ep.id) === 'response' && ep.responseVariants"
+                        class="code-tabs"
+                        role="group"
+                        :aria-label="t('docs.ref.tabResponse')"
+                      >
+                        <button
+                          v-for="variant in ep.responseVariants"
+                          :key="variant.id"
+                          type="button"
+                          class="code-tab"
+                          :class="{'code-tab-active': getEndpointResponseVariant(ep) === variant.id}"
+                          :data-response-variant="variant.id"
+                          :aria-pressed="getEndpointResponseVariant(ep) === variant.id"
+                          @click="selectEndpointResponseVariant(ep.id, variant.id)"
+                        >
+                          {{ t(variant.labelKey) }}
+                        </button>
+                      </div>
+                      <span v-else class="code-card-label">
                         <span
                           class="code-status-dot"
                           :class="getSampleTab(ep.id) === 'response' ? 'dot-emerald' : 'dot-blue'"
@@ -346,9 +384,9 @@
 
                     <Transition name="code-swap" mode="out-in">
                       <CodeBlock
-                        :key="`${ep.id}-${getSampleTab(ep.id)}`"
+                        :key="getActiveSampleKey(ep)"
                         :code="getActiveSampleCode(ep)"
-                        :language="getSampleTab(ep.id) === 'response' ? 'json' : 'bash'"
+                        :language="getActiveSampleLanguage(ep)"
                         viewer-class="code-viewer-sample"
                       />
                     </Transition>
@@ -502,6 +540,12 @@ interface ParamSpec {
   location?: 'path' | 'header';
 }
 
+interface EndpointResponseVariant {
+  id: string;
+  labelKey: MessageKey;
+  json: string;
+}
+
 interface EndpointSpec {
   id: string;
   path: string;
@@ -510,7 +554,9 @@ interface EndpointSpec {
   params: readonly ParamSpec[];
   commonParams: readonly ParamSpec[];
   requestTemplate: (base: string) => string;
+  requestExamples?: Readonly<Record<QuickLang, (base: string) => string>>;
   responseJson: string;
+  responseVariants?: readonly EndpointResponseVariant[];
 }
 
 const TOC_ITEMS: ReadonlyArray<{id: string; labelKey: MessageKey}> = [
@@ -729,6 +775,148 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   ],
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "seed": "study-01", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
+  },
+  {
+    id: 'ep-quiz',
+    path: '/api/v1/quiz',
+    summaryKey: 'docs.ep.quiz',
+    noteKey: 'docs.ref.quizNote',
+    params: [
+      {name: 'seed', type: 'string (32 hex)', defaultVal: '—', descKey: 'docs.p.quizSeed', required: true},
+      {name: 'revision', type: 'q1.<1–20 digits>', defaultVal: '—', descKey: 'docs.p.quizRevision'},
+      {name: 'diff', type: 'int 0–5', defaultVal: '0', descKey: 'docs.p.quizDiff'},
+      {name: 'offset', type: 'int 0–2147483647', defaultVal: '0', descKey: 'docs.p.quizOffset'},
+      {name: 'count', type: 'int 1–10', defaultVal: '10', descKey: 'docs.p.quizCount'},
+      {name: 'word', type: 'string[] (1–5)', defaultVal: '—', descKey: 'docs.p.quizWord'},
+      {name: 'format', type: 'json', defaultVal: 'json', descKey: 'docs.p.formatQuiz'},
+    ],
+    commonParams: [],
+    requestTemplate: (base) =>
+      `# Random mode: scan 3 candidates (JSON only)\ncurl -sS "${base}/api/v1/quiz.json?seed=0123456789abcdef0123456789abcdef&count=3"\n\n# Review mode: exact verbatim headwords\ncurl -sS -G "${base}/api/v1/quiz" \\\n  --data-urlencode "seed=0123456789abcdef0123456789abcdef" \\\n  --data-urlencode "word=harbor" \\\n  --data-urlencode "word=reluctant"`,
+    requestExamples: {
+      curl: (base) =>
+        `# Random mode: scan 3 candidates (JSON only)\ncurl -sS "${base}/api/v1/quiz.json?seed=0123456789abcdef0123456789abcdef&count=3"\n\n# Review mode: exact verbatim headwords\ncurl -sS -G "${base}/api/v1/quiz" \\\n  --data-urlencode "seed=0123456789abcdef0123456789abcdef" \\\n  --data-urlencode "word=harbor" \\\n  --data-urlencode "word=reluctant"`,
+      fetch: (base) =>
+        `// Random mode (JSON only)\nconst randomRes = await fetch(\n  '${base}/api/v1/quiz?seed=0123456789abcdef0123456789abcdef&diff=3&count=3',\n  { headers: { Accept: 'application/json' } },\n);\nconst randomData = await randomRes.json();\n\n// Review mode (two verbatim word= params)\nconst params = new URLSearchParams({ seed: '0123456789abcdef0123456789abcdef' });\nparams.append('word', 'harbor');\nparams.append('word', 'reluctant');\nconst reviewRes = await fetch('${base}/api/v1/quiz?' + params, {\n  headers: { Accept: 'application/json' },\n});\nconst reviewData = await reviewRes.json();`,
+      python: (base) =>
+        `import json, urllib.parse, urllib.request\n\n# Random mode (JSON only)\nwith urllib.request.urlopen(\n    '${base}/api/v1/quiz.json?seed=0123456789abcdef0123456789abcdef&diff=3&count=3'\n) as r:\n    random_data = json.load(r)\n\n# Review mode (two verbatim word= params)\nqs = urllib.parse.urlencode([\n    ('seed', '0123456789abcdef0123456789abcdef'),\n    ('word', 'harbor'),\n    ('word', 'reluctant'),\n])\nwith urllib.request.urlopen(f'${base}/api/v1/quiz?{qs}') as r:\n    review_data = json.load(r)`,
+    },
+    responseJson: `{
+  "data": {
+    "questions": [
+      {
+        "prompt": {
+          "id": 10421,
+          "word": "harbor",
+          "pos": "n",
+          "diff": 3,
+          "cefr": "B1",
+          "cefr_source": "cefrj",
+          "ipa": { "uk": "/ˈhɑː.bə/", "us": "/ˈhɑːr.bɚ/" }
+        },
+        "options": [
+          { "id": 22507, "word": "meadow", "label": "草地；牧场", "label_pos": "n", "label_sense_index": 0, "diff": 3, "cefr": "B1", "cefr_source": "cefrj", "ipa": { "uk": "/ˈmed.əʊ/", "us": "/ˈmed.oʊ/" }, "senses": [{ "pos": "n", "zh": "草地；牧场", "en": "a field covered in grass", "source": "ecdict" }] },
+          { "id": 10421, "word": "harbor", "label": "港口；港湾", "label_pos": "n", "label_sense_index": 0, "diff": 3, "cefr": "B1", "cefr_source": "cefrj", "ipa": { "uk": "/ˈhɑː.bə/", "us": "/ˈhɑːr.bɚ/" }, "senses": [{ "pos": "n", "zh": "港口；港湾", "en": "a sheltered area of water where ships can stay safely", "source": "ecdict" }, { "pos": "v", "zh": "庇护；怀有（想法）", "en": "to keep a thought or feeling in your mind for a long time", "source": "ecdict" }] },
+          { "id": 7316, "word": "corridor", "label": "走廊；通道", "label_pos": "n", "label_sense_index": 0, "diff": 3, "cefr": "B1", "cefr_source": "cefrj", "ipa": { "uk": "/ˈkɒr.ɪ.dɔː/", "us": "/ˈkɔːr.ə.dɚ/" }, "senses": [{ "pos": "n", "zh": "走廊；通道", "en": "a long passage in a building", "source": "ecdict" }] },
+          { "id": 24980, "word": "orchard", "label": "果园", "label_pos": "n", "label_sense_index": 0, "diff": 3, "cefr": "B1", "cefr_source": "inferred", "senses": [{ "pos": "n", "zh": "果园", "en": "a piece of land planted with fruit trees", "source": "ecdict" }] }
+        ],
+        "answer_id": 10421
+      }
+    ],
+    "page": { "offset": 0, "next_offset": 3, "candidate_total": 1420, "skipped": 1 }
+  },
+  "meta": {
+    "dataset_version": 42,
+    "server_date": "2026-12-14",
+    "server_timezone": "Asia/Shanghai",
+    "utc_offset": "+08:00",
+    "count": 1,
+    "revision": "q1.42",
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
+  }
+}`,
+    responseVariants: [
+      {
+        id: 'random',
+        labelKey: 'docs.ref.quizRespRandom',
+        json: `{
+  "data": {
+    "questions": [
+      {
+        "prompt": {
+          "id": 10421,
+          "word": "harbor",
+          "pos": "n",
+          "diff": 3,
+          "cefr": "B1",
+          "cefr_source": "cefrj",
+          "ipa": { "uk": "/ˈhɑː.bə/", "us": "/ˈhɑːr.bɚ/" }
+        },
+        "options": [
+          { "id": 22507, "word": "meadow", "label": "草地；牧场", "label_pos": "n", "label_sense_index": 0, "diff": 3, "cefr": "B1", "cefr_source": "cefrj", "ipa": { "uk": "/ˈmed.əʊ/", "us": "/ˈmed.oʊ/" }, "senses": [{ "pos": "n", "zh": "草地；牧场", "en": "a field covered in grass", "source": "ecdict" }] },
+          { "id": 10421, "word": "harbor", "label": "港口；港湾", "label_pos": "n", "label_sense_index": 0, "diff": 3, "cefr": "B1", "cefr_source": "cefrj", "ipa": { "uk": "/ˈhɑː.bə/", "us": "/ˈhɑːr.bɚ/" }, "senses": [{ "pos": "n", "zh": "港口；港湾", "en": "a sheltered area of water where ships can stay safely", "source": "ecdict" }, { "pos": "v", "zh": "庇护；怀有（想法）", "en": "to keep a thought or feeling in your mind for a long time", "source": "ecdict" }] },
+          { "id": 7316, "word": "corridor", "label": "走廊；通道", "label_pos": "n", "label_sense_index": 0, "diff": 3, "cefr": "B1", "cefr_source": "cefrj", "ipa": { "uk": "/ˈkɒr.ɪ.dɔː/", "us": "/ˈkɔːr.ə.dɚ/" }, "senses": [{ "pos": "n", "zh": "走廊；通道", "en": "a long passage in a building", "source": "ecdict" }] },
+          { "id": 24980, "word": "orchard", "label": "果园", "label_pos": "n", "label_sense_index": 0, "diff": 3, "cefr": "B1", "cefr_source": "inferred", "senses": [{ "pos": "n", "zh": "果园", "en": "a piece of land planted with fruit trees", "source": "ecdict" }] }
+        ],
+        "answer_id": 10421
+      }
+    ],
+    "page": { "offset": 0, "next_offset": 3, "candidate_total": 1420, "skipped": 1 }
+  },
+  "meta": {
+    "dataset_version": 42,
+    "server_date": "2026-12-14",
+    "server_timezone": "Asia/Shanghai",
+    "utc_offset": "+08:00",
+    "count": 1,
+    "revision": "q1.42",
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
+  }
+}`,
+      },
+      {
+        id: 'review',
+        labelKey: 'docs.ref.quizRespReview',
+        json: `{
+  "data": {
+    "questions": [
+      {
+        "prompt": {
+          "id": 10421,
+          "word": "harbor",
+          "pos": "n",
+          "diff": 3,
+          "cefr": "B1",
+          "cefr_source": "cefrj",
+          "ipa": { "uk": "/ˈhɑː.bə/", "us": "/ˈhɑːr.bɚ/" }
+        },
+        "options": [
+          { "id": 7316, "word": "corridor", "label": "走廊；通道", "label_pos": "n", "label_sense_index": 0, "diff": 3, "cefr": "B1", "cefr_source": "cefrj", "ipa": { "uk": "/ˈkɒr.ɪ.dɔː/", "us": "/ˈkɔːr.ə.dɚ/" }, "senses": [{ "pos": "n", "zh": "走廊；通道", "en": "a long passage in a building", "source": "ecdict" }] },
+          { "id": 24980, "word": "orchard", "label": "果园", "label_pos": "n", "label_sense_index": 0, "diff": 3, "cefr": "B1", "cefr_source": "inferred", "senses": [{ "pos": "n", "zh": "果园", "en": "a piece of land planted with fruit trees", "source": "ecdict" }] },
+          { "id": 22507, "word": "meadow", "label": "草地；牧场", "label_pos": "n", "label_sense_index": 0, "diff": 3, "cefr": "B1", "cefr_source": "cefrj", "ipa": { "uk": "/ˈmed.əʊ/", "us": "/ˈmed.oʊ/" }, "senses": [{ "pos": "n", "zh": "草地；牧场", "en": "a field covered in grass", "source": "ecdict" }] },
+          { "id": 10421, "word": "harbor", "label": "港口；港湾", "label_pos": "n", "label_sense_index": 0, "diff": 3, "cefr": "B1", "cefr_source": "cefrj", "ipa": { "uk": "/ˈhɑː.bə/", "us": "/ˈhɑːr.bɚ/" }, "senses": [{ "pos": "n", "zh": "港口；港湾", "en": "a sheltered area of water where ships can stay safely", "source": "ecdict" }, { "pos": "v", "zh": "庇护；怀有（想法）", "en": "to keep a thought or feeling in your mind for a long time", "source": "ecdict" }] }
+        ],
+        "answer_id": 10421
+      }
+    ],
+    "unavailable": [
+      { "word": "Xerox", "reason": "not_in_core" },
+      { "word": "zyzzyvas", "reason": "word_not_found" },
+      { "word": "the", "reason": "not_enough_options" }
+    ]
+  },
+  "meta": {
+    "dataset_version": 42,
+    "server_date": "2026-12-14",
+    "server_timezone": "Asia/Shanghai",
+    "utc_offset": "+08:00",
+    "count": 1,
+    "revision": "q1.42",
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
+  }
+}`,
+      },
+    ],
   },
   {
     id: 'ep-quotes-random',
@@ -975,12 +1163,13 @@ const ERROR_ROWS: ReadonlyArray<{
   triggerKey: MessageKey;
   actionKey: MessageKey;
 }> = [
-  {code: 400, tone: 'warn', title: 'Invalid Query Parameter / Invalid Range Parameter / Future Date Forbidden', triggerKey: 'docs.err.400.trigger', actionKey: 'docs.err.400.action'},
+  {code: 400, tone: 'warn', title: 'Invalid Query Parameter / Unsupported Format / Invalid Diff Parameter / Invalid Count Parameter / Invalid Range Parameter / Future Date Forbidden', triggerKey: 'docs.err.400.trigger', actionKey: 'docs.err.400.action'},
   {code: 404, tone: 'warn', title: 'Word Not Found', triggerKey: 'docs.err.404.trigger', actionKey: 'docs.err.404.action'},
   {code: 405, tone: 'warn', title: 'Method Not Allowed', triggerKey: 'docs.err.405.trigger', actionKey: 'docs.err.405.action'},
   {code: 406, tone: 'warn', title: 'Not Acceptable', triggerKey: 'docs.err.406.trigger', actionKey: 'docs.err.406.action'},
+  {code: 409, tone: 'warn', title: 'Quiz Revision Changed', triggerKey: 'docs.err.409.trigger', actionKey: 'docs.err.409.action'},
   {code: 429, tone: 'danger', title: 'Too Many Requests', triggerKey: 'docs.err.429.trigger', actionKey: 'docs.err.429.action'},
-  {code: 500, tone: 'danger', title: 'Daily Resolution Error / Lookup Error / Word Query Error', triggerKey: 'docs.err.500.trigger', actionKey: 'docs.err.500.action'},
+  {code: 500, tone: 'danger', title: 'Daily Resolution Error / Lookup Error / Word Query Error / Response Encoding Error', triggerKey: 'docs.err.500.trigger', actionKey: 'docs.err.500.action'},
   {code: 503, tone: 'danger', title: 'Database Unavailable / Dataset Not Ready / Snapshot Not Ready', triggerKey: 'docs.err.503.trigger', actionKey: 'docs.err.503.action'},
 ];
 
@@ -1016,6 +1205,8 @@ const copyFailedKey = ref<string>('');
 
 const expandedEndpoints = reactive<Record<string, boolean>>({});
 const sampleTabs = reactive<Record<string, SampleTab>>({});
+const endpointRequestLangs = reactive<Record<string, QuickLang>>({});
+const endpointResponseVariants = reactive<Record<string, string>>({});
 
 const quickTabButtons = new Map<QuickLang, HTMLButtonElement>();
 const sampleTabButtons = new Map<string, HTMLButtonElement>();
@@ -1126,10 +1317,60 @@ function onSampleTabKeydown(event: KeyboardEvent, epId: string, idx: number): vo
   }
 }
 
+function getEndpointRequestLang(epId: string): QuickLang {
+  return endpointRequestLangs[epId] ?? 'curl';
+}
+
+function selectEndpointRequestLang(epId: string, lang: QuickLang): void {
+  endpointRequestLangs[epId] = lang;
+}
+
+function getEndpointResponseVariant(ep: EndpointSpec): string {
+  return endpointResponseVariants[ep.id] ?? ep.responseVariants?.[0]?.id ?? 'default';
+}
+
+function selectEndpointResponseVariant(epId: string, variantId: string): void {
+  endpointResponseVariants[epId] = variantId;
+}
+
+function getActiveSampleKey(ep: EndpointSpec): string {
+  const tab = getSampleTab(ep.id);
+  if (tab === 'request' && ep.requestExamples) {
+    return `${ep.id}-request-${getEndpointRequestLang(ep.id)}`;
+  }
+  if (tab === 'response' && ep.responseVariants) {
+    return `${ep.id}-response-${getEndpointResponseVariant(ep)}`;
+  }
+  return `${ep.id}-${tab}`;
+}
+
+function getActiveSampleLanguage(ep: EndpointSpec): CodeLanguage {
+  if (getSampleTab(ep.id) === 'response') {
+    return 'json';
+  }
+  if (ep.requestExamples) {
+    const lang = getEndpointRequestLang(ep.id);
+    if (lang === 'fetch') return 'javascript';
+    if (lang === 'python') return 'python';
+  }
+  return 'bash';
+}
+
 function getActiveSampleCode(ep: EndpointSpec): string {
-  return getSampleTab(ep.id) === 'response'
-    ? ep.responseJson
-    : ep.requestTemplate(apiOrigin.value);
+  if (getSampleTab(ep.id) === 'response') {
+    if (ep.responseVariants) {
+      const activeId = getEndpointResponseVariant(ep);
+      const matched = ep.responseVariants.find((v) => v.id === activeId);
+      if (matched) {
+        return matched.json;
+      }
+    }
+    return ep.responseJson;
+  }
+  if (ep.requestExamples) {
+    return ep.requestExamples[getEndpointRequestLang(ep.id)](apiOrigin.value);
+  }
+  return ep.requestTemplate(apiOrigin.value);
 }
 
 function scrollToSection(id: string): void {
