@@ -1194,6 +1194,16 @@ export type ReloadSessionResult =
   | {status: 'future-version'; session: QuizSessionData | null}
   | {status: 'unavailable'};
 
+/** Backup payload containing persistent quiz data (`session` excluded). */
+export interface QuizBackupPayload {
+  prefs: QuizPrefsData;
+  wrongBook: QuizWrongBookData;
+  history: QuizHistoryData;
+}
+
+/** Outcome reported by `importBackup()`. */
+export type QuizImportResult = 'ok' | 'readonly' | 'failed';
+
 export interface QuizStorageController {
   readonly storageMode: ComputedRef<QuizStorageMode>;
   readonly storageReason: ComputedRef<QuizStorageDegradeReason>;
@@ -1234,6 +1244,10 @@ export interface QuizStorageController {
   clearMasteredWrongWords: () => QuizClearResult;
   clearHistory: () => QuizClearResult;
   clearAllData: () => QuizClearResult;
+
+  // Local backup export & atomic Replace-All import
+  exportSnapshot: () => QuizBackupPayload;
+  importBackup: (payload: QuizBackupPayload) => QuizImportResult;
 }
 
 type BackendResolution =
@@ -1871,6 +1885,120 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     return removeKeysFromBackend(ALL_STORAGE_KEYS, true);
   }
 
+  function exportSnapshot(): QuizBackupPayload {
+    const resolved = resolveBackingStorage(options.storage);
+    if (resolved.kind === 'available') {
+      const backend = resolved.storage;
+      const freshPrefs = readFreshKey(backend, 'prefs', sanitizeQuizPrefs, createDefaultQuizPrefs);
+      const freshWrongBook = readFreshKey(
+        backend,
+        'wrongBook',
+        sanitizeQuizWrongBook,
+        createDefaultQuizWrongBook,
+      );
+      const freshHistory = readFreshKey(
+        backend,
+        'history',
+        sanitizeHistoryNow,
+        createDefaultQuizHistory,
+      );
+      if (
+        freshPrefs.status !== 'unavailable' &&
+        freshWrongBook.status !== 'unavailable' &&
+        freshHistory.status !== 'unavailable'
+      ) {
+        return {
+          prefs: freshPrefs.value,
+          wrongBook: freshWrongBook.value,
+          history: freshHistory.value,
+        };
+      }
+    }
+    return {
+      prefs: sanitizeQuizPrefs(prefs.value),
+      wrongBook: sanitizeQuizWrongBook(wrongBook.value),
+      history: sanitizeHistoryNow(history.value),
+    };
+  }
+
+  function importBackup(payload: QuizBackupPayload): QuizImportResult {
+    const cleanPrefs = sanitizeQuizPrefs(payload.prefs);
+    const cleanWrongBook = sanitizeQuizWrongBook(payload.wrongBook);
+    const cleanHistory = sanitizeHistoryNow(payload.history);
+
+    const resolved = resolveBackingStorage(options.storage);
+    if (resolved.kind === 'none') {
+      prefs.value = cleanPrefs;
+      wrongBook.value = cleanWrongBook;
+      history.value = cleanHistory;
+      session.value = null;
+      return 'ok';
+    }
+    if (resolved.kind === 'unavailable') {
+      return 'failed';
+    }
+
+    const backend = resolved.storage;
+    const snapshot: Record<QuizStorageKeyName, string | null> = {
+      prefs: null,
+      session: null,
+      wrongBook: null,
+      history: null,
+    };
+    for (const keyName of ALL_STORAGE_KEYS) {
+      const raw = readRawKey(backend, QUIZ_STORAGE_KEYS[keyName]);
+      if (!raw.ok) {
+        return 'failed';
+      }
+      snapshot[keyName] = raw.value;
+    }
+
+    if (anyKeyHasFutureVersion(backend)) {
+      enterReadonly();
+      return 'readonly';
+    }
+
+    const writes: ReadonlyArray<{keyName: 'wrongBook' | 'history' | 'prefs'; raw: string}> = [
+      {keyName: 'wrongBook', raw: serializeEnvelope(cleanWrongBook)},
+      {keyName: 'history', raw: serializeEnvelope(cleanHistory)},
+      {keyName: 'prefs', raw: serializeEnvelope(cleanPrefs)},
+    ];
+    const touchedKeys: QuizStorageKeyName[] = [];
+
+    try {
+      for (const item of writes) {
+        backend.setItem(QUIZ_STORAGE_KEYS[item.keyName], item.raw);
+        touchedKeys.push(item.keyName);
+      }
+      backend.removeItem(QUIZ_STORAGE_KEYS.session);
+      touchedKeys.push('session');
+    } catch {
+      // Roll back every modified key in reverse order so storage remains unchanged.
+      for (let i = touchedKeys.length - 1; i >= 0; i -= 1) {
+        const keyName = touchedKeys[i]!;
+        const prev = snapshot[keyName];
+        try {
+          if (prev === null) {
+            backend.removeItem(QUIZ_STORAGE_KEYS[keyName]);
+          } else {
+            backend.setItem(QUIZ_STORAGE_KEYS[keyName], prev);
+          }
+        } catch {
+          // Best-effort rollback of remaining keys.
+        }
+      }
+      return 'failed';
+    }
+
+    storageMode.value = 'persistent';
+    storageReason.value = 'none';
+    prefs.value = cleanPrefs;
+    wrongBook.value = cleanWrongBook;
+    history.value = cleanHistory;
+    session.value = null;
+    return 'ok';
+  }
+
   reload();
 
   return {
@@ -1897,6 +2025,8 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     clearMasteredWrongWords: clearMastered,
     clearHistory,
     clearAllData,
+    exportSnapshot,
+    importBackup,
   };
 }
 

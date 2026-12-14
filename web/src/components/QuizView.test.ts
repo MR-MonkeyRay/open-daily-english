@@ -14,6 +14,7 @@ import randomFixture from '../../../api/examples/quiz-random.json';
 import reviewFixture from '../../../api/examples/quiz-review.json';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composables/i18n';
 import type {QuizApiResult} from '../composables/quiz_api';
+import {buildQuizBackupEnvelope} from '../composables/quiz_backup';
 import {
   createQuizSession,
   type FetchQuizPageFn,
@@ -1397,6 +1398,94 @@ describe('QuizView.vue', () => {
       } finally {
         wrapper.unmount();
         engine.dispose();
+      }
+    });
+  });
+
+  describe('backup export/import integration in QuizView', () => {
+    it('exports via Blob, imports Replace All clearing active session, calls engine.reset() without tripping own-tab cross-tab notice', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      const q1 = makeLongLabelQuestion();
+      const fetchPage: FetchQuizPageFn = vi.fn(async () => ({
+        kind: 'ok' as const,
+        data: {
+          questions: [q1],
+          page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+        },
+        meta: makeMeta({count: 1}),
+      }));
+      const engine = createQuizSession({storage, fetchPage});
+      const resetSpy = vi.spyOn(engine, 'reset');
+
+      // Start an active round so we verify import resets the engine and clears the saved session.
+      await engine.startRandomRound();
+      expect(engine.phase.value).toBe('answering');
+      expect(storage.session.value).not.toBeNull();
+
+      // Build an incoming backup file with different prefs & wrong book.
+      const sourceStore = createQuizStorage({storage: null});
+      sourceStore.updatePrefs({mode: 'zh-en', diff: 4, roundSize: 30, avoidMastered: false});
+      sourceStore.recordWrong({
+        word: 'restored-word',
+        id: 901,
+        datasetVersion: 42,
+        diff: 4,
+        senses: [{pos: 'n', zh: '恢复的词', en: 'restored word'}],
+      });
+      const backupEnvelope = buildQuizBackupEnvelope(sourceStore.exportSnapshot(), {
+        datasetVersion: 42,
+      });
+
+      const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:quiz-view-test');
+      const revokeUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'history', datasetVersion: 42, session: engine, storage},
+        attachTo: document.body,
+      });
+
+      try {
+        // 1. Export downloads via Blob URL and revokes it.
+        await wrapper.find('.quiz-export-backup-btn').trigger('click');
+        expect(createUrlSpy).toHaveBeenCalledTimes(1);
+        expect(clickSpy).toHaveBeenCalledTimes(1);
+        expect(revokeUrlSpy).toHaveBeenCalledWith('blob:quiz-view-test');
+
+        // 2. Import replaces data, clears session, calls engine.reset(), and does NOT set session-changed-externally.
+        const jsonText = JSON.stringify(backupEnvelope);
+        const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+        Object.defineProperty(input, 'files', {
+          configurable: true,
+          value: [{size: jsonText.length, text: async () => jsonText}],
+        });
+        await wrapper.find('.quiz-import-file-input').trigger('change');
+        await flushPromises();
+        await nextTick();
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(true);
+
+        await wrapper.find('.quiz-import-confirm-submit-btn').trigger('click');
+        await nextTick();
+
+        expect(resetSpy).toHaveBeenCalledTimes(1);
+        expect(engine.phase.value).toBe('idle');
+        expect(engine.notice.value).toBeNull();
+        expect(storage.session.value).toBeNull();
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+        expect(storage.prefs.value).toMatchObject({
+          mode: 'zh-en',
+          diff: 4,
+          roundSize: 30,
+          avoidMastered: false,
+        });
+        expect(Object.keys(storage.wrongBook.value.entries)).toEqual(['restored-word']);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+        createUrlSpy.mockRestore();
+        revokeUrlSpy.mockRestore();
+        clickSpy.mockRestore();
       }
     });
   });

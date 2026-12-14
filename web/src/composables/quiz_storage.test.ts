@@ -1400,4 +1400,101 @@ describe('quiz_storage', () => {
       expect(reloaded.prefs.value.avoidMastered).toBe(false);
     });
   });
+
+  describe('backup exportSnapshot and atomic importBackup', () => {
+    it('replaces prefs, wrongBook, and history while clearing any saved session', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const source = createQuizStorage({storage: null, now: clock.now});
+      source.updatePrefs({mode: 'listen-zh', diff: 4, roundSize: 30, avoidMastered: false});
+      source.recordWrong(makeWrongSnapshot('exported-word', {id: 501}));
+      source.markMastered('exported-word');
+      source.completeSession(makeCompleteInput('sess-exported'));
+      const snapshot = source.exportSnapshot();
+
+      // Target store has different data plus an active session.
+      const target = createQuizStorage({now: clock.now});
+      target.updatePrefs({mode: 'zh-en', diff: 1, roundSize: 10});
+      target.recordWrong(makeWrongSnapshot('old-word', {id: 1}));
+      target.saveSession(makeSampleSession());
+      expect(target.session.value).not.toBeNull();
+
+      expect(target.importBackup(snapshot)).toBe('ok');
+      expect(target.prefs.value).toEqual(snapshot.prefs);
+      expect(target.wrongBook.value).toEqual(snapshot.wrongBook);
+      expect(target.history.value).toEqual(snapshot.history);
+      expect(target.session.value).toBeNull();
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+
+      // Reload from localStorage confirms all keys persisted cleanly.
+      const reloaded = createQuizStorage({now: clock.now});
+      expect(reloaded.prefs.value).toEqual(snapshot.prefs);
+      expect(reloaded.wrongBook.value).toEqual(snapshot.wrongBook);
+      expect(reloaded.history.value).toEqual(snapshot.history);
+      expect(reloaded.session.value).toBeNull();
+    });
+
+    it('rolls back all keys atomically when writing the 2nd key throws', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const target = createQuizStorage({now: clock.now});
+      target.updatePrefs({mode: 'zh-en', diff: 2, roundSize: 20});
+      target.recordWrong(makeWrongSnapshot('keep-me', {id: 10}));
+      target.completeSession(makeCompleteInput('sess-original'));
+      target.saveSession(makeSampleSession());
+
+      const beforeRaw = {
+        prefs: window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs),
+        session: window.localStorage.getItem(QUIZ_STORAGE_KEYS.session),
+        wrongBook: window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook),
+        history: window.localStorage.getItem(QUIZ_STORAGE_KEYS.history),
+      };
+
+      const incoming = createQuizStorage({storage: null, now: clock.now});
+      incoming.updatePrefs({mode: 'mixed', diff: 5, roundSize: 30, avoidMastered: false});
+      incoming.recordWrong(makeWrongSnapshot('incoming-word', {id: 99}));
+      incoming.completeSession(makeCompleteInput('sess-incoming'));
+
+      // Fail on the 2nd key write (history) after wrongBook has already been written.
+      const originalSetItem = Storage.prototype.setItem;
+      let writeCount = 0;
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+        this: Storage,
+        key: string,
+        value: string,
+      ) {
+        writeCount += 1;
+        if (writeCount === 2) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        return originalSetItem.call(this, key, value);
+      });
+
+      expect(target.importBackup(incoming.exportSnapshot())).toBe('failed');
+      setSpy.mockRestore();
+
+      // Every single key in localStorage and reactive state must match pre-import values.
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs)).toBe(beforeRaw.prefs);
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.session)).toBe(beforeRaw.session);
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook)).toBe(beforeRaw.wrongBook);
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.history)).toBe(beforeRaw.history);
+      expect(Object.keys(target.wrongBook.value.entries)).toEqual(['keep-me']);
+      expect(target.prefs.value.mode).toBe('zh-en');
+      expect(target.session.value).not.toBeNull();
+    });
+
+    it('refuses importBackup with readonly when a future-version key exists', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const store = createQuizStorage({now: clock.now});
+      const futureRaw = JSON.stringify({
+        schemaVersion: QUIZ_SCHEMA_VERSION + 1,
+        updatedAt: '2028-01-01T00:00:00.000Z',
+        data: {entries: {}},
+      });
+      window.localStorage.setItem(QUIZ_STORAGE_KEYS.wrongBook, futureRaw);
+
+      const incoming = createQuizStorage({storage: null, now: clock.now}).exportSnapshot();
+      expect(store.importBackup(incoming)).toBe('readonly');
+      expect(store.storageMode.value).toBe('readonly');
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook)).toBe(futureRaw);
+    });
+  });
 });

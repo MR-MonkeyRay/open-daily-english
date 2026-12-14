@@ -12,8 +12,14 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {nextTick} from 'vue';
 import randomFixture from '../../../../api/examples/quiz-random.json';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../../composables/i18n';
+import {buildQuizBackupEnvelope, QUIZ_BACKUP_MAX_BYTES} from '../../composables/quiz_backup';
 import {formatLocalDateTime, selectPracticeWords} from '../../composables/quiz_format';
-import {MASTERED_STREAK_THRESHOLD, sanitizeQuizHistory} from '../../composables/quiz_storage';
+import {
+  createQuizStorage,
+  MASTERED_STREAK_THRESHOLD,
+  sanitizeQuizHistory,
+  type QuizImportResult,
+} from '../../composables/quiz_storage';
 import type {
   QuizClearResult,
   QuizEnvelope,
@@ -1139,6 +1145,143 @@ describe('F7 Quiz panels', () => {
       expect(listenRow.find('.quiz-bucket-counts').text()).toBe('8/10');
       expect(wrapper.find('[data-recent-chip="mode"]').text()).toBe('Direction: Listening');
       wrapper.unmount();
+    });
+
+    it('renders backup export/import preview, focuses Cancel first, changes nothing on Cancel, shows localized errors, and confirms Replace All in both locales', async () => {
+      const fixedNow = () => new Date(2026, 11, 14, 15, 30, 0);
+      const sourceStore = createQuizStorage({storage: null, now: fixedNow});
+      sourceStore.recordWrong({
+        word: 'harbor',
+        id: 1,
+        datasetVersion: 42,
+        diff: 2,
+        senses: [{pos: 'n', zh: '港口', en: 'port'}],
+      });
+      sourceStore.recordWrong({
+        word: 'resilient',
+        id: 2,
+        datasetVersion: 42,
+        diff: 4,
+        senses: [{pos: 'adj', zh: '坚韧的', en: 'strong'}],
+      });
+      sourceStore.markMastered('resilient');
+      sourceStore.completeSession({
+        sessionId: 'sess-preview',
+        source: 'random',
+        mode: 'en-zh',
+        diff: 2,
+        durationMs: 30_000,
+        completedAt: fixedNow().toISOString(),
+        outcomes: [
+          {diff: 2, kind: 'en-zh', correct: true},
+          {diff: 2, kind: 'en-zh', correct: true},
+          {diff: 2, kind: 'en-zh', correct: true},
+          {diff: 2, kind: 'en-zh', correct: false},
+        ],
+        wrongWords: ['harbor'],
+      });
+      const validEnvelope = buildQuizBackupEnvelope(sourceStore.exportSnapshot(), {
+        datasetVersion: 42,
+        now: fixedNow,
+      });
+
+      const onExportBackup = vi.fn(() => true);
+      let nextImportResult: QuizImportResult = 'ok';
+      const onImportBackup = vi.fn(() => nextImportResult);
+
+      const wrapper = mount(QuizHistoryPanel, {
+        props: {
+          history: makeEmptyHistory(),
+          onClearHistory: () => 'ok',
+          onClearAllData: () => 'ok',
+          onExportBackup,
+          onImportBackup,
+          now: fixedNow,
+        },
+        attachTo: document.body,
+      });
+
+      async function selectFile(file: {size: number; text: () => Promise<string>}): Promise<void> {
+        const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+        Object.defineProperty(input, 'files', {configurable: true, value: [file]});
+        await wrapper.find('.quiz-import-file-input').trigger('change');
+        await Promise.resolve();
+        await nextTick();
+        await nextTick();
+      }
+
+      try {
+        // 1. Export triggers callback and shows success banner.
+        await wrapper.find('.quiz-export-backup-btn').trigger('click');
+        expect(onExportBackup).toHaveBeenCalledTimes(1);
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('已导出测验备份文件');
+
+        // 2. Oversized file (> 2 MiB) shows error without reading file.
+        const oversizeText = vi.fn(async () => '{}');
+        await selectFile({size: QUIZ_BACKUP_MAX_BYTES + 1, text: oversizeText});
+        expect(oversizeText).not.toHaveBeenCalled();
+        expect(wrapper.find('.quiz-backup-banner').attributes('role')).toBe('alert');
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('2 MiB');
+
+        // 3. Invalid JSON shows error; switch locale to verify English too.
+        await selectFile({size: 12, text: async () => '{bad-json'});
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('无法解析');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('Could not parse');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 4. Valid file opens preview with accurate counts, replacement warning, and Cancel focused first.
+        const jsonText = JSON.stringify(validEnvelope);
+        await selectFile({size: jsonText.length, text: async () => jsonText});
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(true);
+        expect(wrapper.find('[data-import-preview="wrongBook"]').text()).toBe('2 词（已掌握 1 词）');
+        expect(wrapper.find('[data-import-preview="sessions"]').text()).toBe('1');
+        expect(wrapper.find('[data-import-preview="accuracy"]').text()).toBe('75%');
+        expect(wrapper.find('.quiz-import-confirm-box').text()).toContain('未完成的测验');
+        expect(document.activeElement).toBe(
+          wrapper.find('.quiz-import-confirm-cancel-btn').element,
+        );
+
+        // Verify English preview labels and warning too.
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('[data-import-preview="wrongBook"]').text()).toBe('2 words (1 mastered)');
+        expect(wrapper.find('.quiz-import-confirm-box').text()).toContain('unfinished round');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 5. Cancel changes nothing and returns focus to the Import button.
+        await wrapper.find('.quiz-import-confirm-cancel-btn').trigger('click');
+        await nextTick();
+        expect(onImportBackup).not.toHaveBeenCalled();
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(false);
+        expect(document.activeElement).toBe(wrapper.find('.quiz-import-backup-btn').element);
+
+        // 6. Confirm with write failure shows error banner.
+        nextImportResult = 'failed';
+        await selectFile({size: jsonText.length, text: async () => jsonText});
+        await wrapper.find('.quiz-import-confirm-submit-btn').trigger('click');
+        await nextTick();
+        expect(onImportBackup).toHaveBeenCalledTimes(1);
+        expect(wrapper.find('.quiz-backup-banner').attributes('role')).toBe('alert');
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('写入本地存储失败');
+
+        // 7. Confirm with ok shows success banner in both locales and zero inline styles.
+        nextImportResult = 'ok';
+        await selectFile({size: jsonText.length, text: async () => jsonText});
+        await wrapper.find('.quiz-import-confirm-submit-btn').trigger('click');
+        await nextTick();
+        expect(onImportBackup).toHaveBeenCalledTimes(2);
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('备份导入成功');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('Backup imported');
+        expect(wrapper.findAll('[style]')).toHaveLength(0);
+      } finally {
+        wrapper.unmount();
+      }
     });
   });
 });

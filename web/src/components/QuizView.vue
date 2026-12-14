@@ -197,6 +197,8 @@
       :history="storage.history.value"
       :on-clear-history="onClearHistory"
       :on-clear-all-data="onClearAllData"
+      :on-export-backup="onExportBackup"
+      :on-import-backup="onImportBackup"
       @go-to-start="selectTab('start')"
     />
   </section>
@@ -220,9 +222,19 @@ import '../styles/quiz.css';
 import {computed, nextTick, ref, shallowRef, toRaw, watch} from 'vue';
 import {formatInteger} from '../composables/format';
 import {useI18n, type MessageKey} from '../composables/i18n';
+import {
+  buildQuizBackupEnvelope,
+  buildQuizBackupFilename,
+  downloadQuizBackup,
+} from '../composables/quiz_backup';
 import {selectPracticeWords} from '../composables/quiz_format';
 import {useQuizSession} from '../composables/quiz_session';
-import {useQuizStorage, type QuizStorageController} from '../composables/quiz_storage';
+import {
+  useQuizStorage,
+  type QuizBackupPayload,
+  type QuizImportResult,
+  type QuizStorageController,
+} from '../composables/quiz_storage';
 import {useSpeech, type SpeechController} from '../composables/speech';
 import {renderUiMessage} from '../composables/ui_message';
 import type {QuizClearResult, QuizPrefsData, QuizUnavailableReason} from '../quiz_types';
@@ -236,6 +248,8 @@ import QuizWrongBook from './quiz/QuizWrongBook.vue';
 
 const props = defineProps<{
   tab: QuizTab;
+  /** Informational dataset version from `/api/v1/meta`, included in exported backups. */
+  datasetVersion?: number | null;
   /** Optional injected session controller for component tests (defaults to `useQuizSession()`). */
   session?: QuizSessionController;
   /** Optional injected storage controller for component tests (defaults to `useQuizStorage()`). */
@@ -590,6 +604,28 @@ function onClearAllData(): QuizClearResult {
   }
   engine.reset();
   return storage.clearAllData();
+}
+
+function onExportBackup(): boolean {
+  const snapshot = storage.exportSnapshot();
+  const envelope = buildQuizBackupEnvelope(snapshot, {
+    datasetVersion: props.datasetVersion ?? null,
+  });
+  return downloadQuizBackup(envelope, buildQuizBackupFilename());
+}
+
+function onImportBackup(payload: QuizBackupPayload): QuizImportResult {
+  const result = storage.importBackup(payload);
+  if (result === 'ok') {
+    pendingPracticeWords.value = null;
+    practiceConfirmReturnFocus = null;
+    expansionCacheByEngine.delete(engineCacheKey);
+    if (speech.speaking.value) {
+      speech.cancel();
+    }
+    engine.reset();
+  }
+  return result;
 }
 
 function onResume(): void {

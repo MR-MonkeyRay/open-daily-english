@@ -303,7 +303,43 @@
         <span>{{ clearBannerText }}</span>
       </div>
 
+      <div
+        v-if="backupBannerText"
+        ref="backupBannerRef"
+        class="notice-banner quiz-backup-banner"
+        :class="backupBannerClass"
+        :role="backupOutcome?.tone === 'error' ? 'alert' : 'status'"
+        tabindex="-1"
+      >
+        <AppIcon name="alert" :size="15" />
+        <span>{{ backupBannerText }}</span>
+      </div>
+
       <div class="quiz-manage-actions">
+        <button
+          type="button"
+          class="btn btn-secondary quiz-export-backup-btn"
+          @click="handleExportBackup"
+        >
+          {{ t('quiz.backup.exportBtn') }}
+        </button>
+        <button
+          ref="importBackupBtnRef"
+          type="button"
+          class="btn btn-secondary quiz-import-backup-btn"
+          @click="triggerImportFilePicker"
+        >
+          {{ t('quiz.backup.importBtn') }}
+        </button>
+        <input
+          ref="importFileInputRef"
+          type="file"
+          accept="application/json,.json"
+          class="sr-only quiz-import-file-input"
+          tabindex="-1"
+          aria-hidden="true"
+          @change="onImportFileSelected"
+        >
         <button
           ref="clearHistoryBtnRef"
           type="button"
@@ -321,6 +357,52 @@
         >
           {{ t('quiz.history.clearAllBtn') }}
         </button>
+      </div>
+
+      <div
+        v-if="pendingImport"
+        class="quiz-confirm-box quiz-import-confirm-box"
+        role="region"
+        :aria-label="t('quiz.backup.confirmHeading')"
+        @keydown.esc.stop.prevent="cancelImportConfirm"
+      >
+        <h4 class="quiz-import-confirm-title">{{ t('quiz.backup.confirmHeading') }}</h4>
+        <dl class="quiz-import-preview tabular-nums">
+          <div class="quiz-import-preview-row">
+            <dt>{{ t('quiz.backup.previewExportedAt') }}</dt>
+            <dd data-import-preview="exportedAt">{{ importPreviewExportedAt }}</dd>
+          </div>
+          <div class="quiz-import-preview-row">
+            <dt>{{ t('quiz.backup.previewWrongBookLabel') }}</dt>
+            <dd data-import-preview="wrongBook">{{ importPreviewWrongBook }}</dd>
+          </div>
+          <div class="quiz-import-preview-row">
+            <dt>{{ t('quiz.backup.previewSessionsLabel') }}</dt>
+            <dd data-import-preview="sessions">{{ importPreviewSessions }}</dd>
+          </div>
+          <div class="quiz-import-preview-row">
+            <dt>{{ t('quiz.backup.previewAccuracyLabel') }}</dt>
+            <dd data-import-preview="accuracy">{{ importPreviewAccuracy }}</dd>
+          </div>
+        </dl>
+        <p class="quiz-confirm-prompt">{{ t('quiz.backup.confirmReplaceWarning') }}</p>
+        <div class="quiz-confirm-actions">
+          <button
+            type="button"
+            class="btn btn-danger quiz-import-confirm-submit-btn"
+            @click="submitImportConfirm"
+          >
+            {{ t('quiz.backup.confirmImportBtn') }}
+          </button>
+          <button
+            ref="importCancelBtnRef"
+            type="button"
+            class="btn btn-ghost quiz-import-confirm-cancel-btn"
+            @click="cancelImportConfirm"
+          >
+            {{ t('quiz.backup.cancelBtn') }}
+          </button>
+        </div>
       </div>
 
       <div
@@ -358,13 +440,24 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import {formatInteger} from '../../composables/format';
 import {useI18n, type MessageKey} from '../../composables/i18n';
 import {
+  parseQuizBackupFile,
+  type QuizBackupEnvelope,
+  type QuizBackupParseErrorCode,
+  type QuizBackupPreview,
+} from '../../composables/quiz_backup';
+import {
   formatLocalDateTime,
   formatQuizAccuracy,
   formatQuizDiffLabel,
   formatQuizDuration,
   formatTrendAxisDate,
 } from '../../composables/quiz_format';
-import {formatLocalIsoDate, MAX_DAILY_TREND_DAYS} from '../../composables/quiz_storage';
+import {
+  formatLocalIsoDate,
+  MAX_DAILY_TREND_DAYS,
+  type QuizBackupPayload,
+  type QuizImportResult,
+} from '../../composables/quiz_storage';
 import {
   QUESTION_KINDS,
   QUIZ_WORD_DIFFS,
@@ -426,10 +519,37 @@ const CLEAR_MESSAGE_KEYS: Record<ClearScope, Record<QuizClearResult, MessageKey>
   },
 };
 
+const BACKUP_PARSE_ERROR_KEYS: Record<QuizBackupParseErrorCode, MessageKey> = {
+  'file-too-large': 'quiz.backup.errorTooLarge',
+  'invalid-json': 'quiz.backup.errorInvalidJson',
+  'wrong-format': 'quiz.backup.errorWrongFormat',
+  'unsupported-version': 'quiz.backup.errorUnsupportedVersion',
+  'invalid-data': 'quiz.backup.errorInvalidData',
+};
+
+type BackupOutcomeCode =
+  | 'export-ok'
+  | 'export-failed'
+  | 'import-ok'
+  | 'import-readonly'
+  | 'import-write-failed'
+  | QuizBackupParseErrorCode;
+
+const BACKUP_OUTCOME_KEYS: Record<BackupOutcomeCode, MessageKey> = {
+  'export-ok': 'quiz.backup.exportSuccess',
+  'export-failed': 'quiz.backup.exportFailed',
+  'import-ok': 'quiz.backup.importSuccess',
+  'import-readonly': 'quiz.backup.errorReadonly',
+  'import-write-failed': 'quiz.backup.errorWriteFailed',
+  ...BACKUP_PARSE_ERROR_KEYS,
+};
+
 const props = defineProps<{
   history: QuizHistoryData;
   onClearHistory: () => QuizClearResult;
   onClearAllData: () => QuizClearResult;
+  onExportBackup?: () => boolean | void;
+  onImportBackup?: (payload: QuizBackupPayload) => QuizImportResult;
   /** Optional clock injection for deterministic calendar tests (defaults to `new Date()`). */
   now?: () => Date;
 }>();
@@ -441,6 +561,10 @@ const emit = defineEmits<{
 const {locale, t} = useI18n();
 
 const trendWrapRef = ref<HTMLElement | null>(null);
+const importBackupBtnRef = ref<HTMLButtonElement | null>(null);
+const importFileInputRef = ref<HTMLInputElement | null>(null);
+const importCancelBtnRef = ref<HTMLButtonElement | null>(null);
+const backupBannerRef = ref<HTMLElement | null>(null);
 const clearHistoryBtnRef = ref<HTMLButtonElement | null>(null);
 const clearAllBtnRef = ref<HTMLButtonElement | null>(null);
 const confirmActionBtnRef = ref<HTMLButtonElement | null>(null);
@@ -449,6 +573,8 @@ const clearBannerRef = ref<HTMLElement | null>(null);
 const chartWidth = ref<number>(DEFAULT_CHART_WIDTH);
 const pendingConfirm = ref<ClearScope | null>(null);
 const clearOutcome = ref<{scope: ClearScope; result: QuizClearResult} | null>(null);
+const pendingImport = ref<{envelope: QuizBackupEnvelope; preview: QuizBackupPreview} | null>(null);
+const backupOutcome = ref<{tone: 'ok' | 'error'; code: BackupOutcomeCode} | null>(null);
 
 const svgViewBox = computed<string>(() => `0 0 ${chartWidth.value} ${CHART_HEIGHT}`);
 
@@ -886,7 +1012,124 @@ const clearBannerClass = computed<string>(() => {
   return 'is-ok';
 });
 
+const backupBannerText = computed<string>(() =>
+  backupOutcome.value ? t(BACKUP_OUTCOME_KEYS[backupOutcome.value.code]) : '',
+);
+
+const backupBannerClass = computed<string>(() => {
+  if (!backupOutcome.value) {
+    return '';
+  }
+  return backupOutcome.value.tone === 'error' ? 'is-failed' : 'is-ok';
+});
+
+const importPreviewExportedAt = computed<string>(() =>
+  pendingImport.value
+    ? formatLocalDateTime(pendingImport.value.preview.exportedAt, locale.value)
+    : '',
+);
+
+const importPreviewWrongBook = computed<string>(() => {
+  if (!pendingImport.value) {
+    return '';
+  }
+  return t('quiz.backup.previewWrongBookValue', {
+    total: formatInteger(pendingImport.value.preview.wrongBookTotal, locale.value),
+    mastered: formatInteger(pendingImport.value.preview.wrongBookMastered, locale.value),
+  });
+});
+
+const importPreviewSessions = computed<string>(() =>
+  pendingImport.value
+    ? formatInteger(pendingImport.value.preview.totalSessions, locale.value)
+    : '',
+);
+
+const importPreviewAccuracy = computed<string>(() =>
+  pendingImport.value
+    ? formatQuizAccuracy(
+        pendingImport.value.preview.totalCorrect,
+        pendingImport.value.preview.totalAnswered,
+        locale.value,
+      )
+    : '',
+);
+
+function handleExportBackup(): void {
+  clearOutcome.value = null;
+  pendingConfirm.value = null;
+  pendingImport.value = null;
+  const ok = props.onExportBackup ? props.onExportBackup() !== false : false;
+  backupOutcome.value = {tone: ok ? 'ok' : 'error', code: ok ? 'export-ok' : 'export-failed'};
+  void nextTick(() => {
+    backupBannerRef.value?.focus();
+  });
+}
+
+function triggerImportFilePicker(): void {
+  clearOutcome.value = null;
+  pendingConfirm.value = null;
+  importFileInputRef.value?.click();
+}
+
+async function onImportFileSelected(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement | null;
+  const file = input?.files?.[0] ?? null;
+  if (input) {
+    input.value = '';
+  }
+  if (!file) {
+    return;
+  }
+  clearOutcome.value = null;
+  pendingConfirm.value = null;
+  const parsed = await parseQuizBackupFile(file, props.now ?? DEFAULT_NOW);
+  if (!parsed.ok) {
+    pendingImport.value = null;
+    backupOutcome.value = {tone: 'error', code: parsed.code};
+    void nextTick(() => {
+      backupBannerRef.value?.focus();
+    });
+    return;
+  }
+  backupOutcome.value = null;
+  pendingImport.value = {envelope: parsed.envelope, preview: parsed.preview};
+  void nextTick(() => {
+    importCancelBtnRef.value?.focus();
+  });
+}
+
+function cancelImportConfirm(): void {
+  pendingImport.value = null;
+  void nextTick(() => {
+    importBackupBtnRef.value?.focus();
+  });
+}
+
+function submitImportConfirm(): void {
+  const candidate = pendingImport.value;
+  if (!candidate) {
+    return;
+  }
+  pendingImport.value = null;
+  const result: QuizImportResult = props.onImportBackup
+    ? props.onImportBackup(candidate.envelope.data)
+    : 'failed';
+  if (result === 'ok') {
+    backupOutcome.value = {tone: 'ok', code: 'import-ok'};
+  } else if (result === 'readonly') {
+    backupOutcome.value = {tone: 'error', code: 'import-readonly'};
+  } else {
+    backupOutcome.value = {tone: 'error', code: 'import-write-failed'};
+  }
+  void nextTick(() => {
+    backupBannerRef.value?.focus();
+  });
+}
+
 function openConfirm(scope: ClearScope): void {
+  backupOutcome.value = null;
+  pendingImport.value = null;
   pendingConfirm.value = scope;
   void nextTick(() => {
     confirmActionBtnRef.value?.focus();
