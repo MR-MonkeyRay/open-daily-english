@@ -448,6 +448,7 @@ import {formatInteger} from '../../composables/format';
 import {useI18n, type MessageKey} from '../../composables/i18n';
 import {
   parseQuizBackupFile,
+  type QuizBackupDownloadResult,
   type QuizBackupEnvelope,
   type QuizBackupParseErrorCode,
   type QuizBackupPreview,
@@ -537,17 +538,21 @@ const BACKUP_PARSE_ERROR_KEYS: Record<QuizBackupParseErrorCode, MessageKey> = {
 
 type BackupOutcomeCode =
   | 'export-ok'
+  | 'export-too-large'
   | 'export-failed'
   | 'import-ok'
   | 'import-readonly'
+  | 'import-partial'
   | 'import-write-failed'
   | QuizBackupParseErrorCode;
 
 const BACKUP_OUTCOME_KEYS: Record<BackupOutcomeCode, MessageKey> = {
   'export-ok': 'quiz.backup.exportSuccess',
+  'export-too-large': 'quiz.backup.exportTooLarge',
   'export-failed': 'quiz.backup.exportFailed',
   'import-ok': 'quiz.backup.importSuccess',
   'import-readonly': 'quiz.backup.errorReadonly',
+  'import-partial': 'quiz.backup.errorPartialRollback',
   'import-write-failed': 'quiz.backup.errorWriteFailed',
   ...BACKUP_PARSE_ERROR_KEYS,
 };
@@ -556,7 +561,7 @@ const props = defineProps<{
   history: QuizHistoryData;
   onClearHistory: () => QuizClearResult;
   onClearAllData: () => QuizClearResult;
-  onExportBackup?: () => boolean | void;
+  onExportBackup?: () => QuizBackupDownloadResult | boolean | void;
   onImportBackup?: (payload: QuizBackupPayload) => QuizImportResult;
   /** Optional clock injection for deterministic calendar tests (defaults to `new Date()`). */
   now?: () => Date;
@@ -583,6 +588,8 @@ const pendingConfirm = ref<ClearScope | null>(null);
 const clearOutcome = ref<{scope: ClearScope; result: QuizClearResult} | null>(null);
 const pendingImport = ref<{envelope: QuizBackupEnvelope; preview: QuizBackupPreview} | null>(null);
 const backupOutcome = ref<{tone: 'ok' | 'error'; code: BackupOutcomeCode} | null>(null);
+/** Monotonic token ensuring stale async backup reads never overwrite a newer selection or action. */
+let importReadToken = 0;
 
 const svgViewBox = computed<string>(() => `0 0 ${chartWidth.value} ${CHART_HEIGHT}`);
 
@@ -1071,11 +1078,18 @@ const importPreviewAccuracy = computed<string>(() =>
 );
 
 function handleExportBackup(): void {
+  importReadToken += 1;
   clearOutcome.value = null;
   pendingConfirm.value = null;
   pendingImport.value = null;
-  const ok = props.onExportBackup ? props.onExportBackup() !== false : false;
-  backupOutcome.value = {tone: ok ? 'ok' : 'error', code: ok ? 'export-ok' : 'export-failed'};
+  const raw = props.onExportBackup ? props.onExportBackup() : 'failed';
+  if (raw === 'too-large') {
+    backupOutcome.value = {tone: 'error', code: 'export-too-large'};
+  } else if (raw === false || raw === 'failed') {
+    backupOutcome.value = {tone: 'error', code: 'export-failed'};
+  } else {
+    backupOutcome.value = {tone: 'ok', code: 'export-ok'};
+  }
   void nextTick(() => {
     backupBannerRef.value?.focus();
   });
@@ -1096,9 +1110,16 @@ async function onImportFileSelected(event: Event): Promise<void> {
   if (!file) {
     return;
   }
+  const token = ++importReadToken;
+  // Clear any prior preview immediately while the newly chosen file is being read.
+  pendingImport.value = null;
+  backupOutcome.value = null;
   clearOutcome.value = null;
   pendingConfirm.value = null;
   const parsed = await parseQuizBackupFile(file, props.now ?? DEFAULT_NOW);
+  if (token !== importReadToken) {
+    return;
+  }
   if (!parsed.ok) {
     pendingImport.value = null;
     backupOutcome.value = {tone: 'error', code: parsed.code};
@@ -1115,6 +1136,7 @@ async function onImportFileSelected(event: Event): Promise<void> {
 }
 
 function cancelImportConfirm(): void {
+  importReadToken += 1;
   pendingImport.value = null;
   void nextTick(() => {
     importBackupBtnRef.value?.focus();
@@ -1122,6 +1144,7 @@ function cancelImportConfirm(): void {
 }
 
 function submitImportConfirm(): void {
+  importReadToken += 1;
   const candidate = pendingImport.value;
   if (!candidate) {
     return;
@@ -1134,6 +1157,8 @@ function submitImportConfirm(): void {
     backupOutcome.value = {tone: 'ok', code: 'import-ok'};
   } else if (result === 'readonly') {
     backupOutcome.value = {tone: 'error', code: 'import-readonly'};
+  } else if (result === 'partial') {
+    backupOutcome.value = {tone: 'error', code: 'import-partial'};
   } else {
     backupOutcome.value = {tone: 'error', code: 'import-write-failed'};
   }
@@ -1143,6 +1168,7 @@ function submitImportConfirm(): void {
 }
 
 function openConfirm(scope: ClearScope): void {
+  importReadToken += 1;
   backupOutcome.value = null;
   pendingImport.value = null;
   pendingConfirm.value = scope;
@@ -1152,6 +1178,7 @@ function openConfirm(scope: ClearScope): void {
 }
 
 function cancelConfirm(): void {
+  importReadToken += 1;
   const scope = pendingConfirm.value;
   pendingConfirm.value = null;
   void nextTick(() => {
@@ -1164,6 +1191,7 @@ function cancelConfirm(): void {
 }
 
 function submitConfirm(): void {
+  importReadToken += 1;
   const scope = pendingConfirm.value;
   if (!scope) {
     return;

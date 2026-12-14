@@ -1497,6 +1497,62 @@ describe('quiz_storage', () => {
       expect(store.storageMode.value).toBe('readonly');
       expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook)).toBe(futureRaw);
     });
+
+    it('returns partial and reloads reactive state when rollback setItem throws', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const target = createQuizStorage({now: clock.now});
+      target.updatePrefs({mode: 'zh-en', diff: 2, roundSize: 20});
+      target.recordWrong(makeWrongSnapshot('keep-me', {id: 10}));
+
+      const incoming = createQuizStorage({storage: null, now: clock.now});
+      incoming.updatePrefs({mode: 'mixed', diff: 5, roundSize: 30});
+      incoming.recordWrong(makeWrongSnapshot('incoming-word', {id: 99}));
+
+      // Key 1 (wrongBook) writes; Key 2 (history) throws; rollback of Key 1 ALSO throws.
+      const originalSetItem = Storage.prototype.setItem;
+      let calls = 0;
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+        this: Storage,
+        key: string,
+        value: string,
+      ) {
+        calls += 1;
+        if (calls >= 2) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        return originalSetItem.call(this, key, value);
+      });
+
+      expect(target.importBackup(incoming.exportSnapshot())).toBe('partial');
+      setSpy.mockRestore();
+
+      // Reactive state was reloaded to honestly match what remains persisted (new wrongBook, old prefs).
+      expect(Object.keys(target.wrongBook.value.entries)).toEqual(['incoming-word']);
+      expect(target.prefs.value.mode).toBe('zh-en');
+    });
+
+    it('exports sanitized reactive state when in memory fallback mode instead of stale localStorage', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const store = createQuizStorage({now: clock.now});
+      store.recordWrong(makeWrongSnapshot('persisted-old', {id: 1}));
+
+      // Trigger write failure -> store enters memory mode; subsequent changes live only in memory.
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('Blocked', 'SecurityError');
+      });
+      store.recordWrong(makeWrongSnapshot('memory-only-word', {id: 2}));
+      store.updatePrefs({mode: 'listen-zh', diff: 4});
+      expect(store.storageMode.value).toBe('memory');
+      setSpy.mockRestore();
+
+      const snapshot = store.exportSnapshot();
+      expect(Object.keys(snapshot.wrongBook.entries).sort()).toEqual([
+        'memory-only-word',
+        'persisted-old',
+      ]);
+      expect(snapshot.prefs.mode).toBe('listen-zh');
+      expect(snapshot.prefs.diff).toBe(4);
+    });
   });
 
   describe('exam word-list tag and per-(diff, tag) deck cursors', () => {

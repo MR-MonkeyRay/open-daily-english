@@ -14,6 +14,25 @@ export function formatQuizTagLabel(tag: QuizExamTag): string {
   return examTagLabel(tag) ?? tag.toUpperCase();
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * View-only masking: replaces case-insensitive whole-word occurrences of
+ * `word` inside `label` with `"…"` so pre-reveal prompts/options never leak
+ * the answer spelling (e.g. `"第一个字母 A"` for `"a"` or `"(计算机)BASIC语言"`
+ * for `"basic"`).
+ */
+export function maskQuizPromptWord(label: string, word: string): string {
+  const trimmed = word.trim();
+  if (!label || !trimmed) {
+    return label;
+  }
+  const pattern = new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(trimmed)}(?![A-Za-z0-9_])`, 'gi');
+  return label.replace(pattern, '…');
+}
+
 /** Formats a quiz difficulty tier label (`0` = Mixed, `1..4` = A1..B2, `5` = C1–C2). */
 export function formatQuizDiffLabel(diff: QuizDiff, locale: Locale): string {
   if (diff === 0) {

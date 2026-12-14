@@ -107,6 +107,8 @@
       <button
         type="button"
         class="btn btn-primary quiz-summary-next-btn"
+        :disabled="Boolean(nextRoundBlockedReason)"
+        :aria-describedby="nextRoundBlockedReason ? SUMMARY_NEXT_BLOCKED_ID : undefined"
         @click="emit('next-round')"
       >
         {{ t('quiz.summary.nextRoundBtn') }}
@@ -127,6 +129,15 @@
         {{ t('quiz.summary.backToSetupBtn') }}
       </button>
     </div>
+
+    <p
+      v-if="nextRoundBlockedReason"
+      :id="SUMMARY_NEXT_BLOCKED_ID"
+      class="quiz-start-blocked-hint quiz-summary-next-blocked-hint"
+      role="status"
+    >
+      {{ nextRoundBlockedReason }}
+    </p>
   </section>
 </template>
 
@@ -163,6 +174,8 @@ const SOURCE_LABEL_KEYS: Record<QuizSource, MessageKey> = {
   retry: 'quiz.source.retry',
 };
 
+const SUMMARY_NEXT_BLOCKED_ID = 'quiz-summary-next-blocked-hint';
+
 const props = withDefaults(
   defineProps<{
     summary: QuizSessionSummary;
@@ -170,10 +183,13 @@ const props = withDefaults(
     noticeText?: string;
     canRetryWrong: boolean;
     hasActiveWrongWords: boolean;
+    /** When non-empty, disables "Next round" and explains why (e.g. Listening unavailable). */
+    nextRoundBlockedReason?: string;
   }>(),
   {
     wrongQuestions: () => [],
     noticeText: '',
+    nextRoundBlockedReason: '',
   },
 );
 

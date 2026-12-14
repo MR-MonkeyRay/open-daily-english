@@ -350,6 +350,15 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     return sessionEpoch;
   }
 
+  const QUIZ_STORAGE_KEY_SET: ReadonlySet<string> = new Set(Object.values(QUIZ_STORAGE_KEYS));
+
+  function deckCursorFingerprint(deck: QuizSessionDeck | null): string {
+    if (deck === null) {
+      return 'none';
+    }
+    return deck.nextOffset === null ? 'exhausted' : `offset:${deck.nextOffset}`;
+  }
+
   function hasPersistedSessionChanged(
     current: QuizSessionData,
     persisted: QuizSessionData | null,
@@ -362,8 +371,31 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     }
     return (
       persisted.answers.length !== current.answers.length ||
-      persisted.currentIndex !== current.currentIndex
+      persisted.currentIndex !== current.currentIndex ||
+      persisted.questions.length !== current.questions.length ||
+      deckCursorFingerprint(persisted.deck) !== deckCursorFingerprint(current.deck)
     );
+  }
+
+  function guardPersistedSessionUnchanged(
+    current: QuizSessionData,
+    allowUnpersistedInitial = false,
+  ): boolean {
+    if (storage.storageMode.value !== 'persistent') {
+      return true;
+    }
+    const fresh = storage.reloadSession();
+    if (fresh.status !== 'ok' && fresh.status !== 'future-version') {
+      return true;
+    }
+    if (allowUnpersistedInitial && fresh.session === null) {
+      return true;
+    }
+    if (hasPersistedSessionChanged(current, fresh.session)) {
+      stopForExternalSessionChange();
+      return false;
+    }
+    return true;
   }
 
   function snapshotMasteredWords(): ReadonlySet<string> {
@@ -394,16 +426,17 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
   }
 
   function handleStorageEvent(event: StorageEvent): void {
-    if (event.key !== null && event.key !== QUIZ_STORAGE_KEYS.session) {
+    if (event.key !== null && !QUIZ_STORAGE_KEY_SET.has(event.key)) {
       return;
     }
     if (event.storageArea !== null && !storage.matchesStorageArea(event.storageArea)) {
       return;
     }
-    if (event.key === null) {
-      storage.reload();
-    } else {
+    if (event.key === QUIZ_STORAGE_KEYS.session) {
       storage.reloadSession();
+    } else {
+      // Reload reactive state when prefs, wrongBook, history, or entire storage changes in another tab.
+      storage.reload();
     }
 
     if (
@@ -413,9 +446,11 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     ) {
       return;
     }
-    const current = activeSession.value;
-    if (current && hasPersistedSessionChanged(current, storage.session.value)) {
-      stopForExternalSessionChange();
+    if (event.key === null || event.key === QUIZ_STORAGE_KEYS.session) {
+      const current = activeSession.value;
+      if (current && hasPersistedSessionChanged(current, storage.session.value)) {
+        stopForExternalSessionChange();
+      }
     }
   }
 
@@ -701,6 +736,9 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       if (!sessionNow) {
         return 'stop';
       }
+      if (!guardPersistedSessionUnchanged(sessionNow, sessionNow.questions.length === 0)) {
+        return 'stop';
+      }
       storage.saveDeckCursor(sessionNow.diff, null, sessionNow.tag ?? null);
       // Zero answers recorded yet: discard any buffered questions and start a fresh deck
       // from offset=0 without revision (only requests that sent revision get 409, so this cannot loop).
@@ -760,6 +798,9 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     prefetchPausedAfterError = false;
     const sessionNow = activeSession.value;
     if (!sessionNow) {
+      return 'stop';
+    }
+    if (!guardPersistedSessionUnchanged(sessionNow, sessionNow.questions.length === 0)) {
       return 'stop';
     }
 
@@ -924,6 +965,9 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     prefetchPausedAfterError = false;
     const sessionNow = activeSession.value;
     if (!sessionNow) {
+      return 'stop';
+    }
+    if (!guardPersistedSessionUnchanged(sessionNow)) {
       return 'stop';
     }
 
@@ -1208,15 +1252,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     }
 
     // Cross-tab guard: before recording an answer, verify the persisted session still matches.
-    if (storage.storageMode.value === 'persistent') {
-      const fresh = storage.reloadSession();
-      if (
-        (fresh.status === 'ok' || fresh.status === 'future-version') &&
-        hasPersistedSessionChanged(current, fresh.session)
-      ) {
-        stopForExternalSessionChange();
-        return false;
-      }
+    if (!guardPersistedSessionUnchanged(current)) {
+      return false;
     }
 
     const ts = now().toISOString();
@@ -1259,6 +1296,9 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     }
     const current = activeSession.value;
     if (!current) {
+      return;
+    }
+    if (!guardPersistedSessionUnchanged(current)) {
       return;
     }
 

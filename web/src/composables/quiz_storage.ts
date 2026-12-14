@@ -1238,7 +1238,7 @@ export interface QuizBackupPayload {
 }
 
 /** Outcome reported by `importBackup()`. */
-export type QuizImportResult = 'ok' | 'readonly' | 'failed';
+export type QuizImportResult = 'ok' | 'readonly' | 'failed' | 'partial';
 
 export interface QuizStorageController {
   readonly storageMode: ComputedRef<QuizStorageMode>;
@@ -1922,32 +1922,34 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
   }
 
   function exportSnapshot(): QuizBackupPayload {
-    const resolved = resolveBackingStorage(options.storage);
-    if (resolved.kind === 'available') {
-      const backend = resolved.storage;
-      const freshPrefs = readFreshKey(backend, 'prefs', sanitizeQuizPrefs, createDefaultQuizPrefs);
-      const freshWrongBook = readFreshKey(
-        backend,
-        'wrongBook',
-        sanitizeQuizWrongBook,
-        createDefaultQuizWrongBook,
-      );
-      const freshHistory = readFreshKey(
-        backend,
-        'history',
-        sanitizeHistoryNow,
-        createDefaultQuizHistory,
-      );
-      if (
-        freshPrefs.status !== 'unavailable' &&
-        freshWrongBook.status !== 'unavailable' &&
-        freshHistory.status !== 'unavailable'
-      ) {
-        return {
-          prefs: freshPrefs.value,
-          wrongBook: freshWrongBook.value,
-          history: freshHistory.value,
-        };
+    if (storageMode.value === 'persistent') {
+      const resolved = resolveBackingStorage(options.storage);
+      if (resolved.kind === 'available') {
+        const backend = resolved.storage;
+        const freshPrefs = readFreshKey(backend, 'prefs', sanitizeQuizPrefs, createDefaultQuizPrefs);
+        const freshWrongBook = readFreshKey(
+          backend,
+          'wrongBook',
+          sanitizeQuizWrongBook,
+          createDefaultQuizWrongBook,
+        );
+        const freshHistory = readFreshKey(
+          backend,
+          'history',
+          sanitizeHistoryNow,
+          createDefaultQuizHistory,
+        );
+        if (
+          freshPrefs.status !== 'unavailable' &&
+          freshWrongBook.status !== 'unavailable' &&
+          freshHistory.status !== 'unavailable'
+        ) {
+          return {
+            prefs: freshPrefs.value,
+            wrongBook: freshWrongBook.value,
+            history: freshHistory.value,
+          };
+        }
       }
     }
     return {
@@ -2010,6 +2012,7 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
       touchedKeys.push('session');
     } catch {
       // Roll back every modified key in reverse order so storage remains unchanged.
+      let rollbackFailed = false;
       for (let i = touchedKeys.length - 1; i >= 0; i -= 1) {
         const keyName = touchedKeys[i]!;
         const prev = snapshot[keyName];
@@ -2020,8 +2023,12 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
             backend.setItem(QUIZ_STORAGE_KEYS[keyName], prev);
           }
         } catch {
-          // Best-effort rollback of remaining keys.
+          rollbackFailed = true;
         }
+      }
+      if (rollbackFailed) {
+        reload();
+        return 'partial';
       }
       return 'failed';
     }

@@ -283,19 +283,29 @@ export async function parseQuizBackupFile(
   return parseQuizBackupText(text, now);
 }
 
+/** Outcome returned by `downloadQuizBackup`. */
+export type QuizBackupDownloadResult = 'ok' | 'too-large' | 'failed';
+
 /**
- * Triggers a local-only browser download of the serialized backup envelope using
- * `Blob` + `URL.createObjectURL`, revoking the object URL immediately afterwards.
+ * Triggers a local-only browser download of the compactly serialized backup envelope
+ * using `Blob` + `URL.createObjectURL`, refusing exports over the 2 MiB import limit
+ * and revoking the object URL immediately afterwards.
  */
-export function downloadQuizBackup(envelope: QuizBackupEnvelope, filename: string): boolean {
+export function downloadQuizBackup(
+  envelope: QuizBackupEnvelope,
+  filename: string,
+): QuizBackupDownloadResult {
+  const blob = new Blob([JSON.stringify(envelope)], {type: 'application/json'});
+  if (blob.size > QUIZ_BACKUP_MAX_BYTES) {
+    return 'too-large';
+  }
   if (
     typeof document === 'undefined' ||
     typeof URL === 'undefined' ||
     typeof URL.createObjectURL !== 'function'
   ) {
-    return false;
+    return 'failed';
   }
-  const blob = new Blob([JSON.stringify(envelope, null, 2)], {type: 'application/json'});
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = objectUrl;
@@ -304,7 +314,7 @@ export function downloadQuizBackup(envelope: QuizBackupEnvelope, filename: strin
   document.body.appendChild(anchor);
   try {
     anchor.click();
-    return true;
+    return 'ok';
   } finally {
     anchor.remove();
     if (typeof URL.revokeObjectURL === 'function') {

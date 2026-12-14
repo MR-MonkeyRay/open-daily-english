@@ -355,25 +355,35 @@ describe('composables/speech.ts', () => {
       ctrl.dispose();
     });
 
-    it('resets speaking state after the 2600 ms safety timeout when onend never fires', () => {
+    it('clears the speaking indicator at 2600 ms but keeps utterance ownership so dispose() still cancels', () => {
       const harness = createFakeSynthesis([makeVoice('en-US', 'US')]);
       const {Ctor, instances} = createFakeUtteranceCtor();
       const ctrl = createSpeechController({synthesis: harness.synthesis, UtteranceCtor: Ctor});
 
       ctrl.speak('persistent', 'en-US');
       expect(ctrl.speaking.value).toBe(true);
+      harness.cancelSpy.mockClear();
 
       vi.advanceTimersByTime(SPEECH_SAFETY_RESET_MS - 1);
       expect(ctrl.speaking.value).toBe(true);
 
-      vi.advanceTimersByTime(1);
+      // Advance past 2600 ms (3 s total): highlight clears, but ownership stays until onend/cancel/dispose.
+      vi.advanceTimersByTime(401);
       expect(ctrl.speaking.value).toBe(false);
       expect(ctrl.speakingAccent.value).toBeNull();
 
-      // A very late error after safety reset must not flip lastError.
-      instances[0]!.onerror?.({error: 'synthesis-failed'});
-      expect(ctrl.lastError.value).toBeNull();
       ctrl.dispose();
+      expect(harness.cancelSpy).toHaveBeenCalledTimes(1);
+
+      // Separate controller: if onend fires after the 2600 ms timer, ownership clears and dispose does not cancel.
+      const ctrl2 = createSpeechController({synthesis: harness.synthesis, UtteranceCtor: Ctor});
+      ctrl2.speak('finishes-late', 'en-US');
+      harness.cancelSpy.mockClear();
+      vi.advanceTimersByTime(3000);
+      expect(ctrl2.speaking.value).toBe(false);
+      instances[1]!.onend?.();
+      ctrl2.dispose();
+      expect(harness.cancelSpy).not.toHaveBeenCalled();
     });
 
     it('classifies not-allowed, failed, and canceled/interrupted utterance errors', () => {

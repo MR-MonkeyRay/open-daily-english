@@ -18,6 +18,7 @@ import type {
   QuizQuestion,
   QuizRandomData,
   QuizReviewData,
+  QuizSessionData,
   QuizUnavailable,
   QuizWordDiff,
 } from '../quiz_types';
@@ -2213,5 +2214,147 @@ describe('quiz_session', () => {
       expect(storage.getDeckCursor(5, 'zk')?.nextOffset).toBeNull();
       engineSmall.dispose();
     });
+  });
+
+  it('stops a stale tab when another tab prefetches more questions or advances the deck cursor', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+
+    // Seed a shared random session (roundSize 20) with 10 questions loaded, nextOffset=10.
+    const page1Questions = Array.from({length: 10}, (_, i) => ({
+      ...makeQuestion(i + 1, `p1-${i + 1}`, 3),
+      kind: 'en-zh' as const,
+    }));
+    const page2Questions = Array.from({length: 10}, (_, i) => makeQuestion(i + 11, `p2-${i + 1}`, 3));
+
+    const storage1 = createQuizStorage({storage: backend, now: clock.now});
+    storage1.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 20});
+    storage1.saveSession({
+      sessionId: 'shared-prefetch-sess',
+      source: 'random',
+      mode: 'en-zh',
+      diff: 3,
+      roundSize: 20,
+      deck: {
+        seed: '00000000000000000000000000000055',
+        revision: 'q1.42',
+        nextOffset: 10,
+        candidateTotal: 100,
+      },
+      questions: page1Questions,
+      answers: [],
+      currentIndex: 0,
+      revealed: false,
+      pendingReviewWords: [],
+      startedAt: clock.now().toISOString(),
+      updatedAt: clock.now().toISOString(),
+      datasetVersion: 42,
+    });
+
+    const storage2 = createQuizStorage({storage: backend, now: clock.now});
+
+    let resolveTab2Prefetch: ((res: QuizApiResult<QuizRandomData>) => void) | null = null;
+    const fetchTab1 = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk(page2Questions, {offset: 10, next_offset: 20, candidate_total: 100, skipped: 0}),
+    );
+    const fetchTab2 = vi.fn<FetchQuizPageFn>(
+      () =>
+        new Promise((resolve) => {
+          resolveTab2Prefetch = resolve;
+        }),
+    );
+
+    const tab1 = createQuizSession({storage: storage1, fetchPage: fetchTab1, now: clock.now});
+    const tab2 = createQuizSession({storage: storage2, fetchPage: fetchTab2, now: clock.now});
+
+    // Both tabs resume at index 0 (10 loaded, nextOffset=10).
+    await tab1.resume();
+    await tab2.resume();
+
+    // Advance Tab 1 to question 7 (remaining = 3 -> triggers prefetch of page 2) WITHOUT Tab 2 getting storage events.
+    // To isolate the prefetch fingerprint itself (same answers.length & currentIndex on Tab 2!),
+    // directly simulate Tab 1 prefetching page 2 (questions.length 10 -> 20, nextOffset 10 -> 20)
+    // while Tab 2 starts a stale prefetch from index 7 after answering equally or before answering:
+    // Actually: let Tab 1 directly save the prefetched 20-question session (same answers=0, currentIndex=0!)
+    // and verify Tab 2's in-flight prefetch and next() both detect the changed questions.length / deck cursor!
+    const prefetchedInTab1: QuizSessionData = {
+      ...tab1.session.value!,
+      deck: {
+        seed: '00000000000000000000000000000055',
+        revision: 'q1.42',
+        nextOffset: 20,
+        candidateTotal: 100,
+      },
+      questions: [
+        ...page1Questions,
+        ...page2Questions.map((q) => ({...q, kind: 'en-zh' as const})),
+      ],
+    };
+    storage1.saveSession(prefetchedInTab1);
+
+    // 1. Tab 2 answers/navigates with stale questions.length=10, nextOffset=10 (even though answers.length=0 & currentIndex=0 matched!)
+    expect(tab2.answer(page1Questions[0]!.answer_id)).toBe(false);
+    expect(tab2.phase.value).toBe('idle');
+    expect(tab2.notice.value).toEqual({code: 'session-changed-externally'});
+    // Tab 1's 20-question session was NOT overwritten by Tab 2.
+    expect(storage1.reloadSession()).toMatchObject({
+      status: 'ok',
+      session: {questions: expect.arrayContaining([expect.objectContaining({prompt: expect.objectContaining({word: 'p2-10'})})])},
+    });
+
+    // 2. Also verify an in-flight prefetch resolving in a stale Tab 2 stops without overwriting Tab 1's session.
+    storage1.saveSession({
+      ...prefetchedInTab1,
+      questions: page1Questions.slice(0, 3),
+      deck: {
+        seed: '00000000000000000000000000000055',
+        revision: 'q1.42',
+        nextOffset: 10,
+        candidateTotal: 100,
+      },
+    });
+    const storage2b = createQuizStorage({storage: backend, now: clock.now});
+    const tab2b = createQuizSession({storage: storage2b, fetchPage: fetchTab2, now: clock.now});
+    await tab2b.resume(); // remaining = 3 <= QUIZ_PREFETCH_THRESHOLD -> starts background prefetch in tab2b!
+    expect(fetchTab2).toHaveBeenCalledTimes(1);
+
+    // Meanwhile Tab 1 finishes its own prefetch and persists 13 questions + nextOffset=20.
+    storage1.saveSession({
+      ...prefetchedInTab1,
+      questions: [
+        ...page1Questions.slice(0, 3),
+        ...page2Questions.map((q) => ({...q, kind: 'en-zh' as const})),
+      ],
+      deck: {
+        seed: '00000000000000000000000000000055',
+        revision: 'q1.42',
+        nextOffset: 20,
+        candidateTotal: 100,
+      },
+    });
+
+    // Now Tab 2b's stale prefetch resolves -> must stopForExternalSessionChange and NOT overwrite storage!
+    resolveTab2Prefetch!(
+      makeRandomOk(
+        [makeQuestion(999, 'stale-tab2-word', 3)],
+        {offset: 10, next_offset: 11, candidate_total: 100, skipped: 0},
+      ),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(tab2b.phase.value).toBe('idle');
+    expect(tab2b.notice.value).toEqual({code: 'session-changed-externally'});
+    const persisted = storage1.reloadSession();
+    expect(persisted.status).toBe('ok');
+    if (persisted.status === 'ok') {
+      expect(persisted.session?.questions).toHaveLength(13);
+      expect(persisted.session?.deck?.nextOffset).toBe(20);
+      expect(persisted.session?.questions.some((q) => q.prompt.word === 'stale-tab2-word')).toBe(false);
+    }
+
+    tab1.dispose();
+    tab2.dispose();
+    tab2b.dispose();
   });
 });

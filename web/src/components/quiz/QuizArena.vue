@@ -231,7 +231,7 @@
             tabindex="-1"
             class="quiz-prompt-zh quiz-prompt-focus"
           >
-            {{ answerOption?.label ?? '' }}
+            {{ zhPromptLabel }}
           </h3>
         </div>
       </template>
@@ -258,7 +258,7 @@
             class="quiz-option-text"
             :class="showsChineseOptions ? 'is-label' : 'is-word'"
           >
-            {{ showsChineseOptions ? option.label : option.word }}
+            {{ formatAnsweringOptionText(option) }}
           </span>
           <span v-if="showsChineseOptions" class="quiz-option-pos">
             {{ option.label_pos }}
@@ -348,7 +348,7 @@ import {Check, ChevronDown, X} from '@lucide/vue';
 import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
 import {useI18n} from '../../composables/i18n';
 import {prefersReducedMotion} from '../../composables/motion';
-import {formatQuizTagLabel} from '../../composables/quiz_format';
+import {formatQuizTagLabel, maskQuizPromptWord} from '../../composables/quiz_format';
 import type {QuizSessionProgress} from '../../composables/quiz_session';
 import {useSpeech, type SpeechAccent, type SpeechController} from '../../composables/speech';
 import type {
@@ -428,11 +428,26 @@ const isSpeechUnavailable = computed<boolean>(
 );
 
 const showListenWord = computed<boolean>(
-  () =>
-    props.phase === 'revealed' ||
-    wordFallbackShown.value ||
-    isSpeechUnavailable.value,
+  () => props.phase === 'revealed' || wordFallbackShown.value,
 );
+
+const zhPromptLabel = computed<string>(() => {
+  const raw = answerOption.value?.label ?? '';
+  if (props.phase === 'answering' && props.direction === 'zh-en') {
+    return maskQuizPromptWord(raw, props.question.prompt.word);
+  }
+  return raw;
+});
+
+function formatAnsweringOptionText(option: QuizOption): string {
+  if (!showsChineseOptions.value) {
+    return option.word;
+  }
+  if (props.direction === 'listen-zh') {
+    return maskQuizPromptWord(option.label, props.question.prompt.word);
+  }
+  return option.label;
+}
 
 const promptHintText = computed<string>(() => {
   if (props.direction === 'en-zh') {

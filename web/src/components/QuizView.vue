@@ -170,6 +170,7 @@
         :notice-text="sessionNoticeText"
         :can-retry-wrong="engine.canRetryWrong.value"
         :has-active-wrong-words="hasActiveWrongWords"
+        :next-round-blocked-reason="summaryNextRoundBlockedReason"
         @next-round="onStartRandomRound"
         @retry-wrong="onStartRetryRound"
         @practice-wrong-book="onPracticeWrongBookFromSummary"
@@ -227,6 +228,7 @@ import {
   buildQuizBackupEnvelope,
   buildQuizBackupFilename,
   downloadQuizBackup,
+  type QuizBackupDownloadResult,
 } from '../composables/quiz_backup';
 import {selectPracticeWords} from '../composables/quiz_format';
 import {useQuizSession} from '../composables/quiz_session';
@@ -288,6 +290,13 @@ const isSpeechUnavailable = computed<boolean>(
     speech.availability.value === 'unsupported' ||
     speech.availability.value === 'no-english-voice',
 );
+
+const summaryNextRoundBlockedReason = computed<string>(() => {
+  if (storage.prefs.value.mode === 'listen-zh' && isSpeechUnavailable.value) {
+    return t('quiz.summary.listenNextBlocked');
+  }
+  return '';
+});
 
 const focusPromptToken = ref<number>(0);
 const expandedOptionIds = shallowRef<ReadonlySet<number>>(new Set());
@@ -503,6 +512,10 @@ function onUpdatePrefs(patch: QuizPrefsPatch): void {
 
 function onStartRandomRound(): void {
   if (storage.prefs.value.mode === 'listen-zh' && isSpeechUnavailable.value) {
+    // Never silently do nothing if invoked from summary: return to setup where the reason is shown.
+    if (engine.phase.value !== 'idle') {
+      engine.abandon();
+    }
     return;
   }
   expansionCacheByEngine.delete(engineCacheKey);
@@ -614,7 +627,7 @@ function onClearAllData(): QuizClearResult {
   return storage.clearAllData();
 }
 
-function onExportBackup(): boolean {
+function onExportBackup(): QuizBackupDownloadResult {
   const snapshot = storage.exportSnapshot();
   const envelope = buildQuizBackupEnvelope(snapshot, {
     datasetVersion: props.datasetVersion ?? null,

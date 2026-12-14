@@ -1357,5 +1357,104 @@ describe('F7 Quiz panels', () => {
       expect(items[0]!.find('[data-recent-chip="tag"]').text()).toBe('Word list: CET-4');
       histWrap.unmount();
     });
+
+    it('handles partial rollback error, export-too-large error, and latest-wins async import reads (clearing prior preview)', async () => {
+      const fixedNow = () => new Date(2026, 11, 14, 15, 30, 0);
+      const makeEnvelopeJson = (word: string) => {
+        const s = createQuizStorage({storage: null, now: fixedNow});
+        s.recordWrong({
+          word,
+          id: 1,
+          datasetVersion: 42,
+          diff: 2,
+          senses: [{pos: 'n', zh: '词义', en: 'meaning'}],
+        });
+        return JSON.stringify(buildQuizBackupEnvelope(s.exportSnapshot(), {now: fixedNow}));
+      };
+
+      const json1 = makeEnvelopeJson('first-word');
+      const json2 = makeEnvelopeJson('second-word');
+      let exportRes: 'ok' | 'too-large' | 'failed' = 'too-large';
+      let importRes: QuizImportResult = 'partial';
+
+      const wrapper = mount(QuizHistoryPanel, {
+        props: {
+          history: makeEmptyHistory(),
+          onClearHistory: () => 'ok',
+          onClearAllData: () => 'ok',
+          onExportBackup: () => exportRes,
+          onImportBackup: () => importRes,
+          now: fixedNow,
+        },
+        attachTo: document.body,
+      });
+
+      const pickFile = async (file: {size: number; text: () => Promise<string>}) => {
+        const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+        Object.defineProperty(input, 'files', {configurable: true, value: [file]});
+        await wrapper.find('.quiz-import-file-input').trigger('change');
+        await Promise.resolve();
+        await nextTick();
+      };
+
+      try {
+        // 1. Export exceeding 2 MiB shows localized error alert in both locales.
+        await wrapper.find('.quiz-export-backup-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').attributes('role')).toBe('alert');
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('2 MiB');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('2 MiB');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 2. Partial rollback failure displays honest warning (not "your data was kept") in both locales.
+        await pickFile({size: json1.length, text: async () => json1});
+        await nextTick();
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(true);
+        await wrapper.find('.quiz-import-confirm-submit-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('部分原有数据未能恢复');
+        expect(wrapper.find('.quiz-backup-banner').text()).not.toContain('原有数据已保留');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('could not be restored');
+        expect(wrapper.find('.quiz-backup-banner').text()).not.toContain('existing data was kept');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 3. Latest-wins file reads: open preview with file A, then start slow file B -> preview clears while loading;
+        // pick fast file C -> file C wins, and slow file B resolving later is ignored.
+        exportRes = 'ok';
+        importRes = 'ok';
+        await pickFile({size: json1.length, text: async () => json1});
+        await nextTick();
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(true);
+
+        let resolveSlow!: (v: string) => void;
+        const slowPromise = new Promise<string>((r) => {
+          resolveSlow = r;
+        });
+        await pickFile({size: json1.length, text: () => slowPromise});
+        // Previous preview cleared immediately while slow file is loading.
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(false);
+
+        // Pick fast invalid file -> shows error immediately.
+        await pickFile({size: 10, text: async () => '{bad'});
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('无法解析');
+
+        // Late resolution of the older slow valid file must be ignored (must not overwrite banner with stale preview).
+        resolveSlow(json2);
+        await Promise.resolve();
+        await nextTick();
+        await nextTick();
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(false);
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('无法解析');
+      } finally {
+        wrapper.unmount();
+      }
+    });
   });
 });

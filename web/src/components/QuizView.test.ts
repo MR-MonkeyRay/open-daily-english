@@ -1280,7 +1280,8 @@ describe('QuizView.vue', () => {
       speechA.controller.dispose();
       engineA.dispose();
 
-      // Part B: Resume while speech is unavailable shows notice and turns on word fallback automatically.
+      // Part B: Resume while speech is unavailable shows notice, keeps word hidden until "Show word" is clicked,
+      // and disables Summary "Next round" with a visible reason instead of silently doing nothing.
       const backendB = createMemoryStorage();
       const storageB = createQuizStorage({storage: backendB});
       storageB.updatePrefs({mode: 'listen-zh', diff: 1, roundSize: 10});
@@ -1304,13 +1305,158 @@ describe('QuizView.vue', () => {
       expect(engineB.phase.value).toBe('answering');
       expect(speechB.spoken).toHaveLength(0);
       expect(wrapperB.find('.quiz-listen-unavailable-notice').exists()).toBe(true);
+      // Word and IPA stay hidden until the user explicitly clicks "Can't hear? Show word".
+      expect(wrapperB.find('.quiz-listen-word').exists()).toBe(false);
+      expect(wrapperB.html()).not.toMatch(/\blot\b/i);
+      expect(wrapperB.html()).not.toContain('/lɑːt/');
+      expect(wrapperB.find('.quiz-listen-fallback-btn').exists()).toBe(true);
+
+      await wrapperB.find('.quiz-listen-fallback-btn').trigger('click');
+      await nextTick();
       expect(wrapperB.find('.quiz-listen-word').text()).toBe('lot');
       expect(wrapperB.find('.quiz-prompt-card').text()).toContain('/lɑːt/');
       expect(wrapperB.find('.quiz-listen-fallback-btn').exists()).toBe(false);
 
+      // Finish the round -> Summary disables "Next round" with a visible localized reason.
+      await wrapperB.find('.quiz-option-btn[data-option-id="5001"]').trigger('click');
+      await nextTick();
+      await wrapperB.find('.quiz-next-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(engineB.phase.value).toBe('summary');
+      expect((wrapperB.find('.quiz-summary-next-btn').element as HTMLButtonElement).disabled).toBe(
+        true,
+      );
+      expect(wrapperB.find('.quiz-summary-next-blocked-hint').text()).toContain('听音选义');
+      setLocale('en');
+      await nextTick();
+      expect(wrapperB.find('.quiz-summary-next-blocked-hint').text()).toContain('Listening is unavailable');
+      setLocale('zh-CN');
+      await nextTick();
+
       wrapperB.unmount();
       speechB.controller.dispose();
       engineB.dispose();
+    });
+
+    it('masks whole-word prompt occurrences in Listening options and ZH->EN prompt before reveal without mutating stored data', async () => {
+      const makeMaskQuestion = (
+        id: number,
+        word: string,
+        label: string,
+      ): QuizQuestion => ({
+        prompt: {id, word, pos: 'n', diff: 1, cefr: 'A1'},
+        options: [
+          {
+            id,
+            word,
+            label,
+            label_pos: 'n',
+            label_sense_index: 0,
+            diff: 1,
+            cefr: 'A1',
+            senses: [{pos: 'n', zh: label, en: 'answer'}],
+          },
+          {
+            id: id + 1,
+            word: 'other1',
+            label: '含 basically 与其它词',
+            label_pos: 'n',
+            label_sense_index: 0,
+            diff: 1,
+            cefr: 'A1',
+            senses: [{pos: 'n', zh: '含 basically 与其它词', en: 'd1'}],
+          },
+          {
+            id: id + 2,
+            word: 'other2',
+            label: '普通选项',
+            label_pos: 'n',
+            label_sense_index: 0,
+            diff: 1,
+            cefr: 'A1',
+            senses: [{pos: 'n', zh: '普通选项', en: 'd2'}],
+          },
+          {
+            id: id + 3,
+            word: 'other3',
+            label: '另一个选项',
+            label_pos: 'n',
+            label_sense_index: 0,
+            diff: 1,
+            cefr: 'A1',
+            senses: [{pos: 'n', zh: '另一个选项', en: 'd3'}],
+          },
+        ],
+        answer_id: id,
+      });
+
+      const qListen = makeMaskQuestion(6001, 'a', '第一个字母 A; 一个; 第一的');
+      const qZhEn = makeMaskQuestion(6010, 'basic', '基本原理；(计算机)BASIC语言；basically');
+
+      // 1. Listening mode masks whole-word "A" -> "…" before reveal, restores after reveal.
+      const backend1 = createMemoryStorage();
+      const storage1 = createQuizStorage({storage: backend1});
+      storage1.updatePrefs({mode: 'listen-zh', diff: 1, roundSize: 10});
+      const fetchListen: FetchQuizPageFn = vi.fn(async () => ({
+        kind: 'ok' as const,
+        data: {
+          questions: [qListen],
+          page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+        },
+        meta: makeMeta({count: 1}),
+      }));
+      const engine1 = createQuizSession({storage: storage1, fetchPage: fetchListen});
+      const speech1 = makeSpeechEnv([makeVoice('en-US', 'Samantha')]);
+      const w1 = mount(QuizView, {
+        props: {tab: 'start', session: engine1, storage: storage1, speech: speech1.controller},
+      });
+      await w1.find('.quiz-start-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      expect(w1.find('.quiz-option-btn[data-option-id="6001"] .quiz-option-text').text()).toBe(
+        '第一个字母 …; 一个; 第一的',
+      );
+      // Stored data untouched.
+      expect(engine1.currentQuestion.value?.options[0]?.label).toBe('第一个字母 A; 一个; 第一的');
+
+      // After reveal, original unmasked label is displayed.
+      await w1.find('.quiz-option-btn[data-option-id="6001"]').trigger('click');
+      await nextTick();
+      expect(w1.find('.quiz-option-btn[data-option-id="6001"] .quiz-option-text').text()).toBe(
+        '第一个字母 A; 一个; 第一的',
+      );
+      w1.unmount();
+      speech1.controller.dispose();
+      engine1.dispose();
+
+      // 2. ZH->EN mode masks whole-word "BASIC" -> "…" while preserving "basically", restores after reveal.
+      const backend2 = createMemoryStorage();
+      const storage2 = createQuizStorage({storage: backend2});
+      storage2.updatePrefs({mode: 'zh-en', diff: 1, roundSize: 10});
+      const fetchZhEn: FetchQuizPageFn = vi.fn(async () => ({
+        kind: 'ok' as const,
+        data: {
+          questions: [qZhEn],
+          page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+        },
+        meta: makeMeta({count: 1}),
+      }));
+      const engine2 = createQuizSession({storage: storage2, fetchPage: fetchZhEn});
+      const w2 = mount(QuizView, {
+        props: {tab: 'start', session: engine2, storage: storage2},
+      });
+      await w2.find('.quiz-start-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      expect(w2.find('.quiz-prompt-zh').text()).toBe('基本原理；(计算机)…语言；basically');
+      await w2.find('.quiz-option-btn[data-option-id="6010"]').trigger('click');
+      await nextTick();
+      expect(w2.find('.quiz-prompt-zh').text()).toBe('基本原理；(计算机)BASIC语言；basically');
+      w2.unmount();
+      engine2.dispose();
     });
   });
 
@@ -1592,12 +1738,12 @@ describe('QuizView.vue', () => {
         await flushPromises();
         await nextTick();
         expect(engine.phase.value).toBe('answering');
-        expect(wrapper.find('.quiz-session-notice').text()).toContain('共 2 词');
+        expect(wrapper.find('.quiz-session-notice').text()).toContain('2 个候选词');
         expect(wrapper.find('[data-arena-chip="tag"]').text()).toBe('词表：中考');
 
         setLocale('en');
         await nextTick();
-        expect(wrapper.find('.quiz-session-notice').text()).toContain('2 words');
+        expect(wrapper.find('.quiz-session-notice').text()).toContain('All 2 candidates');
         expect(wrapper.find('[data-arena-chip="tag"]').text()).toBe('Word list: Zhongkao');
         setLocale('zh-CN');
         await nextTick();
@@ -1622,6 +1768,52 @@ describe('QuizView.vue', () => {
       } finally {
         wrapper.unmount();
         engine.dispose();
+      }
+    });
+
+    it('reloads reactive state when another tab fires a wrong-book storage event, updating the mastered count in setup', async () => {
+      window.localStorage.removeItem(QUIZ_STORAGE_KEYS.prefs);
+      window.localStorage.removeItem(QUIZ_STORAGE_KEYS.session);
+      window.localStorage.removeItem(QUIZ_STORAGE_KEYS.wrongBook);
+      window.localStorage.removeItem(QUIZ_STORAGE_KEYS.history);
+      const tab1Storage = createQuizStorage({storage: window.localStorage});
+      const tab1Engine = createQuizSession({storage: tab1Storage});
+      const tab2Storage = createQuizStorage({storage: window.localStorage});
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: tab1Engine, storage: tab1Storage},
+      });
+      try {
+        expect(wrapper.find('.quiz-avoid-mastered-toggle').text()).toContain('已掌握 0 词');
+
+        // Tab 2 records and masters a word in the shared backing storage.
+        tab2Storage.recordWrong({
+          word: 'harbor',
+          id: 10421,
+          datasetVersion: 42,
+          diff: 3,
+          senses: [{pos: 'n', zh: '港口', en: 'port'}],
+        });
+        tab2Storage.markMastered('harbor');
+
+        // Simulate the cross-tab storage event arriving on Tab 1.
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: QUIZ_STORAGE_KEYS.wrongBook,
+            storageArea: window.localStorage,
+          }),
+        );
+        await nextTick();
+
+        expect(wrapper.find('.quiz-avoid-mastered-toggle').text()).toContain('已掌握 1 词');
+        expect(wrapper.find('.quiz-avoid-mastered-toggle').classes()).not.toContain('is-dimmed');
+      } finally {
+        wrapper.unmount();
+        tab1Engine.dispose();
+        window.localStorage.removeItem(QUIZ_STORAGE_KEYS.prefs);
+        window.localStorage.removeItem(QUIZ_STORAGE_KEYS.session);
+        window.localStorage.removeItem(QUIZ_STORAGE_KEYS.wrongBook);
+        window.localStorage.removeItem(QUIZ_STORAGE_KEYS.history);
       }
     });
   });

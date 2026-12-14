@@ -337,7 +337,8 @@ export function createSpeechController(
 
     speakResetTimer = globalThis.setTimeout(() => {
       if (activeUtterance === utterance) {
-        activeUtterance = null;
+        // Clear only the speaking highlight; retain `activeUtterance` so
+        // dispose()/cancel() can still stop playback that outlives the timer.
         speakingAccentRef.value = null;
       }
       speakResetTimer = null;

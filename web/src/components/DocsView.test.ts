@@ -8,6 +8,7 @@ import {flushPromises, mount} from '@vue/test-utils';
 import hljs from 'highlight.js/lib/core';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composables/i18n';
+import {isQuizQuestion} from '../composables/quiz_validation';
 import CodeBlock from './CodeBlock.vue';
 import DocsView from './DocsView.vue';
 
@@ -220,16 +221,19 @@ describe('DocsView.vue', () => {
     expect(quizCard.text()).toContain('/api/v1/stats');
     expect(quizCard.text()).toContain('8 个参数');
     expect(quizCard.text()).toContain('zk,gk,cet4,cet6,ky,kaoyan,ielts,toefl,gre');
+    expect(quizCard.text()).toContain('空项（如 cet4,）');
     expect(quizCard.text()).toContain('400 Invalid Query Parameter');
     expect(quizCard.text()).toContain('听音选义');
     expect(quizCard.text()).toContain('跳过已掌握错词');
 
-    // Request tab provides JSON-only examples for both modes (random with diff/tag + review with two word=) in cURL, Fetch, and Python.
+    // Request tab provides JSON-only examples for both modes (random with diff/tag + review matching response words) in cURL, Fetch, and Python.
     const assertJsonOnlyBothModes = (sampleText: string) => {
       expect(sampleText).toContain('/api/v1/quiz');
       expect(sampleText).toContain('diff=3&tag=cet4,cet6&count=3');
       expect(sampleText).toContain('harbor');
-      expect(sampleText).toContain('reluctant');
+      expect(sampleText).toContain('Xerox');
+      expect(sampleText).toContain('zyzzyvas');
+      expect(sampleText).toContain('the');
       expect(sampleText).not.toMatch(/\.(md|yaml|yml|csv|svg|txt|xml|js)\b/);
     };
 
@@ -246,24 +250,40 @@ describe('DocsView.vue', () => {
     expect(quizCard.find('.code-viewer-sample code.hljs.language-python').exists()).toBe(true);
     assertJsonOnlyBothModes(quizCard.find('.code-viewer-sample').text());
 
-    // Response tab offers valid JSON for both random and review modes.
+    // Response tab offers valid, internally consistent JSON for both random and review modes.
     await quizCard.find('#ep-quiz-tab-response').trigger('click');
     await flushPromises();
     const randomResp = JSON.parse(quizCard.find('.code-viewer-sample code.hljs.language-json').text()) as {
-      data: {questions: unknown[]; page: {next_offset: number | null}};
-      meta: {revision: string};
+      data: {
+        questions: unknown[];
+        page: {offset: number; next_offset: number | null; candidate_total: number; skipped: number};
+      };
+      meta: {revision: string; count?: number};
     };
     expect(randomResp.data.questions.length).toBeGreaterThan(0);
+    expect(randomResp.data.questions.every((q) => isQuizQuestion(q))).toBe(true);
+    expect(randomResp.meta.count).toBe(randomResp.data.questions.length);
+    const scanned = randomResp.data.questions.length + randomResp.data.page.skipped;
+    expect(randomResp.data.page.offset + scanned).toBe(randomResp.data.page.next_offset);
     expect(randomResp.data.page.next_offset).toBe(3);
     expect(randomResp.meta.revision).toBe('q1.42');
 
     await quizCard.find('[data-response-variant="review"]').trigger('click');
     await flushPromises();
     const reviewResp = JSON.parse(quizCard.find('.code-viewer-sample code.hljs.language-json').text()) as {
-      data: {questions: unknown[]; unavailable: Array<{word: string; reason: string}>};
-      meta: {revision: string};
+      data: {
+        questions: Array<{prompt: {word: string}}>;
+        unavailable: Array<{word: string; reason: string}>;
+      };
+      meta: {revision: string; count?: number};
     };
     expect(reviewResp.data.questions.length).toBeGreaterThan(0);
+    expect(reviewResp.data.questions.every((q) => isQuizQuestion(q))).toBe(true);
+    expect(reviewResp.meta.count).toBe(reviewResp.data.questions.length);
+    expect([
+      ...reviewResp.data.questions.map((q) => q.prompt.word),
+      ...reviewResp.data.unavailable.map((u) => u.word),
+    ]).toEqual(['harbor', 'Xerox', 'zyzzyvas', 'the']);
     expect(reviewResp.data.unavailable.map((u) => u.reason)).toEqual([
       'not_in_core',
       'word_not_found',
@@ -290,6 +310,7 @@ describe('DocsView.vue', () => {
     expect(quizCard.text()).toContain('JSON only');
     expect(quizCard.text()).toContain('localStorage');
     expect(quizCard.text()).toContain('Exam word-list codes zk,gk,cet4,cet6,ky,kaoyan,ielts,toefl,gre');
+    expect(quizCard.text()).toContain('empty items (as in cet4,)');
     expect(quizCard.text()).toContain('Listening');
     expect(quizCard.text()).toContain('Skip mastered words');
     expect(quizCard.text()).toContain('Replace all');

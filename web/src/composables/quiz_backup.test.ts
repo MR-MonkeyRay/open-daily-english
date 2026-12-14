@@ -262,19 +262,39 @@ describe('composables/quiz_backup.ts', () => {
     });
   });
 
-  it('downloads via Blob + URL.createObjectURL + temporary anchor and revokes the URL', () => {
-    const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-backup');
+  it('downloads compact JSON via Blob + URL.createObjectURL, revokes URL, and refuses exports over 2 MiB', async () => {
+    let capturedBlob: Blob | null = null;
+    const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockImplementation((obj) => {
+      capturedBlob = obj as Blob;
+      return 'blob:mock-backup';
+    });
     const revokeUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
     const envelope = buildQuizBackupEnvelope(createSamplePayload(), {now: FIXED_NOW});
-    const ok = downloadQuizBackup(envelope, 'open-daily-english-quiz-2026-12-14.json');
+    const result = downloadQuizBackup(envelope, 'open-daily-english-quiz-2026-12-14.json');
 
-    expect(ok).toBe(true);
+    expect(result).toBe('ok');
     expect(createUrlSpy).toHaveBeenCalledTimes(1);
     expect(clickSpy).toHaveBeenCalledTimes(1);
     expect(revokeUrlSpy).toHaveBeenCalledWith('blob:mock-backup');
+    expect(capturedBlob).not.toBeNull();
+    // Serialized compactly without pretty-print newlines/indentation.
+    const rawText = await (capturedBlob as unknown as Blob).text();
+    expect(rawText).toBe(JSON.stringify(envelope));
+    expect(rawText).not.toContain('\n  ');
     // Temporary anchor removed from DOM.
     expect(document.querySelector('a[download="open-daily-english-quiz-2026-12-14.json"]')).toBeNull();
+
+    // Exports exceeding 2 MiB are rejected before creating a Blob URL or triggering download.
+    createUrlSpy.mockClear();
+    clickSpy.mockClear();
+    const hugeEnvelope = buildQuizBackupEnvelope(createSamplePayload(), {now: FIXED_NOW});
+    hugeEnvelope.data.wrongBook.entries['harbor']!.senses[0]!.en = 'x'.repeat(
+      QUIZ_BACKUP_MAX_BYTES + 100,
+    );
+    expect(downloadQuizBackup(hugeEnvelope, 'too-big.json')).toBe('too-large');
+    expect(createUrlSpy).not.toHaveBeenCalled();
+    expect(clickSpy).not.toHaveBeenCalled();
   });
 });
