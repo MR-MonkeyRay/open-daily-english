@@ -19,6 +19,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/formatter"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/quiz"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/usagestats"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
@@ -76,6 +77,7 @@ type dataStore interface {
 	FetchEditionsSummary(ctx context.Context, today string) (*lexicon.EditionsSummary, error)
 	FetchDailyCalendar(ctx context.Context, fromDate, toDate, maxDate string) (lexicon.DailyCalendar, error)
 	FetchWordsByIDs(ctx context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error)
+	WithQuizRead(ctx context.Context, snapshotVersion uint64, read func(quiz.Reader) error) error
 	FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error)
 	FetchWordByHeadword(ctx context.Context, headword string, includeExamples bool) (*lexicon.Word, error)
 	SearchWords(ctx context.Context, query string, limit int) ([]lexicon.Word, error)
