@@ -78,6 +78,9 @@
         v-if="engine.phase.value === 'idle'"
         :prefs="storage.prefs.value"
         :resumable-session="engine.resumableSession.value"
+        :speech-availability="speech.availability.value"
+        :speech-voices-known="speech.voicesKnown.value"
+        :mastered-count="masteredWrongWordCount"
         @update-prefs="onUpdatePrefs"
         @start="onStartRandomRound"
         @resume="onResume"
@@ -150,6 +153,8 @@
         :is-last-question="isLastQuestion"
         :focus-prompt-token="focusPromptToken"
         :shortcuts-disabled="pendingPracticeWords !== null"
+        :speech="speech"
+        :tag="engine.session.value?.source === 'random' ? engine.session.value.tag : undefined"
         @answer="onAnswer"
         @next="onNext"
         @toggle-option="onToggleOption"
@@ -165,6 +170,7 @@
         :notice-text="sessionNoticeText"
         :can-retry-wrong="engine.canRetryWrong.value"
         :has-active-wrong-words="hasActiveWrongWords"
+        :next-round-blocked-reason="summaryNextRoundBlockedReason"
         @next-round="onStartRandomRound"
         @retry-wrong="onStartRetryRound"
         @practice-wrong-book="onPracticeWrongBookFromSummary"
@@ -193,6 +199,8 @@
       :history="storage.history.value"
       :on-clear-history="onClearHistory"
       :on-clear-all-data="onClearAllData"
+      :on-export-backup="onExportBackup"
+      :on-import-backup="onImportBackup"
       @go-to-start="selectTab('start')"
     />
   </section>
@@ -216,11 +224,24 @@ import '../styles/quiz.css';
 import {computed, nextTick, ref, shallowRef, toRaw, watch} from 'vue';
 import {formatInteger} from '../composables/format';
 import {useI18n, type MessageKey} from '../composables/i18n';
+import {
+  buildQuizBackupEnvelope,
+  buildQuizBackupFilename,
+  downloadQuizBackup,
+  type QuizBackupDownloadResult,
+} from '../composables/quiz_backup';
 import {selectPracticeWords} from '../composables/quiz_format';
 import {useQuizSession} from '../composables/quiz_session';
-import {useQuizStorage, type QuizStorageController} from '../composables/quiz_storage';
+import {
+  useQuizStorage,
+  type QuizBackupPayload,
+  type QuizImportResult,
+  type QuizPrefsPatch,
+  type QuizStorageController,
+} from '../composables/quiz_storage';
+import {useSpeech, type SpeechController} from '../composables/speech';
 import {renderUiMessage} from '../composables/ui_message';
-import type {QuizClearResult, QuizPrefsData, QuizUnavailableReason} from '../quiz_types';
+import type {QuizClearResult, QuizUnavailableReason} from '../quiz_types';
 import type {QuizTab} from '../types';
 import AppIcon from './AppIcon.vue';
 import QuizArena from './quiz/QuizArena.vue';
@@ -231,10 +252,14 @@ import QuizWrongBook from './quiz/QuizWrongBook.vue';
 
 const props = defineProps<{
   tab: QuizTab;
+  /** Informational dataset version from `/api/v1/meta`, included in exported backups. */
+  datasetVersion?: number | null;
   /** Optional injected session controller for component tests (defaults to `useQuizSession()`). */
   session?: QuizSessionController;
   /** Optional injected storage controller for component tests (defaults to `useQuizStorage()`). */
   storage?: QuizStorageController;
+  /** Optional injected speech controller for component tests (defaults to `useSpeech()`). */
+  speech?: SpeechController;
 }>();
 
 const emit = defineEmits<{
@@ -257,7 +282,21 @@ const UNAVAILABLE_REASON_KEYS: Record<QuizUnavailableReason, MessageKey> = {
 const {locale, t} = useI18n();
 const storage = props.storage ?? useQuizStorage();
 const engine = props.session ?? useQuizSession();
+const speech = props.speech ?? useSpeech();
 const engineCacheKey = toRaw(engine);
+
+const isSpeechUnavailable = computed<boolean>(
+  () =>
+    speech.availability.value === 'unsupported' ||
+    speech.availability.value === 'no-english-voice',
+);
+
+const summaryNextRoundBlockedReason = computed<string>(() => {
+  if (storage.prefs.value.mode === 'listen-zh' && isSpeechUnavailable.value) {
+    return t('quiz.summary.listenNextBlocked');
+  }
+  return '';
+});
 
 const focusPromptToken = ref<number>(0);
 const expandedOptionIds = shallowRef<ReadonlySet<number>>(new Set());
@@ -268,6 +307,16 @@ let practiceConfirmReturnFocus: HTMLElement | null = null;
 const hasActiveWrongWords = computed<boolean>(() =>
   Object.values(storage.wrongBook.value.entries).some((entry) => entry.status === 'active'),
 );
+
+const masteredWrongWordCount = computed<number>(() => {
+  let count = 0;
+  for (const entry of Object.values(storage.wrongBook.value.entries)) {
+    if (entry.status === 'mastered') {
+      count += 1;
+    }
+  }
+  return count;
+});
 
 const unfinishedRoundInfo = computed<{answered: number; total: number} | null>(() => {
   const active = engine.session.value;
@@ -380,7 +429,15 @@ const sessionNoticeText = computed<string>(() => {
     return '';
   }
   if (notice.code === 'deck-exhausted') {
+    if (notice.smallPool && notice.candidateTotal !== undefined) {
+      return t('quiz.notice.deckExhaustedSmallPool', {
+        count: formatInteger(notice.candidateTotal, locale.value),
+      });
+    }
     return t('quiz.notice.deckExhausted');
+  }
+  if (notice.code === 'empty-tag-pool') {
+    return t('quiz.notice.emptyTagPool');
   }
   if (notice.code === 'revision-changed') {
     return t('quiz.notice.revisionChanged');
@@ -393,6 +450,9 @@ const sessionNoticeText = computed<string>(() => {
   }
   if (notice.code === 'empty-pages-limit') {
     return t('quiz.notice.emptyPagesLimit');
+  }
+  if (notice.code === 'mastered-skipped-short-round') {
+    return t('quiz.notice.masteredSkippedShortRound');
   }
   const isZh = locale.value === 'zh-CN';
   const sep = isZh ? '、' : ', ';
@@ -446,11 +506,18 @@ function selectTab(nextTab: QuizTab): void {
   }
 }
 
-function onUpdatePrefs(patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize'>>): void {
+function onUpdatePrefs(patch: QuizPrefsPatch): void {
   storage.updatePrefs(patch);
 }
 
 function onStartRandomRound(): void {
+  if (storage.prefs.value.mode === 'listen-zh' && isSpeechUnavailable.value) {
+    // Never silently do nothing if invoked from summary: return to setup where the reason is shown.
+    if (engine.phase.value !== 'idle') {
+      engine.abandon();
+    }
+    return;
+  }
   expansionCacheByEngine.delete(engineCacheKey);
   void engine.startRandomRound();
 }
@@ -500,6 +567,9 @@ function confirmStartPractice(): void {
   pendingPracticeWords.value = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
+  if (speech.speaking.value) {
+    speech.cancel();
+  }
   engine.abandon();
   if (props.tab !== 'start') {
     emit('tab-change', 'start');
@@ -550,8 +620,33 @@ function onClearAllData(): QuizClearResult {
   pendingPracticeWords.value = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
+  if (speech.speaking.value) {
+    speech.cancel();
+  }
   engine.reset();
   return storage.clearAllData();
+}
+
+function onExportBackup(): QuizBackupDownloadResult {
+  const snapshot = storage.exportSnapshot();
+  const envelope = buildQuizBackupEnvelope(snapshot, {
+    datasetVersion: props.datasetVersion ?? null,
+  });
+  return downloadQuizBackup(envelope, buildQuizBackupFilename());
+}
+
+function onImportBackup(payload: QuizBackupPayload): QuizImportResult {
+  const result = storage.importBackup(payload);
+  if (result === 'ok') {
+    pendingPracticeWords.value = null;
+    practiceConfirmReturnFocus = null;
+    expansionCacheByEngine.delete(engineCacheKey);
+    if (speech.speaking.value) {
+      speech.cancel();
+    }
+    engine.reset();
+  }
+  return result;
 }
 
 function onResume(): void {
@@ -563,6 +658,9 @@ function onAnswer(optionId: number): void {
 }
 
 function onNext(): void {
+  if (speech.speaking.value) {
+    speech.cancel();
+  }
   focusPromptToken.value += 1;
   void engine.next();
 }
@@ -575,6 +673,9 @@ function onAbandon(): void {
   pendingPracticeWords.value = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
+  if (speech.speaking.value) {
+    speech.cancel();
+  }
   engine.abandon();
 }
 

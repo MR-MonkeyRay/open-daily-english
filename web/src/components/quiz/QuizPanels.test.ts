@@ -12,8 +12,14 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {nextTick} from 'vue';
 import randomFixture from '../../../../api/examples/quiz-random.json';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../../composables/i18n';
+import {buildQuizBackupEnvelope, QUIZ_BACKUP_MAX_BYTES} from '../../composables/quiz_backup';
 import {formatLocalDateTime, selectPracticeWords} from '../../composables/quiz_format';
-import {MASTERED_STREAK_THRESHOLD} from '../../composables/quiz_storage';
+import {
+  createQuizStorage,
+  MASTERED_STREAK_THRESHOLD,
+  sanitizeQuizHistory,
+  type QuizImportResult,
+} from '../../composables/quiz_storage';
 import type {
   QuizClearResult,
   QuizEnvelope,
@@ -82,6 +88,7 @@ function makeFixtureHistory(): QuizHistoryData {
       byKind: {
         'en-zh': {answered: 700, correct: 595},
         'zh-en': {answered: 500, correct: 365},
+        'listen-zh': {answered: 0, correct: 0},
       },
     },
     dailyTrend: [
@@ -132,6 +139,7 @@ function makeEmptyHistory(): QuizHistoryData {
       byKind: {
         'en-zh': {answered: 0, correct: 0},
         'zh-en': {answered: 0, correct: 0},
+        'listen-zh': {answered: 0, correct: 0},
       },
     },
     dailyTrend: [],
@@ -649,13 +657,15 @@ describe('F7 Quiz panels', () => {
       expect(diffBuckets[4]!.find('.quiz-bucket-pct').text()).toBe('60%');
       expect(wrapper.find('.quiz-bucket-card').text()).not.toContain('混合');
 
-      // Direction buckets: EN->ZH and ZH->EN.
+      // Direction buckets: EN->ZH, ZH->EN, and Listening.
       const kindBuckets = wrapper.findAll('[data-kind-bucket]');
-      expect(kindBuckets).toHaveLength(2);
+      expect(kindBuckets).toHaveLength(3);
       expect(kindBuckets[0]!.find('.quiz-bucket-name').text()).toBe('英→中');
       expect(kindBuckets[0]!.find('.quiz-bucket-pct').text()).toBe('85%');
       expect(kindBuckets[1]!.find('.quiz-bucket-name').text()).toBe('中→英');
       expect(kindBuckets[1]!.find('.quiz-bucket-pct').text()).toBe('73%');
+      expect(kindBuckets[2]!.find('.quiz-bucket-name').text()).toBe('听音选义');
+      expect(kindBuckets[2]!.find('.quiz-bucket-pct').text()).toBe('—');
 
       // Plain SVG daily trend (default 640px fallback without ResizeObserver) + accessible sr-only table.
       const svg = wrapper.find('svg.quiz-trend-svg');
@@ -1045,6 +1055,405 @@ describe('F7 Quiz panels', () => {
         expect(vi.getTimerCount()).toBe(0);
       } finally {
         vi.useRealTimers();
+      }
+    });
+
+    it('renders the listen-zh history bucket and recent-round chip in both locales, and defaults legacy fixtures to 0/0', async () => {
+      // 1. Legacy schema-1 history JSON lacking byKind['listen-zh'] defaults to 0/0 cleanly.
+      const legacyRaw = {
+        aggregates: {
+          totalSessions: 2,
+          totalAnswered: 20,
+          totalCorrect: 16,
+          byDiff: {
+            1: {answered: 20, correct: 16},
+            2: {answered: 0, correct: 0},
+            3: {answered: 0, correct: 0},
+            4: {answered: 0, correct: 0},
+            5: {answered: 0, correct: 0},
+          },
+          byKind: {
+            'en-zh': {answered: 10, correct: 8},
+            'zh-en': {answered: 10, correct: 8},
+          },
+        },
+        dailyTrend: [{date: '2026-12-14', sessions: 2, answered: 20, correct: 16}],
+        recentSessions: [],
+      };
+      const sanitizedLegacy = sanitizeQuizHistory(
+        legacyRaw,
+        () => new Date(2026, 11, 14, 12, 0, 0),
+      );
+      expect(sanitizedLegacy.aggregates.byKind['listen-zh']).toEqual({answered: 0, correct: 0});
+
+      const legacyWrapper = mount(QuizHistoryPanel, {
+        props: {
+          history: sanitizedLegacy,
+          onClearHistory: () => 'ok',
+          onClearAllData: () => 'ok',
+        },
+      });
+      const legacyListenRow = legacyWrapper.find('[data-kind-bucket="listen-zh"]');
+      expect(legacyListenRow.exists()).toBe(true);
+      expect(legacyListenRow.find('.quiz-bucket-name').text()).toBe('听音选义');
+      expect(legacyListenRow.find('.quiz-bucket-counts').text()).toBe('0/0 题');
+      expect(legacyListenRow.find('.quiz-bucket-pct').text()).toBe('—');
+      legacyWrapper.unmount();
+
+      // 2. Active listen-zh bucket + listening recent round chip in zh-CN and en.
+      const listenHistory: QuizHistoryData = {
+        ...makeFixtureHistory(),
+        aggregates: {
+          ...makeFixtureHistory().aggregates,
+          byKind: {
+            'en-zh': {answered: 700, correct: 595},
+            'zh-en': {answered: 500, correct: 365},
+            'listen-zh': {answered: 10, correct: 8},
+          },
+        },
+        recentSessions: [
+          {
+            sessionId: 'sess-listen-1',
+            source: 'random',
+            mode: 'listen-zh',
+            diff: 2,
+            total: 10,
+            correct: 8,
+            durationMs: 55_000,
+            completedAt: '2026-12-14T15:00:00.000Z',
+            wrongWords: ['harbor', 'meadow'],
+          },
+        ],
+      };
+
+      const wrapper = mount(QuizHistoryPanel, {
+        props: {
+          history: listenHistory,
+          onClearHistory: () => 'ok',
+          onClearAllData: () => 'ok',
+        },
+      });
+      const listenRow = wrapper.find('[data-kind-bucket="listen-zh"]');
+      expect(listenRow.find('.quiz-bucket-name').text()).toBe('听音选义');
+      expect(listenRow.find('.quiz-bucket-counts').text()).toBe('8/10 题');
+      expect(listenRow.find('.quiz-bucket-pct').text()).toBe('80%');
+      expect(wrapper.find('[data-recent-chip="mode"]').text()).toBe('题型：听音选义');
+
+      setLocale('en');
+      await nextTick();
+      expect(listenRow.find('.quiz-bucket-name').text()).toBe('Listening');
+      expect(listenRow.find('.quiz-bucket-counts').text()).toBe('8/10');
+      expect(wrapper.find('[data-recent-chip="mode"]').text()).toBe('Direction: Listening');
+      wrapper.unmount();
+    });
+
+    it('renders backup export/import preview, focuses Cancel first, changes nothing on Cancel, shows localized errors, and confirms Replace All in both locales', async () => {
+      const fixedNow = () => new Date(2026, 11, 14, 15, 30, 0);
+      const sourceStore = createQuizStorage({storage: null, now: fixedNow});
+      sourceStore.recordWrong({
+        word: 'harbor',
+        id: 1,
+        datasetVersion: 42,
+        diff: 2,
+        senses: [{pos: 'n', zh: '港口', en: 'port'}],
+      });
+      sourceStore.recordWrong({
+        word: 'resilient',
+        id: 2,
+        datasetVersion: 42,
+        diff: 4,
+        senses: [{pos: 'adj', zh: '坚韧的', en: 'strong'}],
+      });
+      sourceStore.markMastered('resilient');
+      sourceStore.completeSession({
+        sessionId: 'sess-preview',
+        source: 'random',
+        mode: 'en-zh',
+        diff: 2,
+        durationMs: 30_000,
+        completedAt: fixedNow().toISOString(),
+        outcomes: [
+          {diff: 2, kind: 'en-zh', correct: true},
+          {diff: 2, kind: 'en-zh', correct: true},
+          {diff: 2, kind: 'en-zh', correct: true},
+          {diff: 2, kind: 'en-zh', correct: false},
+        ],
+        wrongWords: ['harbor'],
+      });
+      const validEnvelope = buildQuizBackupEnvelope(sourceStore.exportSnapshot(), {
+        datasetVersion: 42,
+        now: fixedNow,
+      });
+
+      const onExportBackup = vi.fn(() => true);
+      let nextImportResult: QuizImportResult = 'ok';
+      const onImportBackup = vi.fn(() => nextImportResult);
+
+      const wrapper = mount(QuizHistoryPanel, {
+        props: {
+          history: makeEmptyHistory(),
+          onClearHistory: () => 'ok',
+          onClearAllData: () => 'ok',
+          onExportBackup,
+          onImportBackup,
+          now: fixedNow,
+        },
+        attachTo: document.body,
+      });
+
+      async function selectFile(file: {size: number; text: () => Promise<string>}): Promise<void> {
+        const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+        Object.defineProperty(input, 'files', {configurable: true, value: [file]});
+        await wrapper.find('.quiz-import-file-input').trigger('change');
+        await Promise.resolve();
+        await nextTick();
+        await nextTick();
+      }
+
+      try {
+        // 1. Export triggers callback and shows success banner.
+        await wrapper.find('.quiz-export-backup-btn').trigger('click');
+        expect(onExportBackup).toHaveBeenCalledTimes(1);
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('已导出测验备份文件');
+
+        // 2. Oversized file (> 2 MiB) shows error without reading file.
+        const oversizeText = vi.fn(async () => '{}');
+        await selectFile({size: QUIZ_BACKUP_MAX_BYTES + 1, text: oversizeText});
+        expect(oversizeText).not.toHaveBeenCalled();
+        expect(wrapper.find('.quiz-backup-banner').attributes('role')).toBe('alert');
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('2 MiB');
+
+        // 3. Invalid JSON shows error; switch locale to verify English too.
+        await selectFile({size: 12, text: async () => '{bad-json'});
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('无法解析');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('Could not parse');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 4. Valid file opens preview with accurate counts, replacement warning, and Cancel focused first.
+        const jsonText = JSON.stringify(validEnvelope);
+        await selectFile({size: jsonText.length, text: async () => jsonText});
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(true);
+        expect(wrapper.find('[data-import-preview="wrongBook"]').text()).toBe('2 词（已掌握 1 词）');
+        expect(wrapper.find('[data-import-preview="sessions"]').text()).toBe('1');
+        expect(wrapper.find('[data-import-preview="accuracy"]').text()).toBe('75%');
+        expect(wrapper.find('.quiz-import-confirm-box').text()).toContain('未完成的测验');
+        expect(document.activeElement).toBe(
+          wrapper.find('.quiz-import-confirm-cancel-btn').element,
+        );
+
+        // Verify English preview labels and warning too.
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('[data-import-preview="wrongBook"]').text()).toBe('2 words (1 mastered)');
+        expect(wrapper.find('.quiz-import-confirm-box').text()).toContain('unfinished round');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 5. Cancel changes nothing and returns focus to the Import button.
+        await wrapper.find('.quiz-import-confirm-cancel-btn').trigger('click');
+        await nextTick();
+        expect(onImportBackup).not.toHaveBeenCalled();
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(false);
+        expect(document.activeElement).toBe(wrapper.find('.quiz-import-backup-btn').element);
+
+        // 6. Confirm with write failure shows error banner.
+        nextImportResult = 'failed';
+        await selectFile({size: jsonText.length, text: async () => jsonText});
+        await wrapper.find('.quiz-import-confirm-submit-btn').trigger('click');
+        await nextTick();
+        expect(onImportBackup).toHaveBeenCalledTimes(1);
+        expect(wrapper.find('.quiz-backup-banner').attributes('role')).toBe('alert');
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('写入本地存储失败');
+
+        // 7. Confirm with ok shows success banner in both locales and zero inline styles.
+        nextImportResult = 'ok';
+        await selectFile({size: jsonText.length, text: async () => jsonText});
+        await wrapper.find('.quiz-import-confirm-submit-btn').trigger('click');
+        await nextTick();
+        expect(onImportBackup).toHaveBeenCalledTimes(2);
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('备份导入成功');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('Backup imported');
+        expect(wrapper.findAll('[style]')).toHaveLength(0);
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('renders word-list chips in Summary and History for tagged random rounds only, while untagged and review rounds omit them', async () => {
+      const taggedSummary: QuizSessionSummary = {
+        sessionId: 'sess-tag-1',
+        source: 'random',
+        mode: 'en-zh',
+        diff: 3,
+        tag: 'cet4',
+        total: 10,
+        correct: 9,
+        durationMs: 40_000,
+        completedAt: '2026-12-14T15:00:00.000Z',
+        wrongWords: [],
+      };
+      const summaryWrap = mount(QuizSummary, {
+        props: {
+          summary: taggedSummary,
+          canRetryWrong: false,
+          hasActiveWrongWords: false,
+        },
+      });
+      expect(summaryWrap.find('[data-summary-chip="tag"]').text()).toBe('词表：四级');
+      setLocale('en');
+      await nextTick();
+      expect(summaryWrap.find('[data-summary-chip="tag"]').text()).toBe('Word list: CET-4');
+      setLocale('zh-CN');
+      await nextTick();
+      summaryWrap.unmount();
+
+      // History with tagged random, untagged random, and review rounds.
+      const historyWithTag: QuizHistoryData = {
+        ...makeFixtureHistory(),
+        recentSessions: [
+          taggedSummary,
+          {
+            sessionId: 'sess-untagged',
+            source: 'random',
+            mode: 'en-zh',
+            diff: 2,
+            total: 10,
+            correct: 7,
+            durationMs: 30_000,
+            completedAt: '2026-12-14T14:00:00.000Z',
+            wrongWords: [],
+          },
+          {
+            sessionId: 'sess-review',
+            source: 'review',
+            mode: 'mixed',
+            diff: 0,
+            total: 5,
+            correct: 5,
+            durationMs: 20_000,
+            completedAt: '2026-12-14T13:00:00.000Z',
+            wrongWords: [],
+          },
+        ],
+      };
+      const histWrap = mount(QuizHistoryPanel, {
+        props: {
+          history: historyWithTag,
+          onClearHistory: () => 'ok',
+          onClearAllData: () => 'ok',
+        },
+      });
+      const items = histWrap.findAll('.quiz-recent-item');
+      expect(items[0]!.find('[data-recent-chip="tag"]').text()).toBe('词表：四级');
+      expect(items[1]!.find('[data-recent-chip="tag"]').exists()).toBe(false);
+      expect(items[2]!.find('[data-recent-chip="tag"]').exists()).toBe(false);
+      setLocale('en');
+      await nextTick();
+      expect(items[0]!.find('[data-recent-chip="tag"]').text()).toBe('Word list: CET-4');
+      histWrap.unmount();
+    });
+
+    it('handles partial rollback error, export-too-large error, and latest-wins async import reads (clearing prior preview)', async () => {
+      const fixedNow = () => new Date(2026, 11, 14, 15, 30, 0);
+      const makeEnvelopeJson = (word: string) => {
+        const s = createQuizStorage({storage: null, now: fixedNow});
+        s.recordWrong({
+          word,
+          id: 1,
+          datasetVersion: 42,
+          diff: 2,
+          senses: [{pos: 'n', zh: '词义', en: 'meaning'}],
+        });
+        return JSON.stringify(buildQuizBackupEnvelope(s.exportSnapshot(), {now: fixedNow}));
+      };
+
+      const json1 = makeEnvelopeJson('first-word');
+      const json2 = makeEnvelopeJson('second-word');
+      let exportRes: 'ok' | 'too-large' | 'failed' = 'too-large';
+      let importRes: QuizImportResult = 'partial';
+
+      const wrapper = mount(QuizHistoryPanel, {
+        props: {
+          history: makeEmptyHistory(),
+          onClearHistory: () => 'ok',
+          onClearAllData: () => 'ok',
+          onExportBackup: () => exportRes,
+          onImportBackup: () => importRes,
+          now: fixedNow,
+        },
+        attachTo: document.body,
+      });
+
+      const pickFile = async (file: {size: number; text: () => Promise<string>}) => {
+        const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+        Object.defineProperty(input, 'files', {configurable: true, value: [file]});
+        await wrapper.find('.quiz-import-file-input').trigger('change');
+        await Promise.resolve();
+        await nextTick();
+      };
+
+      try {
+        // 1. Export exceeding 2 MiB shows localized error alert in both locales.
+        await wrapper.find('.quiz-export-backup-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').attributes('role')).toBe('alert');
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('2 MiB');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('2 MiB');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 2. Partial rollback failure displays honest warning (not "your data was kept") in both locales.
+        await pickFile({size: json1.length, text: async () => json1});
+        await nextTick();
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(true);
+        await wrapper.find('.quiz-import-confirm-submit-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('部分原有数据未能恢复');
+        expect(wrapper.find('.quiz-backup-banner').text()).not.toContain('原有数据已保留');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('could not be restored');
+        expect(wrapper.find('.quiz-backup-banner').text()).not.toContain('existing data was kept');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 3. Latest-wins file reads: open preview with file A, then start slow file B -> preview clears while loading;
+        // pick fast file C -> file C wins, and slow file B resolving later is ignored.
+        exportRes = 'ok';
+        importRes = 'ok';
+        await pickFile({size: json1.length, text: async () => json1});
+        await nextTick();
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(true);
+
+        let resolveSlow!: (v: string) => void;
+        const slowPromise = new Promise<string>((r) => {
+          resolveSlow = r;
+        });
+        await pickFile({size: json1.length, text: () => slowPromise});
+        // Previous preview cleared immediately while slow file is loading.
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(false);
+
+        // Pick fast invalid file -> shows error immediately.
+        await pickFile({size: 10, text: async () => '{bad'});
+        await nextTick();
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('无法解析');
+
+        // Late resolution of the older slow valid file must be ignored (must not overwrite banner with stale preview).
+        resolveSlow(json2);
+        await Promise.resolve();
+        await nextTick();
+        await nextTick();
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(false);
+        expect(wrapper.find('.quiz-backup-banner').text()).toContain('无法解析');
+      } finally {
+        wrapper.unmount();
       }
     });
   });

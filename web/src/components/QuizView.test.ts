@@ -14,6 +14,7 @@ import randomFixture from '../../../api/examples/quiz-random.json';
 import reviewFixture from '../../../api/examples/quiz-review.json';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composables/i18n';
 import type {QuizApiResult} from '../composables/quiz_api';
+import {buildQuizBackupEnvelope} from '../composables/quiz_backup';
 import {
   createQuizSession,
   type FetchQuizPageFn,
@@ -24,6 +25,11 @@ import {
   QUIZ_SCHEMA_VERSION,
   QUIZ_STORAGE_KEYS,
 } from '../composables/quiz_storage';
+import {
+  createSpeechController,
+  type SpeechSynthesisLike,
+  type SpeechUtteranceCtor,
+} from '../composables/speech';
 import {keyedMessage, rawMessage} from '../composables/ui_message';
 import type {
   QuizEnvelope,
@@ -948,5 +954,867 @@ describe('QuizView.vue', () => {
       wrapper.unmount();
       engine.dispose();
     }
+  });
+
+  describe('listening mode (listen-zh)', () => {
+    interface FakeSpeechUtterance {
+      text: string;
+      lang: string;
+      rate: number;
+      voice: SpeechSynthesisVoice | null;
+      onend: ((ev?: Event) => void) | null;
+      onerror: ((ev?: Partial<SpeechSynthesisErrorEvent>) => void) | null;
+    }
+
+    function makeSpeechEnv(
+      voices: SpeechSynthesisVoice[] | null,
+    ): {
+      controller: ReturnType<typeof createSpeechController>;
+      spoken: FakeSpeechUtterance[];
+      cancelSpy: ReturnType<typeof vi.fn>;
+    } {
+      const spoken: FakeSpeechUtterance[] = [];
+      const cancelSpy = vi.fn();
+      class FakeUtterance implements FakeSpeechUtterance {
+        text: string;
+        lang = '';
+        rate = 1;
+        voice: SpeechSynthesisVoice | null = null;
+        onend: ((ev?: Event) => void) | null = null;
+        onerror: ((ev?: Partial<SpeechSynthesisErrorEvent>) => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      }
+      const synthesis: SpeechSynthesisLike = {
+        speak: ((u: FakeSpeechUtterance) => {
+          spoken.push(u);
+        }) as unknown as SpeechSynthesis['speak'],
+        cancel: cancelSpy as unknown as SpeechSynthesis['cancel'],
+        ...(voices !== null
+          ? {
+              getVoices: () => voices,
+              addEventListener: vi.fn() as unknown as SpeechSynthesis['addEventListener'],
+              removeEventListener: vi.fn() as unknown as SpeechSynthesis['removeEventListener'],
+            }
+          : {}),
+      };
+      const controller = createSpeechController({
+        synthesis,
+        UtteranceCtor: FakeUtterance as unknown as SpeechUtteranceCtor,
+      });
+      return {controller, spoken, cancelSpy};
+    }
+
+    function makeVoice(lang: string, name: string): SpeechSynthesisVoice {
+      return {lang, name, voiceURI: name, localService: true, default: false};
+    }
+
+    it('disables Listening for unsupported and no-english-voice, blocks Start without clobbering saved prefs, and shows soft hint when voicesKnown is false', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      storage.updatePrefs({mode: 'listen-zh', diff: 1, roundSize: 10});
+      const engine = createQuizSession({storage});
+
+      // 1. Unsupported browser
+      const unsupportedSpeech = createSpeechController({synthesis: null, UtteranceCtor: null});
+      const wUnsupported = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage, speech: unsupportedSpeech},
+      });
+      const modePills = wUnsupported.findAll('.quiz-choice-pill[data-quiz-mode]');
+      expect(modePills.map((p) => p.attributes('data-quiz-mode'))).toEqual([
+        'en-zh',
+        'zh-en',
+        'listen-zh',
+        'mixed',
+      ]);
+      expect(modePills.map((p) => p.text())).toEqual(['英→中', '中→英', '听音选义', '混合']);
+
+      const listenBtn1 = wUnsupported.find('.quiz-choice-pill[data-quiz-mode="listen-zh"]');
+      expect((listenBtn1.element as HTMLButtonElement).disabled).toBe(true);
+      const hintId1 = listenBtn1.attributes('aria-describedby');
+      expect(hintId1).toBe('quiz-listen-mode-hint');
+      expect(wUnsupported.find(`#${hintId1}`).text()).toContain('不支持语音合成');
+      // Start is disabled while saved mode is listen-zh, and stored prefs are NOT clobbered.
+      expect((wUnsupported.find('.quiz-start-btn').element as HTMLButtonElement).disabled).toBe(true);
+      expect(storage.prefs.value.mode).toBe('listen-zh');
+
+      setLocale('en');
+      await nextTick();
+      expect(modePills.map((p) => p.text())).toEqual(['EN→ZH', 'ZH→EN', 'Listening', 'Mixed']);
+      expect(wUnsupported.find(`#${hintId1}`).text()).toContain('not supported');
+      setLocale('zh-CN');
+      await nextTick();
+      wUnsupported.unmount();
+      unsupportedSpeech.dispose();
+
+      // 2. Non-empty voices with no English voice -> hard-disabled with matching reason
+      const noEn = makeSpeechEnv([makeVoice('zh-CN', 'Chinese')]);
+      const wNoEn = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage, speech: noEn.controller},
+      });
+      const listenBtn2 = wNoEn.find('.quiz-choice-pill[data-quiz-mode="listen-zh"]');
+      expect((listenBtn2.element as HTMLButtonElement).disabled).toBe(true);
+      expect(wNoEn.find('#quiz-listen-mode-hint').text()).toContain('未检测到英语语音包');
+      expect((wNoEn.find('.quiz-start-btn').element as HTMLButtonElement).disabled).toBe(true);
+      expect(storage.prefs.value.mode).toBe('listen-zh');
+
+      // Picking another direction re-enables Start.
+      await wNoEn.find('.quiz-choice-pill[data-quiz-mode="en-zh"]').trigger('click');
+      expect(storage.prefs.value.mode).toBe('en-zh');
+      expect((wNoEn.find('.quiz-start-btn').element as HTMLButtonElement).disabled).toBe(false);
+      wNoEn.unmount();
+      noEn.controller.dispose();
+
+      // 3. voicesKnown=false (e.g. minimal stub / empty settled voices) -> Listening enabled with soft hint
+      const unknownVoices = makeSpeechEnv(null);
+      expect(unknownVoices.controller.availability.value).toBe('ready');
+      expect(unknownVoices.controller.voicesKnown.value).toBe(false);
+      const wUnknown = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage, speech: unknownVoices.controller},
+      });
+      const listenBtn3 = wUnknown.find('.quiz-choice-pill[data-quiz-mode="listen-zh"]');
+      expect((listenBtn3.element as HTMLButtonElement).disabled).toBe(false);
+      expect(wUnknown.find('#quiz-listen-mode-hint').text()).toContain('可能无法播放');
+      wUnknown.unmount();
+      unknownVoices.controller.dispose();
+      engine.dispose();
+    });
+
+    it('hides word and IPA before reveal, autoplays once, supports R/accent/not-allowed/fallback/reveal, respects guards, and cancels on next & abandon', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      storage.recordWrong({
+        word: 'anchor',
+        id: 777,
+        datasetVersion: 42,
+        diff: 1,
+        senses: [{pos: 'n', zh: '锚', en: 'heavy metal object'}],
+      });
+      const q1 = makeLongLabelQuestion(); // word='lot', pos='n', cefr='A1', ipa={uk:'/lɒt/', us:'/lɑːt/'}
+      const q2 = cloneJson((randomFixture as unknown as QuizEnvelope<QuizRandomData>).data.questions[0]!);
+      const fetchPage: FetchQuizPageFn = vi.fn(async () => ({
+        kind: 'ok' as const,
+        data: {
+          questions: [q1, q2],
+          page: {offset: 0, next_offset: null, candidate_total: 2, skipped: 0},
+        },
+        meta: makeMeta({count: 2}),
+      }));
+      const engine = createQuizSession({storage, fetchPage});
+      const speechEnv = makeSpeechEnv([
+        makeVoice('en-US', 'Samantha'),
+        makeVoice('en-GB', 'Daniel'),
+      ]);
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage, speech: speechEnv.controller},
+        attachTo: document.body,
+      });
+
+      try {
+        await wrapper.find('.quiz-choice-pill[data-quiz-mode="listen-zh"]').trigger('click');
+        await wrapper.find('.quiz-start-btn').trigger('click');
+        await flushPromises();
+        await nextTick();
+
+        expect(engine.phase.value).toBe('answering');
+        expect(engine.currentDirection.value).toBe('listen-zh');
+
+        // Autoplay spoke once in en-US.
+        expect(speechEnv.spoken).toHaveLength(1);
+        expect(speechEnv.spoken[0]!.text).toBe('lot');
+        expect(speechEnv.spoken[0]!.lang).toBe('en-US');
+
+        // Headword and IPA must not appear anywhere in DOM text, aria-label, or title before reveal.
+        const preRevealHtml = wrapper.html();
+        expect(preRevealHtml).not.toMatch(/\blot\b/i);
+        expect(preRevealHtml).not.toContain('/lɑːt/');
+        expect(preRevealHtml).not.toContain('/lɒt/');
+
+        // POS and CEFR are shown, and options render Chinese labels.
+        expect(wrapper.find('.quiz-prompt-card .quiz-pos-tag').text()).toBe('n');
+        expect(wrapper.find('.quiz-prompt-card .meta-badge').text()).toBe('A1');
+        expect(wrapper.findAll('.quiz-option-text')[0]!.text()).toBe('部分；一份');
+
+        // Autoplay not-allowed error shows inline prompt without failing the round.
+        speechEnv.spoken[0]!.onerror?.({error: 'not-allowed'});
+        await nextTick();
+        expect(engine.phase.value).toBe('answering');
+        expect(wrapper.find('.quiz-listen-status').text()).toBe('点击或按 R 播放发音');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-listen-status').text()).toBe('Tap or press R to play');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // R replays; Space does NOT trigger replay; UK toggle switches accent and replays.
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'r', cancelable: true}));
+        await nextTick();
+        expect(speechEnv.spoken).toHaveLength(2);
+        expect(speechEnv.spoken[1]!.lang).toBe('en-US');
+        expect(wrapper.find('.quiz-listen-status').exists()).toBe(false);
+
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: ' ', cancelable: true}));
+        await nextTick();
+        expect(speechEnv.spoken).toHaveLength(2);
+
+        await wrapper.find('.quiz-listen-accent-btn[data-listen-accent="en-GB"]').trigger('click');
+        expect(speechEnv.spoken).toHaveLength(3);
+        expect(speechEnv.spoken[2]!.lang).toBe('en-GB');
+
+        // R ignored while typing in an input.
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        input.dispatchEvent(new KeyboardEvent('keydown', {key: 'r', bubbles: true, cancelable: true}));
+        input.remove();
+        expect(speechEnv.spoken).toHaveLength(3);
+
+        // R ignored while practice confirmation (shortcutsDisabled) is open.
+        await wrapper.setProps({tab: 'wrongbook'});
+        await nextTick();
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+        await wrapper.setProps({tab: 'start'});
+        await nextTick();
+        const spokenBeforeConfirmR = speechEnv.spoken.length;
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'r', cancelable: true}));
+        expect(speechEnv.spoken).toHaveLength(spokenBeforeConfirmR);
+        await wrapper.find('.quiz-practice-confirm-cancel-btn').trigger('click');
+        await nextTick();
+
+        // Switch accent to UK -> speaks immediately in en-GB and persists to Q2.
+        await wrapper.find('.quiz-listen-accent-btn[data-listen-accent="en-GB"]').trigger('click');
+        expect(speechEnv.spoken[speechEnv.spoken.length - 1]!.lang).toBe('en-GB');
+
+        // "Can't hear? Show word" fallback reveals word and IPA inline during answering.
+        await wrapper.find('.quiz-listen-fallback-btn').trigger('click');
+        expect(wrapper.find('.quiz-listen-word').text()).toBe('lot');
+        expect(wrapper.find('.quiz-prompt-card').text()).toContain('/lɑːt/');
+        expect(wrapper.find('.quiz-listen-fallback-btn').exists()).toBe(false);
+
+        // Answering moves to revealed, shows word/IPA/replay, focuses Next, and still allows R replay.
+        await wrapper.find('.quiz-option-btn[data-option-id="5001"]').trigger('click');
+        await nextTick();
+        await nextTick();
+        expect(engine.phase.value).toBe('revealed');
+        expect(wrapper.find('.quiz-listen-word').text()).toBe('lot');
+        expect(document.activeElement).toBe(wrapper.find('.quiz-next-btn').element);
+
+        const spokenBeforeRevealedR = speechEnv.spoken.length;
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'R', cancelable: true}));
+        expect(speechEnv.spoken).toHaveLength(spokenBeforeRevealedR + 1);
+
+        // Next cancels speech, resets fallback, and autoplays Q2 once in the active accent (en-GB).
+        const spokenBeforeNext = speechEnv.spoken.length;
+        speechEnv.cancelSpy.mockClear();
+        await wrapper.find('.quiz-next-btn').trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(speechEnv.cancelSpy).toHaveBeenCalled();
+        expect(speechEnv.spoken).toHaveLength(spokenBeforeNext + 1);
+        expect(speechEnv.spoken[spokenBeforeNext]!.text).toBe(q2.prompt.word);
+        expect(speechEnv.spoken[spokenBeforeNext]!.lang).toBe('en-GB');
+        expect(wrapper.find('.quiz-listen-word').exists()).toBe(false);
+
+        // CSP check: no inline style attributes anywhere.
+        expect(wrapper.findAll('[style]')).toHaveLength(0);
+
+        // Abandon cancels speech.
+        speechEnv.cancelSpy.mockClear();
+        await wrapper.find('.quiz-abandon-btn').trigger('click');
+        await nextTick();
+        expect(speechEnv.cancelSpy).toHaveBeenCalledTimes(1);
+        expect(engine.phase.value).toBe('idle');
+      } finally {
+        wrapper.unmount();
+        speechEnv.controller.dispose();
+        engine.dispose();
+      }
+    });
+
+    it('autoplays on resume when speech is ready and auto-enables the word fallback with notice when speech is unavailable', async () => {
+      const q1 = makeLongLabelQuestion();
+      const savedSession = {
+        sessionId: 'listen-resume-1',
+        source: 'random' as const,
+        mode: 'listen-zh' as const,
+        diff: 1 as const,
+        roundSize: 10 as const,
+        deck: null,
+        questions: [{...q1, kind: 'listen-zh' as const}],
+        answers: [],
+        currentIndex: 0,
+        revealed: false,
+        pendingReviewWords: [],
+        startedAt: '2026-12-14T08:00:00.000Z',
+        updatedAt: '2026-12-14T08:00:05.000Z',
+        datasetVersion: 42,
+      };
+
+      // Part A: Resume with available speech autoplays once after Resume click.
+      const backendA = createMemoryStorage();
+      const storageA = createQuizStorage({storage: backendA});
+      storageA.updatePrefs({mode: 'listen-zh', diff: 1, roundSize: 10});
+      storageA.saveSession(savedSession);
+      const engineA = createQuizSession({storage: storageA});
+      const speechA = makeSpeechEnv([makeVoice('en-US', 'Samantha')]);
+
+      const wrapperA = mount(QuizView, {
+        props: {tab: 'start', session: engineA, storage: storageA, speech: speechA.controller},
+      });
+      expect(speechA.spoken).toHaveLength(0);
+      await wrapperA.find('.quiz-resume-continue-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(engineA.phase.value).toBe('answering');
+      expect(speechA.spoken).toHaveLength(1);
+      expect(speechA.spoken[0]!.text).toBe('lot');
+      expect(wrapperA.find('.quiz-listen-word').exists()).toBe(false);
+
+      // Unmount mid-utterance cancels speech.
+      speechA.cancelSpy.mockClear();
+      wrapperA.unmount();
+      expect(speechA.cancelSpy).toHaveBeenCalledTimes(1);
+      speechA.controller.dispose();
+      engineA.dispose();
+
+      // Part B: Resume while speech is unavailable shows notice, keeps word hidden until "Show word" is clicked,
+      // and disables Summary "Next round" with a visible reason instead of silently doing nothing.
+      const backendB = createMemoryStorage();
+      const storageB = createQuizStorage({storage: backendB});
+      storageB.updatePrefs({mode: 'listen-zh', diff: 1, roundSize: 10});
+      storageB.saveSession(savedSession);
+      const engineB = createQuizSession({storage: storageB});
+      const speechB = makeSpeechEnv([makeVoice('zh-CN', 'Chinese')]);
+
+      const wrapperB = mount(QuizView, {
+        props: {tab: 'start', session: engineB, storage: storageB, speech: speechB.controller},
+      });
+      // Resume stays enabled even though Start is disabled.
+      expect((wrapperB.find('.quiz-start-btn').element as HTMLButtonElement).disabled).toBe(true);
+      expect((wrapperB.find('.quiz-resume-continue-btn').element as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+
+      await wrapperB.find('.quiz-resume-continue-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      expect(engineB.phase.value).toBe('answering');
+      expect(speechB.spoken).toHaveLength(0);
+      expect(wrapperB.find('.quiz-listen-unavailable-notice').exists()).toBe(true);
+      // Word and IPA stay hidden until the user explicitly clicks "Can't hear? Show word".
+      expect(wrapperB.find('.quiz-listen-word').exists()).toBe(false);
+      expect(wrapperB.html()).not.toMatch(/\blot\b/i);
+      expect(wrapperB.html()).not.toContain('/lɑːt/');
+      expect(wrapperB.find('.quiz-listen-fallback-btn').exists()).toBe(true);
+
+      await wrapperB.find('.quiz-listen-fallback-btn').trigger('click');
+      await nextTick();
+      expect(wrapperB.find('.quiz-listen-word').text()).toBe('lot');
+      expect(wrapperB.find('.quiz-prompt-card').text()).toContain('/lɑːt/');
+      expect(wrapperB.find('.quiz-listen-fallback-btn').exists()).toBe(false);
+
+      // Finish the round -> Summary disables "Next round" with a visible localized reason.
+      await wrapperB.find('.quiz-option-btn[data-option-id="5001"]').trigger('click');
+      await nextTick();
+      await wrapperB.find('.quiz-next-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(engineB.phase.value).toBe('summary');
+      expect((wrapperB.find('.quiz-summary-next-btn').element as HTMLButtonElement).disabled).toBe(
+        true,
+      );
+      expect(wrapperB.find('.quiz-summary-next-blocked-hint').text()).toContain('听音选义');
+      setLocale('en');
+      await nextTick();
+      expect(wrapperB.find('.quiz-summary-next-blocked-hint').text()).toContain('Listening is unavailable');
+      setLocale('zh-CN');
+      await nextTick();
+
+      wrapperB.unmount();
+      speechB.controller.dispose();
+      engineB.dispose();
+    });
+
+    it('masks whole-word prompt occurrences in Listening options and ZH->EN prompt before reveal without mutating stored data', async () => {
+      const makeMaskQuestion = (
+        id: number,
+        word: string,
+        label: string,
+      ): QuizQuestion => ({
+        prompt: {id, word, pos: 'n', diff: 1, cefr: 'A1'},
+        options: [
+          {
+            id,
+            word,
+            label,
+            label_pos: 'n',
+            label_sense_index: 0,
+            diff: 1,
+            cefr: 'A1',
+            senses: [{pos: 'n', zh: label, en: 'answer'}],
+          },
+          {
+            id: id + 1,
+            word: 'other1',
+            label: '含 basically 与其它词',
+            label_pos: 'n',
+            label_sense_index: 0,
+            diff: 1,
+            cefr: 'A1',
+            senses: [{pos: 'n', zh: '含 basically 与其它词', en: 'd1'}],
+          },
+          {
+            id: id + 2,
+            word: 'other2',
+            label: '普通选项',
+            label_pos: 'n',
+            label_sense_index: 0,
+            diff: 1,
+            cefr: 'A1',
+            senses: [{pos: 'n', zh: '普通选项', en: 'd2'}],
+          },
+          {
+            id: id + 3,
+            word: 'other3',
+            label: '另一个选项',
+            label_pos: 'n',
+            label_sense_index: 0,
+            diff: 1,
+            cefr: 'A1',
+            senses: [{pos: 'n', zh: '另一个选项', en: 'd3'}],
+          },
+        ],
+        answer_id: id,
+      });
+
+      const qListen = makeMaskQuestion(6001, 'a', '第一个字母 A; 一个; 第一的');
+      const qZhEn = makeMaskQuestion(6010, 'basic', '基本原理；(计算机)BASIC语言；basically');
+
+      // 1. Listening mode masks whole-word "A" -> "…" before reveal, restores after reveal.
+      const backend1 = createMemoryStorage();
+      const storage1 = createQuizStorage({storage: backend1});
+      storage1.updatePrefs({mode: 'listen-zh', diff: 1, roundSize: 10});
+      const fetchListen: FetchQuizPageFn = vi.fn(async () => ({
+        kind: 'ok' as const,
+        data: {
+          questions: [qListen],
+          page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+        },
+        meta: makeMeta({count: 1}),
+      }));
+      const engine1 = createQuizSession({storage: storage1, fetchPage: fetchListen});
+      const speech1 = makeSpeechEnv([makeVoice('en-US', 'Samantha')]);
+      const w1 = mount(QuizView, {
+        props: {tab: 'start', session: engine1, storage: storage1, speech: speech1.controller},
+      });
+      await w1.find('.quiz-start-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      expect(w1.find('.quiz-option-btn[data-option-id="6001"] .quiz-option-text').text()).toBe(
+        '第一个字母 …; 一个; 第一的',
+      );
+      // Stored data untouched.
+      expect(engine1.currentQuestion.value?.options[0]?.label).toBe('第一个字母 A; 一个; 第一的');
+
+      // After reveal, original unmasked label is displayed.
+      await w1.find('.quiz-option-btn[data-option-id="6001"]').trigger('click');
+      await nextTick();
+      expect(w1.find('.quiz-option-btn[data-option-id="6001"] .quiz-option-text').text()).toBe(
+        '第一个字母 A; 一个; 第一的',
+      );
+      w1.unmount();
+      speech1.controller.dispose();
+      engine1.dispose();
+
+      // 2. ZH->EN mode masks whole-word "BASIC" -> "…" while preserving "basically", restores after reveal.
+      const backend2 = createMemoryStorage();
+      const storage2 = createQuizStorage({storage: backend2});
+      storage2.updatePrefs({mode: 'zh-en', diff: 1, roundSize: 10});
+      const fetchZhEn: FetchQuizPageFn = vi.fn(async () => ({
+        kind: 'ok' as const,
+        data: {
+          questions: [qZhEn],
+          page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+        },
+        meta: makeMeta({count: 1}),
+      }));
+      const engine2 = createQuizSession({storage: storage2, fetchPage: fetchZhEn});
+      const w2 = mount(QuizView, {
+        props: {tab: 'start', session: engine2, storage: storage2},
+      });
+      await w2.find('.quiz-start-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      expect(w2.find('.quiz-prompt-zh').text()).toBe('基本原理；(计算机)…语言；basically');
+      await w2.find('.quiz-option-btn[data-option-id="6010"]').trigger('click');
+      await nextTick();
+      expect(w2.find('.quiz-prompt-zh').text()).toBe('基本原理；(计算机)BASIC语言；basically');
+      w2.unmount();
+      engine2.dispose();
+    });
+  });
+
+  describe('skip mastered words toggle and notice (avoidMastered)', () => {
+    it('renders the dimmed toggle with empty hint when no words are mastered, shows mastered count, toggles prefs, and displays mastered-skipped notice in both locales', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      const q1 = makeLongLabelQuestion(); // word = 'lot'
+      const fetchPage: FetchQuizPageFn = vi.fn(async () => ({
+        kind: 'ok' as const,
+        data: {
+          questions: [q1],
+          page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+        },
+        meta: makeMeta({count: 1}),
+      }));
+      const engine = createQuizSession({storage, fetchPage});
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage},
+      });
+
+      try {
+        // 1. Zero mastered words -> toggle is on by default, dimmed, and shows empty hint in both locales.
+        const toggle = () => wrapper.find('.quiz-avoid-mastered-toggle');
+        expect(toggle().exists()).toBe(true);
+        expect(toggle().attributes('aria-pressed')).toBe('true');
+        expect(toggle().classes()).toContain('is-dimmed');
+        expect(toggle().text()).toContain('跳过已掌握错词');
+        expect(toggle().text()).toContain('已掌握 0 词');
+        const hintId = toggle().attributes('aria-describedby');
+        expect(hintId).toBe('quiz-avoid-mastered-hint');
+        expect(wrapper.find(`#${hintId}`).text()).toContain('暂无已掌握错词');
+
+        setLocale('en');
+        await nextTick();
+        expect(toggle().text()).toContain('Skip mastered words');
+        expect(toggle().text()).toContain('0 mastered');
+        expect(wrapper.find(`#${hintId}`).text()).toContain('No mastered words yet');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 2. Toggle off and back on updates prefs and aria-pressed.
+        await toggle().trigger('click');
+        expect(storage.prefs.value.avoidMastered).toBe(false);
+        expect(toggle().attributes('aria-pressed')).toBe('false');
+        await toggle().trigger('click');
+        expect(storage.prefs.value.avoidMastered).toBe(true);
+        expect(toggle().attributes('aria-pressed')).toBe('true');
+
+        // 3. Add a mastered word ('lot') -> toggle is no longer dimmed, empty hint disappears, count updates.
+        storage.recordWrong({
+          word: 'lot',
+          id: 5001,
+          datasetVersion: 42,
+          diff: 1,
+          senses: [{pos: 'n', zh: '运气', en: 'luck'}],
+        });
+        storage.markMastered('lot');
+        await nextTick();
+        expect(toggle().classes()).not.toContain('is-dimmed');
+        expect(wrapper.find('#quiz-avoid-mastered-hint').exists()).toBe(false);
+        expect(toggle().text()).toContain('已掌握 1 词');
+
+        setLocale('en');
+        await nextTick();
+        expect(toggle().text()).toContain('1 mastered');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 4. Starting a random round where all candidates are mastered shows the mastered-specific notice in both locales.
+        await wrapper.find('.quiz-start-btn').trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('summary');
+        expect(wrapper.find('.quiz-summary-notice').text()).toBe(
+          '本轮跳过了已掌握的词，可用题目不足。可在设置中关闭「跳过已掌握错词」。',
+        );
+
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-summary-notice').text()).toBe(
+          'Mastered words were skipped and not enough questions remained. You can turn off "Skip mastered words" in settings.',
+        );
+        expect(wrapper.findAll('[style]')).toHaveLength(0);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
+  });
+
+  describe('backup export/import integration in QuizView', () => {
+    it('exports via Blob, imports Replace All clearing active session, calls engine.reset() without tripping own-tab cross-tab notice', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      const q1 = makeLongLabelQuestion();
+      const fetchPage: FetchQuizPageFn = vi.fn(async () => ({
+        kind: 'ok' as const,
+        data: {
+          questions: [q1],
+          page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+        },
+        meta: makeMeta({count: 1}),
+      }));
+      const engine = createQuizSession({storage, fetchPage});
+      const resetSpy = vi.spyOn(engine, 'reset');
+
+      // Start an active round so we verify import resets the engine and clears the saved session.
+      await engine.startRandomRound();
+      expect(engine.phase.value).toBe('answering');
+      expect(storage.session.value).not.toBeNull();
+
+      // Build an incoming backup file with different prefs & wrong book.
+      const sourceStore = createQuizStorage({storage: null});
+      sourceStore.updatePrefs({mode: 'zh-en', diff: 4, roundSize: 30, avoidMastered: false});
+      sourceStore.recordWrong({
+        word: 'restored-word',
+        id: 901,
+        datasetVersion: 42,
+        diff: 4,
+        senses: [{pos: 'n', zh: '恢复的词', en: 'restored word'}],
+      });
+      const backupEnvelope = buildQuizBackupEnvelope(sourceStore.exportSnapshot(), {
+        datasetVersion: 42,
+      });
+
+      const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:quiz-view-test');
+      const revokeUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'history', datasetVersion: 42, session: engine, storage},
+        attachTo: document.body,
+      });
+
+      try {
+        // 1. Export downloads via Blob URL and revokes it.
+        await wrapper.find('.quiz-export-backup-btn').trigger('click');
+        expect(createUrlSpy).toHaveBeenCalledTimes(1);
+        expect(clickSpy).toHaveBeenCalledTimes(1);
+        expect(revokeUrlSpy).toHaveBeenCalledWith('blob:quiz-view-test');
+
+        // 2. Import replaces data, clears session, calls engine.reset(), and does NOT set session-changed-externally.
+        const jsonText = JSON.stringify(backupEnvelope);
+        const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+        Object.defineProperty(input, 'files', {
+          configurable: true,
+          value: [{size: jsonText.length, text: async () => jsonText}],
+        });
+        await wrapper.find('.quiz-import-file-input').trigger('change');
+        await flushPromises();
+        await nextTick();
+        expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(true);
+
+        await wrapper.find('.quiz-import-confirm-submit-btn').trigger('click');
+        await nextTick();
+
+        expect(resetSpy).toHaveBeenCalledTimes(1);
+        expect(engine.phase.value).toBe('idle');
+        expect(engine.notice.value).toBeNull();
+        expect(storage.session.value).toBeNull();
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+        expect(storage.prefs.value).toMatchObject({
+          mode: 'zh-en',
+          diff: 4,
+          roundSize: 30,
+          avoidMastered: false,
+        });
+        expect(Object.keys(storage.wrongBook.value.entries)).toEqual(['restored-word']);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+        createUrlSpy.mockRestore();
+        revokeUrlSpy.mockRestore();
+        clickSpy.mockRestore();
+      }
+    });
+  });
+
+  describe('exam word-list selector, chips, and empty/small pool notices', () => {
+    it('renders the word-list rail (without oxford), handles empty and small pools, and shows localized chips across arena, summary, and history', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      const q1 = makeLongLabelQuestion();
+      let mode: 'empty' | 'small' = 'empty';
+      const fetchPage: FetchQuizPageFn = vi.fn(async () => {
+        if (mode === 'empty') {
+          return {
+            kind: 'ok' as const,
+            data: {
+              questions: [],
+              page: {offset: 0, next_offset: null, candidate_total: 0, skipped: 0},
+            },
+            meta: makeMeta({count: 0}),
+          };
+        }
+        return {
+          kind: 'ok' as const,
+          data: {
+            questions: [q1],
+            page: {offset: 0, next_offset: null, candidate_total: 2, skipped: 1},
+          },
+          meta: makeMeta({count: 1}),
+        };
+      });
+      const engine = createQuizSession({storage, fetchPage});
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage},
+      });
+
+      try {
+        // 1. Word-list rail has All + 8 exam tags (ky for 考研, never oxford) in both locales.
+        const tagPills = () => wrapper.findAll('.quiz-tag-pill');
+        expect(tagPills().map((p) => p.attributes('data-quiz-tag'))).toEqual([
+          'all',
+          'zk',
+          'gk',
+          'cet4',
+          'cet6',
+          'ky',
+          'ielts',
+          'toefl',
+          'gre',
+        ]);
+        expect(wrapper.find('[data-quiz-tag="oxford"]').exists()).toBe(false);
+        expect(tagPills().map((p) => p.text())).toEqual([
+          '全部',
+          '中考',
+          '高考',
+          '四级',
+          '六级',
+          '考研',
+          'IELTS',
+          'TOEFL',
+          'GRE',
+        ]);
+        setLocale('en');
+        await nextTick();
+        expect(tagPills().map((p) => p.text())).toEqual([
+          'All',
+          'Zhongkao',
+          'Gaokao',
+          'CET-4',
+          'CET-6',
+          'Kaoyan',
+          'IELTS',
+          'TOEFL',
+          'GRE',
+        ]);
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 2. Selecting 考研 persists 'ky'; selecting 中考 persists 'zk'.
+        await wrapper.find('.quiz-tag-pill[data-quiz-tag="ky"]').trigger('click');
+        expect(storage.prefs.value.tag).toBe('ky');
+        await wrapper.find('.quiz-tag-pill[data-quiz-tag="zk"]').trigger('click');
+        expect(storage.prefs.value.tag).toBe('zk');
+
+        // 3. Empty tagged pool returns directly to setup with localized notice in both locales.
+        await wrapper.find('.quiz-start-btn').trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('idle');
+        expect(wrapper.find('.quiz-setup-panel').exists()).toBe(true);
+        expect(wrapper.find('.quiz-session-notice').text()).toBe(
+          '所选词表在此难度下没有可出题的词，请更换难度或词表。',
+        );
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-session-notice').text()).toContain(
+          'No eligible words match this word list and difficulty',
+        );
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 4. Small tagged pool starts, shows small-pool exhaustion notice + Arena tag chip, and propagates to Summary + History.
+        mode = 'small';
+        await wrapper.find('.quiz-start-btn').trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('answering');
+        expect(wrapper.find('.quiz-session-notice').text()).toContain('2 个候选词');
+        expect(wrapper.find('[data-arena-chip="tag"]').text()).toBe('词表：中考');
+
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-session-notice').text()).toContain('All 2 candidates');
+        expect(wrapper.find('[data-arena-chip="tag"]').text()).toBe('Word list: Zhongkao');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // Finish the 1-question round -> Summary shows tag chip and notice.
+        await wrapper.find('.quiz-option-btn[data-option-id="5001"]').trigger('click');
+        await nextTick();
+        await wrapper.find('.quiz-next-btn').trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('summary');
+        expect(wrapper.find('[data-summary-chip="tag"]').text()).toBe('词表：中考');
+
+        // Switch to History tab -> recent round shows tag chip in both locales.
+        await wrapper.setProps({tab: 'history'});
+        await nextTick();
+        expect(wrapper.find('[data-recent-chip="tag"]').text()).toBe('词表：中考');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('[data-recent-chip="tag"]').text()).toBe('Word list: Zhongkao');
+        expect(wrapper.findAll('[style]')).toHaveLength(0);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
+
+    it('reloads reactive state when another tab fires a wrong-book storage event, updating the mastered count in setup', async () => {
+      window.localStorage.removeItem(QUIZ_STORAGE_KEYS.prefs);
+      window.localStorage.removeItem(QUIZ_STORAGE_KEYS.session);
+      window.localStorage.removeItem(QUIZ_STORAGE_KEYS.wrongBook);
+      window.localStorage.removeItem(QUIZ_STORAGE_KEYS.history);
+      const tab1Storage = createQuizStorage({storage: window.localStorage});
+      const tab1Engine = createQuizSession({storage: tab1Storage});
+      const tab2Storage = createQuizStorage({storage: window.localStorage});
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: tab1Engine, storage: tab1Storage},
+      });
+      try {
+        expect(wrapper.find('.quiz-avoid-mastered-toggle').text()).toContain('已掌握 0 词');
+
+        // Tab 2 records and masters a word in the shared backing storage.
+        tab2Storage.recordWrong({
+          word: 'harbor',
+          id: 10421,
+          datasetVersion: 42,
+          diff: 3,
+          senses: [{pos: 'n', zh: '港口', en: 'port'}],
+        });
+        tab2Storage.markMastered('harbor');
+
+        // Simulate the cross-tab storage event arriving on Tab 1.
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: QUIZ_STORAGE_KEYS.wrongBook,
+            storageArea: window.localStorage,
+          }),
+        );
+        await nextTick();
+
+        expect(wrapper.find('.quiz-avoid-mastered-toggle').text()).toContain('已掌握 1 词');
+        expect(wrapper.find('.quiz-avoid-mastered-toggle').classes()).not.toContain('is-dimmed');
+      } finally {
+        wrapper.unmount();
+        tab1Engine.dispose();
+        window.localStorage.removeItem(QUIZ_STORAGE_KEYS.prefs);
+        window.localStorage.removeItem(QUIZ_STORAGE_KEYS.session);
+        window.localStorage.removeItem(QUIZ_STORAGE_KEYS.wrongBook);
+        window.localStorage.removeItem(QUIZ_STORAGE_KEYS.history);
+      }
+    });
   });
 });

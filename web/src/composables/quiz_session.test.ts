@@ -18,6 +18,7 @@ import type {
   QuizQuestion,
   QuizRandomData,
   QuizReviewData,
+  QuizSessionData,
   QuizUnavailable,
   QuizWordDiff,
 } from '../quiz_types';
@@ -1798,5 +1799,562 @@ describe('quiz_session', () => {
     expect(engine.error.value).toBeNull();
     expect(engine.startRetryRound()).toBe(false);
     engine.dispose();
+  });
+
+  it('supports opt-in listen-zh rounds and keeps mixed mode strictly en-zh / zh-en', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+
+    // 1. Mixed mode never emits listen-zh across the full [0, 1) random spectrum.
+    storage.updatePrefs({diff: 2, mode: 'mixed', roundSize: 10});
+    const mixedRandomValues = [0, 0.1, 0.49, 0.5, 0.75, 0.999];
+    let randIdx = 0;
+    const mixedFetch = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk(
+        Array.from({length: 6}, (_, i) => makeQuestion(100 + i, `mixed-${i}`, 2)),
+        {offset: 0, next_offset: null, candidate_total: 6, skipped: 0},
+      ),
+    );
+    const mixedEngine = createQuizSession({
+      storage,
+      fetchPage: mixedFetch,
+      now: clock.now,
+      random: () => mixedRandomValues[randIdx++ % mixedRandomValues.length]!,
+    });
+    await mixedEngine.startRandomRound();
+    const mixedKinds = mixedEngine.session.value!.questions.map((q) => q.kind);
+    expect(mixedKinds).toHaveLength(6);
+    expect(mixedKinds.every((k) => k === 'en-zh' || k === 'zh-en')).toBe(true);
+    expect(mixedKinds).not.toContain('listen-zh');
+    mixedEngine.abandon();
+    mixedEngine.dispose();
+
+    // 2. Opt-in listen-zh mode assigns listen-zh to every question and settles into byKind['listen-zh'].
+    storage.updatePrefs({diff: 2, mode: 'listen-zh', roundSize: 10});
+    const listenFetch = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk(
+        [makeQuestion(201, 'echo', 2), makeQuestion(202, 'melody', 2)],
+        {offset: 0, next_offset: null, candidate_total: 2, skipped: 0},
+      ),
+    );
+    const listenEngine = createQuizSession({
+      storage,
+      fetchPage: listenFetch,
+      now: clock.now,
+    });
+    await listenEngine.startRandomRound();
+    expect(listenEngine.currentDirection.value).toBe('listen-zh');
+    expect(listenEngine.session.value!.questions.map((q) => q.kind)).toEqual([
+      'listen-zh',
+      'listen-zh',
+    ]);
+
+    // Answer Q1 right, Q2 wrong, then settle.
+    const q0 = listenEngine.currentQuestion.value!;
+    listenEngine.answer(q0.answer_id);
+    await listenEngine.next();
+    expect(listenEngine.currentDirection.value).toBe('listen-zh');
+    const q1 = listenEngine.currentQuestion.value!;
+    const wrongOpt = q1.options.find((o) => o.id !== q1.answer_id)!.id;
+    listenEngine.answer(wrongOpt);
+    await listenEngine.next();
+
+    expect(listenEngine.phase.value).toBe('summary');
+    expect(storage.history.value.aggregates.byKind['listen-zh']).toEqual({
+      answered: 2,
+      correct: 1,
+    });
+    expect(storage.history.value.recentSessions[0]?.mode).toBe('listen-zh');
+    listenEngine.dispose();
+  });
+
+  describe('skip mastered words in random rounds (avoidMastered)', () => {
+    it('drops mastered words verbatim, keeps active words, fetches extra pages to fill the round, advances cursor, and respects avoidMastered=false', async () => {
+      const backend = createMemoryStorage();
+      const clock = makeClock();
+      const storage = createQuizStorage({storage: backend, now: clock.now});
+      storage.updatePrefs({diff: 2, mode: 'en-zh', roundSize: 10, avoidMastered: true});
+
+      // Mark w-1 and w-3 as mastered; keep w-2 active.
+      for (const word of ['w-1', 'w-2', 'w-3']) {
+        storage.recordWrong({
+          word,
+          id: Number(word.slice(2)),
+          datasetVersion: 42,
+          diff: 2,
+          senses: [{pos: 'n', zh: `${word} 含义`, en: `${word} def`}],
+        });
+      }
+      storage.markMastered('w-1');
+      storage.markMastered('w-3');
+
+      const requestedOffsets: Array<{offset: number; count: number}> = [];
+      const fetchPage = vi.fn<FetchQuizPageFn>(async (req) => {
+        requestedOffsets.push({offset: req.offset, count: req.count});
+        if (req.offset === 0) {
+          return makeRandomOk(
+            Array.from({length: 10}, (_, i) => makeQuestion(i + 1, `w-${i + 1}`, 2)),
+            {offset: 0, next_offset: 10, candidate_total: 20, skipped: 0},
+          );
+        }
+        return makeRandomOk(
+          Array.from({length: req.count}, (_, i) => makeQuestion(11 + i, `w-${11 + i}`, 2)),
+          {offset: 10, next_offset: 10 + req.count, candidate_total: 20, skipped: 0},
+        );
+      });
+
+      const engine = createQuizSession({storage, fetchPage, now: clock.now});
+      await engine.startRandomRound();
+
+      // Page 1 dropped w-1 & w-3 (kept active w-2 -> 8 loaded), leaving a gap of 2;
+      // background prefetch or foreground follow-up fetches offset=10, count=2 on answer/next.
+      expect(engine.phase.value).toBe('answering');
+      const loadedWords = engine.session.value!.questions.map((q) => q.prompt.word);
+      expect(loadedWords).not.toContain('w-1');
+      expect(loadedWords).not.toContain('w-3');
+      expect(loadedWords).toContain('w-2');
+      // Cursor advanced past the skipped words to offset 10 (and then 12 once page 2 fills the gap).
+      expect(requestedOffsets[0]).toEqual({offset: 0, count: 10});
+
+      // Advance until prefetch fills the remaining 2 questions to reach 10.
+      for (let i = 0; i < 6; i += 1) {
+        engine.answer(engine.currentQuestion.value!.answer_id);
+        await engine.next();
+      }
+      await Promise.resolve();
+      const allWords = engine.session.value!.questions.map((q) => q.prompt.word);
+      expect(allWords).toHaveLength(10);
+      expect(allWords).toContain('w-11');
+      expect(allWords).toContain('w-12');
+      expect(allWords).not.toContain('w-1');
+      expect(allWords).not.toContain('w-3');
+      expect(requestedOffsets[1]).toEqual({offset: 10, count: 2});
+      expect(storage.getDeckCursor(2)?.nextOffset).toBe(12);
+      // Full round filled -> no mastered-skipped-short-round notice.
+      expect(engine.notice.value).toBeNull();
+      engine.abandon();
+      engine.dispose();
+
+      // With avoidMastered=false, mastered words appear in random rounds.
+      storage.saveDeckCursor(2, null);
+      storage.updatePrefs({avoidMastered: false});
+      const engineOff = createQuizSession({storage, fetchPage, now: clock.now});
+      await engineOff.startRandomRound();
+      const wordsWithPrefOff = engineOff.session.value!.questions.map((q) => q.prompt.word);
+      expect(wordsWithPrefOff).toContain('w-1');
+      expect(wordsWithPrefOff).toContain('w-3');
+      expect(wordsWithPrefOff).toHaveLength(10);
+      engineOff.abandon();
+      engineOff.dispose();
+    });
+
+    it('emits mastered-skipped-short-round on short or empty finish via exhaustion or empty-page cap, and leaves review & retry unaffected', async () => {
+      const backend = createMemoryStorage();
+      const clock = makeClock();
+      const storage = createQuizStorage({storage: backend, now: clock.now});
+      storage.updatePrefs({diff: 1, mode: 'en-zh', roundSize: 10, avoidMastered: true});
+
+      // Mark m-0..m-9 as mastered.
+      for (let i = 0; i < 10; i += 1) {
+        storage.recordWrong({
+          word: `m-${i}`,
+          id: 500 + i,
+          datasetVersion: 42,
+          diff: 1,
+          senses: [{pos: 'n', zh: '词义', en: 'meaning'}],
+        });
+        storage.markMastered(`m-${i}`);
+      }
+
+      // 1. Exhaustion leaving 0 questions because all candidates were mastered.
+      const fetchAllMastered = vi.fn<FetchQuizPageFn>(async () =>
+        makeRandomOk(
+          [makeQuestion(500, 'm-0', 1), makeQuestion(501, 'm-1', 1)],
+          {offset: 0, next_offset: null, candidate_total: 2, skipped: 0},
+        ),
+      );
+      const engineEmpty = createQuizSession({storage, fetchPage: fetchAllMastered, now: clock.now});
+      await engineEmpty.startRandomRound();
+      expect(engineEmpty.phase.value).toBe('summary');
+      expect(engineEmpty.lastSummary.value?.total).toBe(0);
+      expect(engineEmpty.notice.value).toEqual({code: 'mastered-skipped-short-round'});
+      expect(storage.history.value.aggregates.totalSessions).toBe(0);
+      engineEmpty.dispose();
+
+      // 2. Empty-page cap tripped after 20 pages of mastered words -> mastered-specific notice.
+      let capOffset = 0;
+      const fetchCapMastered = vi.fn<FetchQuizPageFn>(async (req) => {
+        capOffset = req.offset;
+        return makeRandomOk(
+          [makeQuestion(500 + (capOffset % 10), `m-${capOffset % 10}`, 1)],
+          {offset: req.offset, next_offset: req.offset + 1, candidate_total: 500, skipped: 0},
+        );
+      });
+      storage.saveDeckCursor(1, null);
+      const engineCap = createQuizSession({storage, fetchPage: fetchCapMastered, now: clock.now});
+      await engineCap.startRandomRound();
+      expect(fetchCapMastered).toHaveBeenCalledTimes(QUIZ_MAX_CONSECUTIVE_EMPTY_PAGES);
+      expect(engineCap.phase.value).toBe('summary');
+      expect(engineCap.notice.value).toEqual({code: 'mastered-skipped-short-round'});
+      engineCap.dispose();
+
+      // 3. Review (practice) and retry rounds are NEVER filtered by mastered words.
+      const fetchReview = vi.fn<FetchQuizReviewFn>(async () =>
+        makeReviewOk([makeQuestion(500, 'm-0', 1)], []),
+      );
+      const engineReview = createQuizSession({storage, fetchReview, now: clock.now});
+      await engineReview.startReviewRound(['m-0']);
+      expect(engineReview.phase.value).toBe('answering');
+      expect(engineReview.currentQuestion.value?.prompt.word).toBe('m-0');
+
+      // Miss m-0 in review, mark it mastered again, and retry -> retry round still includes m-0!
+      const wrongOpt = engineReview.currentQuestion.value!.options.find(
+        (o) => o.id !== engineReview.currentQuestion.value!.answer_id,
+      )!.id;
+      engineReview.answer(wrongOpt);
+      await engineReview.next();
+      expect(engineReview.phase.value).toBe('summary');
+      storage.markMastered('m-0');
+      expect(engineReview.startRetryRound()).toBe(true);
+      expect(engineReview.phase.value).toBe('answering');
+      expect(engineReview.currentQuestion.value?.prompt.word).toBe('m-0');
+      engineReview.dispose();
+
+      // 4. Resume snapshots mastered words for subsequent random pages.
+      const backendResume = createMemoryStorage();
+      const storageResume = createQuizStorage({storage: backendResume, now: clock.now});
+      storageResume.updatePrefs({diff: 2, mode: 'en-zh', roundSize: 10, avoidMastered: true});
+      storageResume.recordWrong({
+        word: 'skip-on-resume',
+        id: 801,
+        datasetVersion: 42,
+        diff: 2,
+        senses: [{pos: 'n', zh: '跳过', en: 'skip'}],
+      });
+      storageResume.markMastered('skip-on-resume');
+      storageResume.saveSession({
+        sessionId: 'resume-mastered-1',
+        source: 'random',
+        mode: 'en-zh',
+        diff: 2,
+        roundSize: 10,
+        deck: {
+          seed: '00000000000000000000000000000009',
+          revision: 'q1.42',
+          nextOffset: 1,
+          candidateTotal: 3,
+        },
+        questions: [{...makeQuestion(800, 'initial-q', 2), kind: 'en-zh'}],
+        answers: [],
+        currentIndex: 0,
+        revealed: false,
+        pendingReviewWords: [],
+        startedAt: clock.now().toISOString(),
+        updatedAt: clock.now().toISOString(),
+        datasetVersion: 42,
+      });
+      const fetchResume = vi.fn<FetchQuizPageFn>(async () =>
+        makeRandomOk(
+          [makeQuestion(801, 'skip-on-resume', 2), makeQuestion(802, 'fresh-after-resume', 2)],
+          {offset: 1, next_offset: null, candidate_total: 3, skipped: 0},
+        ),
+      );
+      const engineResume = createQuizSession({
+        storage: storageResume,
+        fetchPage: fetchResume,
+        now: clock.now,
+      });
+      await engineResume.resume();
+      engineResume.answer(engineResume.currentQuestion.value!.answer_id);
+      await engineResume.next();
+      const resumedWords = engineResume.session.value!.questions.map((q) => q.prompt.word);
+      expect(resumedWords).toEqual(['initial-q', 'fresh-after-resume']);
+      expect(engineResume.currentQuestion.value?.prompt.word).toBe('fresh-after-resume');
+      expect(engineResume.notice.value).toEqual({code: 'mastered-skipped-short-round'});
+      engineResume.dispose();
+    });
+  });
+
+  describe('exam word-list filter (tag)', () => {
+    it('keeps cursors separate per (diff, tag), resumes legacy untagged cursor, resends tag on resume, and scopes 409 per deck key', async () => {
+      const backend = createMemoryStorage();
+      const clock = makeClock();
+      const storage = createQuizStorage({storage: backend, now: clock.now});
+
+      // Seed a legacy untagged '3' cursor and verify untagged random round resumes it cleanly.
+      storage.saveDeckCursor(3, {
+        seed: '00000000000000000000000000000011',
+        revision: 'q1.42',
+        nextOffset: 10,
+        candidateTotal: 500,
+        updatedAt: clock.now().toISOString(),
+      });
+
+      const requests: QuizPageRequest[] = [];
+      const fetchPage = vi.fn<FetchQuizPageFn>(async (req) => {
+        requests.push({...req});
+        if (
+          req.tag === 'cet4' &&
+          req.seed === '00000000000000000000000000000022' &&
+          req.revision === 'q1.42'
+        ) {
+          return {kind: 'revision-changed'};
+        }
+        return makeRandomOk(
+          [makeQuestion(req.offset + 1, `${req.tag ?? 'all'}-${req.offset + 1}`, 3)],
+          {
+            offset: req.offset,
+            next_offset: req.offset + 1,
+            candidate_total: 500,
+            skipped: 0,
+          },
+        );
+      });
+
+      const engine = createQuizSession({storage, fetchPage, now: clock.now});
+
+      // 1. Untagged round continues legacy '3' cursor at offset=10 with no tag.
+      storage.updatePrefs({diff: 3, tag: null, roundSize: 10});
+      await engine.startRandomRound();
+      expect(requests[0]).toMatchObject({
+        seed: '00000000000000000000000000000011',
+        diff: 3,
+        offset: 10,
+        revision: 'q1.42',
+      });
+      expect(requests[0]!.tag).toBeUndefined();
+      engine.abandon();
+
+      // 2. Tagged 'cet4' round starts its own deck at offset=0 without disturbing untagged '3'.
+      storage.updatePrefs({diff: 3, tag: 'cet4', roundSize: 10});
+      await engine.startRandomRound();
+      const cet4First = requests.find((r) => r.tag === 'cet4')!;
+      expect(cet4First.offset).toBe(0);
+      expect(cet4First.tag).toBe('cet4');
+      expect(storage.getDeckCursor(3)?.seed).toBe('00000000000000000000000000000011');
+      expect(storage.getDeckCursor(3, 'cet4')?.seed).toBe(cet4First.seed);
+      engine.dispose();
+
+      // 3. Reload & resume resends tag='cet4' on subsequent pages.
+      const resumedRequests: QuizPageRequest[] = [];
+      const fetchResume = vi.fn<FetchQuizPageFn>(async (req) => {
+        resumedRequests.push({...req});
+        return makeRandomOk(
+          [makeQuestion(900 + req.offset, `resumed-${req.offset}`, 3)],
+          {offset: req.offset, next_offset: null, candidate_total: req.offset + 1, skipped: 0},
+        );
+      });
+      const storage2 = createQuizStorage({storage: backend, now: clock.now});
+      const engine2 = createQuizSession({storage: storage2, fetchPage: fetchResume, now: clock.now});
+      await engine2.resume();
+      // Step to the last loaded question to trigger prefetch/load of next page.
+      while (engine2.phase.value === 'answering') {
+        engine2.answer(engine2.currentQuestion.value!.answer_id);
+        await engine2.next();
+      }
+      expect(resumedRequests.length).toBeGreaterThan(0);
+      expect(resumedRequests.every((r) => r.tag === 'cet4')).toBe(true);
+      expect(engine2.lastSummary.value?.tag).toBe('cet4');
+      expect(storage2.history.value.recentSessions[0]?.tag).toBe('cet4');
+      engine2.dispose();
+
+      // 4. 409 revision-changed on '3:cet4' drops only '3:cet4' and leaves untagged '3' intact.
+      storage2.saveDeckCursor(3, {
+        seed: '00000000000000000000000000000022',
+        revision: 'q1.42',
+        nextOffset: 5,
+        candidateTotal: 1424,
+        updatedAt: clock.now().toISOString(),
+      }, 'cet4');
+      const engine3 = createQuizSession({storage: storage2, fetchPage, now: clock.now});
+      await engine3.startRandomRound();
+      expect(storage2.getDeckCursor(3)?.seed).toBe('00000000000000000000000000000011');
+      expect(storage2.getDeckCursor(3, 'cet4')?.seed).not.toBe(
+        '00000000000000000000000000000022',
+      );
+      engine3.dispose();
+    });
+
+    it('returns to setup on empty tagged pool (candidate_total=0) and reports small-pool exhaustion via deck-exhausted', async () => {
+      const backend = createMemoryStorage();
+      const clock = makeClock();
+      const storage = createQuizStorage({storage: backend, now: clock.now});
+      storage.updatePrefs({diff: 5, tag: 'zk', roundSize: 10});
+
+      // 1. Empty pool -> returns directly to idle (setup) with empty-tag-pool notice, no session or history.
+      const fetchEmpty = vi.fn<FetchQuizPageFn>(async () =>
+        makeRandomOk([], {offset: 0, next_offset: null, candidate_total: 0, skipped: 0}),
+      );
+      const engineEmpty = createQuizSession({storage, fetchPage: fetchEmpty, now: clock.now});
+      await engineEmpty.startRandomRound();
+      expect(engineEmpty.phase.value).toBe('idle');
+      expect(engineEmpty.notice.value).toEqual({code: 'empty-tag-pool', tag: 'zk'});
+      expect(storage.session.value).toBeNull();
+      expect(storage.history.value.aggregates.totalSessions).toBe(0);
+      engineEmpty.dispose();
+
+      // 2. Small pool (candidate_total=2 < roundSize=10) -> reuses deck-exhausted with smallPool=true.
+      const fetchSmall = vi.fn<FetchQuizPageFn>(async () =>
+        makeRandomOk(
+          [makeQuestion(1, 'zk-c1-1', 5), makeQuestion(2, 'zk-c1-2', 5)],
+          {offset: 0, next_offset: null, candidate_total: 2, skipped: 0},
+        ),
+      );
+      const engineSmall = createQuizSession({storage, fetchPage: fetchSmall, now: clock.now});
+      await engineSmall.startRandomRound();
+      expect(engineSmall.phase.value).toBe('answering');
+      expect(engineSmall.progress.value.total).toBe(2);
+      expect(engineSmall.notice.value).toEqual({
+        code: 'deck-exhausted',
+        tag: 'zk',
+        candidateTotal: 2,
+        smallPool: true,
+      });
+      expect(storage.getDeckCursor(5, 'zk')?.nextOffset).toBeNull();
+      engineSmall.dispose();
+    });
+  });
+
+  it('stops a stale tab when another tab prefetches more questions or advances the deck cursor', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+
+    // Seed a shared random session (roundSize 20) with 10 questions loaded, nextOffset=10.
+    const page1Questions = Array.from({length: 10}, (_, i) => ({
+      ...makeQuestion(i + 1, `p1-${i + 1}`, 3),
+      kind: 'en-zh' as const,
+    }));
+    const page2Questions = Array.from({length: 10}, (_, i) => makeQuestion(i + 11, `p2-${i + 1}`, 3));
+
+    const storage1 = createQuizStorage({storage: backend, now: clock.now});
+    storage1.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 20});
+    storage1.saveSession({
+      sessionId: 'shared-prefetch-sess',
+      source: 'random',
+      mode: 'en-zh',
+      diff: 3,
+      roundSize: 20,
+      deck: {
+        seed: '00000000000000000000000000000055',
+        revision: 'q1.42',
+        nextOffset: 10,
+        candidateTotal: 100,
+      },
+      questions: page1Questions,
+      answers: [],
+      currentIndex: 0,
+      revealed: false,
+      pendingReviewWords: [],
+      startedAt: clock.now().toISOString(),
+      updatedAt: clock.now().toISOString(),
+      datasetVersion: 42,
+    });
+
+    const storage2 = createQuizStorage({storage: backend, now: clock.now});
+
+    let resolveTab2Prefetch: ((res: QuizApiResult<QuizRandomData>) => void) | null = null;
+    const fetchTab1 = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk(page2Questions, {offset: 10, next_offset: 20, candidate_total: 100, skipped: 0}),
+    );
+    const fetchTab2 = vi.fn<FetchQuizPageFn>(
+      () =>
+        new Promise((resolve) => {
+          resolveTab2Prefetch = resolve;
+        }),
+    );
+
+    const tab1 = createQuizSession({storage: storage1, fetchPage: fetchTab1, now: clock.now});
+    const tab2 = createQuizSession({storage: storage2, fetchPage: fetchTab2, now: clock.now});
+
+    // Both tabs resume at index 0 (10 loaded, nextOffset=10).
+    await tab1.resume();
+    await tab2.resume();
+
+    // Advance Tab 1 to question 7 (remaining = 3 -> triggers prefetch of page 2) WITHOUT Tab 2 getting storage events.
+    // To isolate the prefetch fingerprint itself (same answers.length & currentIndex on Tab 2!),
+    // directly simulate Tab 1 prefetching page 2 (questions.length 10 -> 20, nextOffset 10 -> 20)
+    // while Tab 2 starts a stale prefetch from index 7 after answering equally or before answering:
+    // Actually: let Tab 1 directly save the prefetched 20-question session (same answers=0, currentIndex=0!)
+    // and verify Tab 2's in-flight prefetch and next() both detect the changed questions.length / deck cursor!
+    const prefetchedInTab1: QuizSessionData = {
+      ...tab1.session.value!,
+      deck: {
+        seed: '00000000000000000000000000000055',
+        revision: 'q1.42',
+        nextOffset: 20,
+        candidateTotal: 100,
+      },
+      questions: [
+        ...page1Questions,
+        ...page2Questions.map((q) => ({...q, kind: 'en-zh' as const})),
+      ],
+    };
+    storage1.saveSession(prefetchedInTab1);
+
+    // 1. Tab 2 answers/navigates with stale questions.length=10, nextOffset=10 (even though answers.length=0 & currentIndex=0 matched!)
+    expect(tab2.answer(page1Questions[0]!.answer_id)).toBe(false);
+    expect(tab2.phase.value).toBe('idle');
+    expect(tab2.notice.value).toEqual({code: 'session-changed-externally'});
+    // Tab 1's 20-question session was NOT overwritten by Tab 2.
+    expect(storage1.reloadSession()).toMatchObject({
+      status: 'ok',
+      session: {questions: expect.arrayContaining([expect.objectContaining({prompt: expect.objectContaining({word: 'p2-10'})})])},
+    });
+
+    // 2. Also verify an in-flight prefetch resolving in a stale Tab 2 stops without overwriting Tab 1's session.
+    storage1.saveSession({
+      ...prefetchedInTab1,
+      questions: page1Questions.slice(0, 3),
+      deck: {
+        seed: '00000000000000000000000000000055',
+        revision: 'q1.42',
+        nextOffset: 10,
+        candidateTotal: 100,
+      },
+    });
+    const storage2b = createQuizStorage({storage: backend, now: clock.now});
+    const tab2b = createQuizSession({storage: storage2b, fetchPage: fetchTab2, now: clock.now});
+    await tab2b.resume(); // remaining = 3 <= QUIZ_PREFETCH_THRESHOLD -> starts background prefetch in tab2b!
+    expect(fetchTab2).toHaveBeenCalledTimes(1);
+
+    // Meanwhile Tab 1 finishes its own prefetch and persists 13 questions + nextOffset=20.
+    storage1.saveSession({
+      ...prefetchedInTab1,
+      questions: [
+        ...page1Questions.slice(0, 3),
+        ...page2Questions.map((q) => ({...q, kind: 'en-zh' as const})),
+      ],
+      deck: {
+        seed: '00000000000000000000000000000055',
+        revision: 'q1.42',
+        nextOffset: 20,
+        candidateTotal: 100,
+      },
+    });
+
+    // Now Tab 2b's stale prefetch resolves -> must stopForExternalSessionChange and NOT overwrite storage!
+    resolveTab2Prefetch!(
+      makeRandomOk(
+        [makeQuestion(999, 'stale-tab2-word', 3)],
+        {offset: 10, next_offset: 11, candidate_total: 100, skipped: 0},
+      ),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(tab2b.phase.value).toBe('idle');
+    expect(tab2b.notice.value).toEqual({code: 'session-changed-externally'});
+    const persisted = storage1.reloadSession();
+    expect(persisted.status).toBe('ok');
+    if (persisted.status === 'ok') {
+      expect(persisted.session?.questions).toHaveLength(13);
+      expect(persisted.session?.deck?.nextOffset).toBe(20);
+      expect(persisted.session?.questions.some((q) => q.prompt.word === 'stale-tab2-word')).toBe(false);
+    }
+
+    tab1.dispose();
+    tab2.dispose();
+    tab2b.dispose();
   });
 });

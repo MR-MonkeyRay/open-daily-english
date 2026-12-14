@@ -764,6 +764,8 @@ describe('quiz_storage', () => {
         mode: 'zh-en',
         diff: 4,
         roundSize: 30,
+        avoidMastered: true,
+        tag: null,
         decks: {},
       });
 
@@ -1293,6 +1295,11 @@ describe('quiz_storage', () => {
       expect(store.history.value.dailyTrend.map((d) => d.date)).toEqual([cutoffDay, '2026-12-14']);
       expect(store.history.value.aggregates.totalSessions).toBe(4);
       expect(store.history.value.aggregates.totalAnswered).toBe(40);
+      // Old schema-1 history missing byKind['listen-zh'] defaults cleanly to 0/0.
+      expect(store.history.value.aggregates.byKind['listen-zh']).toEqual({
+        answered: 0,
+        correct: 0,
+      });
       expect(store.history.value.aggregates.totalCorrect).toBe(32);
 
       // On settlement: pure recordCompletedSession drops Jan 2025 from dailyTrend while updating lifetime aggregates.
@@ -1367,6 +1374,272 @@ describe('quiz_storage', () => {
       expect(store.storageMode.value).toBe('memory');
       expect(store.storageReason.value).toBe('write-failed');
       setSpy.mockRestore();
+    });
+
+    it('defaults avoidMastered to true, persists false, and rejects non-boolean values', () => {
+      // Missing field in legacy schema-1 payload defaults to true.
+      expect(sanitizeQuizPrefs({mode: 'en-zh', diff: 1, roundSize: 10, decks: {}}).avoidMastered).toBe(
+        true,
+      );
+      // Non-boolean values fall back to default (true).
+      expect(sanitizeQuizPrefs({avoidMastered: 'false'}).avoidMastered).toBe(true);
+      expect(sanitizeQuizPrefs({avoidMastered: 0}).avoidMastered).toBe(true);
+      expect(sanitizeQuizPrefs({avoidMastered: null}).avoidMastered).toBe(true);
+      expect(sanitizeQuizPrefs({avoidMastered: false}).avoidMastered).toBe(false);
+
+      const store = createQuizStorage();
+      expect(store.prefs.value.avoidMastered).toBe(true);
+      store.updatePrefs({avoidMastered: false});
+      expect(store.prefs.value.avoidMastered).toBe(false);
+
+      // Runtime non-boolean patch is ignored, keeping current value.
+      store.updatePrefs({avoidMastered: 'yes' as unknown as boolean});
+      expect(store.prefs.value.avoidMastered).toBe(false);
+
+      // Persists across reload.
+      const reloaded = createQuizStorage();
+      expect(reloaded.prefs.value.avoidMastered).toBe(false);
+    });
+  });
+
+  describe('backup exportSnapshot and atomic importBackup', () => {
+    it('replaces prefs, wrongBook, and history while clearing any saved session', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const source = createQuizStorage({storage: null, now: clock.now});
+      source.updatePrefs({mode: 'listen-zh', diff: 4, roundSize: 30, avoidMastered: false});
+      source.recordWrong(makeWrongSnapshot('exported-word', {id: 501}));
+      source.markMastered('exported-word');
+      source.completeSession(makeCompleteInput('sess-exported'));
+      const snapshot = source.exportSnapshot();
+
+      // Target store has different data plus an active session.
+      const target = createQuizStorage({now: clock.now});
+      target.updatePrefs({mode: 'zh-en', diff: 1, roundSize: 10});
+      target.recordWrong(makeWrongSnapshot('old-word', {id: 1}));
+      target.saveSession(makeSampleSession());
+      expect(target.session.value).not.toBeNull();
+
+      expect(target.importBackup(snapshot)).toBe('ok');
+      expect(target.prefs.value).toEqual(snapshot.prefs);
+      expect(target.wrongBook.value).toEqual(snapshot.wrongBook);
+      expect(target.history.value).toEqual(snapshot.history);
+      expect(target.session.value).toBeNull();
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+
+      // Reload from localStorage confirms all keys persisted cleanly.
+      const reloaded = createQuizStorage({now: clock.now});
+      expect(reloaded.prefs.value).toEqual(snapshot.prefs);
+      expect(reloaded.wrongBook.value).toEqual(snapshot.wrongBook);
+      expect(reloaded.history.value).toEqual(snapshot.history);
+      expect(reloaded.session.value).toBeNull();
+    });
+
+    it('rolls back all keys atomically when writing the 2nd key throws', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const target = createQuizStorage({now: clock.now});
+      target.updatePrefs({mode: 'zh-en', diff: 2, roundSize: 20});
+      target.recordWrong(makeWrongSnapshot('keep-me', {id: 10}));
+      target.completeSession(makeCompleteInput('sess-original'));
+      target.saveSession(makeSampleSession());
+
+      const beforeRaw = {
+        prefs: window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs),
+        session: window.localStorage.getItem(QUIZ_STORAGE_KEYS.session),
+        wrongBook: window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook),
+        history: window.localStorage.getItem(QUIZ_STORAGE_KEYS.history),
+      };
+
+      const incoming = createQuizStorage({storage: null, now: clock.now});
+      incoming.updatePrefs({mode: 'mixed', diff: 5, roundSize: 30, avoidMastered: false});
+      incoming.recordWrong(makeWrongSnapshot('incoming-word', {id: 99}));
+      incoming.completeSession(makeCompleteInput('sess-incoming'));
+
+      // Fail on the 2nd key write (history) after wrongBook has already been written.
+      const originalSetItem = Storage.prototype.setItem;
+      let writeCount = 0;
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+        this: Storage,
+        key: string,
+        value: string,
+      ) {
+        writeCount += 1;
+        if (writeCount === 2) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        return originalSetItem.call(this, key, value);
+      });
+
+      expect(target.importBackup(incoming.exportSnapshot())).toBe('failed');
+      setSpy.mockRestore();
+
+      // Every single key in localStorage and reactive state must match pre-import values.
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs)).toBe(beforeRaw.prefs);
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.session)).toBe(beforeRaw.session);
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook)).toBe(beforeRaw.wrongBook);
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.history)).toBe(beforeRaw.history);
+      expect(Object.keys(target.wrongBook.value.entries)).toEqual(['keep-me']);
+      expect(target.prefs.value.mode).toBe('zh-en');
+      expect(target.session.value).not.toBeNull();
+    });
+
+    it('refuses importBackup with readonly when a future-version key exists', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const store = createQuizStorage({now: clock.now});
+      const futureRaw = JSON.stringify({
+        schemaVersion: QUIZ_SCHEMA_VERSION + 1,
+        updatedAt: '2028-01-01T00:00:00.000Z',
+        data: {entries: {}},
+      });
+      window.localStorage.setItem(QUIZ_STORAGE_KEYS.wrongBook, futureRaw);
+
+      const incoming = createQuizStorage({storage: null, now: clock.now}).exportSnapshot();
+      expect(store.importBackup(incoming)).toBe('readonly');
+      expect(store.storageMode.value).toBe('readonly');
+      expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook)).toBe(futureRaw);
+    });
+
+    it('returns partial and reloads reactive state when rollback setItem throws', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const target = createQuizStorage({now: clock.now});
+      target.updatePrefs({mode: 'zh-en', diff: 2, roundSize: 20});
+      target.recordWrong(makeWrongSnapshot('keep-me', {id: 10}));
+
+      const incoming = createQuizStorage({storage: null, now: clock.now});
+      incoming.updatePrefs({mode: 'mixed', diff: 5, roundSize: 30});
+      incoming.recordWrong(makeWrongSnapshot('incoming-word', {id: 99}));
+
+      // Key 1 (wrongBook) writes; Key 2 (history) throws; rollback of Key 1 ALSO throws.
+      const originalSetItem = Storage.prototype.setItem;
+      let calls = 0;
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+        this: Storage,
+        key: string,
+        value: string,
+      ) {
+        calls += 1;
+        if (calls >= 2) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        return originalSetItem.call(this, key, value);
+      });
+
+      expect(target.importBackup(incoming.exportSnapshot())).toBe('partial');
+      setSpy.mockRestore();
+
+      // Reactive state was reloaded to honestly match what remains persisted (new wrongBook, old prefs).
+      expect(Object.keys(target.wrongBook.value.entries)).toEqual(['incoming-word']);
+      expect(target.prefs.value.mode).toBe('zh-en');
+    });
+
+    it('exports sanitized reactive state when in memory fallback mode instead of stale localStorage', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const store = createQuizStorage({now: clock.now});
+      store.recordWrong(makeWrongSnapshot('persisted-old', {id: 1}));
+
+      // Trigger write failure -> store enters memory mode; subsequent changes live only in memory.
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('Blocked', 'SecurityError');
+      });
+      store.recordWrong(makeWrongSnapshot('memory-only-word', {id: 2}));
+      store.updatePrefs({mode: 'listen-zh', diff: 4});
+      expect(store.storageMode.value).toBe('memory');
+      setSpy.mockRestore();
+
+      const snapshot = store.exportSnapshot();
+      expect(Object.keys(snapshot.wrongBook.entries).sort()).toEqual([
+        'memory-only-word',
+        'persisted-old',
+      ]);
+      expect(snapshot.prefs.mode).toBe('listen-zh');
+      expect(snapshot.prefs.diff).toBe(4);
+    });
+  });
+
+  describe('exam word-list tag and per-(diff, tag) deck cursors', () => {
+    it('sanitizes prefs tag and deck cursor keys (canonicalizing kaoyan -> ky and dropping oxford/unknown)', () => {
+      const sampleCursor = {
+        seed: '00000000000000000000000000000001',
+        revision: 'q1.42',
+        nextOffset: 10,
+        candidateTotal: 1424,
+        updatedAt: '2026-12-14T08:00:00.000Z',
+      };
+      const altCursor = {...sampleCursor, seed: '00000000000000000000000000000002', nextOffset: 20};
+
+      // Legacy prefs without tag default tag to null and keep numeric diff deck keys.
+      const legacy = sanitizeQuizPrefs({
+        mode: 'en-zh',
+        diff: 3,
+        roundSize: 10,
+        decks: {'3': sampleCursor},
+      });
+      expect(legacy.tag).toBeNull();
+      expect(legacy.decks['3']).toEqual(sampleCursor);
+
+      // kaoyan canonicalizes to ky for both tag and deck keys; oxford and unknown keys are dropped.
+      const sanitized = sanitizeQuizPrefs({
+        mode: 'en-zh',
+        diff: 3,
+        roundSize: 10,
+        tag: 'Kaoyan',
+        decks: {
+          '3': sampleCursor,
+          '3:cet4': altCursor,
+          '3:kaoyan': altCursor,
+          '3:oxford': altCursor,
+          '3:unknown': altCursor,
+          '6:cet4': altCursor,
+          '3:': altCursor,
+          bad: altCursor,
+        },
+      });
+      expect(sanitized.tag).toBe('ky');
+      expect(Object.keys(sanitized.decks).sort()).toEqual(['3', '3:cet4', '3:ky']);
+
+      // Unknown or oxford tag value becomes null.
+      expect(sanitizeQuizPrefs({tag: 'oxford'}).tag).toBeNull();
+      expect(sanitizeQuizPrefs({tag: 'random-tag'}).tag).toBeNull();
+      expect(sanitizeQuizPrefs({tag: ''}).tag).toBeNull();
+    });
+
+    it('isolates cursors per (diff, tag) key and preserves cursor map across concurrent tabs', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const tabA = createQuizStorage({now: clock.now});
+      const tabB = createQuizStorage({now: clock.now});
+
+      const cursorUntagged = {
+        seed: '00000000000000000000000000000001',
+        revision: 'q1.42',
+        nextOffset: 10,
+        candidateTotal: 3000,
+        updatedAt: clock.now().toISOString(),
+      };
+      const cursorCet4 = {
+        seed: '00000000000000000000000000000002',
+        revision: 'q1.42',
+        nextOffset: 20,
+        candidateTotal: 1424,
+        updatedAt: clock.now().toISOString(),
+      };
+      const cursorIelts = {
+        seed: '00000000000000000000000000000003',
+        revision: 'q1.42',
+        nextOffset: 30,
+        candidateTotal: 900,
+        updatedAt: clock.now().toISOString(),
+      };
+
+      tabA.saveDeckCursor(3, cursorUntagged);
+      tabA.saveDeckCursor(3, cursorCet4, 'cet4');
+      // Tab B updates prefs.tag and writes an independent ielts cursor without wiping Tab A's cursors.
+      tabB.updatePrefs({tag: 'ielts'});
+      tabB.saveDeckCursor(3, cursorIelts, 'ielts');
+
+      const reloaded = createQuizStorage({now: clock.now});
+      expect(reloaded.prefs.value.tag).toBe('ielts');
+      expect(reloaded.getDeckCursor(3)).toEqual(cursorUntagged);
+      expect(reloaded.getDeckCursor(3, 'cet4')).toEqual(cursorCet4);
+      expect(reloaded.getDeckCursor(3, 'ielts')).toEqual(cursorIelts);
     });
   });
 });

@@ -925,4 +925,68 @@ describe('quiz_api', () => {
       expect(await thirdPromise).toEqual({kind: 'aborted'});
     });
   });
+
+  describe('exam word-list tag parameter', () => {
+    it('emits tag only in random mode, canonicalizes kaoyan to ky, rejects oxford/unknown tags, and never emits tag with word', async () => {
+      const taggedUrl = buildQuizPageUrl({
+        seed: SAMPLE_SEED,
+        diff: 3,
+        offset: 0,
+        count: 10,
+        tag: 'cet4',
+      });
+      expect(new URL(taggedUrl, 'http://localhost').searchParams.get('tag')).toBe('cet4');
+
+      // Runtime alias 'kaoyan' canonicalizes to 'ky'.
+      const kaoyanUrl = buildQuizPageUrl({
+        seed: SAMPLE_SEED,
+        diff: 0,
+        offset: 0,
+        count: 10,
+        tag: 'kaoyan' as unknown as 'ky',
+      });
+      expect(new URL(kaoyanUrl, 'http://localhost').searchParams.get('tag')).toBe('ky');
+
+      // Untagged request omits tag completely.
+      const untaggedUrl = buildQuizPageUrl({
+        seed: SAMPLE_SEED,
+        diff: 3,
+        offset: 0,
+        count: 10,
+      });
+      expect(new URL(untaggedUrl, 'http://localhost').searchParams.has('tag')).toBe(false);
+
+      // Review URL never emits tag even if extra property exists at runtime.
+      const reviewUrl = buildQuizReviewUrl({
+        seed: SAMPLE_SEED,
+        words: ['harbor'],
+        ...({tag: 'cet4'} as Record<string, unknown>),
+      } as QuizReviewRequest);
+      const reviewParams = new URL(reviewUrl, 'http://localhost').searchParams;
+      expect(reviewParams.getAll('word')).toEqual(['harbor']);
+      expect(reviewParams.has('tag')).toBe(false);
+
+      // oxford and unknown tags throw in buildQuizPageUrl and map to typed error in fetchQuizPage without throwing.
+      expect(() =>
+        buildQuizPageUrl({
+          seed: SAMPLE_SEED,
+          diff: 3,
+          offset: 0,
+          count: 10,
+          tag: 'oxford' as unknown as 'cet4',
+        }),
+      ).toThrow();
+      const fetchSpy = vi.fn<typeof fetch>();
+      vi.stubGlobal('fetch', fetchSpy);
+      const errRes = await fetchQuizPage({
+        seed: SAMPLE_SEED,
+        diff: 3,
+        offset: 0,
+        count: 10,
+        tag: 'oxford' as unknown as 'cet4',
+      });
+      expect(errRes.kind).toBe('error');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
 });

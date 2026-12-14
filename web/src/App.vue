@@ -116,6 +116,7 @@
           v-else-if="activeView === 'quiz'"
           :key="asyncViews.viewKey('quiz')"
           :tab="quizTab"
+          :dataset-version="serviceMeta?.dataset_version ?? null"
           @tab-change="onQuizTabChange"
           @open-word="onQuizOpenWord"
         />

@@ -20,16 +20,16 @@ export type QuizDiff = 0 | QuizWordDiff;
 export const QUIZ_DIFFS: readonly QuizDiff[] = [0, 1, 2, 3, 4, 5] as const;
 
 /** User-selected quiz direction preference. */
-export type QuizMode = 'en-zh' | 'zh-en' | 'mixed';
+export type QuizMode = 'en-zh' | 'zh-en' | 'listen-zh' | 'mixed';
 
 /** All allowed quiz direction modes. */
-export const QUIZ_MODES: readonly QuizMode[] = ['en-zh', 'zh-en', 'mixed'] as const;
+export const QUIZ_MODES: readonly QuizMode[] = ['en-zh', 'zh-en', 'listen-zh', 'mixed'] as const;
 
 /** Resolved direction for a single question. */
-export type QuestionKind = 'en-zh' | 'zh-en';
+export type QuestionKind = 'en-zh' | 'zh-en' | 'listen-zh';
 
 /** All allowed per-question directions. */
-export const QUESTION_KINDS: readonly QuestionKind[] = ['en-zh', 'zh-en'] as const;
+export const QUESTION_KINDS: readonly QuestionKind[] = ['en-zh', 'zh-en', 'listen-zh'] as const;
 
 /** Origin of a quiz session. */
 export type QuizSource = 'random' | 'review' | 'retry';
@@ -42,6 +42,24 @@ export type QuizRoundSize = 10 | 20 | 30;
 
 /** All allowed round sizes. */
 export const QUIZ_ROUND_SIZES: readonly QuizRoundSize[] = [10, 20, 30] as const;
+
+/** Canonical exam word-list codes accepted by random-mode `GET /api/v1/quiz?tag=`. */
+export type QuizExamTag = 'zk' | 'gk' | 'cet4' | 'cet6' | 'ky' | 'ielts' | 'toefl' | 'gre';
+
+/** All canonical exam word-list codes in display order (`oxford` is not a quiz tag). */
+export const QUIZ_EXAM_TAGS: readonly QuizExamTag[] = [
+  'zk',
+  'gk',
+  'cet4',
+  'cet6',
+  'ky',
+  'ielts',
+  'toefl',
+  'gre',
+] as const;
+
+/** Deck cursor key: `'<diff>'` when untagged, `'<diff>:<tag>'` when filtered by word list. */
+export type QuizDeckKey = `${QuizDiff}` | `${QuizDiff}:${QuizExamTag}`;
 
 /** CEFR level enum matching OpenAPI `QuizPrompt.cefr` and `QuizOption.cefr`. */
 export type QuizCefrLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
@@ -172,12 +190,16 @@ export interface DeckCursor {
   updatedAt: string;
 }
 
-/** User preferences and per-difficulty deck cursors (`ode-quiz-prefs`). */
+/** User preferences and per-(difficulty, word list) deck cursors (`ode-quiz-prefs`). */
 export interface QuizPrefsData {
   mode: QuizMode;
   diff: QuizDiff;
   roundSize: QuizRoundSize;
-  decks: Partial<Record<QuizDiff, DeckCursor>>;
+  /** Whether random rounds skip words marked `mastered` in the local wrong book. */
+  avoidMastered: boolean;
+  /** Optional single exam word-list filter (`null` = all words). */
+  tag: QuizExamTag | null;
+  decks: Partial<Record<QuizDeckKey, DeckCursor>>;
 }
 
 /** Deck cursor snapshot captured for an in-progress random session. */
@@ -206,6 +228,8 @@ export interface QuizSessionData {
   source: QuizSource;
   mode: QuizMode;
   diff: QuizDiff;
+  /** Exam word-list filter active for this random round (omitted when untagged or non-random). */
+  tag?: QuizExamTag;
   roundSize: QuizRoundSize;
   deck: QuizSessionDeck | null;
   questions: QuizSessionQuestion[];
@@ -275,6 +299,8 @@ export interface QuizSessionSummary {
   source: QuizSource;
   mode: QuizMode;
   diff: QuizDiff;
+  /** Exam word-list filter active for this random round (omitted when untagged or non-random). */
+  tag?: QuizExamTag;
   total: number;
   correct: number;
   durationMs: number;
