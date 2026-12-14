@@ -500,30 +500,34 @@ func TestLiveRecoverHalfFinishedSwap(t *testing.T) {
 }
 
 func TestLiveRecoverPartialOldTables(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		drop          string
-		words, quotes int64
-	}{
-		{"words without quotes", "daily_quotes_old", 1, 0},
-		{"quotes without senses", "word_senses_old", 0, 1},
-		{"quotes without words", "words_old", 0, 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, missing := range []string{"daily_quotes", "word_senses", "words"} {
+		t.Run(missing, func(t *testing.T) {
 			rw := liveWriter(t)
 			_, wordID, quoteID := livePrunedStaging(t, rw)
 			liveInsertEdition(t, liveConn(t, "RO", false), "2038-01-04", wordID, quoteID)
 			liveExec(t, rw, renameTables())
-			liveExec(t, rw, "DROP TABLE "+tc.drop)
-			if tc.words != 0 {
-				liveExec(t, rw, "ALTER TABLE words_old ADD COLUMN legacy_rank INT NOT NULL DEFAULT 0 AFTER word")
+			liveExec(t, rw, "ALTER TABLE words_old ADD COLUMN legacy_rank INT NOT NULL DEFAULT 0 AFTER word")
+			liveExec(t, rw, "RENAME TABLE "+missing+"_old TO "+missing+"_staging")
+			err := RecoverSwap(t.Context(), rw)
+			if err == nil || !strings.Contains(err.Error(), "daily_editions has a missing word or quote on 2038-01-04") {
+				t.Fatalf("RecoverSwap = %v, want unresolved edition", err)
 			}
+			liveWantInt(t, rw, 1, "SELECT version FROM dataset_meta")
+			liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM words WHERE id=?", wordID)
+			liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM word_senses WHERE word_id=?", wordID)
+			liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM daily_quotes WHERE id=?", quoteID)
+			liveWantInt(t, rw, 4, `SELECT COUNT(*) FROM information_schema.TABLES
+				WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN
+				('words_old','word_senses_old','examples_old','word_example_map_old','daily_quotes_old')`)
+
+			// Retry with the missing source restored and an unrelated backup absent.
+			liveExec(t, rw, "RENAME TABLE "+missing+"_staging TO "+missing+"_old")
+			liveExec(t, rw, "DROP TABLE examples_old")
 			if err := RecoverSwap(t.Context(), rw); err != nil {
 				t.Fatal(err)
 			}
-			liveWantInt(t, rw, tc.words, "SELECT COUNT(*) FROM words WHERE id=?", wordID)
-			liveWantInt(t, rw, tc.words, "SELECT COUNT(*) FROM word_senses WHERE word_id=?", wordID)
-			liveWantInt(t, rw, tc.quotes, "SELECT COUNT(*) FROM daily_quotes WHERE id=?", quoteID)
+			liveWantInt(t, rw, 1, "SELECT COUNT(*) FROM word_senses WHERE word_id=?", wordID)
+			liveVerify(t, rw, Summary{Version: 2, WordCount: 2, ExampleCount: 1, QuoteCount: 2})
 		})
 	}
 }

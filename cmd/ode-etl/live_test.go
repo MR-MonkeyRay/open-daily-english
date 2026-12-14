@@ -217,20 +217,26 @@ func TestLiveBootstrapRecoversUncommittedFirstSnapshot(t *testing.T) {
 	}
 	invoke()
 	// Model the first seed RENAME succeeding before dataset_meta committed.
-	for _, query := range []string{"DELETE FROM dataset_meta", "CREATE TABLE examples_old LIKE examples", "COMMIT"} {
-		if _, err := conn.ExecContext(t.Context(), query); err != nil {
-			t.Fatal(err)
+	for _, setup := range []string{"UPDATE dataset_meta SET version=0, etl_source_ts=NULL", "DELETE FROM dataset_meta"} {
+		for _, query := range []string{setup, "CREATE TABLE examples_old LIKE examples", "COMMIT"} {
+			if _, err := conn.ExecContext(t.Context(), query); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	invoke()
-	var result struct {
-		Bootstrap string `json:"bootstrap"`
-		Version   int    `json:"dataset_version"`
-		Pending   bool   `json:"upstream_pending"`
-	}
-	if err := json.Unmarshal(output.Bytes(), &result); err != nil || result.Bootstrap != "initialized" ||
-		result.Version != 1 || !result.Pending {
-		t.Fatalf("bootstrap result = %s, %v", &output, err)
+		invoke()
+		var result struct {
+			Bootstrap string `json:"bootstrap"`
+			Version   int    `json:"dataset_version"`
+			Pending   bool   `json:"upstream_pending"`
+		}
+		if err := json.Unmarshal(output.Bytes(), &result); err != nil || result.Bootstrap != "initialized" ||
+			result.Version != 1 || !result.Pending {
+			t.Fatalf("bootstrap after %s = %s, %v", setup, &output, err)
+		}
+		meta, err := publish.DatasetMeta(t.Context(), conn)
+		if err != nil || meta.SourceTag == nil || *meta.SourceTag != publish.UnconfirmedSourceTag {
+			t.Fatalf("metadata after %s = %+v, %v", setup, meta, err)
+		}
 	}
 }
 

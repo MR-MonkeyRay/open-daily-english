@@ -271,7 +271,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 发布中途报错或取消时，在持锁连接上用独立 `30s` 上下文执行 `ROLLBACK` 并 `DROP TABLE IF EXISTS` 清理五张 `_staging` 表，**绝不删除 `_old` 表**。
 
 - **换表前中断**：线上 live 表毫发无损；下次运行自动清理残留 `_staging` 重建。
-- **`RENAME` 后、刊期引用修复/元数据提交前崩溃**：新表已上线且 `_old` 保留；下次 `--bootstrap`、`--migrate-only` 或导入获取写锁后，`RecoverSwap` 从现存 `_old` 补齐缺失刊期引用，重算 live 行数、递增 `version` 并置空 `etl_fingerprint`（保留既有 `etl_source_ts`；若从未提交过元数据则记为 `recovery:unconfirmed` 以触发后台补做上游导入），提交后删除 `_old`。
+- **`RENAME` 后、刊期引用修复/元数据提交前崩溃**：新表已上线且 `_old` 保留。下次 `--bootstrap`、`--migrate-only` 或导入获取写锁后，从现存 `_old` 补齐缺失刊期引用。若仍有刊期缺少词条或名言，则回滚恢复事务、保留旧表和版本，须先修复缺失数据。引用完整时才重算行数、递增 `version`、置空 `etl_fingerprint` 并在提交后删除 `_old`。已有版本保留 `etl_source_ts`；缺少元数据或原版本为 `0` 时记为 `recovery:unconfirmed`，触发后台补做上游导入。
 - **元数据已提交、`_old` 删除前崩溃**：新版本已生效；下次写锁操作执行同一恢复清理流程（再递增一次版本并置空指纹，使后续导入重新计算指纹）；`--verify-only` 保持只读，不触发恢复。
 
 ### 7.2 发布后只读校验（`publish.Verify`）

@@ -244,12 +244,15 @@ func restoreEditions(ctx context.Context, tx *sql.Tx, words, quotes bool) error 
 		}
 	}
 	if quotes {
-		return restore("daily_quotes", `
+		if err := restore("daily_quotes", `
 			FROM (SELECT DISTINCT quote_id FROM daily_editions) d
 			JOIN daily_quotes_old prior ON prior.id = d.quote_id
-			LEFT JOIN daily_quotes q ON q.id = d.quote_id WHERE q.id IS NULL`)
+			LEFT JOIN daily_quotes q ON q.id = d.quote_id WHERE q.id IS NULL`); err != nil {
+			return err
+		}
 	}
-	return nil
+	// A partial set of old tables is safe to drop only if every edition resolves.
+	return verifyEditions(ctx, tx)
 }
 
 // UnconfirmedSourceTag marks a recovered first snapshot whose provenance
@@ -277,7 +280,9 @@ func RecoverSwap(ctx context.Context, conn *sql.Conn) error {
 		// last committed tag, but invalidate its fingerprint for the next run.
 		_, err = tx.ExecContext(ctx, `INSERT INTO dataset_meta
 			(id, version, word_count, example_count, quote_count, etl_source_ts)
-			VALUES (1, 1, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE version = version + 1,
+			VALUES (1, 1, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE
+				etl_source_ts = IF(version = 0, VALUES(etl_source_ts), etl_source_ts),
+				version = version + 1,
 				word_count = VALUES(word_count), example_count = VALUES(example_count),
 				quote_count = VALUES(quote_count), etl_fingerprint = NULL`,
 			summary.WordCount, summary.ExampleCount, summary.QuoteCount, UnconfirmedSourceTag)
