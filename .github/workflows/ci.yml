@@ -597,7 +597,6 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
           echo "Release ${ver}: prerelease=${is_prerelease}, tag=${tag_exists}, release=${release_exists}, api_image=${api_image_exists}, web_image=${web_image_exists}"
-          echo "tag_matches_head=$([[ "${tag_sha}" == "${head_sha}" ]] && echo true || echo false)" >> "${GITHUB_OUTPUT}"
 
           if [[ "${tag_exists}" == true && "${release_exists}" == true && "${api_image_exists}" == true && "${web_image_exists}" == true ]]; then
             echo "should_publish=false" >> "${GITHUB_OUTPUT}"
@@ -655,10 +654,9 @@ jobs:
 
       - name: Set up Docker Buildx
         if: >-
-          (steps.check.outputs.should_publish == 'true' &&
-           (steps.check.outputs.api_image_exists == 'false' || steps.check.outputs.web_image_exists == 'false')) ||
-          (steps.check.outputs.is_prerelease == 'false' &&
-           (steps.check.outputs.should_publish == 'true' || steps.check.outputs.tag_matches_head == 'true'))
+          steps.check.outputs.should_publish == 'true' &&
+          (steps.check.outputs.is_prerelease == 'false' ||
+           steps.check.outputs.api_image_exists == 'false' || steps.check.outputs.web_image_exists == 'false')
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # Reserve the source commit before pushing either version image so
@@ -709,9 +707,7 @@ jobs:
 
       - name: Promote both stable version images to latest
         id: promote
-        if: >-
-          steps.check.outputs.is_prerelease == 'false' &&
-          (steps.check.outputs.should_publish == 'true' || steps.check.outputs.tag_matches_head == 'true')
+        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.is_prerelease == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_EXISTS: ${{ steps.check.outputs.release_exists }}
@@ -719,9 +715,6 @@ jobs:
           IMAGE_NS: ${{ steps.check.outputs.image_ns }}
         run: |
           set -euo pipefail
-          # A historical retry may repair versioned artifacts but must not move
-          # latest backwards. A completed release may reconcile its floating tags
-          # only while it is the latest stable GitHub Release.
           stable=""
           if ! result="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name 2>&1)"; then
             case "${result}" in
@@ -735,28 +728,9 @@ jobs:
             echo "Leaving latest unchanged; ${VERSION} is not the latest stable release."
             exit 0
           fi
-          if [[ "${stable}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
-             [[ "${stable}" != "${VERSION}" && "$(printf '%s\n' "${stable}" "${VERSION}" | sort -V | tail -n1)" == "${stable}" ]]; then
-            echo "historical=true" >> "${GITHUB_OUTPUT}"
-            echo "Leaving latest unchanged; ${stable} is newer than ${VERSION}."
-            exit 0
-          fi
-
-          api="ghcr.io/${IMAGE_NS}/api-server"
-          web="ghcr.io/${IMAGE_NS}/web-gateway"
           source build/release-image.sh
-          # Resolve both manifests before moving either latest tag. The two
-          # repositories still require separate, retryable tag updates.
-          api_digest="$(docker buildx imagetools inspect "${api}:${VERSION}" --format '{{.Manifest.Digest}}')"
-          web_digest="$(docker buildx imagetools inspect "${web}:${VERSION}" --format '{{.Manifest.Digest}}')"
-          api_latest="$(image_digest "${api}:latest")"
-          web_latest="$(image_digest "${web}:latest")"
-          if [[ "${api_latest}" != "${api_digest}" ]]; then
-            docker buildx imagetools create --tag "${api}:latest" "${api}@${api_digest}"
-          fi
-          if [[ "${web_latest}" != "${web_digest}" ]]; then
-            docker buildx imagetools create --tag "${web}:latest" "${web}@${web_digest}"
-          fi
+          promote_stable_images "${VERSION}" "${stable}" \
+            "ghcr.io/${IMAGE_NS}/api-server" "ghcr.io/${IMAGE_NS}/web-gateway"
 
       # Publish the release last, so retries after a partial stable promotion
       # still run the promotion step without rebuilding either version image.
