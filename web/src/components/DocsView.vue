@@ -785,6 +785,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       {name: 'seed', type: 'string (32 hex)', defaultVal: '—', descKey: 'docs.p.quizSeed', required: true},
       {name: 'revision', type: 'q1.<1–20 digits>', defaultVal: '—', descKey: 'docs.p.quizRevision'},
       {name: 'diff', type: 'int 0–5', defaultVal: '0', descKey: 'docs.p.quizDiff'},
+      {name: 'tag', type: 'string (exam CSV)', defaultVal: '—', descKey: 'docs.p.quizTag'},
       {name: 'offset', type: 'int 0–2147483647', defaultVal: '0', descKey: 'docs.p.quizOffset'},
       {name: 'count', type: 'int 1–10', defaultVal: '10', descKey: 'docs.p.quizCount'},
       {name: 'word', type: 'string[] (1–5)', defaultVal: '—', descKey: 'docs.p.quizWord'},
@@ -792,14 +793,14 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     ],
     commonParams: [],
     requestTemplate: (base) =>
-      `# Random mode: scan 3 candidates (JSON only)\ncurl -sS "${base}/api/v1/quiz.json?seed=0123456789abcdef0123456789abcdef&count=3"\n\n# Review mode: exact verbatim headwords\ncurl -sS -G "${base}/api/v1/quiz" \\\n  --data-urlencode "seed=0123456789abcdef0123456789abcdef" \\\n  --data-urlencode "word=harbor" \\\n  --data-urlencode "word=reluctant"`,
+      `# Random mode: filter by difficulty & exam word lists (JSON only)\ncurl -sS "${base}/api/v1/quiz.json?seed=0123456789abcdef0123456789abcdef&diff=3&tag=cet4,cet6&count=3"\n\n# Review mode: exact verbatim headwords\ncurl -sS -G "${base}/api/v1/quiz" \\\n  --data-urlencode "seed=0123456789abcdef0123456789abcdef" \\\n  --data-urlencode "word=harbor" \\\n  --data-urlencode "word=reluctant"`,
     requestExamples: {
       curl: (base) =>
-        `# Random mode: scan 3 candidates (JSON only)\ncurl -sS "${base}/api/v1/quiz.json?seed=0123456789abcdef0123456789abcdef&count=3"\n\n# Review mode: exact verbatim headwords\ncurl -sS -G "${base}/api/v1/quiz" \\\n  --data-urlencode "seed=0123456789abcdef0123456789abcdef" \\\n  --data-urlencode "word=harbor" \\\n  --data-urlencode "word=reluctant"`,
+        `# Random mode: filter by difficulty & exam word lists (JSON only)\ncurl -sS "${base}/api/v1/quiz.json?seed=0123456789abcdef0123456789abcdef&diff=3&tag=cet4,cet6&count=3"\n\n# Review mode: exact verbatim headwords\ncurl -sS -G "${base}/api/v1/quiz" \\\n  --data-urlencode "seed=0123456789abcdef0123456789abcdef" \\\n  --data-urlencode "word=harbor" \\\n  --data-urlencode "word=reluctant"`,
       fetch: (base) =>
-        `// Random mode (JSON only)\nconst randomRes = await fetch(\n  '${base}/api/v1/quiz?seed=0123456789abcdef0123456789abcdef&diff=3&count=3',\n  { headers: { Accept: 'application/json' } },\n);\nconst randomData = await randomRes.json();\n\n// Review mode (two verbatim word= params)\nconst params = new URLSearchParams({ seed: '0123456789abcdef0123456789abcdef' });\nparams.append('word', 'harbor');\nparams.append('word', 'reluctant');\nconst reviewRes = await fetch('${base}/api/v1/quiz?' + params, {\n  headers: { Accept: 'application/json' },\n});\nconst reviewData = await reviewRes.json();`,
+        `// Random mode (JSON only, filtered by exam word lists)\nconst randomRes = await fetch(\n  '${base}/api/v1/quiz?seed=0123456789abcdef0123456789abcdef&diff=3&tag=cet4,cet6&count=3',\n  { headers: { Accept: 'application/json' } },\n);\nconst randomData = await randomRes.json();\n\n// Review mode (two verbatim word= params)\nconst params = new URLSearchParams({ seed: '0123456789abcdef0123456789abcdef' });\nparams.append('word', 'harbor');\nparams.append('word', 'reluctant');\nconst reviewRes = await fetch('${base}/api/v1/quiz?' + params, {\n  headers: { Accept: 'application/json' },\n});\nconst reviewData = await reviewRes.json();`,
       python: (base) =>
-        `import json, urllib.parse, urllib.request\n\n# Random mode (JSON only)\nwith urllib.request.urlopen(\n    '${base}/api/v1/quiz.json?seed=0123456789abcdef0123456789abcdef&diff=3&count=3'\n) as r:\n    random_data = json.load(r)\n\n# Review mode (two verbatim word= params)\nqs = urllib.parse.urlencode([\n    ('seed', '0123456789abcdef0123456789abcdef'),\n    ('word', 'harbor'),\n    ('word', 'reluctant'),\n])\nwith urllib.request.urlopen(f'${base}/api/v1/quiz?{qs}') as r:\n    review_data = json.load(r)`,
+        `import json, urllib.parse, urllib.request\n\n# Random mode (JSON only, filtered by exam word lists)\nwith urllib.request.urlopen(\n    '${base}/api/v1/quiz.json?seed=0123456789abcdef0123456789abcdef&diff=3&tag=cet4,cet6&count=3'\n) as r:\n    random_data = json.load(r)\n\n# Review mode (two verbatim word= params)\nqs = urllib.parse.urlencode([\n    ('seed', '0123456789abcdef0123456789abcdef'),\n    ('word', 'harbor'),\n    ('word', 'reluctant'),\n])\nwith urllib.request.urlopen(f'${base}/api/v1/quiz?{qs}') as r:\n    review_data = json.load(r)`,
     },
     responseJson: `{
   "data": {

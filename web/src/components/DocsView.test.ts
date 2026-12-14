@@ -211,17 +211,23 @@ describe('DocsView.vue', () => {
     await quizCard.find('.endpoint-card-trigger').trigger('click');
     await flushPromises();
 
-    // All 7 parameters from docs/api.md §4.11 are documented and format is JSON only.
+    // All 8 parameters from docs/api.md §4.11 are documented and format is JSON only.
     const paramNames = quizCard.findAll('.param-code').map((el) => el.text());
-    expect(paramNames).toEqual(['seed', 'revision', 'diff', 'offset', 'count', 'word', 'format']);
+    expect(paramNames).toEqual(['seed', 'revision', 'diff', 'tag', 'offset', 'count', 'word', 'format']);
     expect(quizCard.find('.common-params-details').exists()).toBe(false);
     expect(quizCard.text()).toContain('no-store');
     expect(quizCard.text()).toContain('localStorage');
     expect(quizCard.text()).toContain('/api/v1/stats');
+    expect(quizCard.text()).toContain('8 个参数');
+    expect(quizCard.text()).toContain('zk,gk,cet4,cet6,ky,kaoyan,ielts,toefl,gre');
+    expect(quizCard.text()).toContain('400 Invalid Query Parameter');
+    expect(quizCard.text()).toContain('听音选义');
+    expect(quizCard.text()).toContain('跳过已掌握错词');
 
-    // Request tab provides JSON-only examples for both modes (random + review with two word=) in cURL, Fetch, and Python.
+    // Request tab provides JSON-only examples for both modes (random with diff/tag + review with two word=) in cURL, Fetch, and Python.
     const assertJsonOnlyBothModes = (sampleText: string) => {
       expect(sampleText).toContain('/api/v1/quiz');
+      expect(sampleText).toContain('diff=3&tag=cet4,cet6&count=3');
       expect(sampleText).toContain('harbor');
       expect(sampleText).toContain('reluctant');
       expect(sampleText).not.toMatch(/\.(md|yaml|yml|csv|svg|txt|xml|js)\b/);
@@ -280,8 +286,13 @@ describe('DocsView.vue', () => {
 
     setLocale('en');
     await flushPromises();
+    expect(quizCard.text()).toContain('8 params');
     expect(quizCard.text()).toContain('JSON only');
     expect(quizCard.text()).toContain('localStorage');
+    expect(quizCard.text()).toContain('Exam word-list codes zk,gk,cet4,cet6,ky,kaoyan,ielts,toefl,gre');
+    expect(quizCard.text()).toContain('Listening');
+    expect(quizCard.text()).toContain('Skip mastered words');
+    expect(quizCard.text()).toContain('Replace all');
     expect(row409!.text()).toContain('Quiz Revision Changed');
     expect(row409!.text()).toContain('restart the deck with a new seed from offset=0 and no revision');
     expect(row409!.text()).toContain('resend the same words without revision');
