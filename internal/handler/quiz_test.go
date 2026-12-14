@@ -37,6 +37,10 @@ func quizFixture() (*memStore, *sampler.Snapshot) {
 	st := newMemStore()
 	st.words = make(map[uint32]lexicon.Word)
 	labels := []string{"港口", "果园", "草地", "走廊", "河流", "山脉", "森林", "海洋", "城市", "村庄", "湖泊", "公路", "隧道"}
+	tags := map[uint32][]string{
+		1: {"ky"}, 2: {"kaoyan"}, 3: {"ky", "kaoyan", "cet4"}, 4: {"cet6"},
+		101: {"cet4", "toefl"}, 102: {"cet4"},
+	}
 	entries := make([]sampler.WordEntry, 0, len(labels)+3)
 	add := func(id uint32, headword, label, cefr string, core bool) {
 		word := lexicon.Word{
@@ -50,7 +54,7 @@ func quizFixture() (*memStore, *sampler.Snapshot) {
 			word.Senses = append([]lexicon.Sense{{POS: "v", EN: "no Chinese label"}}, word.Senses...)
 		}
 		st.words[id] = word
-		entries = append(entries, sampler.WordEntry{ID: id, Headword: headword, CEFR: cefr, POSMask: 1, DailyEligible: core})
+		entries = append(entries, sampler.WordEntry{ID: id, Headword: headword, CEFR: cefr, POSMask: 1, DailyEligible: core, Tags: tags[id]})
 	}
 	for i, label := range labels {
 		add(uint32(i+1), fmt.Sprintf("word-%02d", i+1), label, "B1", true)
@@ -205,6 +209,12 @@ func TestQuizParameterValidation(t *testing.T) {
 		{"diff negative", "diff=-1", "Invalid Diff Parameter", false},
 		{"diff too large", "diff=6", "Invalid Diff Parameter", false},
 		{"diff overflows", "diff=9999999999999999999999", "Invalid Diff Parameter", false},
+		{"tag empty", "tag=", invalid, false},
+		{"tag blank", "tag=++", invalid, false},
+		{"tag comma only", "tag=,+,", invalid, false},
+		{"tag not an exam", "tag=ngsl", invalid, false},
+		{"tag unknown among valid", "tag=cet4,unknown", invalid, false},
+		{"review with tag", "word=May&tag=gre", invalid, false},
 		{"count empty", "count=", invalid, false},
 		{"count not integer", "count=two", invalid, false},
 		{"count too small", "count=0", "Invalid Count Parameter", false},
@@ -237,7 +247,7 @@ func TestQuizParameterValidation(t *testing.T) {
 	}
 	st, snap := quizFixture()
 	mux := quizMux(st, snap)
-	for _, param := range []string{"diff=3", "offset=0", "count=3", "revision=q1.42", "format=json"} {
+	for _, param := range []string{"diff=3", "tag=cet4", "offset=0", "count=3", "revision=q1.42", "format=json"} {
 		t.Run("repeated "+param, func(t *testing.T) {
 			checkQuizProblem(t, get(mux, quizURL+"&"+param+"&"+param), 400, invalid)
 		})
@@ -366,14 +376,17 @@ func TestQuizRevisionAndReadErrors(t *testing.T) {
 		calls               int32
 	}{
 		{name: "random stale", suffix: "&offset=1&revision=q1.41", title: "Quiz Revision Changed", status: 409},
+		{name: "tagged stale", suffix: "&tag=cet4&offset=1&revision=q1.41", title: "Quiz Revision Changed", status: 409},
 		{name: "review stale", suffix: "&word=" + private + "&revision=q1.41", title: "Quiz Revision Changed", status: 409},
 		{name: "leading zero", suffix: "&revision=q1.042", title: "Quiz Revision Changed", status: 409},
 		{name: "uint64 overflow", suffix: "&revision=q1.18446744073709551616", title: "Quiz Revision Changed", status: 409},
 		{name: "version mismatch", title: "Dataset Not Ready", status: 503, readErr: quiz.ErrSnapshotMismatch, calls: 1},
+		{name: "empty tag deck version mismatch", suffix: "&tag=toefl", title: "Dataset Not Ready", status: 503, readErr: quiz.ErrSnapshotMismatch, calls: 1},
 		{name: "1412 wrapped as mismatch", suffix: "&word=word-01", title: "Dataset Not Ready", status: 503,
 			fetchErr: fmt.Errorf("%w: Error 1412: table definition changed", quiz.ErrSnapshotMismatch), calls: 1},
 		{name: "resolve error", suffix: "&word=" + private, title: "Word Query Error", status: 500, lookupErr: cause, calls: 1, category: "other"},
 		{name: "hydrate error", title: "Word Query Error", status: 500, fetchErr: cause, calls: 1, category: "other"},
+		{name: "tagged hydrate error", suffix: "&tag=cet4,cet6", title: "Word Query Error", status: 500, fetchErr: cause, calls: 1, category: "other"},
 		{name: "begin error", title: "Word Query Error", status: 500, readErr: fmt.Errorf("begin: %w", cause), calls: 1, category: "other"},
 		{name: "deadline", title: "Word Query Error", status: 500, readErr: fmt.Errorf("%s: %w", private, context.DeadlineExceeded), calls: 1, category: "timeout"},
 		{name: "canceled", title: "Word Query Error", status: 500, readErr: context.Canceled, calls: 1, category: "canceled"},
@@ -389,7 +402,7 @@ func TestQuizRevisionAndReadErrors(t *testing.T) {
 			if st.storeCalls.Load() != tc.calls {
 				t.Errorf("store calls = %d, want %d", st.storeCalls.Load(), tc.calls)
 			}
-			for _, value := range []string{private, quizSeed, "seed=", "word=", context.Canceled.Error(), `"questions"`} {
+			for _, value := range []string{private, quizSeed, "seed=", "word=", "tag=", "cet4,cet6", context.Canceled.Error(), `"questions"`} {
 				if strings.Contains(rec.Body.String(), value) || strings.Contains(logs.String(), value) {
 					t.Errorf("error leaked %q or produced a partial page", value)
 				}
@@ -459,6 +472,61 @@ func TestQuizRandomPagination(t *testing.T) {
 	if end.Data.Questions == nil || len(end.Data.Questions) != 0 || end.Data.Page.NextOffset != nil ||
 		end.Data.Page.Skipped != 0 || end.Data.Page.CandidateTotal != 13 || end.Data.Page.Offset != 2147483647 {
 		t.Errorf("exhausted page = %+v", end.Data)
+	}
+}
+
+func TestQuizExamTags(t *testing.T) {
+	st, snap := quizFixture()
+	mux := quizMux(st, snap)
+	read := func(tags string) quiz.RandomData {
+		t.Helper()
+		return quizBody[quiz.RandomData](t, st, get(mux, quizURL+"&diff=3&tag="+url.QueryEscape(tags))).Data
+	}
+	ky := read("ky")
+	ids := quizPromptIDs(ky.Questions)
+	slices.Sort(ids)
+	if !slices.Equal(ids, []uint32{1, 2, 3}) || ky.Page != (quiz.Page{CandidateTotal: 3}) {
+		t.Fatalf("ky: got prompts %v and page %+v, want both spellings once each and their overlap once", ids, ky.Page)
+	}
+	for _, tags := range []string{"kaoyan", " KY,kaoyan, ky ,"} {
+		if diff := cmp.Diff(ky, read(tags)); diff != "" {
+			t.Errorf("tag=%q changed the alias deck (-ky +got):\n%s", tags, diff)
+		}
+	}
+	// Only one tier-3 core prompt matches. Its three distractors must come
+	// from outside the selected list; quizBody checks all four options.
+	one := read(" CET4 ,cet4")
+	if !slices.Equal(quizPromptIDs(one.Questions), []uint32{3}) || one.Page != (quiz.Page{CandidateTotal: 1}) {
+		t.Errorf("cet4: got prompts %v and page %+v, want only prompt 3", quizPromptIDs(one.Questions), one.Page)
+	}
+	all := read("zk,gk,cet4,cet6,ky,kaoyan,ielts,toefl,gre")
+	ids = quizPromptIDs(all.Questions)
+	slices.Sort(ids)
+	if !slices.Equal(ids, []uint32{1, 2, 3, 4}) || all.Page != (quiz.Page{CandidateTotal: 4}) {
+		t.Errorf("all tags: got prompts %v and page %+v, want the union of the exam lists", ids, all.Page)
+	}
+	if diff := cmp.Diff(all, read("gre,toefl,ielts,kaoyan,ky,cet6,cet4,gk,zk")); diff != "" {
+		t.Errorf("reversed tag order changed the deck (-first +reversed):\n%s", diff)
+	}
+	empty := read("toefl")
+	if len(empty.Questions) != 0 || empty.Page != (quiz.Page{}) {
+		t.Errorf("no matching core words: got %+v, want an empty exhausted page", empty)
+	}
+}
+
+func TestQuizTaggedSkippedPage(t *testing.T) {
+	st, snap := quizFixture()
+	mux := quizMux(st, snap)
+	st.quizMissingIDs[3], st.quizMissingIDs[4] = true, true
+	const target = quizURL + "&diff=3&count=1"
+	first := quizBody[quiz.RandomData](t, st, get(mux, target+"&tag=cet4,cet6")).Data
+	if len(first.Questions) != 0 || first.Page.CandidateTotal != 2 || first.Page.Skipped != 1 ||
+		first.Page.NextOffset == nil || *first.Page.NextOffset != 1 {
+		t.Fatalf("first skipped page = %+v, want one more candidate", first)
+	}
+	last := quizBody[quiz.RandomData](t, st, get(mux, target+"&tag=cet6,cet4&offset=1&revision=q1.42")).Data
+	if len(last.Questions) != 0 || last.Page != (quiz.Page{Offset: 1, CandidateTotal: 2, Skipped: 1}) {
+		t.Errorf("last skipped page = %+v, want exhausted after two candidates", last)
 	}
 }
 
@@ -622,6 +690,7 @@ func TestQuizDoesNotChangePublicStats(t *testing.T) {
 	before := get(mux, statsPath)
 	statsResult(t, before)
 	quizBody[quiz.RandomData](t, st, get(mux, quizURL))
+	quizBody[quiz.RandomData](t, st, get(mux, quizURL+"&tag=ky,cet4"))
 	quizBody[quiz.ReviewData](t, st, get(mux, quizURL+"&word=word-01"))
 	after := get(mux, statsPath)
 	statsResult(t, after)
@@ -691,6 +760,7 @@ func TestQuizUsesCapturedSnapshotAndHydratesOneBatch(t *testing.T) {
 		commitErr error
 	}{
 		{"&diff=3", 0, nil},
+		{"&diff=3&tag=ky,cet6", 0, nil},
 		{"&word=word-01&word=word-02", 1, nil},
 		{"&count=2", 0, errors.New("commit failed")},
 		{"&word=word-02", 1, errors.New("commit failed")},

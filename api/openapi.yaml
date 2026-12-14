@@ -515,8 +515,11 @@ paths:
         requests are excluded from the public `/api/v1/stats` usage counters.
 
 
-        Random mode (no `word`): candidates of the requested difficulty are
-        permuted deterministically by `seed`, `diff` and `revision`. Each page
+        Random mode (no `word`): core prompts are filtered by difficulty and
+        exam list before the deterministic shuffle. Keep `seed`, `diff`, `tag`
+        and `revision` fixed across pages. Nonmatches do not consume the scan
+        budget. With no matches, the response is 200 with `questions: []`,
+        `candidate_total: 0`, `skipped: 0` and `next_offset: null`. Each page
         scans at most `count` candidates starting at `offset` and
         `page.next_offset` advances by the number actually scanned, so pages of
         one deck do not repeat a prompt word while the snapshot is unchanged.
@@ -565,6 +568,20 @@ paths:
             minimum: 0
             maximum: 5
             default: 0
+        - name: tag
+          in: query
+          description: >
+            Random mode only. Supply one comma-separated list of exam codes:
+            `zk`, `gk`, `cet4`, `cet6`, `ky`, `kaoyan`, `ielts`, `toefl`, `gre`.
+            Codes are trimmed, lowercased and deduplicated. A prompt may match
+            any listed code; either `ky` or `kaoyan` matches both spellings.
+            Omit to allow all exam lists and untagged words. Distractors still
+            come from the entire core pool in the prompt's tier. An empty
+            list, unknown code, repeated parameter or combination with `word`
+            returns 400 Invalid Query Parameter.
+          schema:
+            type: string
+            example: cet4,cet6
         - name: offset
           in: query
           description: >
@@ -600,7 +617,7 @@ paths:
           description: >
             Review mode. Repeat the parameter for each verbatim headword (1–5
             distinct values, each 1–128 Unicode code points). Cannot be combined
-            with `diff`, `offset` or `count`.
+            with `diff`, `tag`, `offset` or `count`.
           style: form
           explode: true
           schema:
@@ -649,7 +666,7 @@ paths:
           $ref: '#/components/responses/ProblemResponse'
           description: >
             Invalid Query Parameter (unknown or repeated parameter, malformed
-            seed/offset/revision/word, mixed random and review parameters, or
+            seed/tag/offset/revision/word, mixed random and review parameters, or
             missing seed or revision), Invalid Diff Parameter, Invalid Count
             Parameter, or Unsupported Format.
         '405':
@@ -1455,11 +1472,11 @@ components:
         candidate_total:
           type: integer
           minimum: 0
-          description: Candidates in the deck before ambiguity filtering (not a promised question count).
+          description: Core candidates after difficulty and exam list filtering, before question assembly.
         skipped:
           type: integer
           minimum: 0
-          description: Candidates scanned on this page that did not yield a question (0 on an exhausted page).
+          description: Candidates scanned on this page that did not yield a question (0 if no candidates were scanned).
 
     QuizUnavailable:
       type: object

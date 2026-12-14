@@ -514,14 +514,17 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 | `seed` | `string` | **必填** | 客户端生成的 32 位小写十六进制字符串（128 位）；随机和复习模式都使用它重放题目或选项顺序。 |
 | `revision` | `string` | 不传 | `q1.` 后接 1–20 个十进制数字。续页时必须原样传回 `meta.revision`；不匹配返回 `409 Quiz Revision Changed`。 |
 | `diff` | `int` | `0` | 仅随机模式。难度 `0–5`（`0` 混合；`A1=1, A2=2, B1=3, B2=4, C1/C2=5`；无可识别 CEFR 时，柯林斯 `≥4→2`、`3→3`、其余 `4`）。整数越界返回 `400 Invalid Diff Parameter`。 |
+| `tag` | `string` | 不过滤 | 仅随机模式。考试词表代码 `zk,gk,cet4,cet6,ky,kaoyan,ielts,toefl,gre`，多个用逗号分隔，命中任一即可。忽略大小写和各项首尾空白，重复项去重；`ky` 和 `kaoyan` 均匹配两种写法。空值、仅含逗号或空白、含未知代码或重复传参均返回 `400 Invalid Query Parameter`。 |
 | `offset` | `int` | `0` | 仅随机模式。候选扫描位置 `0–2147483647`，不是已返回题数；大于 `0` 时必须传 `revision`。 |
 | `count` | `int` | `10` | 仅随机模式。本页最多扫描 `1–10` 个候选；整数越界返回 `400 Invalid Count Parameter`。 |
-| `word` | `string[]` | 不传（随机模式） | 复习模式，每个词头传一个 `word=`，共 `1–5` 个互不相同的原样词头，每个 `1–128` 个 Unicode 码点。不能与 `diff`、`offset` 或 `count` 同传。 |
+| `word` | `string[]` | 不传（随机模式） | 复习模式，每个词头传一个 `word=`，共 `1–5` 个互不相同的原样词头，每个 `1–128` 个 Unicode 码点。不能与 `diff`、`tag`、`offset` 或 `count` 同传。 |
 | `format` | `string` | `json` | 显式传入时只能是 `json`；其他值或不支持的路径后缀返回 `400 Unsupported Format`。 |
 
 除 `word` 外，每个参数最多出现一次。未知参数（含 `pool`、`include`、`ipa_variant`）、缺少必填值、参数格式错误或混用两种模式均返回 `400 Invalid Query Parameter`（不支持的显式格式除外）。没有显式格式且 `Accept` 不接受 JSON 时返回 `406 Not Acceptable`。
 
-- **随机模式（无 `word`）**：首次请求用 `offset=0`；后续固定 `seed`、`diff`，原样带上 `meta.revision` 和上页的 `next_offset`。`count` 可以调整，不改变候选顺序。`data.page.candidate_total` 是组题前的候选总数；`skipped` 是本页已扫描但没能组题的候选数（如回表缺行或没有足够的合格干扰项）。`next_offset` 是本页 `offset` 加上实际扫描数，**即使 `questions: []` 也可能有下一页**；只有 `next_offset: null` 才表示耗尽。传入的 `offset` 已达或超过候选总数时，返回空页、`skipped: 0` 与 `next_offset: null`。
+- **随机模式（无 `word`）**：先按 `diff` 和 `tag` 筛选核心词，再打乱候选顺序。`tag` 只限制题干，干扰项仍从同难度档的全部核心词中抽取。首次请求用 `offset=0`；续页时固定 `seed`、`diff` 和 `tag`，原样带上 `meta.revision` 和上页的 `next_offset`。`count` 可以调整，不改变候选顺序。
+  - `data.page.candidate_total` 是筛选后、组题前的候选总数。未命中的词不占扫描名额；`skipped` 只统计本页已扫描但没能组题的候选（如回表缺行或没有足够的合格干扰项）。
+  - `next_offset` 是本页 `offset` 加上实际扫描数，**即使 `questions: []` 也可能有下一页**；只有 `next_offset: null` 才表示耗尽。无匹配词（`candidate_total: 0`）或 `offset` 已达或超过候选总数时，返回 `200 OK`、`questions: []`、`skipped: 0` 与 `next_offset: null`。
 - **复习模式（有 `word`）**：只按原样词头精确匹配，区分大小写，不回退到 `sw`。`data.questions` 与 `data.unavailable` 各自保留输入顺序；全部不可用时也返回 `200 OK` 和 `questions: []`。`unavailable[].reason` 为 `word_not_found`（未精确匹配）、`not_in_core`（不在核心池）或 `not_enough_options`（回表缺行、没有可用中文标签或凑不齐合格选项）。
 - **版本冲突与重试**：`revision` 与请求捕获的快照版本按字符串比较。收到 `409 Quiz Revision Changed` 后，随机模式用新 `seed` 从 `offset=0` 开始牌组，不传旧 `revision`；复习模式保留原词头批次并去掉 `revision` 重试。回表会在同一只读事务内核对版本；快照未就绪、事务内版本缺失、为 `0` 或不匹配，或读取遇到语料表定义变化时返回 `503 Dataset Not Ready`，短暂退避后重试同一请求。其他查询失败返回 `500 Word Query Error`，不返回半页。
 - **轻量一致性边界**：ETL 先原子换表，再提交新版本。两步之间的短暂窗口（通常亚秒级）可能出现版本数字未变、语料已变的 `200` 响应。无重复只保证在同一固定候选快照内；客户端可按原样词头为本轮再做一次去重。
@@ -531,6 +534,9 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 ```bash
 # 随机：从混合难度牌组扫描首批 3 个候选
 curl -fsS 'http://localhost:10620/api/v1/quiz.json?seed=0123456789abcdef0123456789abcdef&count=3'
+
+# 随机：从难度 3 的四级或六级核心词中出题
+curl -fsS 'http://localhost:10620/api/v1/quiz?seed=0123456789abcdef0123456789abcdef&diff=3&tag=cet4,cet6&count=3'
 
 # 复习：按所传的原样词头出题
 curl -fsS -G 'http://localhost:10620/api/v1/quiz' \
