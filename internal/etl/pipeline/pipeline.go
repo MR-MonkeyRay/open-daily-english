@@ -96,12 +96,12 @@ func (r Runner) Run(ctx context.Context, cfg config.Config, opts Options) (any, 
 		if opts.PendingOnly {
 			// A short locked probe avoids downloads after a peer has finished.
 			// Close that session before doing any network or file work.
-			meta, err := probePending(ctx, cfg, opts)
+			result, err := probePending(ctx, cfg, opts, mode)
 			if err != nil {
 				return nil, err
 			}
-			if !upstreamPending(meta, mode) {
-				return standDown(ctx, meta), nil
+			if result.Skipped {
+				return result, nil
 			}
 		}
 		var err error
@@ -145,12 +145,12 @@ func (r Runner) Run(ctx context.Context, cfg config.Config, opts Options) (any, 
 	defer release()
 	if opts.PendingOnly {
 		// A peer may have completed while we were preparing input.
-		meta, err := publish.DatasetMeta(ctx, conn)
+		result, err := checkPending(ctx, conn, mode, cfg.ETL.VerifyAfterImport)
 		if err != nil {
 			return nil, err
 		}
-		if !upstreamPending(meta, mode) {
-			return standDown(ctx, meta), nil
+		if result.Skipped {
+			return result, nil
 		}
 	}
 
@@ -201,28 +201,38 @@ func lockAndRecover(ctx context.Context, conn *sql.Conn, cfg config.Config, opts
 	return release, nil
 }
 
-func probePending(ctx context.Context, cfg config.Config, opts Options) (publish.Meta, error) {
+func probePending(ctx context.Context, cfg config.Config, opts Options, mode string) (skippedResult, error) {
 	db, err := publish.Open(cfg.Database)
 	if err != nil {
-		return publish.Meta{}, err
+		return skippedResult{}, err
 	}
 	defer func() { _ = db.Close() }()
 	conn, err := publish.Connect(ctx, db)
 	if err != nil {
-		return publish.Meta{}, err
+		return skippedResult{}, err
 	}
 	defer func() { _ = conn.Close() }()
 	release, err := lockAndRecover(ctx, conn, cfg, opts)
 	if err != nil {
-		return publish.Meta{}, err
+		return skippedResult{}, err
 	}
 	defer release()
-	return publish.DatasetMeta(ctx, conn)
+	return checkPending(ctx, conn, mode, cfg.ETL.VerifyAfterImport)
 }
 
-func standDown(ctx context.Context, meta publish.Meta) skippedResult {
+func checkPending(ctx context.Context, conn *sql.Conn, mode string, verify bool) (skippedResult, error) {
+	meta, err := publish.DatasetMeta(ctx, conn)
+	if err != nil || upstreamPending(meta, mode) {
+		return skippedResult{}, err
+	}
+	// The source tag commits before verification, so it cannot prove a prior attempt passed.
+	if verify && meta.SourceTag != nil && (*meta.SourceTag == "mode:"+config.ModeFull || *meta.SourceTag == "mode:"+config.ModeIncremental) {
+		if err := verifyAfter(ctx, conn, "Post-import"); err != nil {
+			return skippedResult{}, err
+		}
+	}
 	slog.InfoContext(ctx, "Background upstream import no longer pending")
-	return skipped(meta.Summary)
+	return skipped(meta.Summary), nil
 }
 
 const bootstrapTag = "bootstrap:seed"

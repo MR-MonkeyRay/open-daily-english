@@ -59,7 +59,7 @@ etl:
 #   --bootstrap                  启动引导：先执行建表、迁移及换表恢复，数据版本为 0 时导入种子并返回是否待同步上游
 #   --verify-only                仅只读校验已发布数据
 #   --migrate-only               应用建表、迁移及换表恢复后退出
-#   --pending-only               仅用于导入：目标模式非 seed 且仍待同步上游（bootstrap:seed 或 recovery:unconfirmed）时才执行
+#   --pending-only               非 seed 模式下仅在待同步时导入；已完成的上游发布按 verify_after_import 设置复查
 #   --force                      普通导入时即使输入指纹未变也强制重新发布
 #   --allow-shrink               允许 full 模式裁掉超过现有表行数 50% 的词条或例句
 #   --lock-timeout SECONDS       等待 ETL 数据库锁的秒数；默认 0 表示立即失败

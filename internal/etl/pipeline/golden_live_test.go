@@ -92,6 +92,51 @@ func TestLivePendingOnlyImportsOnce(t *testing.T) {
 	}
 }
 
+func TestLivePendingOnlyRetriesVerification(t *testing.T) {
+	cfg := goldenLiveConfig(t)
+	goldenResetDatabase(t, cfg)
+	runner := goldenFixtureRunner(goldenFixtureDir)
+	opts := Options{Mode: config.ModeIncremental, PendingOnly: true}
+	if _, err := runner.Run(t.Context(), cfg, Options{Command: Bootstrap, Mode: opts.Mode}); err != nil {
+		t.Fatal(err)
+	}
+	// Incremental imports retain legacy examples that are absent from the inputs.
+	_, conn := goldenDB(t, cfg)
+	if _, err := conn.ExecContext(t.Context(), `INSERT INTO examples
+		(source_key, en_text, zh_text, word_count, source, attribution, license)
+		VALUES ('legacy', 'A legacy example sentence.', '旧例句。', 4, 'legacy', 'legacy', '')`); err != nil {
+		t.Fatal(err)
+	}
+	goldenCommit(t, conn)
+	wantFailure := func() {
+		t.Helper()
+		got, err := runner.Run(t.Context(), cfg, opts)
+		var failure *publish.VerificationError
+		if got != nil || !errors.As(err, &failure) || !strings.Contains(err.Error(), "examples contains rows missing attribution/license") {
+			t.Fatalf("pending import = %+v, %v; want failed example verification", got, err)
+		}
+	}
+	wantFailure()
+	runner.Fetch = func(context.Context, string, source.FetchOptions) ([]source.FetchResult, error) {
+		return nil, errors.New("unexpected fetch after committed import")
+	}
+	wantFailure()
+	cfg.ETL.VerifyAfterImport = false
+	got, err := runner.Run(t.Context(), cfg, opts)
+	if result, ok := got.(skippedResult); err != nil || !ok || !result.Skipped || result.DatasetVersion != 2 {
+		t.Fatalf("verification disabled = %+v, %v", got, err)
+	}
+	if _, err := conn.ExecContext(t.Context(), `UPDATE examples SET license='CC0-1.0' WHERE source_key='legacy'`); err != nil {
+		t.Fatal(err)
+	}
+	goldenCommit(t, conn)
+	cfg.ETL.VerifyAfterImport = true
+	got, err = runner.Run(t.Context(), cfg, opts)
+	if result, ok := got.(skippedResult); err != nil || !ok || !result.Skipped || result.DatasetVersion != 2 {
+		t.Fatalf("retry after repair = %+v, %v", got, err)
+	}
+}
+
 func TestLivePendingOnlyRechecksAfterUnlockedPreparation(t *testing.T) {
 	cfg := goldenLiveConfig(t)
 	goldenResetDatabase(t, cfg)
@@ -111,6 +156,29 @@ func TestLivePendingOnlyRechecksAfterUnlockedPreparation(t *testing.T) {
 	got, err := runner.Run(t.Context(), cfg, Options{Mode: config.ModeIncremental, PendingOnly: true, Force: true})
 	if result, ok := got.(skippedResult); err != nil || !ok || result.DatasetVersion != 2 || !result.Skipped {
 		t.Fatalf("pending import after peer published = %+v, %v", got, err)
+	}
+}
+
+func TestLivePendingOnlyVerifiesPeerPublication(t *testing.T) {
+	cfg := goldenLiveConfig(t)
+	goldenResetDatabase(t, cfg)
+	peer := goldenFixtureRunner(goldenFixtureDir)
+	if _, err := peer.Run(t.Context(), cfg, Options{Command: Bootstrap, Mode: config.ModeFull}); err != nil {
+		t.Fatal(err)
+	}
+	runner := Runner{Fetch: func(ctx context.Context, dir string, opts source.FetchOptions) ([]source.FetchResult, error) {
+		goldenRun(t, peer, cfg, config.ModeFull)
+		_, conn := goldenDB(t, cfg)
+		if _, err := conn.ExecContext(ctx, "UPDATE daily_quotes SET license=''"); err != nil {
+			t.Fatal(err)
+		}
+		goldenCommit(t, conn)
+		return peer.Fetch(ctx, dir, opts)
+	}}
+	got, err := runner.Run(t.Context(), cfg, Options{Mode: config.ModeFull, PendingOnly: true, Force: true})
+	var failure *publish.VerificationError
+	if got != nil || !errors.As(err, &failure) || !strings.Contains(err.Error(), "daily_quotes contains rows missing attribution/license") {
+		t.Fatalf("pending import after peer published = %+v, %v; want failed quote verification", got, err)
 	}
 }
 

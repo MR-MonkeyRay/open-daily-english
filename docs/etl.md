@@ -26,7 +26,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `full` | ECDICT → Kaikki（配置路径时）→ 内置种子 `words` | ManyThings → 内置种子 `examples` | `word_senses` 从空表重建；裁剪本次未写入的词条、例句、名言与孤立关联，自动保留已发布刊期引用。 |
 
 - **名言来源**：三种模式均固定在词条与例句之后写入内置种子 `quotes`。
-- **连库前非空探读**：`incremental` 与 `full` 先拉取全部 5 个远端清单文件，构建 CEFR 与 lemma 映射，并在正式导入连库前探读 ECDICT、ManyThings 及（已配置的）Kaikki，任一上游产出 `0` 条有效记录即中止报错（若传 `--pending-only`，会先建短连接加锁预检 `dataset_meta`，无需同步时零网络请求直接退出）。
+- **连库前非空探读**：`incremental` 与 `full` 先拉取全部 5 个远端清单文件，构建 CEFR 与 lemma 映射，并在正式导入连库前探读 ECDICT、ManyThings 及（已配置的）Kaikki，任一上游产出 `0` 条有效记录即中止报错（若传 `--pending-only`，会先建短连接加锁预检 `dataset_meta`，无需同步时不请求上游）。
 - **逐列合并与候选重算**：正式发布阶段以惰性流按序消费各来源，不按来源整体去重（优先级由第 6.3 节逐列 `ON DUPLICATE KEY UPDATE` 决定，如非 `NULL` 新音标覆盖、柯林斯星级取最大值、词性掩码按位或）；每次实际发布都会全表重算 `words.is_daily_eligible`。
 
 ### 1.2 数据表与列
@@ -56,7 +56,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `--verify-only` | 仅连接数据库执行只读完整性校验（`publish.Verify`），不加锁、不迁移、不导入。 |
 | `--migrate-only` | 获取 ETL 锁并探测迁移（`init_schema: true` 时执行待定迁移与幂等建表），随后无条件执行 `RecoverSwap` 恢复残留换表后退出（不运行只读数据校验）。 |
 | `--bootstrap` | 获取 ETL 锁、执行迁移/建表并恢复残留换表后，仅在 `dataset_meta.version == 0` 时发布内置种子（见第 8.1 节）。 |
-| `--pending-only` | 仅用于导入：持有写锁且恢复后，目标模式不是 `seed` 且来源仍为 `bootstrap:seed` 或 `recovery:unconfirmed` 才继续，否则以 `"skipped": true` 退出。 |
+| `--pending-only` | 仅用于导入：持有写锁且恢复后，目标模式不是 `seed` 且来源仍为 `bootstrap:seed` 或 `recovery:unconfirmed` 才继续，否则跳过发布，按 `verify_after_import` 校验已发布的上游快照，成功后返回 `"skipped": true`。 |
 | `--force` | 普通导入时跳过输入指纹一致判定强制重发（不跳过下载校验、模式保护或数据库锁；其他子命令忽略）。 |
 | `--allow-shrink` | 允许 `full` 模式裁掉超过现有表行数 50% 的词条或例句（不跳过空源检查或整表清空保护）。 |
 | `--lock-timeout SECONDS` | `GET_LOCK` 等待秒数（默认 `0` 立即返回；接受非负十进制整数及位间单下划线，负数或超 Go `int` 报用法错误）。 |
@@ -87,7 +87,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `mode` | 字符串 / `"seed"` | 去空白后须精确匹配 `seed`、`incremental` 或 `full`，否则报 `Unsupported etl.mode ...`。 |
 | `data_dir` | 字符串 / `"/work/data"` | 经 POSIX 路径清理（`cleanPath`：折叠连续 `/`、移除 `.` 段与尾 `/`、保留 `..` 及恰好两个前导斜杠 `//`，空串或 `.` 归一为 `"."`）；下载时递归创建。 |
 | `init_schema` | 布尔 / `true` | 导入前是否自动应用迁移与 `schema.sql`；设为 `false` 时仍执行待迁移探测，发现未迁移项即报错中止。 |
-| `verify_after_import` | 布尔 / `true` | 普通导入（含指纹跳过，不含 `--pending-only` 主动退出）后，以及 `--bootstrap` 实际写入种子后执行只读校验。 |
+| `verify_after_import` | 布尔 / `true` | 普通导入（含指纹跳过）后、`--bootstrap` 实际写入种子后，以及 `--pending-only` 发现已发布 `mode:full` 或 `mode:incremental` 快照时执行只读校验。 |
 | `max_upstream_words` / `max_upstream_examples` | 整数 / 未设置 | 须为正整数（`<= 0` 报 `must be a positive integer`，超出 Go `int` 报 `etl.<name> exceeds the Go integer range`）；分别限制 ECDICT 原始数据行数与 ManyThings 过滤前原始行数。**最终模式为 `full` 时禁止设置**（报 `debug row limits would prune the corpus in full mode`）。 |
 | `kaikki_jsonl_path` | 字符串 / 未设置 | 非空时同样经 `cleanPath` 归一化（空串视为未设置）；仅 `full` 模式读取，连库前校验必须为现有普通文件（允许符号链接指向普通文件）。 |
 | `http_user_agent` | 字符串 / 未设置 | 去空白后非空则覆盖默认抓取 `User-Agent`，否则使用内置默认值。 |
@@ -290,6 +290,8 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 1. **`ode-etl --bootstrap` 契约**：获取 ETL 锁、执行迁移/建表与 `RecoverSwap` 后，**仅凭 `dataset_meta.version == 0` 判断是否首次灌库**——为 `0` 时强制写入内置种子（`etl_source_ts = "bootstrap:seed"`）并返回 `"bootstrap": "seeded"`；已 `>= 1` 时直接返回 `"initialized"`。当且仅当目标 `--mode` 非 `seed` 且库内标记为 `"bootstrap:seed"` 或 `"recovery:unconfirmed"` 时，返回 `"upstream_pending": true`。
 2. **`api-server` 监督与锁超时保护（`internal/bootstrap`）**：当 `bootstrap.enabled: true`、`etl_config` 为普通文件且 `etl_command` 可执行时，API 启动阶段同步运行 `ode-etl --bootstrap --mode <bootstrap.mode>`（覆盖 `etl.yaml` 的 `etl.mode`，并将 `--lock-timeout` **封顶为 `min(lock_timeout, 30s)`** 向上取整为秒）。若退出码为 `75`，仅当库内已有就绪词库（`version >= 1` 且词条、名言均非空）时放行启动；其他引导失败在记录错误日志后仍尝试加载既有库表（仅当库表不可读时中止启动，且不拉起后台同步）。若返回 `upstream_pending: true` 或非 `seed` 模式因退出码 `75` 从就绪词库启动，API 在后台以完整 `lock_timeout` 运行 `ode-etl --pending-only --mode <bootstrap.mode>`（容器内以 `nice -n 10` 运行）：子进程先加写锁检查 `etl_source_ts`，仍待同步时释放锁拉取语料，发布前再次加锁复查；遇锁竞争或失败按 `1m → 5m → 15m → 1h` 间隔退避重试，成功后立即热切换内存快照。停机时向子进程发 `SIGINT`（子进程 `WaitDelay` `15s`，主进程最多等待 `16s`）。
+
+3. **发布后校验失败**：上游快照提交后不会因校验失败回滚。启用 `verify_after_import` 时，`--pending-only` 无论在下载前还是发布前发现上游快照已经提交，都会在锁内重新校验当前快照，不重复发布。校验仍失败则退出 `1`，后台继续退避重试，不通知 API 热加载；修复数据后，下次重试只需校验通过，无需重新下载或递增版本。
 
 ### 8.2 管线指纹、跳过条件与升级重发
 
