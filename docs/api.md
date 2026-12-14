@@ -18,6 +18,7 @@
   - [4.8 服务与词库元数据](#48-服务与词库元数据)
   - [4.9 公开统计与词库年鉴](#49-公开统计与词库年鉴)
   - [4.10 运维探针与指标](#410-运维探针与指标)
+  - [4.11 词汇自我测验](#411-词汇自我测验)
 - [5. 缓存、条件请求与限流](#5-缓存条件请求与限流)
 - [6. 错误处理（RFC 9457）](#6-错误处理rfc-9457)
 
@@ -33,12 +34,12 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 | 响应头 | 示例值 | 输出条件与说明 |
 | :--- | :--- | :--- |
 | `X-Service-Version` | `v0.2.1` | 当前运行的服务版本号（始终返回）。 |
-| `X-Dataset-Version` | `42` | 当前活跃内存快照的 `dataset_meta.version`；**仅在内存快照指针尚未初始化时省略**（已初始化的空快照及对应 `503 Dataset Not Ready` 响应均输出 `0`）。 |
+| `X-Dataset-Version` | `42` | 内存快照的 `dataset_meta.version`；未初始化时省略，已初始化的空快照返回 `0`。测验仅在通过快照就绪检查后返回此头，版本取自该请求捕获的快照。 |
 | `X-Server-Timezone` | `Asia/Shanghai` | 服务端活跃 IANA 时区名（始终返回）。 |
 | `X-Request-ID` | `8f3b2c9a1d4e7f0a` | 请求追踪 ID（仅当直连对端命中 `security.trusted_proxy_cidrs` 且传入单值 1–64 位 `[A-Za-z0-9._-]` 时复用，否则随机生成）。 |
 | `X-Content-Type-Options` | `nosniff` | 禁止客户端 MIME 嗅探（始终返回）。 |
 | `Access-Control-*` | `*` | 始终返回 `Allow-Origin`、`Allow-Methods: GET, HEAD, OPTIONS`、`Allow-Headers: Accept, Content-Type, If-None-Match`、`Max-Age: 86400` 与 `Expose-Headers`（暴露自定义头、强 `ETag` 及启用应用层限流时的 `RateLimit-*`/`Retry-After`）。 |
-| `ETag` / `Vary` | `"9f86d08..."` | 可缓存成功响应输出强 `ETag` 与 `Vary: Accept, Accept-Encoding`（`HEAD` 同步携带 `Content-Length`）；无 `seed` 的 `no-store` 随机接口仅输出 `Vary: Accept`；探针、`/metrics`、`OPTIONS` 与错误响应不输出两者。 |
+| `ETag` / `Vary` | `"9f86d08..."` | 可缓存成功响应输出强 `ETag` 与 `Vary: Accept, Accept-Encoding`（`HEAD` 同步携带 `Content-Length`）；测验与无 `seed` 的随机接口不输出 `ETag`，Go 成功响应仅输出 `Vary: Accept`；探针、`/metrics`、`OPTIONS` 与错误响应不输出两者。 |
 | `RateLimit-Limit` / `Remaining` / `Reset` | `50` / `49` / `1` | 仅在开启 Go 应用层限流（`security.rate_limit.enabled: true`）且访问非豁免业务路由时输出；`Reset` 为下一个令牌可用前的秒数（向上取整，至少 `1`），超限时额外输出 `Retry-After`。 |
 
 单次请求内的所有同步数据库操作（含连接池等待、查询与当日刊期补建）共享 `database.query_timeout`。省略时默认 `5s`；若 `server.write_timeout ≤ 5s` 则取写超时的一半。显式值须大于 `0` 且小于 `server.write_timeout`。网关对 `/api/*` 默认设 `10s` 代理读超时。超时沿用各端点的数据库错误响应。
@@ -47,12 +48,14 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 
 格式按以下优先级从高到低判定：
 
-1. **路径后缀（`.ext`）**：除 `/api/v1/dictionary` 外均支持路径后缀（如 `/api/v1/daily.md`、`/api/v1/stats.yml`）。7 个固定业务端点携带任意 `.ext` 后缀时均**不再回退 `?format=` 或 `Accept`**（未知或不支持的后缀直接返回 `400 Unsupported Format`）；在 `/api/v1/dictionary/{word}` 中，未识别为格式名的后缀（如 `.net`）保留为词头，已识别为格式名但该端点不支持的后缀（`.csv`、`.js`、`.javascript`）同样返回 `400 Unsupported Format`。
+1. **路径后缀（`.ext`）**：除 `/api/v1/dictionary` 外均支持路径后缀（如 `/api/v1/daily.md`、`/api/v1/stats.yml`）。8 个固定业务端点携带任意 `.ext` 后缀时均**不再回退 `?format=` 或 `Accept`**（未知或不支持的后缀直接返回 `400 Unsupported Format`）；在 `/api/v1/dictionary/{word}` 中，未识别为格式名的后缀（如 `.net`）保留为词头，已识别为格式名但该端点不支持的后缀（`.csv`、`.js`、`.javascript`）同样返回 `400 Unsupported Format`。
 2. **非空查询参数（`?format=`）**：无路径后缀且 `?format=` 非空串时生效（大小写不敏感，允许单个无前导空白的 `.` 前缀如 `.yml`；传空串 `?format=` 等同未传，继续走 `Accept`；传纯空白如 `?format=%20`、未知值或当前端点不支持的格式均返回 `400 Unsupported Format`）。
 3. **`Accept` 请求头**：按 `q` 权重（`0 < q <= 1`，非法 `q` 或 `q=0` 跳过当前项，同权重取首项）匹配下表媒体类型；不支持 `text/*` 等子类型通配，显式声明类型均不匹配时返回 `406 Not Acceptable`。
 4. **默认回退**：未提供上述任一指示，或 `Accept` 为空串/纯空白时默认输出 `json`。
 
 > **模糊搜索路由注意**：`GET /api/v1/dictionary` 仅通过 `Accept` 协商输出 `json`。该路径不剥离格式后缀，访问 `/api/v1/dictionary.json` 会作为未注册路径返回 `404 page not found`（`text/plain`）；传入 `?format=json` 则触发白名单拦截返回 `400 Invalid Query Parameter`。
+
+> **测验格式注意**：`GET /api/v1/quiz` 只支持 JSON；即使有路径后缀，传入 `format` 时也必须是字面值 `json`，空串或其他值返回 `400 Unsupported Format`。
 
 ### 标准格式与媒体类型对照表
 
@@ -75,6 +78,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 | `GET /api/v1/daily/history` | ✅ | — | ✅ | ✅ | ✅ | ✅ | — | — |
 | `GET /api/v1/daily/calendar` | ✅ | — | ✅ | — | ✅ | — | — | — |
 | `GET /api/v1/words/random` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `GET /api/v1/quiz` | ✅ | — | — | — | — | — | — | — |
 | `GET /api/v1/quotes/random` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `GET /api/v1/dictionary` | ✅（仅 `Accept`） | — | — | — | — | — | — | — |
 | `GET /api/v1/dictionary/{word}` | ✅ | ✅ | — | ✅ | ✅ | ✅ | ✅ | — |
@@ -105,9 +109,10 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 | `server_date` | `string` | 始终返回 | 服务端时区下的当前本地日期（`YYYY-MM-DD`）。 |
 | `server_timezone` / `utc_offset` | `string` | 始终返回 | 服务端 IANA 时区名（如 `"Asia/Shanghai"`）与当前偏移（如 `"+08:00"`）。 |
 | `license_notice` | `string` | 始终返回 | 上游开源语料汇总署名声明；单条记录上的 `license` 与 `attribution` 优先。 |
-| `count` | `int` | 返回记录数 `> 0` 时 | `data` 条目数（单对象端点为 `1`；空列表及 `meta`、`stats` 省略）。 |
+| `count` | `int` | 返回记录数 `> 0` 时 | `data` 条目数（单对象端点为 `1`，测验为 `data.questions` 长度；无记录时及 `meta`、`stats` 省略）。 |
 | `next_rollover_in_sec` | `int` | 仅 `/api/v1/daily`（含 `?date=` 历史请求） | 距服务端时区下一个自然日 `00:00:00` 的剩余秒数（`>= 1`）。 |
-| `seed` | `string` | 随机接口传入去空白后非空的 `seed` 时 | 回显去首尾空白后的随机种子。 |
+| `seed` | `string` | 随机抽词、抽名言接口传入去空白后非空的 `seed` 时 | 回显去首尾空白后的随机种子；测验不回显 `seed`。 |
+| `revision` | `string` | 仅 `/api/v1/quiz`，两种模式均返回 | 请求所用的牌组版本（如 `q1.42`），续页时原样传回。 |
 | `fallback_from_date` | `string` | `/api/v1/daily` 历史缺口回退时 | 记录客户端原始请求的 `YYYY-MM-DD`。 |
 
 ### 词汇字段投影与展示参数
@@ -130,6 +135,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 | `GET /api/v1/daily/history` | `public, max-age=300` | 截至 `before` 最近 `1–30` 期已落库完整刊期（倒序）。 |
 | `GET /api/v1/daily/calendar` | `public, max-age=300` | 指定月份已落库刊期日历摘要与全库归档首末日期。 |
 | `GET /api/v1/words/random` | 无 `seed`：`no-store`；有 `seed`：`public, max-age=86400` | 多维条件无放回随机单词抽样（`1–50` 条）。 |
+| `GET /api/v1/quiz` | `no-store` | 按难度随机出题、续页，或按原样词头复习；每题四选一。 |
 | `GET /api/v1/quotes/random` | 无 `seed`：`no-store`；有 `seed`：`public, max-age=86400` | 按分类与长度无放回随机名言抽样（`1–20` 条）。 |
 | `GET /api/v1/dictionary` | `public, max-age=300` | 词典模糊联想搜索（仅 JSON，省略例句）。 |
 | `GET /api/v1/dictionary/{word}` | `public, max-age=86400` | 词头精确查词（旧别名 `/api/v1/words/{word}` 已弃用）。 |
@@ -356,7 +362,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 
 #### 统计口径、持久化状态与防刷阈值
 
-- **采集范围与隐私**：仅统计到达 Go 的 `2xx` `GET` 业务响应，归入 7 个端点名（`daily`, `daily_history`, `daily_calendar`, `random_words`, `random_quotes`, `dictionary_search`, `dictionary_lookup`）。`HEAD`、`304`、`4xx`/`5xx`、探针、`/metrics`、`/api/v1/meta` 与 `/api/v1/stats` 自身均不计入；不存储 IP、User-Agent、请求 ID、原始路径或搜索词 `q`。
+- **采集范围与隐私**：仅统计到达 Go 的 `2xx` `GET` 业务响应，仍归入 7 个端点名（`daily`, `daily_history`, `daily_calendar`, `random_words`, `random_quotes`, `dictionary_search`, `dictionary_lookup`）。`HEAD`、`304`、`4xx`/`5xx`、探针、`/metrics`、`/api/v1/meta`、`/api/v1/quiz` 与 `/api/v1/stats` 自身均不计入；不存储 IP、User-Agent、请求 ID、原始路径或搜索词 `q`。
 - **未覆盖（`null`）与零流量（`0`）**：`usage.since` 为天级有效覆盖起点（首次采集整点与天桶保留下界中的较晚者，默认保留天桶 `400` 天、小时桶 `168` 小时；小时窗口另受小时桶保留下界及非整点偏移时区重启重置起点约束）。仅当**整桶结束时刻不晚于对应粒度的有效覆盖起点**时 `series[].count` 为 `null`，已有覆盖但无请求的桶为 `0`；若 `previous_start` 早于有效覆盖起点，`previous_total_requests`、`previous_start`、`previous_end` 均为 `null`。
 - **持久化状态（`usage.persistence`）**：`"file"` 表示 `stats.data_file` 读写正常（启动遇损坏或旧 schema 文件自动重命名隔离）；`"memory"` 表示未配置持久化文件；`"degraded"` 表示文件不可读、隔离失败、高版本 schema 不兼容或刷盘失败而暂存内存运行（后续刷盘成功后恢复 `"file"`）。`stats.enabled: false` 时 `usage.since` 与 `usage.summary` 均为 `null`。
 - **热门词容量**：单桶满时按最低淘汰评分替换旧词，新词承接淘汰评分以防单槽抖动，但公开计数从 `1` 次计起且不计已淘汰的历史命中。
@@ -497,16 +503,54 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 | `go_goroutines` | `gauge` | Go 进程当前活跃 Goroutine 数。 |
 | `go_memstats_heap_inuse_bytes` | `gauge` | Go 运行时活跃堆内存跨度（in-use heap spans）占用字节数。 |
 
+### 4.11 词汇自我测验
+
+`GET /api/v1/quiz`（**仅 JSON**，支持 `.json`、`?format=json` 与 `Accept: application/json`）
+
+只从 `is_daily_eligible = 1` 的核心词中出题；核心池为空时不回退全库。每题包含一个正确项和三个与题干同难度档的干扰项。服务端剔除可能有多个正确项的候选，凑不足四项时跳过该题。作答、判分和错题本留在客户端；接口无状态、不缓存（`Cache-Control: no-store`、无 `ETag`），也不计入公开统计。
+
+| 参数 | 类型 | 默认值 | 约束与说明 |
+| :--- | :--- | :--- | :--- |
+| `seed` | `string` | **必填** | 客户端生成的 32 位小写十六进制字符串（128 位）；随机和复习模式都使用它重放题目或选项顺序。 |
+| `revision` | `string` | 不传 | `q1.` 后接 1–20 个十进制数字。续页时必须原样传回 `meta.revision`；不匹配返回 `409 Quiz Revision Changed`。 |
+| `diff` | `int` | `0` | 仅随机模式。难度 `0–5`（`0` 混合；`A1=1, A2=2, B1=3, B2=4, C1/C2=5`；无可识别 CEFR 时，柯林斯 `≥4→2`、`3→3`、其余 `4`）。整数越界返回 `400 Invalid Diff Parameter`。 |
+| `offset` | `int` | `0` | 仅随机模式。候选扫描位置 `0–2147483647`，不是已返回题数；大于 `0` 时必须传 `revision`。 |
+| `count` | `int` | `10` | 仅随机模式。本页最多扫描 `1–10` 个候选；整数越界返回 `400 Invalid Count Parameter`。 |
+| `word` | `string[]` | 不传（随机模式） | 复习模式，每个词头传一个 `word=`，共 `1–5` 个互不相同的原样词头，每个 `1–128` 个 Unicode 码点。不能与 `diff`、`offset` 或 `count` 同传。 |
+| `format` | `string` | `json` | 显式传入时只能是 `json`；其他值或不支持的路径后缀返回 `400 Unsupported Format`。 |
+
+除 `word` 外，每个参数最多出现一次。未知参数（含 `pool`、`include`、`ipa_variant`）、缺少必填值、参数格式错误或混用两种模式均返回 `400 Invalid Query Parameter`（不支持的显式格式除外）。没有显式格式且 `Accept` 不接受 JSON 时返回 `406 Not Acceptable`。
+
+- **随机模式（无 `word`）**：首次请求用 `offset=0`；后续固定 `seed`、`diff`，原样带上 `meta.revision` 和上页的 `next_offset`。`count` 可以调整，不改变候选顺序。`data.page.candidate_total` 是组题前的候选总数；`skipped` 是本页已扫描但没能组题的候选数（如回表缺行或没有足够的合格干扰项）。`next_offset` 是本页 `offset` 加上实际扫描数，**即使 `questions: []` 也可能有下一页**；只有 `next_offset: null` 才表示耗尽。传入的 `offset` 已达或超过候选总数时，返回空页、`skipped: 0` 与 `next_offset: null`。
+- **复习模式（有 `word`）**：只按原样词头精确匹配，区分大小写，不回退到 `sw`。`data.questions` 与 `data.unavailable` 各自保留输入顺序；全部不可用时也返回 `200 OK` 和 `questions: []`。`unavailable[].reason` 为 `word_not_found`（未精确匹配）、`not_in_core`（不在核心池）或 `not_enough_options`（回表缺行、没有可用中文标签或凑不齐合格选项）。
+- **版本冲突与重试**：`revision` 与请求捕获的快照版本按字符串比较。收到 `409 Quiz Revision Changed` 后，随机模式用新 `seed` 从 `offset=0` 开始牌组，不传旧 `revision`；复习模式保留原词头批次并去掉 `revision` 重试。回表会在同一只读事务内核对版本；快照未就绪、事务内版本缺失、为 `0` 或不匹配，或读取遇到语料表定义变化时返回 `503 Dataset Not Ready`，短暂退避后重试同一请求。其他查询失败返回 `500 Word Query Error`，不返回半页。
+- **轻量一致性边界**：ETL 先原子换表，再提交新版本。两步之间的短暂窗口（通常亚秒级）可能出现版本数字未变、语料已变的 `200` 响应。无重复只保证在同一固定候选快照内；客户端可按原样词头为本轮再做一次去重。
+
+每道题返回 `prompt`、四个 `options` 和 `answer_id`。英→中展示题干词头与选项 `label`；中→英展示正确项的 `label`、`label_pos` 与选项词头。`answer_id` 等于 `prompt.id`，只命中一个选项；该选项的 `label_pos` 等于 `prompt.pos`。选项携带全部释义供揭晓后查看，`label` 始终原样等于 `senses[label_sense_index].zh`。
+
+```bash
+# 随机：从混合难度牌组扫描首批 3 个候选
+curl -fsS 'http://localhost:10620/api/v1/quiz.json?seed=0123456789abcdef0123456789abcdef&count=3'
+
+# 复习：按所传的原样词头出题
+curl -fsS -G 'http://localhost:10620/api/v1/quiz' \
+  --data-urlencode 'seed=0123456789abcdef0123456789abcdef' \
+  --data-urlencode 'word=harbor' --data-urlencode 'word=reluctant'
+```
+
+完整响应见 [随机模式 JSON 示例](../api/examples/quiz-random.json)与[复习模式 JSON 示例](../api/examples/quiz-review.json)。
+
 ## 5. 缓存、条件请求与限流
 
 - **强 `ETag` 与 `304 Not Modified`**：所有非 `no-store` 的成功响应均对 `Content-Type + "\x00" + 渲染字节流` 计算 SHA-256 强 `ETag`（不同格式、投影或 `theme` 各自独立）。`If-None-Match`（支持多标签列表、剥离 `W/` 弱前缀比较及 `*`）命中时返回无消息体的 `304 Not Modified`，保留 `ETag`、`Cache-Control`、`Vary: Accept, Accept-Encoding` 并移除 `Content-Type`，且不计入 `/api/v1/stats`。
 - **双层客户端速率限制**：
   1. **前置 Nginx 网关（默认启用，反代前执行，含 `OPTIONS` 与非法方法）**：模糊搜索（精确路径 `/api/v1/dictionary`）单 IP `5 req/s`、突发 `10`；精确查词 `/api/v1/dictionary/{word}` 与其余 `/api/*`、`/livez`、`/readyz`、`/healthz` 共用单 IP `25 req/s`、突发 `50`（均设 `nodelay`）。超限返回 `429`（`Retry-After: 1`，`detail: "rate limit exceeded at gateway; respect Retry-After"`）。
   2. **Go 应用层令牌桶（默认关闭）**：直连暴露 `api-server` 时可设 `security.rate_limit.enabled: true`（默认 `25 req/s`、突发 `50`；探针、`/metrics`、`OPTIONS` 与 `405` 豁免）。IPv4 按单地址、IPv6 按 `/64` 共享令牌桶（上限 8192 个桶，满容时仅驱逐已回满的最久未使用桶）；可信代理 `X-Forwarded-For` 从右往左最多解析 4 KiB、32 个完整跳点。超限返回 `Retry-After` 与 `detail: "rate limit exceeded; respect Retry-After"`。
+- **测验网关日志**：归一化路径以 `/api/v1/quiz` 开头（忽略大小写）的请求，含后缀和网关 `429`，访问日志中的请求行不含查询串，Referer 固定记为 `-`。该路由关闭可能带完整请求行的网关错误日志；通过访问日志的状态码和请求 ID 排查，已到达上游的请求可对照不含查询串的 Go 日志。其他路由保留原日志格式。
 
 ## 6. 错误处理（RFC 9457）
 
-所有已注册路由的业务错误与网关 `429` 均返回 `application/problem+json`（Go 响应附带 `charset=utf-8` 与 `Cache-Control: no-store`；未注册路径返回普通 `404`）。响应体固定含 `type`（`"about:blank"`）、`title`、`status`、`detail` 四项。为防止内部拓扑泄露，所有 `500` 响应固定 `detail: "An internal error occurred."`（真实原因写入带 `request_id` 的服务端日志）；`503 Database Unavailable` 与 `503 Dataset Not Ready` 固定 `detail: "The service is temporarily unavailable."`，`503 Snapshot Not Ready` 固定 `detail: "lexical snapshot is not initialized"`。
+所有已注册路由的业务错误与网关 `429` 均返回 `application/problem+json`（Go 响应附带 `charset=utf-8` 与 `Cache-Control: no-store`；未注册路径返回普通 `404`）。响应体固定含 `type`（`"about:blank"`）、`title`、`status`、`detail` 四项。为防止内部拓扑泄露，所有 `500` 响应固定 `detail: "An internal error occurred."`，可用 `request_id` 查找服务端日志（测验查询错误不打印数据库诊断原文）。`503 Database Unavailable` 与 `503 Dataset Not Ready` 固定 `detail: "The service is temporarily unavailable."`，`503 Snapshot Not Ready` 固定 `detail: "lexical snapshot is not initialized"`。
 
 ```json
 {
@@ -517,12 +561,12 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 }
 ```
 
-### 全部 31 个稳定 `title` 对照表
+### 全部 32 个稳定 `title` 对照表
 
 | HTTP 状态码 | 稳定 `title` 字面量 | 触发条件 |
 | :--- | :--- | :--- |
-| `400` | `Invalid Query Parameter` | 查询字符串编码不合法（含未编码 `;`），或传入端点白名单外的查询参数名（含 `/api/v1/dictionary` 传 `format`），或 `q`（去除首尾空白后字符数 `> 64` 或 ASCII 字母数 `< 3`）/ `limit`（非 `1–20` 整数）不合法。 |
-| `400` | `Unsupported Format` | 路径后缀或非空 `?format=` 无法识别，或不被当前端点支持（如对 `/api/v1/stats` 请求 `csv`）。 |
+| `400` | `Invalid Query Parameter` | 查询字符串编码不合法（含未编码 `;`），或传入端点白名单外的查询参数名（含 `/api/v1/dictionary` 传 `format`），或 `q`（去除首尾空白后字符数 `> 64` 或 ASCII 字母数 `< 3`）/ `limit`（非 `1–20` 整数）不合法，或测验参数缺失、重复、格式错误或混用两种模式（见 [4.11](#411-词汇自我测验)）。 |
+| `400` | `Unsupported Format` | 路径后缀或非空 `?format=` 无法识别，或不被当前端点支持（如对 `/api/v1/stats` 请求 `csv`）；测验传空 `format` 也返回此错误。 |
 | `400` | `Invalid Projection Parameter` | `include` 含未知字段名、`ipa_variant` 非 `us\|uk\|both`，或 `examples` 非布尔/`0`/`1`。 |
 | `400` | `Invalid Date Format` | `/api/v1/daily` 的 `date` 不符合 `YYYY-MM-DD`。 |
 | `400` | `Future Date Forbidden` | `/api/v1/daily` 的 `date` 晚于服务端本地今日日期。 |
@@ -530,8 +574,8 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 | `400` | `Invalid Before Parameter` | `/api/v1/daily/history` 的 `before` 非法或晚于服务端本地今日日期。 |
 | `400` | `Invalid Month Parameter` | `/api/v1/daily/calendar` 的 `month` 非 `YYYY-MM` 或晚于服务端当前本地月份。 |
 | `400` | `Invalid Pool Parameter` | `/api/v1/words/random` 的 `pool` 重复传参或非 `core` / `all`。 |
-| `400` | `Invalid Count Parameter` | 随机单词 `count` 非 `1–50` 整数，或随机名言 `count` 非 `1–20` 整数。 |
-| `400` | `Invalid Diff Parameter` | `/api/v1/words/random` 的 `diff` 非 `0–5` 整数。 |
+| `400` | `Invalid Count Parameter` | 随机单词 `count` 非 `1–50` 整数、随机名言 `count` 非 `1–20` 整数，或测验 `count` 为超出 `1–10` 的整数。 |
+| `400` | `Invalid Diff Parameter` | `/api/v1/words/random` 的 `diff` 非 `0–5` 整数，或测验 `diff` 为超出 `0–5` 的整数。 |
 | `400` | `Invalid Min Length Parameter` | `min_len` 越界（单词非 `0–64`，名言非 `0–1000`）。 |
 | `400` | `Invalid Max Length Parameter` | `max_len` 越界（单词非 `0–64`，名言非 `0–1000`）。 |
 | `400` | `Invalid Length Range` | `min_len` 与 `max_len` 均大于 `0` 且 `min_len > max_len`。 |
@@ -541,14 +585,15 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 | `404` | `Word Not Found` | `/api/v1/dictionary/{word}`（及 `/api/v1/words/{word}`）未匹配到任何词条。 |
 | `405` | `Method Not Allowed` | 使用了 `GET`、`HEAD`、`OPTIONS` 以外的 HTTP 方法。 |
 | `406` | `Not Acceptable` | 未指定路径后缀与非空 `?format=`，且 `Accept` 请求头与端点支持格式无交集。 |
+| `409` | `Quiz Revision Changed` | 测验请求传入的合法格式 `revision` 与请求所用快照版本不完全相同。 |
 | `429` | `Too Many Requests` | 触发 Nginx 网关或 Go 应用层客户端速率限制（请按 `Retry-After` 秒数退避重试）。 |
 | `500` | `Daily Resolution Error` | `/api/v1/daily` 解析或查询每日刊期失败。 |
 | `500` | `History Query Error` | `/api/v1/daily/history` 查询历史刊期失败。 |
 | `500` | `Calendar Query Error` | `/api/v1/daily/calendar` 查询月度刊期日历失败。 |
-| `500` | `Word Query Error` | `/api/v1/words/random` 批量回表查询词条详情失败。 |
+| `500` | `Word Query Error` | `/api/v1/words/random` 回表失败，或 `/api/v1/quiz` 发生未归为 `503 Dataset Not Ready` 的数据库错误。 |
 | `500` | `Quote Query Error` | `/api/v1/quotes/random` 批量回表查询名言详情失败。 |
 | `500` | `Lookup Error` | `/api/v1/dictionary` 模糊搜索或 `/api/v1/dictionary/{word}` 精确查词数据库查询失败。 |
 | `500` | `Response Encoding Error` | 响应序列化渲染失败（适用于全部可编码端点，含 `meta` 与 `stats`）。 |
 | `503` | `Database Unavailable` | `/readyz` 或 `/healthz` 探测外部数据库超时或连接失败。 |
-| `503` | `Dataset Not Ready` | 快照未加载、版本为 `0`、无词条或无名言（适用于 `/readyz`、`/healthz` 及除 `meta`/`stats` 外的 `/api/v1/*` 端点）。 |
+| `503` | `Dataset Not Ready` | 快照未加载、版本为 `0`、无词条或无名言（适用于探针 `/readyz`、`/healthz` 及需要语料快照的端点）；测验回表时版本缺失、为 `0`、与快照不符，或语料表定义变化也返回此错误。 |
 | `503` | `Snapshot Not Ready` | `/api/v1/meta` 或 `/api/v1/stats` 内存快照指针尚未初始化（已加载的空快照仍返回 `200`）。 |

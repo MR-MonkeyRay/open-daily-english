@@ -179,7 +179,7 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 
 ### API 端点速览
 
-完整参数约束、字段投影、缓存策略、统计口径与全部 31 个 RFC 9457 错误标题见 **[`docs/api.md`](docs/api.md)** 与 **[`api/openapi.yaml`](api/openapi.yaml)**。
+完整参数约束、字段投影、缓存策略、统计口径与全部 32 个 RFC 9457 错误标题见 **[`docs/api.md`](docs/api.md)** 与 **[`api/openapi.yaml`](api/openapi.yaml)**。
 
 | 路径 | 支持格式 | 说明 |
 | :--- | :--- | :--- |
@@ -187,6 +187,7 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 | `GET /api/v1/daily/history` | `json` `csv` `xml` `yaml` `markdown` | 获取截至 `before`（含）最近 `1–30` 期已落库完整刊期（按日期倒序）。 |
 | `GET /api/v1/daily/calendar` | `json` `csv` `yaml` | 指定 `month=YYYY-MM` 月度已落库刊期摘要及全库归档首末日期边界。 |
 | `GET /api/v1/words/random` | 全部 8 种 | 按词池（`core`/`all`）、CEFR、词性、标签、难度、词长及可选 `seed` 无放回抽样 `1–50` 词。 |
+| `GET /api/v1/quiz` | `json` | 从核心词池按难度随机出四选一题并续页，或按原样词头复习；不缓存、不计入公开统计。 |
 | `GET /api/v1/quotes/random` | 全部 8 种 | 按分类、长度及可选 `seed` 无放回抽样 `1–20` 条双语名言。 |
 | `GET /api/v1/dictionary` | `json`（仅 `Accept`） | 词典模糊搜索（`q` 去除首尾空白后最多 64 个 Unicode 码点且至少含 3 个 ASCII 字母，`limit` `1–20`，默认 `8`，省略例句）。 |
 | `GET /api/v1/dictionary/{word}` | `json` `text` `markdown` `xml` `yaml` `svg` | 按词头精确查词（区分大小写优先，回退归一化 `sw`；查单词 `"random"` 须走此路径；旧别名 `/api/v1/words/{word}` 已弃用）。 |
