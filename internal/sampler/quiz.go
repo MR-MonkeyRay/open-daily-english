@@ -35,19 +35,39 @@ type QuizPage struct {
 // count only select a window. At or past the end, it returns an exhausted page
 // with no IDs and Scanned set to zero.
 func (s *Snapshot) QuizDeckPage(seed [16]byte, diff, offset, count int) QuizPage {
+	return s.QuizDeckPageFiltered(seed, diff, nil, offset, count)
+}
+
+// QuizDeckPageFiltered restricts the deck to core prompts matching any of the
+// supplied tags before shuffling. Empty tags select the entire difficulty bucket.
+func (s *Snapshot) QuizDeckPageFiltered(seed [16]byte, diff int, tags map[string]bool, offset, count int) QuizPage {
 	if s == nil || diff < 0 || diff >= len(s.quizBuckets) || offset < 0 {
 		return QuizPage{Exhausted: true}
 	}
 	bucket := s.quizBuckets[diff]
 	total := len(bucket)
+	var deck []uint32
+	if len(tags) > 0 {
+		match := s.wordMatcher(WordFilter{Tags: tags})
+		deck = make([]uint32, 0, total)
+		for _, index := range bucket {
+			word := s.words[index]
+			if match.matches(word, s.tagIDs) {
+				deck = append(deck, word.id)
+			}
+		}
+		total = len(deck)
+	}
 	page := QuizPage{CandidateTotal: total, Exhausted: offset >= total}
 	if page.Exhausted || count <= 0 {
 		return page
 	}
 
-	deck := make([]uint32, total)
-	for i, index := range bucket {
-		deck[i] = s.words[index].id
+	if len(tags) == 0 {
+		deck = make([]uint32, total)
+		for i, index := range bucket {
+			deck[i] = s.words[index].id
+		}
 	}
 	rng := quizRand("ode-quiz-deck-v1", seed, s.Version, uint32(diff))
 	rng.Shuffle(len(deck), func(i, j int) { deck[i], deck[j] = deck[j], deck[i] })

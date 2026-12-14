@@ -30,7 +30,8 @@ const (
 
 var (
 	quizFormats  = stringSet([]string{formatter.FormatJSON})
-	quizParams   = stringSet([]string{"seed", "diff", "offset", "count", "revision", "word", "format"})
+	quizParams   = stringSet([]string{"seed", "diff", "tag", "offset", "count", "revision", "word", "format"})
+	quizExamTags = stringSet([]string{"zk", "gk", "cet4", "cet6", "ky", "kaoyan", "ielts", "toefl", "gre"})
 	quizRevision = regexp.MustCompile(`^q1\.[0-9]{1,20}$`)
 	quizInteger  = regexp.MustCompile(`^[+-]?[0-9]+$`)
 )
@@ -39,6 +40,7 @@ type quizRequest struct {
 	seed                [16]byte
 	revision            string
 	words               []string
+	tags                map[string]bool
 	diff, offset, count int
 }
 
@@ -68,8 +70,8 @@ func parseQuizRequest(query url.Values) (quizRequest, *quizQueryError) {
 		}
 	}
 	if words, review := query["word"]; review {
-		if query.Has("diff") || query.Has("offset") || query.Has("count") {
-			return req, &quizQueryError{invalidQuizQuery, "word cannot be combined with diff, offset, or count"}
+		if query.Has("diff") || query.Has("tag") || query.Has("offset") || query.Has("count") {
+			return req, &quizQueryError{invalidQuizQuery, "word cannot be combined with diff, tag, offset, or count"}
 		}
 		if len(words) < 1 || len(words) > 5 {
 			return req, &quizQueryError{invalidQuizQuery, "review mode requires 1 to 5 words"}
@@ -86,6 +88,20 @@ func parseQuizRequest(query url.Values) (quizRequest, *quizQueryError) {
 		}
 		req.words = words
 		return req, nil
+	}
+	if query.Has("tag") {
+		req.tags = parseCSVSet(query.Get("tag"))
+		if len(req.tags) == 0 {
+			return req, &quizQueryError{invalidQuizQuery, "tag must contain at least one exam code"}
+		}
+		for tag := range req.tags {
+			if !quizExamTags[tag] {
+				return req, &quizQueryError{invalidQuizQuery, "unknown exam code in tag"}
+			}
+		}
+		if req.tags["ky"] || req.tags["kaoyan"] {
+			req.tags["ky"], req.tags["kaoyan"] = true, true
+		}
 	}
 	for _, field := range []struct {
 		name, rangeTitle     string
@@ -214,7 +230,7 @@ func (p quizPromptPlan) assemble(snap *sampler.Snapshot, seed [16]byte, words ma
 }
 
 func (a *API) readQuizRandom(ctx context.Context, snap *sampler.Snapshot, req quizRequest) (quiz.RandomData, error) {
-	page := snap.QuizDeckPage(req.seed, req.diff, req.offset, req.count)
+	page := snap.QuizDeckPageFiltered(req.seed, req.diff, req.tags, req.offset, req.count)
 	plans := make([]quizPromptPlan, len(page.IDs))
 	for i, id := range page.IDs {
 		plans[i] = planQuizPrompt(snap, req.seed, id)

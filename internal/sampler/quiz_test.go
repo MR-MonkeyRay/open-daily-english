@@ -24,7 +24,8 @@ func TestQuizDeckReplayAndPaging(t *testing.T) {
 		wantIDs[i] = uint32(i+1) * 10
 	}
 	snap := quizSnapshot(42, words)
-	want := snap.QuizDeckPage(quizSeed, 3, 0, total).IDs
+	// Pinned before tag filtering: existing clients can resume a q1 deck.
+	want := []uint32{160, 140, 100, 20, 40, 10, 120, 180, 80, 210, 200, 60, 90, 230, 220, 110, 50, 170, 130, 30, 70, 190, 150}
 
 	for _, count := range []int{3, 10} {
 		var ids []uint32
@@ -73,6 +74,54 @@ func TestQuizDeckReplayAndPaging(t *testing.T) {
 	page.IDs[0] = 0
 	if got := snap.QuizDeckPage(quizSeed, 3, 0, 3).IDs; !slices.Equal(got, want[:3]) {
 		t.Errorf("mutating a page changed later draws: %v, want %v", got, want[:3])
+	}
+}
+
+func TestQuizDeckFilteredReplayAndPaging(t *testing.T) {
+	words := []sampler.WordEntry{
+		{ID: 8, CEFR: "B1", DailyEligible: true, Tags: []string{"cet4"}},
+		{ID: 3, CEFR: "B1", DailyEligible: true, Tags: []string{"cet4", "cet6"}},
+		{ID: 6, CEFR: "B1", DailyEligible: true, Tags: []string{"cet6"}},
+		{ID: 2, CEFR: "B1", DailyEligible: true, Tags: []string{"cet6"}},
+		{ID: 1, CEFR: "B1", DailyEligible: true, Tags: []string{"ielts"}},
+		{ID: 4, CEFR: "B2", DailyEligible: true, Tags: []string{"cet4"}},
+		{ID: 5, CEFR: "B1", Tags: []string{"cet6"}},
+	}
+	snap := quizSnapshot(42, words)
+	// Filtering must happen before shuffling, as if only the four matches existed.
+	want := quizSnapshot(42, words[:4]).QuizDeckPage(quizSeed, 3, 0, 4).IDs
+	for _, tc := range []struct {
+		tags  map[string]bool
+		count int
+	}{
+		{map[string]bool{"cet4": true, "cet6": true}, 3},
+		{map[string]bool{"cet6": true, "cet4": true}, 1},
+	} {
+		for offset := 0; offset < len(want); offset += tc.count {
+			page := snap.QuizDeckPageFiltered(quizSeed, 3, tc.tags, offset, tc.count)
+			end := min(len(want), offset+tc.count)
+			if !slices.Equal(page.IDs, want[offset:end]) || page.CandidateTotal != len(want) ||
+				page.Scanned != end-offset || page.Exhausted != (end == len(want)) {
+				t.Errorf("count=%d offset=%d: page = %+v, want slice [%d:%d] of %v", tc.count, offset, page, offset, end, want)
+			}
+		}
+	}
+}
+
+func TestQuizDeckFilteredExhaustion(t *testing.T) {
+	snap := buildTestSnapshot()
+	for _, tc := range []struct {
+		tag           string
+		offset, total int
+	}{
+		{"gre", 0, 0}, // Only non-core words match.
+		{"cet4", 2, 2},
+		{"cet4", math.MaxInt32, 2},
+	} {
+		page := snap.QuizDeckPageFiltered(quizSeed, 0, map[string]bool{tc.tag: true}, tc.offset, 10)
+		if len(page.IDs) != 0 || page.Scanned != 0 || page.CandidateTotal != tc.total || !page.Exhausted {
+			t.Errorf("tag=%s offset=%d: page = %+v, want exhausted with total %d", tc.tag, tc.offset, page, tc.total)
+		}
 	}
 }
 
@@ -287,5 +336,36 @@ func TestQuizDistractorsUseAvailableCandidates(t *testing.T) {
 		if got := snap.QuizDistractorIDs(quizSeed, id); len(got) != 0 {
 			t.Errorf("QuizDistractorIDs(%d) = %v, want no candidates", id, got)
 		}
+	}
+}
+
+func BenchmarkQuizDeckPage(b *testing.B) {
+	words := make([]sampler.WordEntry, 20_000)
+	for i := range words {
+		words[i] = sampler.WordEntry{ID: uint32(i + 1), CEFR: "B1", DailyEligible: true}
+		if i%100 == 0 {
+			words[i].Tags = []string{"gre", "cet4"}
+		} else if i%5 != 4 {
+			words[i].Tags = []string{"cet4"}
+		}
+	}
+	snap := quizSnapshot(42, words)
+	b.Run("unfiltered", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			snap.QuizDeckPage(quizSeed, 0, 0, 10)
+		}
+	})
+	for _, tc := range []struct{ name, tag string }{
+		{"sparse_1pct", "gre"},
+		{"broad_80pct", "cet4"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			tags := map[string]bool{tc.tag: true}
+			b.ReportAllocs()
+			for b.Loop() {
+				snap.QuizDeckPageFiltered(quizSeed, 0, tags, 0, 10)
+			}
+		})
 	}
 }
