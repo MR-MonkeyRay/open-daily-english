@@ -301,6 +301,43 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.findAll('.cal-cell.has-edition')).toHaveLength(3);
   });
 
+  it('requests the new month when the implicit cold load returns last month, without overriding navigation', async () => {
+    let resolveInitial!: (resp: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+      resolveInitial = resolve;
+    }));
+    const wrapper = mountCalendar({serverDate: '', selectedDate: ''});
+    await wrapper.setProps({serverDate: '2026-11-29', selectedDate: '2026-11-29'});
+    resolveInitial(calendarResponse('2026-10', '2026-10-31'));
+    await flushPromises();
+
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar', '/api/v1/daily/calendar?month=2026-11']);
+    expect(wrapper.get('.cal-title').text()).toBe('2026年11月');
+    expect(wrapper.get('.cal-cell.is-selected .cal-word').text()).toBe('serendipity');
+
+    await wrapper.findAll('.cal-nav button')[0]!.trigger('click');
+    await flushPromises();
+    expect(wrapper.get('.cal-title').text()).toBe('2026年10月');
+    expect(wrapper.get('.cal-cell.has-edition .cal-word').text()).toBe('nostalgia');
+    wrapper.unmount();
+  });
+
+  it('keeps an explicit history selection when the superseded implicit request finishes late', async () => {
+    let resolveInitial!: (resp: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+      resolveInitial = resolve;
+    }));
+    const wrapper = mountCalendar({serverDate: '', selectedDate: ''});
+    await wrapper.setProps({serverDate: '2026-11-29', selectedDate: '2026-10-20'});
+    await flushPromises();
+    resolveInitial(calendarResponse('2026-11'));
+    await flushPromises();
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar', '/api/v1/daily/calendar?month=2026-10']);
+    expect(wrapper.get('.cal-title').text()).toBe('2026年10月');
+    expect(wrapper.get('.cal-cell.is-selected .cal-word').text()).toBe('nostalgia');
+    wrapper.unmount();
+  });
+
   it('does not abort or duplicate the implicit cold-load request when serverDate and selectedDate arrive first', async () => {
     let resolveInitial!: (resp: Response) => void;
     let initialSignal: AbortSignal | null | undefined;

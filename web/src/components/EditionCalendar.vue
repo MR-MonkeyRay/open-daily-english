@@ -442,7 +442,7 @@ async function loadMonth(month: string, revalidate = false): Promise<void> {
       return;
     }
     if (!resp.ok) {
-      if (resp.status === 400 && month) {
+      if (resp.status === 400 && month && month !== currentMonth.value) {
         // A month the server rejects (e.g. from a future `?date=` link): show its current month.
         await loadMonth('', revalidate);
         return;
@@ -468,6 +468,11 @@ async function loadMonth(month: string, revalidate = false): Promise<void> {
     const serverDate = env?.meta?.server_date;
     if (typeof serverDate === 'string' && ISO_DATE_RE.test(serverDate) && serverDate > responseServerDate.value) {
       responseServerDate.value = serverDate;
+    }
+    // The implicit request may have started before the server crossed into a new month.
+    if (!month && data.month < currentMonth.value) {
+      await loadMonth(currentMonth.value, true);
+      return;
     }
     months.value = {...months.value, [data.month]: data};
     firstDate.value = data.first_date ?? '';
