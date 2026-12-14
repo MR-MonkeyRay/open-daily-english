@@ -26,7 +26,7 @@
         >
           <AppIcon name="file-code" :size="13" />
           <span>OpenAPI 3.1</span>
-          <AppIcon name="external" :size="11" />
+          <ExternalLink class="app-icon" :size="11" :stroke-width="1.85" aria-hidden="true" />
         </a>
       </div>
     </aside>
@@ -42,7 +42,7 @@
             </div>
             <div class="doc-pills">
               <span class="doc-pill">
-                <AppIcon name="shield" :size="12" />
+                <ShieldCheck class="app-icon" :size="12" :stroke-width="1.85" aria-hidden="true" />
                 <span>{{ t('docs.pill.noAuth') }}</span>
               </span>
               <span class="doc-pill">
@@ -57,7 +57,7 @@
                 :title="t('docs.openapiLink')"
               >
                 <span>{{ t('docs.pill.openapi') }}</span>
-                <AppIcon name="external" :size="12" />
+                <ExternalLink class="app-icon" :size="12" :stroke-width="1.85" aria-hidden="true" />
               </a>
             </div>
           </div>
@@ -75,9 +75,9 @@
               @click="copyText('base', apiOrigin)"
             >
               <Transition name="icon-swap" mode="out-in">
-                <AppIcon v-if="copiedKey === 'base'" key="ok" name="check" :size="14" class="icon-success" />
+                <Check v-if="copiedKey === 'base'" key="ok" class="app-icon icon-success" :size="14" :stroke-width="1.85" aria-hidden="true" />
                 <AppIcon v-else-if="copyFailedKey === 'base'" key="err" name="alert" :size="14" class="icon-danger" />
-                <AppIcon v-else key="copy" name="copy" :size="14" />
+                <Copy v-else key="copy" class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
               </Transition>
               <span>{{ copyLabel('base') }}</span>
             </button>
@@ -112,9 +112,9 @@
               @click="copyText('quick', quickstartCode)"
             >
               <Transition name="icon-swap" mode="out-in">
-                <AppIcon v-if="copiedKey === 'quick'" key="ok" name="check" :size="14" class="icon-success" />
+                <Check v-if="copiedKey === 'quick'" key="ok" class="app-icon icon-success" :size="14" :stroke-width="1.85" aria-hidden="true" />
                 <AppIcon v-else-if="copyFailedKey === 'quick'" key="err" name="alert" :size="14" class="icon-danger" />
-                <AppIcon v-else key="copy" name="copy" :size="14" />
+                <Copy v-else key="copy" class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
               </Transition>
               <span>{{ copyLabel('quick') }}</span>
             </button>
@@ -151,7 +151,7 @@
         </div>
 
         <div class="doc-callout doc-callout-neutral">
-          <AppIcon name="shield" :size="15" class="callout-icon" />
+          <ShieldCheck class="app-icon callout-icon" :size="15" :stroke-width="1.85" aria-hidden="true" />
           <span>{{ t('docs.ref.whitelistNote') }}</span>
         </div>
 
@@ -292,7 +292,7 @@
                       @click="selectSampleTab(ep.id, 'request')"
                       @keydown="onSampleTabKeydown($event, ep.id, 0)"
                     >
-                      <AppIcon name="send" :size="14" />
+                      <Send class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
                       <span>{{ t('docs.ref.tabRequest') }}</span>
                     </button>
                     <button
@@ -308,7 +308,7 @@
                       @click="selectSampleTab(ep.id, 'response')"
                       @keydown="onSampleTabKeydown($event, ep.id, 1)"
                     >
-                      <AppIcon name="code" :size="14" />
+                      <Braces class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
                       <span>{{ t('docs.ref.tabResponse') }}</span>
                     </button>
                   </div>
@@ -336,9 +336,9 @@
                         @click="copyText(`ep-${ep.id}`, getActiveSampleCode(ep))"
                       >
                         <Transition name="icon-swap" mode="out-in">
-                          <AppIcon v-if="copiedKey === `ep-${ep.id}`" key="ok" name="check" :size="13" class="icon-success" />
+                          <Check v-if="copiedKey === `ep-${ep.id}`" key="ok" class="app-icon icon-success" :size="13" :stroke-width="1.85" aria-hidden="true" />
                           <AppIcon v-else-if="copyFailedKey === `ep-${ep.id}`" key="err" name="alert" :size="13" class="icon-danger" />
-                          <AppIcon v-else key="copy" name="copy" :size="13" />
+                          <Copy v-else key="copy" class="app-icon" :size="13" :stroke-width="1.85" aria-hidden="true" />
                         </Transition>
                         <span>{{ copyLabel(`ep-${ep.id}`) }}</span>
                       </button>
@@ -373,11 +373,11 @@
           <dl class="limit-metrics limit-metrics-four">
             <div class="limit-metric">
               <dt><AppIcon name="clock" :size="13" /><span>{{ t('docs.limits.rateLabel') }}</span></dt>
-              <dd class="tabular-nums">25 req/s</dd>
+              <dd class="tabular-nums">25/s · 50</dd>
             </div>
             <div class="limit-metric">
-              <dt><AppIcon name="sparkles" :size="13" /><span>{{ t('docs.limits.burstLabel') }}</span></dt>
-              <dd class="tabular-nums">50</dd>
+              <dt><AppIcon name="search" :size="13" /><span>{{ t('docs.limits.searchRateLabel') }}</span></dt>
+              <dd class="tabular-nums">5/s · 10</dd>
             </div>
             <div class="limit-metric">
               <dt><AppIcon name="alert" :size="13" /><span>{{ t('docs.limits.statusLabel') }}</span></dt>
@@ -406,9 +406,9 @@
                 @click="copyText('429', RATE_LIMIT_429_SAMPLE)"
               >
                 <Transition name="icon-swap" mode="out-in">
-                  <AppIcon v-if="copiedKey === '429'" key="ok" name="check" :size="14" class="icon-success" />
+                  <Check v-if="copiedKey === '429'" key="ok" class="app-icon icon-success" :size="14" :stroke-width="1.85" aria-hidden="true" />
                   <AppIcon v-else-if="copyFailedKey === '429'" key="err" name="alert" :size="14" class="icon-danger" />
-                  <AppIcon v-else key="copy" name="copy" :size="14" />
+                  <Copy v-else key="copy" class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
                 </Transition>
                 <span>{{ copyLabel('429') }}</span>
               </button>
@@ -437,9 +437,9 @@
               @click="copyText('err400', PROBLEM_DETAILS_SAMPLE)"
             >
               <Transition name="icon-swap" mode="out-in">
-                <AppIcon v-if="copiedKey === 'err400'" key="ok" name="check" :size="14" class="icon-success" />
+                <Check v-if="copiedKey === 'err400'" key="ok" class="app-icon icon-success" :size="14" :stroke-width="1.85" aria-hidden="true" />
                 <AppIcon v-else-if="copyFailedKey === 'err400'" key="err" name="alert" :size="14" class="icon-danger" />
-                <AppIcon v-else key="copy" name="copy" :size="14" />
+                <Copy v-else key="copy" class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
               </Transition>
               <span>{{ copyLabel('err400') }}</span>
             </button>
@@ -477,8 +477,17 @@
 </template>
 
 <script setup lang="ts">
+import {
+  Braces,
+  Check,
+  Copy,
+  ExternalLink,
+  Send,
+  ShieldCheck,
+} from '@lucide/vue';
 import {computed, onMounted, onUnmounted, reactive, ref, type ComponentPublicInstance} from 'vue';
 import {useI18n, type MessageKey} from '../composables/i18n';
+import {scrollToElementById} from '../composables/motion';
 import AppIcon from './AppIcon.vue';
 import CodeBlock, {type CodeLanguage} from './CodeBlock.vue';
 
@@ -571,17 +580,17 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     summaryKey: 'docs.ep.daily',
     params: [
       {name: 'date', type: 'YYYY-MM-DD', defaultVal: 'today', descKey: 'docs.p.date'},
-      SHARED_FORMAT_PARAM,
-      SHARED_IPA_PARAM,
-      SHARED_EXAMPLES_PARAM,
     ],
     commonParams: [
+      SHARED_FORMAT_PARAM,
       SHARED_INCLUDE_PARAM,
+      SHARED_EXAMPLES_PARAM,
+      SHARED_IPA_PARAM,
       SHARED_THEME_PARAM,
       SHARED_SELECT_PARAM,
     ],
     requestTemplate: (base) =>
-      `# Today's edition (JSON)\ncurl -sS "${base}/api/v1/daily"\n\n# Historical date in Markdown\ncurl -sS "${base}/api/v1/daily.md?date=2026-12-01"`,
+      `# Today's word (JSON)\ncurl -sS "${base}/api/v1/daily"\n\n# Historical date in Markdown\ncurl -sS "${base}/api/v1/daily.md?date=2026-12-01"`,
     responseJson: `{
   "data": {
     "date": "2026-12-06",
@@ -592,7 +601,9 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "ipa": { "uk": "/ˌser.ənˈdɪp.ə.ti/", "us": "/ˌser.ənˈdɪp.ə.t̬i/" },
       "cefr": "C1",
       "cefr_source": "curated",
+      "collins": 2,
       "tags": ["ielts", "toefl", "gre"],
+      "exchange": { "s": "serendipities" },
       "senses": [{ "pos": "n", "zh": "意外发现珍奇事物的本领；机缘巧合", "en": "the occurrence and development of events by chance in a happy or beneficial way", "source": "kaikki+oewn" }],
       "examples": [{ "en": "Finding that rare bilingual edition in a tiny bookstore was pure serendipity.", "zh": "在一家小书店里淘到那本罕见的双语版纯属机缘巧合。", "source": "curated_cc0", "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0", "license": "CC0-1.0" }]
     },
@@ -625,27 +636,32 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     params: [
       {name: 'days', type: 'int 1–30', defaultVal: '7', descKey: 'docs.p.days'},
       {name: 'before', type: 'YYYY-MM-DD', defaultVal: 'today', descKey: 'docs.p.before'},
-      {name: 'format', type: 'json|csv|xml|yaml|md', defaultVal: 'json', descKey: 'docs.p.formatHistory'},
+      {name: 'format', type: 'json|csv|xml|yaml|markdown', defaultVal: 'json', descKey: 'docs.p.formatHistory'},
     ],
     commonParams: [],
     requestTemplate: (base) =>
-      `curl -sS "${base}/api/v1/daily/history?days=5"\ncurl -sS "${base}/api/v1/daily/history.csv?days=7"`,
+      `curl -sS "${base}/api/v1/daily/history?days=1"\ncurl -sS "${base}/api/v1/daily/history.csv?days=7"`,
     responseJson: `{
   "data": [
     {
       "date": "2026-12-06",
       "server_tz": "Asia/Shanghai",
-      "word": { "id": 1, "word": "serendipity", "cefr": "C1" },
+      "word": {
+        "id": 1,
+        "word": "serendipity",
+        "ipa": { "uk": "/ˌser.ənˈdɪp.ə.ti/", "us": "/ˌser.ənˈdɪp.ə.t̬i/" },
+        "cefr": "C1",
+        "cefr_source": "curated",
+        "collins": 2,
+        "tags": ["ielts", "toefl", "gre"],
+        "exchange": { "s": "serendipities" },
+        "senses": [{ "pos": "n", "zh": "意外发现珍奇事物的本领；机缘巧合", "en": "the occurrence and development of events by chance in a happy or beneficial way", "source": "kaikki+oewn" }],
+        "examples": [{ "en": "Finding that rare bilingual edition in a tiny bookstore was pure serendipity.", "zh": "在一家小书店里淘到那本罕见的双语版纯属机缘巧合。", "source": "curated_cc0", "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0", "license": "CC0-1.0" }]
+      },
       "quote": { "id": 1, "en": "Fortune favors the prepared mind.", "zh": "机遇偏爱有准备的头脑。", "author": "Louis Pasteur", "category": "wisdom", "source": "wikiquote", "attribution": "Wikiquote (Louis Pasteur) · CC BY-SA 4.0", "license": "CC-BY-SA-4.0" }
-    },
-    {
-      "date": "2026-12-05",
-      "server_tz": "Asia/Shanghai",
-      "word": { "id": 2, "word": "ephemeral", "cefr": "C2" },
-      "quote": { "id": 2, "en": "While we postpone, life speeds by.", "zh": "在我们拖延之际，生命飞逝而过。", "author": "Seneca", "category": "wisdom", "source": "wikiquote", "attribution": "Wikiquote (Seneca) · CC BY-SA 4.0", "license": "CC-BY-SA-4.0" }
     }
   ],
-  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
+  "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
   },
   {
@@ -696,7 +712,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       SHARED_SELECT_PARAM,
     ],
     requestTemplate: (base) =>
-      `curl -sS "${base}/api/v1/words/random?count=3&cefr=C1,C2&pos=n,adj&tag=ielts&seed=study-01"`,
+      `curl -sS "${base}/api/v1/words/random?count=1&cefr=C1,C2&pos=n,adj&tag=ielts&seed=study-01"`,
     responseJson: `{
   "data": [
     {
@@ -704,7 +720,11 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "word": "pragmatic",
       "ipa": { "uk": "/præɡˈmæt.ɪk/", "us": "/præɡˈmæt̬.ɪk/" },
       "cefr": "C1",
-      "senses": [{ "pos": "adj", "zh": "务实的；实用的", "en": "dealing with things sensibly and realistically" }]
+      "cefr_source": "curated",
+      "ngsl_tier": "NAWL",
+      "collins": 3,
+      "tags": ["cet6", "kaoyan", "ielts", "toefl", "gre"],
+      "senses": [{ "pos": "adj", "zh": "务实的；讲究实效的；实用主义的", "en": "dealing with things sensibly and realistically based on practical considerations", "source": "kaikki+oewn" }]
     }
   ],
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "seed": "study-01", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
@@ -750,7 +770,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     summaryKey: 'docs.ep.dictionarySearch',
     noteKey: 'docs.ref.searchNote',
     params: [
-      {name: 'q', type: 'string (≥3 letters)', defaultVal: '—', descKey: 'docs.p.q', required: true},
+      {name: 'q', type: 'string (≥3 ASCII letters, ≤64 code points)', defaultVal: '—', descKey: 'docs.p.q', required: true},
       {name: 'limit', type: 'int 1–20', defaultVal: '8', descKey: 'docs.p.limit'},
       SHARED_IPA_PARAM,
     ],
@@ -785,12 +805,12 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     noteKey: 'docs.ref.deprecatedAlias',
     params: [
       {name: 'word', type: 'string', defaultVal: '—', descKey: 'docs.p.wordPath', required: true, location: 'path'},
-      {name: 'format', type: 'json|text|md|xml|yaml|svg', defaultVal: 'json', descKey: 'docs.p.formatDict'},
-      SHARED_IPA_PARAM,
-      SHARED_EXAMPLES_PARAM,
     ],
     commonParams: [
+      {name: 'format', type: 'json|text|markdown|xml|yaml|svg', defaultVal: 'json', descKey: 'docs.p.formatDict'},
       SHARED_INCLUDE_PARAM,
+      SHARED_EXAMPLES_PARAM,
+      SHARED_IPA_PARAM,
       SHARED_THEME_PARAM,
     ],
     requestTemplate: (base) =>
@@ -802,7 +822,11 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "ipa": { "uk": "/ˌser.ənˈdɪp.ə.ti/", "us": "/ˌser.ənˈdɪp.ə.t̬i/" },
     "cefr": "C1",
     "cefr_source": "curated",
-    "senses": [{ "pos": "n", "zh": "意外发现珍奇事物的本领；机缘巧合", "en": "the occurrence and development of events by chance in a happy or beneficial way", "source": "kaikki+oewn" }]
+    "collins": 2,
+    "tags": ["ielts", "toefl", "gre"],
+    "exchange": { "s": "serendipities" },
+    "senses": [{ "pos": "n", "zh": "意外发现珍奇事物的本领；机缘巧合", "en": "the occurrence and development of events by chance in a happy or beneficial way", "source": "kaikki+oewn" }],
+    "examples": [{ "en": "Finding that rare bilingual edition in a tiny bookstore was pure serendipity.", "zh": "在一家小书店里淘到那本罕见的双语版纯属机缘巧合。", "source": "curated_cc0", "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0", "license": "CC0-1.0" }]
   },
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
@@ -820,7 +844,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     responseJson: `{
   "data": {
     "service": "open-daily-english",
-    "version": "v0.2.0",
+    "version": "v0.2.1",
     "dataset_version": 1,
     "word_count": 3240,
     "example_count": 6480,
@@ -834,7 +858,11 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "pos_list": [{ "name": "n", "count": 1420 }, { "name": "v", "count": 860 }],
     "tags": [{ "name": "ielts", "count": 980 }, { "name": "gre", "count": 540 }],
     "quote_categories": [{ "name": "wisdom", "count": 90 }],
-    "attributions": ["skywind3000/ECDICT (MIT License)", "English Wikiquote (CC BY-SA 4.0)"]
+    "attributions": [
+      "skywind3000/ECDICT (MIT License)", "Kaikki.org / Wiktionary via Wiktextract (CC BY-SA 4.0)", "Open English WordNet (CC BY 4.0)",
+      "CEFR-J Vocabulary Profile v1.5 (Tono Lab, TUFS; attribution required)", "Octanove Vocabulary Profile C1/C2 v1.0 (CC BY-SA 4.0)", "New General Service List 1.2 (CC BY-SA 4.0)",
+      "Tatoeba & ManyThings.org bilingual sentences (CC BY 2.0 FR)", "English Wikiquote (CC BY-SA 4.0)", "Open Daily English curated entries (CC0 1.0 / public domain where marked)"
+    ]
   },
   "meta": {
     "dataset_version": 1,
@@ -1104,23 +1132,9 @@ function getActiveSampleCode(ep: EndpointSpec): string {
     : ep.requestTemplate(apiOrigin.value);
 }
 
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
-
 function scrollToSection(id: string): void {
   activeSection.value = id;
-  const el = document.getElementById(id);
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      block: 'start',
-    });
-  }
+  scrollToElementById(id, {block: 'start'});
 }
 
 function setQuickTabRef(

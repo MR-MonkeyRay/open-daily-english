@@ -132,15 +132,7 @@ func Verify(ctx context.Context, conn *sql.Conn) (Verification, error) {
 		if !eligible {
 			return &VerificationError{"no daily-eligible word"}
 		}
-		var edition string
-		err = tx.QueryRowContext(ctx, `SELECT d.edition_date FROM daily_editions d
-			LEFT JOIN words w ON w.id = d.word_id
-			LEFT JOIN daily_quotes q ON q.id = d.quote_id
-			WHERE w.id IS NULL OR q.id IS NULL LIMIT 1`).Scan(&edition)
-		switch {
-		case err == nil:
-			return &VerificationError{fmt.Sprintf("daily_editions has a missing word or quote on %s", edition)}
-		case !errors.Is(err, sql.ErrNoRows):
+		if err := verifyEditions(ctx, tx); err != nil {
 			return err
 		}
 		names := append(swapNames(""), "word_random_buckets_staging", "word_random_buckets_old")
@@ -155,6 +147,21 @@ func Verify(ctx context.Context, conn *sql.Conn) (Verification, error) {
 		return nil
 	})
 	return result, err
+}
+
+func verifyEditions(ctx context.Context, tx *sql.Tx) error {
+	var edition string
+	err := tx.QueryRowContext(ctx, `SELECT d.edition_date FROM daily_editions d
+		LEFT JOIN words w ON w.id = d.word_id
+		LEFT JOIN daily_quotes q ON q.id = d.quote_id
+		WHERE w.id IS NULL OR q.id IS NULL LIMIT 1`).Scan(&edition)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return &VerificationError{fmt.Sprintf("daily_editions has a missing word or quote on %s", edition)}
 }
 
 func readCounts(ctx context.Context, tx *sql.Tx, summary *Summary, verify bool) error {

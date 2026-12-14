@@ -161,7 +161,7 @@ func TestResolve(t *testing.T) {
 			if tc.accept != "" {
 				req.Header.Set("Accept", tc.accept)
 			}
-			got, err := formatter.Resolve(req, tc.pathExt, tc.allowed)
+			got, err := formatter.Resolve(req, req.URL.Query().Get("format"), tc.pathExt, tc.allowed)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("Resolve(%q, %q, Accept=%q) error = %v, want %v", tc.target, tc.pathExt, tc.accept, err, tc.wantErr)
 			}
@@ -355,7 +355,7 @@ func FuzzResolve(f *testing.F) {
 		if metaOnly {
 			allowed = meta
 		}
-		got, err := formatter.Resolve(req, pathExt, allowed)
+		got, err := formatter.Resolve(req, req.URL.Query().Get("format"), pathExt, allowed)
 		switch {
 		case pathExt == "" && req.URL.Query().Get("format") == "" && strings.TrimSpace(accept) == "":
 			if got != formatter.FormatJSON || err != nil {
@@ -371,4 +371,28 @@ func FuzzResolve(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestResolveMultipleAcceptFields(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		fields []string
+		want   string
+	}{
+		{"weighted", []string{"application/json;q=0.1", "text/plain;q=0.9"}, formatter.FormatText},
+		{"all blank", []string{"", " \t"}, formatter.FormatJSON},
+		{"leading blank", []string{"", "text/plain"}, formatter.FormatText},
+		{"wildcard after rejection", []string{"application/json;q=0", "*/*;q=0.1"}, formatter.FormatJSON},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, field := range tc.fields {
+				req.Header.Add("Accept", field)
+			}
+			got, err := formatter.Resolve(req, "", "", nil)
+			if err != nil || got != tc.want {
+				t.Errorf("Resolve(%v) = (%q, %v), want %q", tc.fields, got, err, tc.want)
+			}
+		})
+	}
 }

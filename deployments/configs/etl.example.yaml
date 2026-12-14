@@ -1,13 +1,12 @@
 # Open Daily English — api-server 内置 ode-etl 数据同步配置样例
-# 使用方式：启动 api-server 前复制为正式配置文件并按实际环境修改：
-#   cp configs/etl.example.yaml configs/etl.yaml
-# 启用 bootstrap 时，api-server 启动独立的 Go ode-etl 子进程建表、迁移并按需导入种子；
+# 使用方式：启动 api-server 前按最小权限创建正式配置文件并按实际环境修改：
+#   install -m 600 configs/etl.example.yaml configs/etl.yaml
+# 启用 bootstrap 时，api-server 启动 ode-etl 子进程完成建表、迁移并按需导入种子与后台上游语料；
 # 后续可用 `docker compose exec api-server ode-etl ...` 手动同步。
 # 注意：请勿将配置值填写为 null；不需要启用的可选配置项请保持注释状态。
 
 database:
-  # 外部 MySQL 8.0+ / MariaDB 10.6+ 主机地址
-  # 示例：宿主机数据库填 "127.0.0.1"（Compose 使用宿主机网络），内网数据库填 "10.0.0.15" 或 "mysql.example.com"
+  # 外部 MySQL 8.0+ / MariaDB 10.6+ 主机地址（宿主机数据库填 "127.0.0.1"，内网数据库填内网 IP 或域名）
   host: "127.0.0.1"
   # 数据库服务端口（取值范围：1–65535，默认 3306）
   port: 3306
@@ -34,11 +33,11 @@ etl:
   #   - "full"        : 按配置导入有效语料，移除本次未写入的数据；保留已发布刊期引用的词条、释义与名言。此模式不允许使用调试行数上限，已配置的 Kaikki 文件也必须是存在的普通文件
   # 发布时先复制五张语料表再写入。数据库磁盘须同时容纳现有表、新暂存表、索引及写入日志。
   mode: "seed"
-  # 语料下载与 ETag 元数据缓存目录（容器内默认挂载路径为 "/work/data"，本地运行示例："./data/etl"）
+  # 语料下载与 ETag 元数据缓存目录（容器内默认挂载路径为 "/work/data"，从仓库根目录运行的示例："./deployments/data/etl"）
   data_dir: "/work/data"
   # 导入前是否在 database.name 指定的现有库中建表并应用所需迁移（默认 true，不创建数据库）
   init_schema: true
-  # 切换后是否校验数据版本、词条与名言非空、每日候选词、刊期引用、署名许可与临时表清理（可选值：true | false）
+  # 切换后是否校验数据版本、词条与名言非空、每日候选词、刊期引用、署名许可与临时表清理（true | false）
   verify_after_import: true
 
   # 以下为高阶可选配置项，默认不启用；如需限制抓取规模、指定离线语料或自定义请求头，请取消对应注释：
@@ -46,20 +45,21 @@ etl:
   # max_upstream_words: 50000
   # incremental 模式读取的上游双语例句原始行数上限（正整数，过滤前计数，默认不限制）
   # max_upstream_examples: 100000
-  # 本地预下载的 Kaikki Wiktionary 词典文件路径（支持 .jsonl 或 .jsonl.gz，仅 full 模式生效）
+  # 本地预下载的 Kaikki Wiktionary 词典文件路径（支持 .jsonl 或 .jsonl.gz，仅 full 模式生效；单行超过 64 MiB 则导入失败）
   # kaikki_jsonl_path: "/work/data/kaikki.org-dictionary-English.jsonl.gz"
   # 拉取上游开源语料时的自定义 HTTP User-Agent 标识（非空字符串；省略时使用内置值）
   # http_user_agent: "OpenDailyEnglish-ETL (+https://github.com/MR-MonkeyRay/open-daily-english)"
   # 可选：固定 ManyThings 例句压缩包的 SHA-256（64 位小写十六进制；归档变更时需手动更新）
   # manythings_sha256: "d606361aa7312dcdfb15ef4fc51cb1e7ed8bc2dc608a7b192626cd36e8403106"
 
-# ode-etl 完整命令行选项（不写入 YAML）：
+# ode-etl 完整命令行选项（不写入 YAML；--bootstrap、--verify-only、--migrate-only 与 --pending-only 四者两两互斥）：
 #   -h, --help                   显示命令行帮助并退出，不读配置
 #   --config PATH                指定配置文件；容器内默认使用 /etc/open-daily-english/etl.yaml
 #   --mode seed|incremental|full 覆盖 etl.mode
-#   --bootstrap                  启动引导：先执行建表与迁移，数据版本为 0 时导入种子并返回是否待同步上游
-#   --verify-only                仅只读校验已发布数据（与 --bootstrap、--migrate-only 互斥）
-#   --migrate-only               仅应用建表与迁移（与 --bootstrap、--verify-only 互斥）
+#   --bootstrap                  启动引导：先执行建表、迁移及换表恢复，数据版本为 0 时导入种子并返回是否待同步上游
+#   --verify-only                仅只读校验已发布数据
+#   --migrate-only               应用建表、迁移及换表恢复后退出
+#   --pending-only               非 seed 模式下仅在待同步时导入；已完成的上游发布按 verify_after_import 设置复查
 #   --force                      普通导入时即使输入指纹未变也强制重新发布
 #   --allow-shrink               允许 full 模式裁掉超过现有表行数 50% 的词条或例句
 #   --lock-timeout SECONDS       等待 ETL 数据库锁的秒数；默认 0 表示立即失败

@@ -1,16 +1,15 @@
 /**
- * @fileoverview Pure geometric and statistical algorithms for the multi-chart
- * Public Statistics & Corpus Atlas view:
+ * @fileoverview Chart calculations for the
+ * public stats page:
  * - Fritsch-Carlson monotone cubic spline SVG paths (KPI sparklines & CEFR density curves)
- * - Gap-aware moving average calculation for telemetry series
- * - Crack-free SVG doughnut ring arc geometry with Top-N + Other convergence
- * - Regular N-gon radar web and polygon projection
- * - Bruls-Huizing-van Wijk (2000) Squarified Treemap rectangle partitioning
- * - Largest-Remainder (Hare-Niemeyer) exact 100-cell Waffle allocation
- * - 4×6 Circadian quadrant folding and perceptual 5-tier heat quantization
+ * - Gap-aware moving average for request counts
+ * - SVG doughnut arcs with top slices and an Other slice
+ * - Regular polygon radar grid and data projection
+ * - Largest-remainder (Hare-Niemeyer) allocation for the 100-cell grid
+ * - 4×6 hourly heatmap with five intensity levels
  */
 
-/** Output geometry for a monotone SVG sparkline or density envelope. */
+/** Output geometry for a monotone SVG sparkline or density curve. */
 export interface SparklineGeometry {
   linePath: string;
   areaPath: string;
@@ -250,8 +249,8 @@ function buildAnnularSectorPath(
 }
 
 /**
- * Computes SVG annular slices with automatic Top-(maxSlices-1) + Other convergence
- * and single-slice 360° crack prevention.
+ * Computes SVG annular slices with the top `maxSlices - 1` slices and an Other slice
+ * when needed. A single slice spans 360° without a seam.
  */
 export function computeDonutSlices(
   items: readonly DonutInputItem[],
@@ -486,174 +485,7 @@ export function computeRadarGeometry(
   return {rings, polygonPoints, vertices, maxCount, totalCount};
 }
 
-/** Input item for Squarified Treemap layout. */
-export interface TreemapInputItem {
-  id: string;
-  label: string;
-  fullName?: string;
-  count: number;
-  tone: string;
-}
-
-/** Output rectangle cell in `[0..width] × [0..height]` percentage or viewBox space. */
-export interface TreemapCell {
-  id: string;
-  label: string;
-  fullName: string;
-  count: number;
-  share: number;
-  tone: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  tier: 'lg' | 'md' | 'sm';
-}
-
-interface NormalizedTreemapNode extends TreemapInputItem {
-  area: number;
-  share: number;
-}
-
-function worstAspectRatio(areas: readonly number[], sideLength: number): number {
-  if (areas.length === 0 || sideLength <= 0) {
-    return Number.POSITIVE_INFINITY;
-  }
-  let sum = 0;
-  let minA = Number.POSITIVE_INFINITY;
-  let maxA = 0;
-  for (const a of areas) {
-    sum += a;
-    if (a < minA) minA = a;
-    if (a > maxA) maxA = a;
-  }
-  if (sum <= 0 || minA <= 0) {
-    return Number.POSITIVE_INFINITY;
-  }
-  const s2 = sum * sum;
-  const w2 = sideLength * sideLength;
-  return Math.max((w2 * maxA) / s2, s2 / (w2 * minA));
-}
-
-/**
- * Bruls-Huizing-van Wijk (2000) Squarified Treemap layout in `(0..width, 0..height)`.
- */
-export function computeSquarifiedTreemap(
-  items: readonly TreemapInputItem[],
-  width = 100,
-  height = 100,
-): TreemapCell[] {
-  const positive = items
-    .filter((item) => item.count > 0)
-    .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
-  const total = positive.reduce((sum, item) => sum + item.count, 0);
-  if (total <= 0 || positive.length === 0 || width <= 0 || height <= 0) {
-    return [];
-  }
-
-  const totalArea = width * height;
-  const nodes: NormalizedTreemapNode[] = positive.map((item) => ({
-    ...item,
-    share: item.count / total,
-    area: (item.count / total) * totalArea,
-  }));
-
-  const cells: TreemapCell[] = [];
-  let rectX = 0;
-  let rectY = 0;
-  let rectW = width;
-  let rectH = height;
-
-  let idx = 0;
-  while (idx < nodes.length) {
-    const shorterSide = Math.min(rectW, rectH);
-    if (shorterSide <= 1e-6) {
-      break;
-    }
-
-    const row: NormalizedTreemapNode[] = [nodes[idx]!];
-    idx += 1;
-
-    while (idx < nodes.length) {
-      const candidate = nodes[idx]!;
-      const currentWorst = worstAspectRatio(
-        row.map((n) => n.area),
-        shorterSide,
-      );
-      const nextWorst = worstAspectRatio(
-        [...row.map((n) => n.area), candidate.area],
-        shorterSide,
-      );
-      if (nextWorst <= currentWorst) {
-        row.push(candidate);
-        idx += 1;
-      } else {
-        break;
-      }
-    }
-
-    const rowArea = row.reduce((sum, n) => sum + n.area, 0);
-    const horizontalStrip = rectW >= rectH;
-
-    if (horizontalStrip) {
-      // Lay out row vertically along the left edge of width `stripW`.
-      const stripW = rectH > 0 ? rowArea / rectH : 0;
-      let cursorY = rectY;
-      for (const node of row) {
-        const cellH = stripW > 0 ? node.area / stripW : 0;
-        const w = roundCoord(stripW);
-        const h = roundCoord(cellH);
-        cells.push(makeTreemapCell(node, roundCoord(rectX), roundCoord(cursorY), w, h));
-        cursorY += cellH;
-      }
-      rectX += stripW;
-      rectW = Math.max(0, rectW - stripW);
-    } else {
-      // Lay out row horizontally along the top edge of height `stripH`.
-      const stripH = rectW > 0 ? rowArea / rectW : 0;
-      let cursorX = rectX;
-      for (const node of row) {
-        const cellW = stripH > 0 ? node.area / stripH : 0;
-        const w = roundCoord(cellW);
-        const h = roundCoord(stripH);
-        cells.push(makeTreemapCell(node, roundCoord(cursorX), roundCoord(rectY), w, h));
-        cursorX += cellW;
-      }
-      rectY += stripH;
-      rectH = Math.max(0, rectH - stripH);
-    }
-  }
-
-  return cells;
-}
-
-function makeTreemapCell(
-  node: NormalizedTreemapNode,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-): TreemapCell {
-  const minDim = Math.min(w, h);
-  const area = w * h;
-  const tier: 'lg' | 'md' | 'sm' =
-    area >= 1200 && minDim >= 22 ? 'lg' : area >= 420 && minDim >= 13 ? 'md' : 'sm';
-  return {
-    id: node.id,
-    label: node.label,
-    fullName: node.fullName ?? node.label,
-    count: node.count,
-    share: node.share,
-    tone: node.tone,
-    x,
-    y,
-    w,
-    h,
-    tier,
-  };
-}
-
-/** Input tier for a 10×10 Waffle chart. */
+/** Input tier for the 10×10 frequency grid. */
 export interface WaffleTierInput {
   id: string;
   label: string;
@@ -661,7 +493,7 @@ export interface WaffleTierInput {
   tone: string;
 }
 
-/** Allocated tier summary and 100-tile matrix for Waffle visualization. */
+/** Tier counts and 100-cell frequency grid. */
 export interface WaffleAllocation {
   coreTotal: number;
   tiers: ReadonlyArray<{
@@ -747,8 +579,8 @@ export function computeWaffleAllocation(
   return {coreTotal, tiers, cells};
 }
 
-/** Single hour cell inside the 4×6 Circadian Quadrant Matrix. */
-export interface CircadianHourCell {
+/** One hour in the 4×6 heatmap. */
+export interface HourCell {
   hour: number;
   label: string;
   rangeLabel: string;
@@ -760,21 +592,21 @@ export interface CircadianHourCell {
   isInProgress: boolean;
 }
 
-/** 6-hour human rhythm quadrant row. */
-export interface CircadianQuadrantRow {
+/** One six-hour row in the heatmap. */
+export interface HourQuadrantRow {
   id: 'night' | 'morning' | 'afternoon' | 'evening';
   startHour: number;
   endHour: number;
   total: number;
   shareOfDay: number;
-  cells: readonly CircadianHourCell[];
+  cells: readonly HourCell[];
 }
 
 /**
- * Folds 24 hourly counts (`0..23`) into 4 circadian 6-hour quadrants with
- * 5-tier perceptual heat levels (`0..4`).
+ * Groups 24 hourly counts (`0..23`) into four six-hour rows with
+ * five intensity levels (`0..4`).
  */
-export function computeCircadianMatrix(
+export function computeHourMatrix(
   hours: readonly number[],
   inProgressHour: number | null = null,
 ): {
@@ -782,7 +614,7 @@ export function computeCircadianMatrix(
   mean: number;
   peakHour: number;
   peakValue: number;
-  quadrants: readonly CircadianQuadrantRow[];
+  quadrants: readonly HourQuadrantRow[];
 } {
   const normalized = Array.from({length: 24}, (_, h) => {
     const raw = hours[h];
@@ -823,9 +655,9 @@ export function computeCircadianMatrix(
     {id: 'evening', start: 18},
   ];
 
-  const quadrants: CircadianQuadrantRow[] = defs.map((def) => {
+  const quadrants: HourQuadrantRow[] = defs.map((def) => {
     let qTotal = 0;
-    const cells: CircadianHourCell[] = [];
+    const cells: HourCell[] = [];
     for (let offset = 0; offset < 6; offset += 1) {
       const h = def.start + offset;
       const count = normalized[h]!;
@@ -856,7 +688,7 @@ export function computeCircadianMatrix(
   return {total, mean, peakHour, peakValue, quadrants};
 }
 
-/** Input datum for a Nightingale Polar Rose chart. */
+/** Input datum for a radial area chart. */
 export interface PolarRoseInput {
   id: string;
   label: string;
@@ -865,7 +697,7 @@ export interface PolarRoseInput {
   tone: string;
 }
 
-/** Output petal geometry for a Nightingale Polar Rose chart. */
+/** Output petal geometry for a radial area chart. */
 export interface PolarRosePetal {
   id: string;
   label: string;
@@ -878,8 +710,8 @@ export interface PolarRosePetal {
 }
 
 /**
- * Computes equal-angle area-proportional Nightingale Polar Rose petals
- * centered at `(cx, cy)` with crisp angular separation and zero text overlap.
+ * Computes equal-angle radial sectors with area proportional to count,
+ * centered at `(cx, cy)` with gaps between sectors.
  */
 export function computePolarRose(
   items: readonly PolarRoseInput[],
@@ -933,7 +765,7 @@ export function computePolarRose(
 
   const petals: PolarRosePetal[] = groups.map((g, idx) => {
     const share = g.count / total;
-    // Area of annular sector is proportional to (R^2 - rInner^2); add gentle floor so tail petals stay clickable.
+    // Area of annular sector is proportional to (R^2 - rInner^2); set a minimum area so small sectors stay clickable.
     const areaRatio = maxCount > 0 ? g.count / maxCount : 0;
     const radialNorm = Math.max(0.24, Math.pow(areaRatio, 0.46));
     const rOuter = roundCoord(rInner + (rMax - rInner) * radialNorm);

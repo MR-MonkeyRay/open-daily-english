@@ -97,7 +97,21 @@ func (*editionErrorConn) Prepare(query string) (driver.Stmt, error) {
 }
 func (*editionErrorConn) Begin() (driver.Tx, error) { return nil, errors.New("unexpected transaction") }
 
+type stubCorpusTx struct{}
+
+func (stubCorpusTx) Commit() error   { return nil }
+func (stubCorpusTx) Rollback() error { return nil }
+func (*editionErrorConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if !opts.ReadOnly || opts.Isolation != driver.IsolationLevel(sql.LevelRepeatableRead) {
+		return nil, fmt.Errorf("unexpected transaction options: %+v", opts)
+	}
+	return stubCorpusTx{}, nil
+}
+
 func (c *editionErrorConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if query == "SELECT EXISTS(SELECT 1 FROM daily_quotes)" || strings.HasPrefix(query, "SELECT GET_LOCK(") || strings.HasPrefix(query, "SELECT RELEASE_LOCK(") {
+		return editionRows([]string{"result"}, []driver.Value{int64(1)}), nil
+	}
 	c.queries++
 	switch {
 	case strings.Contains(query, "WHERE edition_date = ?") && c.queries == 1:
@@ -233,6 +247,9 @@ type editionPublishConn struct {
 }
 
 func (c *editionPublishConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if query == "SELECT EXISTS(SELECT 1 FROM daily_quotes)" || strings.HasPrefix(query, "SELECT GET_LOCK(") || strings.HasPrefix(query, "SELECT RELEASE_LOCK(") {
+		return editionRows([]string{"result"}, []driver.Value{int64(1)}), nil
+	}
 	switch {
 	case strings.Contains(query, "WHERE edition_date = ?"):
 		columns := []string{"edition_date", "word_id", "quote_id", "server_tz"}

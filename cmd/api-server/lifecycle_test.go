@@ -24,6 +24,8 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/usagestats"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
@@ -556,5 +558,51 @@ func awaitTestDone(t *testing.T, done <-chan struct{}, event string) {
 	case <-done:
 	case <-timer.C:
 		t.Fatalf("%s = still running after %s, want completion", event, testWait)
+	}
+}
+
+func TestRunPersistsUsageOnGracefulShutdownWithLiveMySQL(t *testing.T) {
+	mysqlPort := liveMySQLPort(t)
+	port := availableLoopbackPort(t)
+	base := liveConfig(t, port, mysqlPort, "open_daily_english", 5*time.Second)
+	configBytes, err := os.ReadFile(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataFile := filepath.Join(t.TempDir(), "usage.json")
+	path := writeTestConfig(t, string(configBytes)+fmt.Sprintf(`
+bootstrap:
+  enabled: false
+stats:
+  enabled: true
+  flush_interval: 1h
+  data_file: %q
+`, dataFile))
+	server, cancel := startTestRun(t, path, func() {})
+	client := testHTTPClient(t)
+	addr := httpAddr(port)
+	waitForReadiness(t, client, addr, server.done)
+	status, body, err := getTestEndpoint(t.Context(), client, addr, "/api/v1/dictionary?q=serendipity")
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("counted dictionary request = %d, %q, %v", status, body, err)
+	}
+	if _, err := os.Stat(dataFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stat before shutdown = %v, want no usage file yet", err)
+	}
+
+	cancel()
+	awaitTestDone(t, server.done, "run() graceful shutdown")
+	if server.err != nil {
+		t.Fatal(server.err)
+	}
+	clk, err := clock.New("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := usagestats.New(usagestats.Options{Enabled: true, Clock: clk, DataFile: dataFile})
+	summary := restored.Snapshot().Summarize("7d", clk.Now())
+	if summary == nil || summary.TotalRequests != 1 || len(summary.ByEndpoint) != 1 ||
+		summary.ByEndpoint[0].Name != "dictionary_search" || summary.ByEndpoint[0].Count != 1 {
+		t.Fatalf("restored summary = %+v, want 1 dictionary search", summary)
 	}
 }

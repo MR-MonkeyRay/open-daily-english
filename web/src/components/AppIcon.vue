@@ -28,44 +28,24 @@
 <script setup lang="ts">
 import {computed, type Component} from 'vue';
 import {
-  Activity,
   AlertCircle,
   ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
   BookOpen,
-  Braces,
   Calendar,
-  ChartArea,
   ChartColumn,
-  ChartPie,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
   Compass,
-  Copy,
-  Database,
-  ExternalLink,
   FileCode2,
-  Flame,
-  Hexagon,
-  Info,
-  Layers,
-  LayoutGrid,
   Moon,
   RefreshCw,
   Scale,
   Search,
-  Send,
-  ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
-  Star,
   Sun,
-  Table2,
-  TrendingUp,
   Volume2,
   X,
 } from '@lucide/vue';
@@ -82,36 +62,16 @@ export type IconName =
   | 'chevron-right'
   | 'chevron-down'
   | 'refresh'
-  | 'copy'
-  | 'check'
   | 'x'
   | 'calendar'
   | 'clock'
-  | 'shield'
   | 'github'
-  | 'external'
   | 'alert'
-  | 'send'
-  | 'code'
   | 'book-open'
   | 'compass'
   | 'file-code'
   | 'scale'
-  | 'sparkles'
-  | 'chart-column'
-  | 'chart-area'
-  | 'chart-pie'
-  | 'layout-grid'
-  | 'hexagon'
-  | 'star'
-  | 'trending-up'
-  | 'flame'
-  | 'database'
-  | 'info'
-  | 'arrow-up-right'
-  | 'activity'
-  | 'layers'
-  | 'table';
+  | 'chart-column';
 
 const ICON_MAP: Record<Exclude<IconName, 'github'>, Component> = {
   sun: Sun,
@@ -125,35 +85,15 @@ const ICON_MAP: Record<Exclude<IconName, 'github'>, Component> = {
   'chevron-right': ChevronRight,
   'chevron-down': ChevronDown,
   refresh: RefreshCw,
-  copy: Copy,
-  check: Check,
   x: X,
   calendar: Calendar,
   clock: Clock,
-  shield: ShieldCheck,
-  external: ExternalLink,
   alert: AlertCircle,
-  send: Send,
-  code: Braces,
   'book-open': BookOpen,
   compass: Compass,
   'file-code': FileCode2,
   scale: Scale,
-  sparkles: Sparkles,
   'chart-column': ChartColumn,
-  'chart-area': ChartArea,
-  'chart-pie': ChartPie,
-  'layout-grid': LayoutGrid,
-  hexagon: Hexagon,
-  star: Star,
-  'trending-up': TrendingUp,
-  flame: Flame,
-  database: Database,
-  info: Info,
-  'arrow-up-right': ArrowUpRight,
-  activity: Activity,
-  layers: Layers,
-  table: Table2,
 };
 
 const props = withDefaults(

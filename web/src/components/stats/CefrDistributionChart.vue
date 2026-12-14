@@ -9,7 +9,7 @@
       role="group"
       :aria-label="ariaLabel"
     >
-      <!-- Row 2 Overlay: Monotone Cubic Density Envelope locked 1:1 to the 136px bar-well track -->
+      <!-- Row 2: Monotone cubic density curve aligned to the 136px bar track -->
       <svg
         v-if="envelope"
         class="cefr-dist-envelope-svg"
@@ -40,7 +40,7 @@
         />
       </svg>
 
-      <!-- Interactive Pedagogical Columns (preserves button.segbar-segment[data-tone="cefr-*"]) -->
+      <!-- CEFR filter bars (keep button.segbar-segment[data-tone="cefr-*"]) -->
       <button
         v-for="(col, idx) in columns"
         :key="col.name"

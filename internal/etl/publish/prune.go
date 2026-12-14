@@ -130,12 +130,13 @@ func pruneOrphanLinks(ctx context.Context, conn *sql.Conn) error {
 			break
 		}
 	}
-	if deleted == 0 {
-		return nil
-	}
 	return batch(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
 		nonempty, err := exists(ctx, tx, "SELECT 1 FROM word_example_map_staging LIMIT 1")
-		if err == nil && !nonempty {
+		if err != nil || nonempty {
+			return err
+		}
+		hadLinks, err := exists(ctx, tx, "SELECT 1 FROM word_example_map LIMIT 1")
+		if err == nil && (hadLinks || deleted > 0) {
 			return errors.New("a full import cannot empty word_example_map_staging")
 		}
 		return err

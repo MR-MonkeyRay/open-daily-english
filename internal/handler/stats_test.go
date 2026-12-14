@@ -341,7 +341,7 @@ func TestStatsRefresher(t *testing.T) {
 				next := sampler.NewSnapshot(5, 2, 0, 0, "2000-01-01T00:02:00Z", []sampler.WordEntry{
 					{ID: 1, CEFR: "A1", WordLen: 4}, {ID: 2, CEFR: "A1", WordLen: 5, DailyEligible: true},
 				}, nil)
-				p.snap.Store(next) // Same dataset version; the pointer is the cache boundary.
+				p.snap.Store(next) // Same dataset version; the publication ID is the cache boundary.
 				newRec := get(mux, statsPath)
 				newData := statsResult(t, newRec).Data
 				if c := newData.Corpus; c.WordCount != 2 || c.DailyPoolWordCount != 1 || c.UpdatedAt != next.UpdatedAt ||

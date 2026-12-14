@@ -3,8 +3,8 @@
     <div v-if="buckets.length === 0" class="stats-empty-note" role="status">—</div>
 
     <template v-else>
-      <!-- 1D Proportional Luminance Spectrum + Millimeter Ruler Scale -->
-      <div class="length-spectrum-wrap" role="img" :aria-label="ariaSummary">
+      <!-- Proportional bar and scale -->
+      <div class="length-spectrum-wrap" role="group" :aria-label="ariaSummary">
         <div class="length-spectrum-track">
           <button
             v-for="(bucket, idx) in buckets"
@@ -17,7 +17,8 @@
             }"
             :data-tier="idx"
             :style="{flexGrow: Math.max(4, bucket.sharePct)}"
-            :title="`${t('stats.panel.wordLengthUnit', {bucket: bucket.name})}: ${bucket.formattedCount} (${bucket.formattedPercent})`"
+            :aria-label="bucket.label"
+            :title="bucket.label"
             @mouseenter="hoveredBucket = bucket.name"
             @focus="hoveredBucket = bucket.name"
             @blur="hoveredBucket = null"
@@ -32,7 +33,7 @@
         </div>
       </div>
 
-      <!-- 4-Column Caliper Readout Cards -->
+      <!-- Four columns with word-length counts -->
       <div class="length-readout-grid" role="group" :aria-label="ariaLabel">
         <div
           v-for="(bucket, idx) in buckets"
@@ -100,22 +101,29 @@ const buckets = computed(() => {
   const total = sorted.reduce((sum, item) => sum + item.count, 0);
   const max = sorted.reduce((m, item) => (item.count > m ? item.count : m), 0);
 
-  return sorted.map((item) => ({
-    name: item.name,
-    count: item.count,
-    isPeak: max > 0 && item.count === max,
-    sharePct: total > 0 ? (item.count / total) * 100 : 0,
-    formattedCount: formatInteger(item.count, locale.value),
-    formattedPercent: total > 0 ? formatPercent(item.count / total, locale.value) : '0%',
-  }));
+  return sorted.map((item) => {
+    const formattedCount = formatInteger(item.count, locale.value);
+    const formattedPercent = total > 0 ? formatPercent(item.count / total, locale.value) : '0%';
+    const unitLabel = t('stats.panel.wordLengthUnit', {bucket: item.name});
+    return {
+      name: item.name,
+      count: item.count,
+      isPeak: max > 0 && item.count === max,
+      sharePct: total > 0 ? (item.count / total) * 100 : 0,
+      formattedCount,
+      formattedPercent,
+      label: `${unitLabel}: ${formattedCount} (${formattedPercent})`,
+    };
+  });
 });
 
-const ariaSummary = computed<string>(() =>
-  buckets.value
+const ariaSummary = computed<string>(() => {
+  const detail = buckets.value
     .map(
       (b) =>
         `${t('stats.panel.wordLengthUnit', {bucket: b.name})} ${b.formattedPercent}`,
     )
-    .join(', '),
-);
+    .join(', ');
+  return props.ariaLabel ? `${props.ariaLabel}: ${detail}` : detail;
+});
 </script>

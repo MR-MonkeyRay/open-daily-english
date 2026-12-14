@@ -19,7 +19,7 @@ import (
 
 const usageLine = "usage: ode-etl [-h] [--config CONFIG] [--mode {seed,incremental,full}]\n" +
 	"               [--verify-only | --migrate-only | --bootstrap] [--force]\n" +
-	"               [--allow-shrink] [--lock-timeout SECONDS] [--version]\n"
+	"               [--allow-shrink] [--lock-timeout SECONDS] [--pending-only] [--version]\n"
 
 type options struct {
 	configPath  string
@@ -30,11 +30,12 @@ type options struct {
 	lockTimeout int
 	help        bool
 	showVersion bool
+	pendingOnly bool
 }
 
 var longOptions = []string{
 	"--help", "--config", "--mode", "--verify-only", "--migrate-only",
-	"--bootstrap", "--force", "--allow-shrink", "--lock-timeout", "--version",
+	"--bootstrap", "--force", "--allow-shrink", "--lock-timeout", "--version", "--pending-only",
 }
 
 func parseArgs(args []string) (options, error) {
@@ -85,7 +86,7 @@ func parseArgs(args []string) (options, error) {
 				}
 				opts.lockTimeout = timeout
 			}
-		case "--help", "--version", "--force", "--allow-shrink", "--verify-only", "--migrate-only", "--bootstrap":
+		case "--help", "--version", "--force", "--allow-shrink", "--pending-only", "--verify-only", "--migrate-only", "--bootstrap":
 			if hasValue {
 				return options{}, fmt.Errorf("argument %s: ignored explicit argument %s", name, argRepr(value))
 			}
@@ -100,6 +101,8 @@ func parseArgs(args []string) (options, error) {
 				opts.force = true
 			case "--allow-shrink":
 				opts.allowShrink = true
+			case "--pending-only":
+				opts.pendingOnly = true
 			default:
 				if commandFlag != "" && commandFlag != name {
 					return options{}, fmt.Errorf("argument %s: not allowed with argument %s", name, commandFlag)
@@ -120,6 +123,9 @@ func parseArgs(args []string) (options, error) {
 	}
 	if len(unknown) > 0 {
 		return options{}, fmt.Errorf("unrecognized arguments: %s", strings.Join(unknown, " "))
+	}
+	if opts.pendingOnly && opts.command != pipeline.Import {
+		return options{}, errors.New("--pending-only is only allowed for imports")
 	}
 	if opts.lockTimeout < 0 {
 		return options{}, errors.New("--lock-timeout must be at least 0")
@@ -182,5 +188,5 @@ func argRepr(s string) string {
 }
 
 func writeHelp(w io.Writer) {
-	_, _ = fmt.Fprint(w, usageLine+"\nOpen Daily English batch ETL command (YAML-configured)\n\noptions:\n  -h, --help            show this help message and exit\n  --config CONFIG       Path to etl.yaml configuration file.\n  --mode {seed,incremental,full}\n                        Optional CLI override for etl.mode in YAML.\n  --verify-only         Only verify existing database integrity without importing.\n  --migrate-only        Only apply schema migrations.\n  --bootstrap           Initialize an empty database from seeds.\n  --force               Publish even if inputs are unchanged.\n  --allow-shrink        Allow full mode to prune more than half of live words or examples.\n  --lock-timeout SECONDS\n                        Seconds to wait for the ETL database lock (default: 0).\n  --version             show program's version number and exit\n")
+	_, _ = fmt.Fprint(w, usageLine+"\nOpen Daily English batch ETL command (YAML-configured)\n\noptions:\n  -h, --help            show this help message and exit\n  --config CONFIG       Path to etl.yaml configuration file.\n  --mode {seed,incremental,full}\n                        Optional CLI override for etl.mode in YAML.\n  --verify-only         Only verify existing database integrity without importing.\n  --migrate-only        Apply schema migrations and recover interrupted swaps.\n  --bootstrap           Recover interrupted swaps and initialize an empty database from seeds.\n  --force               Publish even if inputs are unchanged.\n  --allow-shrink        Allow full mode to prune more than half of live words or examples.\n  --lock-timeout SECONDS\n                        Seconds to wait for the ETL database lock (default: 0).\n  --pending-only        Import only if the bootstrap seed is still pending.\n  --version             show program's version number and exit\n")
 }

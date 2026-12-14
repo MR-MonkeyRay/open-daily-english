@@ -161,6 +161,83 @@ func TestLiveCommandLifecycle(t *testing.T) {
 	}
 	got, _ = invoke(0, "--bootstrap")
 	wantDocument(got, `{"bootstrap":"initialized","dataset_version":4,"upstream_mode":"full","upstream_pending":false}`)
+	// A retry must stand down before fetching or validating upstream input.
+	// The still-configured full mode has invalid input settings.
+	standDown, log := invoke(0, "--pending-only")
+	if standDown["skipped"] != true || standDown["dataset_version"] != float64(4) ||
+		strings.Contains(log, "Fetching upstream") {
+		t.Fatalf("pending-only result = %v, log = %s", standDown, log)
+	}
+
+}
+
+func TestLiveStartupCommandsRecoverSwap(t *testing.T) {
+	for _, flag := range []string{"--bootstrap", "--migrate-only"} {
+		t.Run(flag, func(t *testing.T) {
+			cfg, conn := liveDatabase(t)
+			path := writeLiveConfig(t, cfg, map[string]any{"mode": "full"})
+			var output, logs bytes.Buffer
+			invoke := func(flag string) {
+				t.Helper()
+				output.Reset()
+				logs.Reset()
+				if status := run(t.Context(), []string{"--config", path, flag}, &output, &logs); status != 0 {
+					t.Fatalf("%s: exit %d: %s", flag, status, &logs)
+				}
+			}
+			invoke("--bootstrap")
+			// Leave one old table, as can happen after an interrupted cleanup.
+			if _, err := conn.ExecContext(t.Context(), "CREATE TABLE examples_old LIKE examples"); err != nil {
+				t.Fatal(err)
+			}
+			invoke(flag)
+			meta, err := publish.DatasetMeta(t.Context(), conn)
+			if err != nil || meta.Version != 2 || meta.SourceTag == nil || *meta.SourceTag != "bootstrap:seed" || meta.Fingerprint != nil {
+				t.Fatalf("recovered metadata = %+v, %v", meta, err)
+			}
+			if strings.Contains(logs.String(), "Fetching upstream") {
+				t.Fatalf("unexpected download: %s", &logs)
+			}
+			invoke("--verify-only")
+		})
+	}
+}
+
+func TestLiveBootstrapRecoversUncommittedFirstSnapshot(t *testing.T) {
+	cfg, conn := liveDatabase(t)
+	path := writeLiveConfig(t, cfg, map[string]any{"mode": "full"})
+	var output, logs bytes.Buffer
+	invoke := func() {
+		t.Helper()
+		output.Reset()
+		logs.Reset()
+		if status := run(t.Context(), []string{"--config", path, "--bootstrap"}, &output, &logs); status != 0 {
+			t.Fatalf("bootstrap exit %d: %s", status, &logs)
+		}
+	}
+	invoke()
+	// Model the first seed RENAME succeeding before dataset_meta committed.
+	for _, setup := range []string{"UPDATE dataset_meta SET version=0, etl_source_ts=NULL", "DELETE FROM dataset_meta"} {
+		for _, query := range []string{setup, "CREATE TABLE examples_old LIKE examples", "COMMIT"} {
+			if _, err := conn.ExecContext(t.Context(), query); err != nil {
+				t.Fatal(err)
+			}
+		}
+		invoke()
+		var result struct {
+			Bootstrap string `json:"bootstrap"`
+			Version   int    `json:"dataset_version"`
+			Pending   bool   `json:"upstream_pending"`
+		}
+		if err := json.Unmarshal(output.Bytes(), &result); err != nil || result.Bootstrap != "initialized" ||
+			result.Version != 1 || !result.Pending {
+			t.Fatalf("bootstrap after %s = %s, %v", setup, &output, err)
+		}
+		meta, err := publish.DatasetMeta(t.Context(), conn)
+		if err != nil || meta.SourceTag == nil || *meta.SourceTag != publish.UnconfirmedSourceTag {
+			t.Fatalf("metadata after %s = %+v, %v", setup, meta, err)
+		}
+	}
 }
 
 func TestLiveCancellationCleansStaging(t *testing.T) {

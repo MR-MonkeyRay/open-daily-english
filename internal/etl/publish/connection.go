@@ -7,15 +7,14 @@ package publish
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"net"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/config"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/store/dblock"
 	"github.com/go-sql-driver/mysql"
 )
 
@@ -71,37 +70,7 @@ func connect(ctx context.Context, db *sql.DB, timeout time.Duration) (*sql.Conn,
 // immediately, before migrating or publishing. Release is idempotent and uses
 // its own timeout, so it also works when the run's context has been canceled.
 func Lock(ctx context.Context, conn *sql.Conn, timeoutSeconds int) (func() error, error) {
-	var acquired sql.NullInt64
-	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(CONCAT('ode_etl:', DATABASE()), ?)", timeoutSeconds).Scan(&acquired); err != nil {
-		// The server may have acquired the lock before the query failed.
-		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		return nil, err
-	}
-	if acquired.Valid && acquired.Int64 == 0 {
-		return nil, ErrLocked
-	}
-	if !acquired.Valid || acquired.Int64 != 1 {
-		return nil, errors.New("could not acquire the ETL database lock")
-	}
-	release := sync.OnceValue(func() error {
-		cleanup, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
-		defer cancel()
-		var released sql.NullInt64
-		err := conn.QueryRowContext(cleanup, "SELECT RELEASE_LOCK(CONCAT('ode_etl:', DATABASE()))").Scan(&released)
-		if err == nil && (!released.Valid || released.Int64 != 1) {
-			err = errors.New("session does not own the ETL database lock")
-		}
-		if err != nil {
-			// Do not return a possibly still-locked session to the pool.
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-			return fmt.Errorf("could not release the ETL lock explicitly: %w", err)
-		}
-		return nil
-	})
-	if err := ctx.Err(); err != nil {
-		return nil, errors.Join(err, release())
-	}
-	return release, nil
+	return dblock.ETL(ctx, conn, timeoutSeconds, ErrLocked)
 }
 
 // batch completes or rolls back the current DML batch before observing

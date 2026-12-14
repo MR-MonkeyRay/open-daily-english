@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/store/dblock"
 )
 
 const (
@@ -81,6 +83,8 @@ func TestResolveDailyEditionRemainingErrors(t *testing.T) {
 	recent := func() sqlStep {
 		return sqlRows(recentSQL, []driver.Value{today, today}, "edition_date word_id quote_id")
 	}
+	lock := func() sqlStep { return idRows("SELECT GET_LOCK(", []driver.Value{int64(5)}, int64(1)) }
+	unlock := func() sqlStep { return idRows("SELECT RELEASE_LOCK(", nil, int64(1)) }
 	insert := sqlStep{query: "INSERT IGNORE INTO daily_editions", args: []driver.Value{today, "UTC", int64(2), int64(1)}}
 	stored := func() sqlStep {
 		return sqlRows(editionSQL, []driver.Value{today}, editionColumns, editionRow(time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC), 1, 2, "UTC"))
@@ -102,10 +106,10 @@ func TestResolveDailyEditionRemainingErrors(t *testing.T) {
 			sqlRows(editionSQL, []driver.Value{yesterday}, editionColumns), sqlRows(fallbackSQL, []driver.Value{yesterday}, editionColumns),
 		}},
 		{"materialization readback", today, "read materialized daily edition", snap, dbErr, []sqlStep{
-			lookup(), recent(), insert, {query: editionSQL, args: []driver.Value{today}, err: dbErr},
+			lookup(), recent(), lock(), insert, unlock(), {query: editionSQL, args: []driver.Value{today}, err: dbErr},
 		}},
 		{"snapshot refresh after ineffective insert", today, "reload snapshot for daily edition", snap, dbErr, []sqlStep{
-			lookup(), recent(), insert, lookup(), {query: "FROM dataset_meta WHERE id = 1", err: dbErr},
+			lookup(), recent(), lock(), insert, unlock(), lookup(), {query: "FROM dataset_meta WHERE id = 1", err: dbErr},
 		}},
 		{"word hydration", today, "query words by id", snap, dbErr, []sqlStep{stored(), {query: "FROM words WHERE id IN (?)", args: wordArgs, err: dbErr}}},
 		{"quote hydration", today, "query daily_quotes", snap, dbErr, append([]sqlStep{stored()}, append(dailyWordSteps(false),
@@ -121,6 +125,51 @@ func TestResolveDailyEditionRemainingErrors(t *testing.T) {
 			}
 			if diff := cmp.Diff(lexicon.DailyResolution{}, got); diff != "" {
 				t.Errorf("ResolveDailyEdition(%q) differs from zero result (-want +got):\n%s", tc.target, diff)
+			}
+		})
+	}
+}
+
+func TestCanceledEditionLockDiscardsSession(t *testing.T) {
+	s := scriptedMySQL(t, idRows("SELECT GET_LOCK(", []driver.Value{int64(5)}, int64(1)))
+	conn, err := s.db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	release, err := dblock.Edition(ctx, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := release(); !errors.Is(err, context.Canceled) || s.db.Stats().OpenConnections != 0 {
+		t.Fatalf("release = %v, want canceled request and discarded session", err)
+	}
+}
+
+func TestEditionLockFailureDiscardsSession(t *testing.T) {
+	const day = "2026-11-29"
+	dbErr := errors.New("session unavailable")
+	for _, tc := range []struct {
+		name  string
+		steps []sqlStep
+	}{
+		{"acquire", []sqlStep{{query: "SELECT GET_LOCK(", args: []driver.Value{int64(5)}, err: dbErr}}},
+		{"release", []sqlStep{
+			idRows("SELECT GET_LOCK(", []driver.Value{int64(5)}, int64(1)),
+			{query: "INSERT IGNORE INTO daily_editions", args: []driver.Value{day, "UTC", int64(2), int64(1)}},
+			{query: "SELECT RELEASE_LOCK(", err: dbErr},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := scriptedMySQL(t, tc.steps...)
+			if err := s.insertDailyEdition(t.Context(), day, "UTC", 1, 2); !errors.Is(err, dbErr) {
+				t.Fatalf("insertDailyEdition = %v, want session error", err)
+			}
+			if s.db.Stats().OpenConnections != 0 {
+				t.Error("possibly locked connection returned to the pool")
 			}
 		})
 	}
@@ -352,5 +401,32 @@ func wantEdition(date, tz string) lexicon.DailyEdition {
 		Date: date, ServerTZ: tz,
 		Word:  lexicon.Word{ID: 1, Word: "sample", Examples: []lexicon.Example{wantExample("A sample.")}},
 		Quote: lexicon.Quote{ID: 2, EN: "A quote.", ZH: "名言", Author: "Author", Category: "wisdom", Source: "curated", Attribution: "ODE", License: "CC0-1.0"},
+	}
+}
+
+func TestNewConfiguredMySQLValidatesConfigAndSetsPoolOptions(t *testing.T) {
+	bad := mysql.NewConfig()
+	bad.Net = "unknown"
+	for _, cfg := range []*mysql.Config{nil, bad} {
+		if s, err := NewConfiguredMySQL(cfg, 3, 1, time.Minute); s != nil || err == nil {
+			if s != nil {
+				if err := s.Close(); err != nil {
+					t.Error(err)
+				}
+			}
+			t.Error("invalid config should not create a pool")
+		}
+	}
+	s, err := NewConfiguredMySQL(mysql.NewConfig(), 3, 1, time.Minute, WithRecoveryTimeout(7*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if s.db.Stats().MaxOpenConnections != 3 || s.recovery.timeout != 7*time.Second {
+		t.Error("configured pool did not preserve max connections and recovery timeout")
 	}
 }

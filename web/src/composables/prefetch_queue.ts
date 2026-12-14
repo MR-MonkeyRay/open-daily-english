@@ -4,7 +4,7 @@
  * asynchronously when remaining items drop to or below `LOW_WATERMARK`.
  */
 
-import {computed, ref, type ComputedRef, type Ref} from 'vue';
+import {computed, getCurrentScope, onScopeDispose, ref, type ComputedRef, type Ref} from 'vue';
 import type {ApiEnvelope, LexicalWord, RandomFilterOptions} from '../types';
 import {keyedMessage, renderUiMessage, type UiMessage} from './ui_message';
 
@@ -77,18 +77,34 @@ export function useWordPrefetchQueue(
 
   let activeFilters: RandomFilterOptions = {...initialFilters};
   let inflightPromise: Promise<void> | null = null;
+  let activeAbort: AbortController | null = null;
   let lastReplenishError: UiMessage | null = null;
   let generation = 0;
 
+  function abortActiveRequest(): void {
+    activeAbort?.abort();
+    activeAbort = null;
+  }
+
   async function fetchBatch(): Promise<LexicalWord[]> {
-    const response = await fetch(buildRandomWordsUrl(activeFilters), {
-      headers: {Accept: 'application/json'},
-    });
-    if (!response.ok) {
-      throw new RandomWordsHttpError(response.status);
+    abortActiveRequest();
+    const controller = new AbortController();
+    activeAbort = controller;
+    try {
+      const response = await fetch(buildRandomWordsUrl(activeFilters), {
+        headers: {Accept: 'application/json'},
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new RandomWordsHttpError(response.status);
+      }
+      const payload = (await response.json()) as ApiEnvelope<LexicalWord[]>;
+      return Array.isArray(payload.data) ? payload.data : [];
+    } finally {
+      if (activeAbort === controller) {
+        activeAbort = null;
+      }
     }
-    const payload = (await response.json()) as ApiEnvelope<LexicalWord[]>;
-    return Array.isArray(payload.data) ? payload.data : [];
   }
 
   async function replenishIfNeeded(): Promise<void> {
@@ -211,6 +227,7 @@ export function useWordPrefetchQueue(
 
   async function resetWithFilters(filters: RandomFilterOptions): Promise<void> {
     generation += 1;
+    abortActiveRequest();
     inflightPromise = null;
     lastReplenishError = null;
     activeFilters = {...filters};
@@ -246,6 +263,14 @@ export function useWordPrefetchQueue(
         isLoading.value = false;
       }
     }
+  }
+
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      generation += 1;
+      abortActiveRequest();
+      inflightPromise = null;
+    });
   }
 
   const bufferedCount = computed<number>(() => queue.value.length);

@@ -72,6 +72,10 @@ const (
 type wordCount struct {
 	Count uint64 `json:"count"`
 	CEFR  string `json:"cefr,omitempty"`
+	// The admission score only guides replacement; it is never reported
+	// or persisted as observed hits.
+	errorCount uint64
+	admittedAt uint64
 }
 
 type bucket struct {
@@ -80,6 +84,7 @@ type bucket struct {
 	RandomTag  map[string]uint64    `json:"random_tag,omitempty"`
 	Words      map[string]wordCount `json:"words,omitempty"`
 	wordBytes  int
+	admissions uint64
 }
 
 type dayBucket struct {
@@ -245,14 +250,19 @@ func (b *bucket) record(e Event, endpoint, format int, cefrMask, tagMask uint32,
 		return 1
 	}
 	hit, exists := b.Words[word]
-	if hit.Count >= maxHits || (!exists && len(b.Words) >= maxWords) {
+	if hit.Count >= maxHits {
 		return 1
 	}
 	if !exists {
 		size := wordSize(word)
-		if size > maxWordBytes-b.wordBytes {
+		if size > maxWordBytes {
 			return 1
 		}
+		for len(b.Words) >= maxWords || size > maxWordBytes-b.wordBytes {
+			hit.errorCount = b.evictWord()
+		}
+		b.admissions++
+		hit.admittedAt = b.admissions
 		b.wordBytes += size
 		if b.Words == nil {
 			b.Words = make(map[string]wordCount)
@@ -264,6 +274,25 @@ func (b *bucket) record(e Event, endpoint, format int, cefrMask, tagMask uint32,
 	}
 	b.Words[word] = hit
 	return 0
+}
+
+// evictWord removes the lowest Space-Saving score, oldest first on ties.
+// A replacement inherits that score as uncertainty and starts with one
+// observed hit. When bytes require several evictions, the last score is
+// the highest among the evicted entries.
+func (b *bucket) evictWord() uint64 {
+	var victim string
+	var score, admitted uint64
+	for word, hit := range b.Words {
+		priority := hit.Count + hit.errorCount
+		if victim == "" || priority < score ||
+			priority == score && (hit.admittedAt < admitted || hit.admittedAt == admitted && word < victim) {
+			victim, score, admitted = word, priority, hit.admittedAt
+		}
+	}
+	delete(b.Words, victim)
+	b.wordBytes -= wordSize(victim)
+	return score
 }
 
 // wordSize bounds the JSON bytes for an entry, including a three-digit count,

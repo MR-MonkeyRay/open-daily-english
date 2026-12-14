@@ -88,4 +88,64 @@ describe('chart_theme composable', () => {
 
     scope.stop();
   });
+
+  it('shares a single MutationObserver across concurrent callers without externalTheme and disconnects when all dispose', async () => {
+    const observeSpies: Array<ReturnType<typeof vi.fn>> = [];
+    const disconnectSpies: Array<ReturnType<typeof vi.fn>> = [];
+    const callbacks: MutationCallback[] = [];
+
+    class MockMutationObserver {
+      observe = vi.fn();
+      disconnect = vi.fn();
+      takeRecords = vi.fn(() => []);
+      constructor(cb: MutationCallback) {
+        callbacks.push(cb);
+        observeSpies.push(this.observe);
+        disconnectSpies.push(this.disconnect);
+      }
+    }
+
+    const originalObserver = globalThis.MutationObserver;
+    vi.stubGlobal('MutationObserver', MockMutationObserver);
+    try {
+      const scopeA = effectScope();
+      const scopeB = effectScope();
+      const scopeC = effectScope();
+
+      const stateA = scopeA.run(() => useChartTheme())!;
+      const stateB = scopeB.run(() => useChartTheme())!;
+      const stateC = scopeC.run(() => useChartTheme())!;
+
+      expect(stateA).toBe(stateB);
+      expect(stateB).toBe(stateC);
+      expect(observeSpies).toHaveLength(1);
+      expect(observeSpies[0]).toHaveBeenCalledTimes(1);
+
+      // Mutating html[data-theme] updates all subscribers through the single shared observer.
+      document.documentElement.setAttribute('data-theme', 'dark');
+      callbacks[0]!([], {} as MutationObserver);
+      await nextTick();
+      await nextTick();
+      expect(stateA.tokens.value.isDark).toBe(true);
+      expect(stateC.tokens.value.isDark).toBe(true);
+
+      // Stopping individual scopes keeps the shared observer alive until the last subscriber disposes.
+      scopeA.stop();
+      scopeB.stop();
+      expect(disconnectSpies[0]).not.toHaveBeenCalled();
+
+      scopeC.stop();
+      expect(disconnectSpies[0]).toHaveBeenCalledTimes(1);
+
+      // A subsequent caller creates a fresh shared scope.
+      const scopeD = effectScope();
+      const stateD = scopeD.run(() => useChartTheme())!;
+      expect(stateD).not.toBe(stateA);
+      expect(observeSpies).toHaveLength(2);
+      scopeD.stop();
+      expect(disconnectSpies[1]).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.stubGlobal('MutationObserver', originalObserver);
+    }
+  });
 });

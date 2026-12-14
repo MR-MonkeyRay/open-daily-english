@@ -23,7 +23,7 @@
           </span>
         </span>
 
-        <!-- Brass Lollipop Stem + Weighted Circular Bead -->
+        <!-- Rating line and count marker -->
         <span class="collins-lollipop-track" aria-hidden="true">
           <span
             class="collins-lollipop-stem"
@@ -48,7 +48,7 @@
       </li>
     </ul>
 
-    <!-- Broken-Axis Long-Tail Pedestal for 0★ Unrated Entries -->
+    <!-- Separate count for unrated entries (0 stars) -->
     <div
       v-if="unratedRow"
       class="stats-feature-footnote is-unrated collins-unrated-pedestal tabular-nums"

@@ -38,6 +38,7 @@ type Options struct {
 	AllowShrink bool
 	LockTimeout int
 	ConfigPath  string
+	PendingOnly bool
 }
 
 // Runner executes against one database session. Fetch defaults to source.FetchAll;
@@ -92,6 +93,17 @@ func (r Runner) Run(ctx context.Context, cfg config.Config, opts Options) (any, 
 	}
 	var input publish.Input
 	if opts.Command == Import {
+		if opts.PendingOnly {
+			// A short locked probe avoids downloads after a peer has finished.
+			// Close that session before doing any network or file work.
+			result, err := probePending(ctx, cfg, opts, mode)
+			if err != nil {
+				return nil, err
+			}
+			if result.Skipped {
+				return result, nil
+			}
+		}
 		var err error
 		input, err = r.prepareImport(ctx, cfg.ETL, mode, "mode:"+mode)
 		if err != nil {
@@ -126,19 +138,20 @@ func (r Runner) Run(ctx context.Context, cfg config.Config, opts Options) (any, 
 		return publish.Verify(ctx, conn)
 	}
 
-	release, err := publish.Lock(ctx, conn, opts.LockTimeout)
+	release, err := lockAndRecover(ctx, conn, cfg, opts)
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err := release(); err != nil {
-			// Match Python: report a release failure and close the session;
-			// it does not invalidate a completed import.
-			slog.ErrorContext(ctx, err.Error())
+	defer release()
+	if opts.PendingOnly {
+		// A peer may have completed while we were preparing input.
+		result, err := checkPending(ctx, conn, mode, cfg.ETL.VerifyAfterImport)
+		if err != nil {
+			return nil, err
 		}
-	}()
-	if err := publish.Migrate(ctx, conn, cfg.ETL.InitSchema); err != nil {
-		return nil, err
+		if result.Skipped {
+			return result, nil
+		}
 	}
 
 	switch opts.Command {
@@ -165,6 +178,61 @@ func (r Runner) Run(ctx context.Context, cfg config.Config, opts Options) (any, 
 	default:
 		return nil, fmt.Errorf("unknown ETL command: %d", opts.Command)
 	}
+}
+
+func lockAndRecover(ctx context.Context, conn *sql.Conn, cfg config.Config, opts Options) (func(), error) {
+	unlock, err := publish.Lock(ctx, conn, opts.LockTimeout)
+	if err != nil {
+		return nil, err
+	}
+	release := func() {
+		if err := unlock(); err != nil {
+			slog.ErrorContext(ctx, err.Error())
+		}
+	}
+	if err := publish.Migrate(ctx, conn, cfg.ETL.InitSchema); err != nil {
+		release()
+		return nil, err
+	}
+	if err := publish.RecoverSwap(ctx, conn); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+func probePending(ctx context.Context, cfg config.Config, opts Options, mode string) (skippedResult, error) {
+	db, err := publish.Open(cfg.Database)
+	if err != nil {
+		return skippedResult{}, err
+	}
+	defer func() { _ = db.Close() }()
+	conn, err := publish.Connect(ctx, db)
+	if err != nil {
+		return skippedResult{}, err
+	}
+	defer func() { _ = conn.Close() }()
+	release, err := lockAndRecover(ctx, conn, cfg, opts)
+	if err != nil {
+		return skippedResult{}, err
+	}
+	defer release()
+	return checkPending(ctx, conn, mode, cfg.ETL.VerifyAfterImport)
+}
+
+func checkPending(ctx context.Context, conn *sql.Conn, mode string, verify bool) (skippedResult, error) {
+	meta, err := publish.DatasetMeta(ctx, conn)
+	if err != nil || upstreamPending(meta, mode) {
+		return skippedResult{}, err
+	}
+	// The source tag commits before verification, so it cannot prove a prior attempt passed.
+	if verify && meta.SourceTag != nil && (*meta.SourceTag == "mode:"+config.ModeFull || *meta.SourceTag == "mode:"+config.ModeIncremental) {
+		if err := verifyAfter(ctx, conn, "Post-import"); err != nil {
+			return skippedResult{}, err
+		}
+	}
+	slog.InfoContext(ctx, "Background upstream import no longer pending")
+	return skipped(meta.Summary), nil
 }
 
 const bootstrapTag = "bootstrap:seed"
@@ -195,8 +263,12 @@ func (r Runner) bootstrap(ctx context.Context, conn *sql.Conn, cfg config.JobSet
 			}
 		}
 	}
-	pending := targetMode != config.ModeSeed && meta.SourceTag != nil && *meta.SourceTag == bootstrapTag
+	pending := upstreamPending(meta, targetMode)
 	return bootstrapResult{status, meta.Version, pending, targetMode}, nil
+}
+
+func upstreamPending(meta publish.Meta, mode string) bool {
+	return mode != config.ModeSeed && meta.SourceTag != nil && (*meta.SourceTag == bootstrapTag || *meta.SourceTag == publish.UnconfirmedSourceTag)
 }
 
 func verifyAfter(ctx context.Context, conn *sql.Conn, label string) error {

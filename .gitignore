@@ -5,6 +5,7 @@ deployments/data/
 
 # Compiled Go binaries, release archives, and coverage artifacts
 /api-server
+/ode-etl
 /bin/
 /dist/
 coverage.out
@@ -12,4 +13,5 @@ coverage.out
 # Frontend dependencies and build artifacts
 web/node_modules/
 web/dist/
+web/coverage/
 web/*.tsbuildinfo

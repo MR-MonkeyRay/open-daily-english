@@ -38,7 +38,7 @@ func TestListenAddr(t *testing.T) {
 	}
 }
 
-func TestDatabaseFormatDSN(t *testing.T) {
+func TestDatabaseMySQLConfig(t *testing.T) {
 	cfg := config.Default().Database
 	cfg.Host = "::1"
 	cfg.Password = "p@ss/w:ord?"
@@ -47,7 +47,7 @@ func TestDatabaseFormatDSN(t *testing.T) {
 	cfg.ReadTimeout = 4 * time.Second
 	cfg.WriteTimeout = 6 * time.Second
 
-	parsed := parseDSN(t, cfg)
+	parsed := mysqlConfig(t, cfg)
 	if parsed.Net != "tcp" || parsed.Addr != "[::1]:3306" {
 		t.Errorf("parsed network/address = %q/%q, want tcp/[::1]:3306", parsed.Net, parsed.Addr)
 	}
@@ -57,21 +57,27 @@ func TestDatabaseFormatDSN(t *testing.T) {
 	if parsed.DBName != cfg.Name {
 		t.Errorf("parsed database name = %q, want %q", parsed.DBName, cfg.Name)
 	}
-	if !parsed.ParseTime || parsed.Loc != time.UTC || dsnParams(t, cfg).Get("charset") != "utf8mb4" {
-		t.Error("DSN must use parseTime, UTC, and utf8mb4")
+	if !parsed.ParseTime || parsed.Loc != time.UTC {
+		t.Error("driver configuration must use parseTime and UTC")
+	}
+	dsn := parsed.FormatDSN()
+	_, query, _ := strings.Cut(dsn[strings.LastIndexByte(dsn, '/'):], "?")
+	params, err := url.ParseQuery(query)
+	if err != nil || params.Get("charset") != "utf8mb4" {
+		t.Error("driver configuration must use utf8mb4")
 	}
 	if parsed.Timeout != cfg.ConnectTimeout || parsed.ReadTimeout != cfg.ReadTimeout || parsed.WriteTimeout != cfg.WriteTimeout {
 		t.Error("database timeouts did not round-trip")
 	}
 }
 
-func TestDatabaseFormatDSNNonpositiveTimeouts(t *testing.T) {
+func TestDatabaseMySQLConfigNonpositiveTimeouts(t *testing.T) {
 	cfg := config.Default().Database
 	cfg.ConnectTimeout = 0
 	cfg.ReadTimeout = -time.Second
 	cfg.WriteTimeout = -2 * time.Second
 
-	parsed := parseDSN(t, cfg)
+	parsed := mysqlConfig(t, cfg)
 	if parsed.Timeout != cfg.ConnectTimeout || parsed.ReadTimeout != cfg.ReadTimeout || parsed.WriteTimeout != cfg.WriteTimeout {
 		t.Error("explicit nonpositive database timeouts did not round-trip")
 	}
@@ -90,6 +96,7 @@ func TestLoadDatabasePasswordFile(t *testing.T) {
 		{name: "LF", contents: secret + "\n", want: secret},
 		{name: "CRLF", contents: secret + "\r\n", want: secret},
 		{name: "only final newline trimmed", contents: " " + secret + " \n\r\n", want: " " + secret + " \n"},
+		{name: "non-UTF-8 bytes preserved", contents: "pass\xff\n", want: "pass\xff"},
 		{name: "no newline", contents: secret + "\r", want: secret + "\r"},
 		{name: "conflicting inline password", contents: secret, inline: "inline-secret", wantErr: "cannot both be set"},
 		{name: "missing", missingFile: true, wantErr: "read database.password_file"},
@@ -119,8 +126,8 @@ func TestLoadDatabasePasswordFile(t *testing.T) {
 			if err != nil {
 				t.Fatalf("config.Load() failed: %v", err)
 			}
-			if got := parseDSN(t, cfg).Passwd; got != tc.want {
-				t.Error("DSN password does not match the password file after trimming one final newline")
+			if got := mysqlConfig(t, cfg).Passwd; got != tc.want {
+				t.Error("driver password does not match the password file after trimming one final newline")
 			}
 		})
 	}
@@ -130,7 +137,6 @@ func TestLoadDatabaseTLSModes(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		settings  string
-		param     string
 		wantTLS   bool
 		skip      bool
 		verifying bool
@@ -139,17 +145,17 @@ func TestLoadDatabaseTLSModes(t *testing.T) {
 		{name: "disabled", settings: "  tls: {mode: disabled}\n"},
 		{
 			name: "skip-verify", settings: "  tls: {mode: skip-verify}\n",
-			param: "skip-verify", wantTLS: true, skip: true,
+			wantTLS: true, skip: true,
 		},
 		{
 			name:     "verify-full with system roots and default server name",
 			settings: "  host: db.example.test\n  tls: {mode: verify-full}\n",
-			param:    "ode-api-verify-full", wantTLS: true, verifying: true,
+			wantTLS:  true, verifying: true,
 		},
 		{
 			name:     "verify-full with empty overrides",
 			settings: "  host: db.example.test\n  tls: {mode: verify-full, ca_file: '', server_name: ''}\n",
-			param:    "ode-api-verify-full", wantTLS: true, verifying: true,
+			wantTLS:  true, verifying: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -157,10 +163,7 @@ func TestLoadDatabaseTLSModes(t *testing.T) {
 			if err != nil {
 				t.Fatalf("config.Load() failed: %v", err)
 			}
-			if got := dsnParams(t, cfg).Get("tls"); got != tc.param {
-				t.Errorf("DSN tls value = %q, want %q", got, tc.param)
-			}
-			parsed := parseDSN(t, cfg)
+			parsed := mysqlConfig(t, cfg)
 			if (parsed.TLS != nil) != tc.wantTLS {
 				t.Fatalf("parsed TLS enabled = %v, want %v", parsed.TLS != nil, tc.wantTLS)
 			}
@@ -210,18 +213,19 @@ func TestLoadDatabaseTLSCA(t *testing.T) {
 		t.Fatalf("x509.ParseCertificate() failed: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "ca.pem")
-	writeTestFile(t, path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	bundle := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), []byte("-----BEGIN CERTIFICATE-----\ninvalid\n")...)
+	writeTestFile(t, path, bundle)
 
 	cfg, err := loadDatabase(t, fmt.Sprintf("  tls: {mode: verify-full, ca_file: %q, server_name: %q}\n", path, serverName))
 	if err != nil {
 		t.Fatalf("config.Load() failed: %v", err)
 	}
-	got := parseDSN(t, cfg).TLS
+	got := mysqlConfig(t, cfg).TLS
 	if got == nil || got.RootCAs == nil || got.ServerName != serverName {
-		t.Fatal("verify-full did not register the custom CA and server name")
+		t.Fatal("verify-full did not load the custom CA and server name")
 	}
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: got.RootCAs, DNSName: got.ServerName, CurrentTime: now}); err != nil {
-		t.Errorf("registered CA and server name did not verify the certificate: %v", err)
+		t.Errorf("loaded CA and server name did not verify the certificate: %v", err)
 	}
 }
 
@@ -283,22 +287,45 @@ func writeTestFile(t *testing.T, path string, contents []byte) {
 	}
 }
 
-func parseDSN(t *testing.T, cfg config.DatabaseConfig) *mysql.Config {
+func mysqlConfig(t *testing.T, cfg config.DatabaseConfig) *mysql.Config {
 	t.Helper()
-	parsed, err := mysql.ParseDSN(cfg.FormatDSN())
+	parsed, err := cfg.MySQLConfig()
 	if err != nil {
-		t.Fatal("mysql.ParseDSN() failed for generated DSN")
+		t.Fatal("could not construct typed driver configuration")
 	}
 	return parsed
 }
 
-func dsnParams(t *testing.T, cfg config.DatabaseConfig) url.Values {
-	t.Helper()
-	dsn := cfg.FormatDSN()
-	_, query, _ := strings.Cut(dsn[strings.LastIndexByte(dsn, '/'):], "?")
-	params, err := url.ParseQuery(query)
+func TestDatabaseTLSProfilesDoNotShareServerName(t *testing.T) {
+	first, err := loadDatabase(t, "  tls: {mode: verify-full, server_name: first.test}\n")
 	if err != nil {
-		t.Fatal("url.ParseQuery() failed for generated DSN parameters")
+		t.Fatal(err)
 	}
-	return params
+	second, err := loadDatabase(t, "  tls: {mode: verify-full, server_name: second.test}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		cfg  config.DatabaseConfig
+		name string
+	}{{first, "first.test"}, {second, "second.test"}} {
+		got := mysqlConfig(t, tc.cfg)
+		if got.TLS == nil || got.TLS.ServerName != tc.name {
+			t.Fatalf("profile lost server name %q", tc.name)
+		}
+		got.TLS.ServerName = "changed.test"
+		if check := mysqlConfig(t, tc.cfg); check.TLS.ServerName != tc.name {
+			t.Fatalf("mutating a driver config changed the loaded profile %q", tc.name)
+		}
+	}
+}
+
+func TestMySQLConfigRejectsUnusableTLSModes(t *testing.T) {
+	for _, mode := range []string{"verify_full", "verify-full"} {
+		cfg := config.Default().Database
+		cfg.TLS.Mode = mode
+		if got, err := cfg.MySQLConfig(); got != nil || err == nil {
+			t.Errorf("TLS mode %q without validated options must fail", mode)
+		}
+	}
 }

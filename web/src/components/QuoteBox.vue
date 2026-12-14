@@ -28,7 +28,7 @@ const props = defineProps<{
   quote: BilingualQuote;
 }>();
 
-/** Strips any leading/trailing quotation marks so the editorial quotes never double up. */
+/** Strips any leading/trailing quotation marks to avoid duplicating the displayed quote marks. */
 const normalizedEn = computed<string>(() =>
   props.quote.en.trim().replace(/^[“”"']+|[“”"']+$/g, ''),
 );

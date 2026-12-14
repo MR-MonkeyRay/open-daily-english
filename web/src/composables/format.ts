@@ -94,6 +94,23 @@ export function formatPercent(
 }
 
 /**
+ * Formats a non-negative share ratio as a localized percentage while showing tiny
+ * positive shares (`0 < ratio < 0.001`) honestly as `'<0.1%'` instead of `'0%'`.
+ */
+export function formatHonestPercent(ratio: number, locale: Locale): string {
+  if (!Number.isFinite(ratio)) {
+    return '—';
+  }
+  if (ratio <= 0) {
+    return '0%';
+  }
+  if (ratio < 0.001) {
+    return '<0.1%';
+  }
+  return formatPercent(ratio, locale);
+}
+
+/**
  * Computes the relative change `(current - previous) / previous`.
  * Returns `null` when `previous` is `null`, `undefined`, `0`, or non-finite.
  */
@@ -127,45 +144,6 @@ export function formatPercentChange(
     return null;
   }
   return getSignedPercentFormatter(locale).format(delta);
-}
-
-/**
- * Formats an RFC 3339 / ISO timestamp in `locale` using an explicit `timeZone`
- * when valid, falling back safely if `timeZone` is invalid or `iso` cannot be parsed.
- */
-export function formatTimestamp(
-  iso: string,
-  locale: Locale,
-  timeZone?: string,
-): string {
-  const trimmed = iso.trim();
-  if (!trimmed) {
-    return '';
-  }
-  const dt = new Date(trimmed);
-  if (Number.isNaN(dt.getTime())) {
-    return iso;
-  }
-  const baseOptions: Intl.DateTimeFormatOptions = {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  };
-  if (timeZone) {
-    try {
-      return new Intl.DateTimeFormat(locale, {...baseOptions, timeZone}).format(dt);
-    } catch {
-      // Invalid or unsupported IANA timeZone: fall back to runtime timezone.
-    }
-  }
-  try {
-    return new Intl.DateTimeFormat(locale, baseOptions).format(dt);
-  } catch {
-    return iso;
-  }
 }
 
 interface ResolvedDateParts {

@@ -39,6 +39,7 @@ func TestParseArgs(t *testing.T) {
 		args []string
 		want options
 	}{
+		{name: "pending import", args: []string{"--pending-only"}, want: options{configPath: config.DefaultPath(), pendingOnly: true}},
 		{name: "defaults", want: options{configPath: config.DefaultPath()}},
 		{name: "all import options", args: []string{"--config", "x.yaml", "--mode=full", "--force", "--lock-timeout", "08"}, want: options{configPath: "x.yaml", mode: "full", force: true, lockTimeout: 8}},
 		{name: "Python decimal integer", args: []string{"--lock-timeout", " +１_０ "}, want: options{configPath: config.DefaultPath(), lockTimeout: 10}},
@@ -73,6 +74,8 @@ func TestUsageErrors(t *testing.T) {
 		{"single hyphen long flag", []string{"-force"}, "unrecognized arguments: -force"},
 		{"position", []string{"extra"}, "unrecognized arguments: extra"},
 		{"empty mode", []string{"--mode="}, "invalid choice: ''"},
+		{"pending-only explicit value", []string{"--pending-only=true"}, "ignored explicit argument"},
+		{"pending-only with maintenance", []string{"--migrate-only", "--pending-only"}, "--pending-only is only allowed for imports"},
 		{"boolean value", []string{"--force=false"}, "ignored explicit argument"},
 		{"ambiguous prefix", []string{"--ver"}, "ambiguous option"},
 	} {

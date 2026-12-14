@@ -136,6 +136,6 @@ func senseRows(args []driver.Value, rows ...[]driver.Value) sqlStep {
 }
 
 func exampleRows(args []driver.Value, rows ...[]driver.Value) sqlStep {
-	return sqlRows("WHERE m.word_id IN "+inArgs(args)+" ORDER BY m.rank_score DESC, e.id ASC",
+	return sqlRows("ROW_NUMBER() OVER (PARTITION BY word_id ORDER BY rank_score DESC, example_id ASC) AS rn FROM word_example_map WHERE word_id IN "+inArgs(args)+" ) m JOIN examples e ON e.id = m.example_id WHERE m.rn <= 3 ORDER BY m.word_id, m.rn",
 		args, "word_id en_text zh_text source attribution license audio_url", rows...)
 }

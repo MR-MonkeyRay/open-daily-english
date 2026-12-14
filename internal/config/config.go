@@ -94,7 +94,7 @@ type Config struct {
 func Default() Config {
 	return Config{
 		Server: ServerConfig{
-			Host:              "0.0.0.0",
+			Host:              "127.0.0.1",
 			Port:              DefaultAPIPort,
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       10 * time.Second,
@@ -111,6 +111,7 @@ func Default() Config {
 			MaxOpenConns:    30,
 			MaxIdleConns:    10,
 			ConnMaxLifetime: 15 * time.Minute,
+			QueryTimeout:    5 * time.Second,
 			ConnectTimeout:  5 * time.Second,
 			ReadTimeout:     5 * time.Second,
 			WriteTimeout:    5 * time.Second,
@@ -207,6 +208,20 @@ func Load(path string) (Config, error) {
 	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("decode yaml config %q: %w", path, err)
 	}
+	if cfg.Database.QueryTimeout >= cfg.Server.WriteTimeout {
+		// Shorten only the inherited default, never an explicit timeout.
+		var supplied struct {
+			Database struct {
+				QueryTimeout *time.Duration `yaml:"query_timeout"`
+			} `yaml:"database"`
+		}
+		if err := doc.Decode(&supplied); err != nil {
+			return Config{}, fmt.Errorf("decode yaml config %q: %w", path, err)
+		}
+		if supplied.Database.QueryTimeout == nil {
+			cfg.Database.QueryTimeout = cfg.Server.WriteTimeout / 2
+		}
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, fmt.Errorf("validate config %q: %w", path, err)
 	}
@@ -228,6 +243,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Server.ReadHeaderTimeout <= 0 || c.Server.ReadTimeout <= 0 || c.Server.WriteTimeout <= 0 {
 		return errors.New("server HTTP timeouts must be positive durations")
+	}
+	if c.Server.ShutdownTimeout <= 0 {
+		return errors.New("server.shutdown_timeout must be a positive duration")
+	}
+	if c.Database.QueryTimeout <= 0 || c.Database.QueryTimeout >= c.Server.WriteTimeout {
+		return errors.New("database.query_timeout must be positive and less than server.write_timeout")
 	}
 	if strings.TrimSpace(c.Database.Host) == "" {
 		return errors.New("database.host must not be empty")

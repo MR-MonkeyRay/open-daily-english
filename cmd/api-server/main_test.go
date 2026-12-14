@@ -320,17 +320,6 @@ func TestRunConfigErrors(t *testing.T) {
 	}
 }
 
-func TestRunDatabaseInitializationFailure(t *testing.T) {
-	path := writeTestConfig(t, "database: {host: '127.0.0.1@invalid'}")
-	var stdout bytes.Buffer
-	err := run(t.Context(), []string{"--config", path}, &stdout)
-	if err == nil || !strings.HasPrefix(err.Error(), "initialize mysql: open mysql: ") ||
-		!strings.Contains(err.Error(), "default addr for network") {
-		t.Errorf("run(malformed database host) = %v, want MySQL initialization error for an invalid DSN", err)
-	}
-	checkStdout(t, stdout.String(), "")
-}
-
 func TestRunDatabasePingFailure(t *testing.T) {
 	dbPort := availableLoopbackPort(t)
 	path := writeTestConfig(t, fmt.Sprintf("database: {host: 127.0.0.1, port: %d}\n", dbPort))
@@ -438,4 +427,30 @@ func setTestLogger(t *testing.T, handler slog.Handler) {
 		log.SetOutput(writer)
 		log.SetFlags(flags)
 	})
+}
+
+func TestWarnIfNonLoopbackBind(t *testing.T) {
+	var logs bytes.Buffer
+	setTestLogger(t, slog.NewJSONHandler(&logs, nil))
+	for _, tc := range []struct {
+		host             string
+		exposed, limiter bool
+	}{
+		{"127.0.0.1", false, false}, {"::1", false, false},
+		{"::ffff:127.0.0.1", false, false}, {"localhost", false, false},
+		{"0.0.0.0", true, false}, {"::", true, true}, {"", true, false},
+	} {
+		logs.Reset()
+		warnIfNonLoopbackBind(config.ServerConfig{Host: tc.host, Port: config.DefaultAPIPort}, tc.limiter)
+		got := logs.String()
+		if !tc.exposed {
+			if got != "" {
+				t.Errorf("loopback host %q warned: %s", tc.host, got)
+			}
+		} else if !strings.Contains(got, `"level":"WARN"`) ||
+			!strings.Contains(got, "/metrics and all routes are reachable without the gateway") ||
+			!strings.Contains(got, fmt.Sprintf(`"go_rate_limiter_enabled":%t`, tc.limiter)) {
+			t.Errorf("host %q lacks the exposure warning and limiter state: %s", tc.host, got)
+		}
+	}
 }

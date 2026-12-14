@@ -14,6 +14,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/pystr"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 )
 
 const wordIDPageShift = 16
@@ -90,7 +91,7 @@ func flushWords(ctx context.Context, conn *sql.Conn, words []corpus.Word, writte
 		mask := word.POSMask
 		if mask == 0 {
 			for _, sense := range word.Senses {
-				mask |= normalize.POSBitMap[normalize.CanonicalizePOS(sense.POS)]
+				mask |= int(lexicon.POSBit(normalize.CanonicalizePOS(sense.POS)))
 			}
 		}
 		cefrSource := word.CEFRSource

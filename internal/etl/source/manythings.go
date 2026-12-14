@@ -6,6 +6,7 @@ package source
 import (
 	"archive/zip"
 	"compress/bzip2"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,7 +21,7 @@ import (
 
 var (
 	manyThingsZIPEntries       = 10_000
-	manyThingsZIPBytes   int64 = 1 << 30
+	manyThingsZIPBytes   int64 = 128 << 20
 )
 
 // ParseManyThings streams bilingual examples from a TSV file or the first
@@ -113,7 +114,7 @@ func corpusSuffix(path string) string {
 func streamManyThings(input io.Reader, maxRows *int, yield func(corpus.Example, error) bool) error {
 	const defaultAttribution = "Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR"
 	r := newTextReader(input)
-	seen := make(map[string]struct{})
+	seen := make(map[[20]byte]struct{})
 	for i := 0; ; i++ {
 		line, err := r.readLine()
 		if errors.Is(err, io.EOF) {
@@ -132,20 +133,21 @@ func streamManyThings(input io.Reader, maxRows *int, yield func(corpus.Example, 
 		zh, rest, _ := strings.Cut(rest, "\t")
 		attr, _, _ := strings.Cut(rest, "\t")
 		en, zh = normalize.NormalizeText(en), normalize.NormalizeText(zh)
-		attr = normalize.NormalizeText(attr)
+		attr = normalize.NormalizeSingleLine(attr)
 		if _, score := normalize.ScoreExampleSentence(en, zh); score == 0 {
 			continue
 		}
-		digest := normalize.SHA1Hex(en)
-		if _, ok := seen[digest]; ok {
+		key := normalize.SHA1Digest(en)
+		if _, ok := seen[key]; ok {
 			continue
 		}
-		seen[digest] = struct{}{}
+		seen[key] = struct{}{}
+		digest := hex.EncodeToString(key[:12])
 		if attr == "" {
 			attr = defaultAttribution
 		}
 		if !yield(corpus.Example{
-			SourceKey: "manythings:" + digest[:24], EN: en, ZH: zh, Source: "manythings",
+			SourceKey: "manythings:" + digest, EN: en, ZH: zh, Source: "manythings",
 			RefID: new(digest[:12]), Attribution: pystr.Truncate(attr, 255), License: "CC-BY-2.0-FR",
 		}, nil) {
 			return nil

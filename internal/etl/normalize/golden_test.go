@@ -179,3 +179,14 @@ func TestNormalizeTextLongCombiningRun(t *testing.T) {
 		t.Fatalf("NormalizeText = %q, want %q", got, want)
 	}
 }
+
+func TestStripControlBoundaries(t *testing.T) {
+	raw := "\x00\x1f ~\x7f\u0080\u009f\u00a0"
+	if got := normalize.StripControls(raw); got != " ~\u00a0" {
+		t.Errorf("single line = %q", got)
+	}
+	raw = "a\t\r\nb\v\f\x1c\x1d\x1e\u0085c\x1fd\x1b"
+	if got := normalize.StripMultilineControls(raw); got != "a\t\nb\n\n\n\n\n\nc d" {
+		t.Errorf("multiline = %q", got)
+	}
+}

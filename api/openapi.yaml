@@ -1,14 +1,16 @@
 openapi: 3.1.0
 info:
   title: Open Daily English Public API
-  version: 0.2.0
+  version: 0.2.1
   description: |
     Unauthenticated bilingual (EN/ZH) dictionary and daily English API.
     The Go API accepts GET and HEAD, returns 204 for OPTIONS (CORS preflight),
     and returns 405 with `Allow: GET, HEAD, OPTIONS` for other methods. Nginx can throttle requests before they
     reach Go, including requests that would return 204 or 405.
-    Go business endpoints reject unknown query parameter names. They prefer the
-    path format suffix over a nonempty `?format=`, then consult `Accept`.
+    Go business endpoints reject malformed query strings or unknown parameter names. Except on
+    `/api/v1/dictionary`, they accept an optional `.<ext>` path format suffix (taking precedence
+    over `?format=` and `Accept`, and returning 400 on unknown fixed-route suffixes), then a
+    nonempty `?format=`, then `Accept`.
     A missing or blank `Accept` defaults to JSON when neither override applies.
     Format values are case-insensitive and allow a leading dot (e.g. `.YML`).
     Rendered Go responses vary by Accept; cacheable ones also vary by
@@ -33,7 +35,11 @@ paths:
       responses:
         '200':
           description: API process is serving requests
-          headers: &noStoreHeaders
+          headers: &probeHeaders
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
             Cache-Control:
               schema:
                 type: string
@@ -47,7 +53,7 @@ paths:
                   status:
                     const: ok
         '429':
-          $ref: '#/components/responses/RateLimitedResponse'
+          $ref: '#/components/responses/GatewayRateLimitedResponse'
           description: Liveness probe throttled by Nginx; Go does not rate-limit probes.
 
   /readyz:
@@ -55,12 +61,12 @@ paths:
       operationId: getReadyz
       summary: Readiness probe for database connectivity and a loaded dataset
       description: >
-        Concurrent requests share a database probe with a 2-second timeout.
+        Concurrent requests share a database probe with a timeout of 2 seconds or database.query_timeout, whichever is shorter.
         The server reuses its result for 1 second; responses remain Cache-Control: no-store.
       responses: &readinessResponses
         '200':
           description: Healthy API server and active dataset version
-          headers: *noStoreHeaders
+          headers: *probeHeaders
           content:
             application/json:
               schema:
@@ -79,10 +85,10 @@ paths:
                     type: string
                     example: Asia/Shanghai
         '429':
-          $ref: '#/components/responses/RateLimitedResponse'
+          $ref: '#/components/responses/GatewayRateLimitedResponse'
           description: Readiness probe throttled by Nginx; Go does not rate-limit probes.
         '503':
-          $ref: '#/components/responses/ProblemResponse'
+          $ref: '#/components/responses/ProbeProblemResponse'
           description: Dataset Not Ready (no snapshot, version zero, no words, or no quotes) or Database Unavailable.
 
   /healthz:
@@ -106,6 +112,13 @@ paths:
         '200':
           description: Service capability metadata (Cache-Control is public, max-age=60)
           headers:
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
             Cache-Control:
               schema:
                 type: string
@@ -162,6 +175,13 @@ paths:
         '200':
           description: Public statistics (Cache-Control is public, max-age=300)
           headers: &shortCacheHeaders
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
             Cache-Control:
               schema:
                 type: string
@@ -209,6 +229,13 @@ paths:
         '200':
           description: Daily edition rendered in negotiated format
           headers:
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
             Cache-Control:
               description: >-
                 public, max-age=<rollover> for today; public, max-age=86400, immutable
@@ -419,6 +446,13 @@ paths:
         '200':
           description: Sampled lexical entries
           headers: &randomHeaders
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
             Cache-Control:
               description: no-store when unseeded; public, max-age=86400 when a nonempty trimmed seed is supplied.
               schema:
@@ -541,16 +575,16 @@ paths:
       summary: Fuzzy dictionary search for autocomplete suggestions
       description: >
         Matches words case-insensitively against the normalized alphanumeric
-        stripword (sw), prioritizing exact and prefix hits first and filling
-        remaining slots with substring hits (ordered by higher Collins rating,
-        shorter headword, and lower ID). Only JSON output is supported via
+        stripword (sw), prioritizing exact stripword hits, then prefix hits,
+        and filling remaining slots with substring hits (within each tier
+        ordered by higher Collins rating, shorter headword, and lower ID). Only JSON output is supported via
         Accept negotiation: passing ?format= returns 400 Invalid Query Parameter,
         and /api/v1/dictionary.<ext> is unmatched (404 text/plain). Returned
         entries omit example sentences.
       parameters:
         - name: q
           in: query
-          description: Search query; trimmed value must contain at least 3 ASCII letters (a-z, A-Z).
+          description: Search query; after trimming whitespace, at most 64 Unicode code points with at least 3 ASCII letters (a-z, A-Z).
           required: true
           schema:
             type: string
@@ -617,6 +651,13 @@ paths:
         '200':
           description: Matched lexical card (Cache-Control is public, max-age=86400)
           headers:
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
             Cache-Control:
               schema:
                 type: string
@@ -719,10 +760,51 @@ components:
       schema:
         type: string
 
+  headers:
+    X-Request-ID:
+      description: Request correlation ID set by Go or by the gateway for a gateway-generated 429.
+      schema:
+        type: string
+    X-Service-Version:
+      description: Running Go API service version (vMAJOR.MINOR.PATCH).
+      schema:
+        type: string
+    X-Dataset-Version:
+      description: Active in-memory dataset version. Omitted before a snapshot is initialized.
+      schema:
+        type: integer
+        minimum: 0
+    X-Server-Timezone:
+      description: IANA name of the timezone used by the Go API.
+      schema:
+        type: string
+    RateLimit-Limit:
+      description: Token bucket capacity. Present only on business-route responses from Go when its rate limiter is enabled (off by default).
+      schema:
+        type: integer
+        minimum: 1
+    RateLimit-Remaining:
+      description: Remaining whole tokens. Present only on business-route responses from Go when its rate limiter is enabled (off by default).
+      schema:
+        type: integer
+        minimum: 0
+    RateLimit-Reset:
+      description: Seconds until a token is available, with a minimum of 1. Present only on business-route responses from Go when its rate limiter is enabled (off by default).
+      schema:
+        type: integer
+        minimum: 1
+
   responses:
     NotModifiedResponse:
       description: Selected representation is unchanged (no response body).
       headers:
+        X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+        X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+        X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+        X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+        RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+        RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+        RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
         ETag:
           schema:
             type: string
@@ -740,7 +822,18 @@ components:
         X-Request-ID, both exposed to cross-origin scripts, but not the other
         API response headers.
       headers:
-        Retry-After:
+        X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+        X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+        X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+        X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+        RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+        RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+        RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
+        Cache-Control:
+          description: Set to no-store on Go-generated 429 responses; omitted on gateway-generated 429 responses.
+          schema:
+            type: string
+        Retry-After: &retryAfterHeader
           description: Seconds to wait. Nginx always sets this to 1.
           schema:
             type: integer
@@ -749,9 +842,36 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
+    GatewayRateLimitedResponse:
+      description: Probe throttled by Nginx; Go does not rate-limit probes.
+      headers:
+        X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+        Retry-After: *retryAfterHeader
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProbeProblemResponse:
+      description: Readiness probe failed
+      headers: *probeHeaders
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
     DatasetNotReadyResponse:
       description: Dataset Not Ready (no snapshot, version zero, no words, or no quotes).
-      headers: *noStoreHeaders
+      headers: &noStoreHeaders
+        X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+        X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+        X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+        X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+        RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+        RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+        RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
       content:
         application/problem+json:
           schema:
@@ -834,12 +954,14 @@ components:
           $ref: '#/components/schemas/IPA'
         cefr:
           type: string
+          enum: [A1, A2, B1, B2, C1, C2]
         cefr_source:
           type: string
           enum: [cefrj, octanove, curated, inferred]
           description: Source of the CEFR level. Omitted when unknown or migration 004 is not installed.
         ngsl_tier:
           type: string
+          enum: [NGSL, NGSL_SPOKEN, NAWL, TSL, BSL]
         collins:
           type: integer
           minimum: 1
@@ -922,7 +1044,7 @@ components:
         count:
           type: integer
           minimum: 1
-          description: Number of entries returned; omitted when zero or for service metadata.
+          description: Number of entries returned; omitted when zero or on /api/v1/meta and /api/v1/stats.
         seed:
           type: string
           description: Trimmed seed of a seeded random draw.
@@ -964,6 +1086,7 @@ components:
           type: string
         cefr:
           type: string
+          enum: [A1, A2, B1, B2, C1, C2]
         zh:
           type: string
           description: First non-empty Chinese gloss of the word.
@@ -1188,6 +1311,7 @@ components:
           type: string
         cefr:
           type: [string, 'null']
+          enum: [A1, A2, B1, B2, C1, C2, null]
 
     StatsUsage:
       type: object
@@ -1242,26 +1366,20 @@ components:
         previous_total_requests:
           type: [integer, 'null']
           description: >-
-            Estimated comparison count rounded to the nearest integer. Shifts [start, end)
-            back 24h/72h for 24h/3d (prorating the final hour by elapsed current-hour fraction,
-            and any fractional-offset-split first bucket by its in-window share) or N local
-            calendar days for rolling day windows (365 for 1y). Calendar windows (today/week/month/year)
-            compare from yesterday 00:00, prior Monday, prior month day 1, or Jan 1 of prior year
-            to the matching local day and wall time via date-bucket hour_of_day prorating (clamping
-            missing month-end days to full prior month and Feb 29 to full Feb 28). Null (with
-            previous_start/previous_end) if previous_start precedes first collection, retention, or hourly coverage.
+            Estimated comparison count rounded to the nearest integer. Rolling windows shift [start, end)
+            back by the window span (prorating partial end or split-offset hours); calendar windows compare
+            from prior period start to the matching local day and wall time via date-bucket hour_of_day
+            prorating (clamping missing month-end days and Feb 29). Null if previous_start precedes coverage.
         previous_start:
           type: [string, 'null']
           format: date-time
-          description: Inclusive start of the comparison period in the server timezone; null exactly when previous_total_requests is null.
+          description: Inclusive start of the comparison period in the server timezone; null when previous_total_requests is null.
         previous_end:
           type: [string, 'null']
           format: date-time
           description: >-
-            Exclusive end of the comparison period in the server timezone, aligned to the
-            current window's progress. A repeated local time resolves to its first occurrence
-            and a nonexistent local time to the first instant after the gap.
-            Null exactly when previous_total_requests is null.
+            Exclusive end of the comparison period aligned to current window progress (repeated local times
+            use the first occurrence; DST gaps advance past the gap); null when previous_total_requests is null.
         series:
           type: array
           description: Oldest to newest; date labels for days and RFC 3339 local-hour starts for hours.
@@ -1280,7 +1398,7 @@ components:
         hot_words:
           type: array
           maxItems: 10
-          description: Ranked only among core words in the lexicon snapshot at stats refresh, so a reload may take one refresh interval to affect the list.
+          description: Ranked only among core words in the lexicon snapshot at stats refresh, so a reload may take one refresh interval to affect the list. Counts omit hits evicted from bounded time buckets.
           items:
             $ref: '#/components/schemas/StatsHotWord'
 
@@ -1313,3 +1431,4 @@ components:
           type: integer
         cefr:
           type: [string, 'null']
+          enum: [A1, A2, B1, B2, C1, C2, null]

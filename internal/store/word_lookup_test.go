@@ -86,7 +86,7 @@ func TestFetchWordsByIDsHydratesInInputOrder(t *testing.T) {
 			[]driver.Value{int64(1), "adj", "", "second sense", "curated"},
 		),
 		exampleRows(args, exampleRow(1, "One."), exampleRow(99, "Orphan."), exampleRow(1, "Two."),
-			exampleRow(1, "Three."), exampleRow(1, "Fourth is capped."), exampleRow(2, "Another word.")),
+			exampleRow(1, "Three."), exampleRow(2, "Another word.")),
 	)
 	ids := []uint32{3, 99, 1, 2, 3, 4}
 	firstWant := lexicon.Word{

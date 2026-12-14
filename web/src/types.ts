@@ -223,7 +223,7 @@ export interface StatsHotWord {
   cefr: string | null;
 }
 
-/** Range-scoped usage telemetry returned when `StatsUsage.enabled` is true. */
+/** Usage statistics for the selected range, returned when `StatsUsage.enabled` is true. */
 export interface StatsUsageSummary {
   range: StatsRange;
   timezone: string;
@@ -242,7 +242,7 @@ export interface StatsUsageSummary {
   hot_words: StatsHotWord[];
 }
 
-/** Usage telemetry section of `/api/v1/stats`. */
+/** Usage statistics section of `/api/v1/stats`. */
 export interface StatsUsage {
   enabled: boolean;
   generated_at: string;
