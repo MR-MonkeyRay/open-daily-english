@@ -59,12 +59,22 @@ promote() {
 }
 
 # First release, retry after one tag moved, then retry after both moved.
+can_promote_images false '' new
 promote v1.0.0 '' '' ''
 [[ "$(<"$fixture/pushes")" == "$api:latest $api@sha256:v1.0.0"$'\n'"$web:latest $web@sha256:v1.0.0" ]]
 promote v1.10.0 v1.9.0 v1.10.0 v1.9.0
 [[ "$(<"$fixture/pushes")" == "$web:latest $web@sha256:v1.10.0" ]]
 promote v1.10.0 v1.9.0 v1.10.0 v1.10.0
 [[ ! -s "$fixture/pushes" && ! -s "$GITHUB_OUTPUT" ]]
+
+# The GitHub Release already existed when a repair stopped after the first tag.
+can_promote_images false tagged tagged
+if can_promote_images false tagged other || can_promote_images true tagged tagged; then
+  echo 'A different commit or a prerelease must not reconcile latest.' >&2
+  exit 1
+fi
+promote v1.10.0 v1.10.0 v1.10.0 v1.9.0
+[[ "$(<"$fixture/pushes")" == "$web:latest $web@sha256:v1.10.0" && ! -s "$GITHUB_OUTPUT" ]]
 
 # A complete or incomplete historical run cannot roll back either floating tag
 # or make a historical GitHub Release the latest.

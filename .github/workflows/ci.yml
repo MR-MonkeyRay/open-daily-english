@@ -584,8 +584,14 @@ jobs:
             web_image_exists=true
           fi
 
+          should_promote=false
+          if can_promote_images "${is_prerelease}" "${tag_sha}" "${head_sha}"; then
+            should_promote=true
+          fi
+
           {
             echo "version=${ver}"
+            echo "should_promote=${should_promote}"
             echo "image_ns=${image_ns}"
             echo "commit_short=${commit_short}"
             echo "build_time=${build_time}"
@@ -654,9 +660,9 @@ jobs:
 
       - name: Set up Docker Buildx
         if: >-
-          steps.check.outputs.should_publish == 'true' &&
-          (steps.check.outputs.is_prerelease == 'false' ||
-           steps.check.outputs.api_image_exists == 'false' || steps.check.outputs.web_image_exists == 'false')
+          steps.check.outputs.should_promote == 'true' ||
+          (steps.check.outputs.should_publish == 'true' &&
+           (steps.check.outputs.api_image_exists == 'false' || steps.check.outputs.web_image_exists == 'false'))
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # Reserve the source commit before pushing either version image so
@@ -707,7 +713,7 @@ jobs:
 
       - name: Promote both stable version images to latest
         id: promote
-        if: steps.check.outputs.should_publish == 'true' && steps.check.outputs.is_prerelease == 'false'
+        if: steps.check.outputs.should_promote == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_EXISTS: ${{ steps.check.outputs.release_exists }}

@@ -22,6 +22,12 @@ image_digest() {
   inspect_image "$1" '{{.Manifest.Digest}}'
 }
 
+# Even a complete release may need to resume a repair on its tagged commit.
+can_promote_images() {
+  local prerelease="$1" tag_sha="$2" head_sha="$3"
+  [[ "$prerelease" == false && ( -z "$tag_sha" || "$tag_sha" == "$head_sha" ) ]]
+}
+
 # A newer run may have moved either latest tag before its GitHub Release failed.
 # Check both repositories before moving either tag, including on partial retries.
 promote_stable_images() {
