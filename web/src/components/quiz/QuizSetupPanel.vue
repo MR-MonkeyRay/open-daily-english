@@ -10,6 +10,13 @@
         <div class="quiz-resume-meta">
           <span class="quiz-meta-chip">{{ resumableSourceLabel }}</span>
           <span class="quiz-meta-chip">{{ formatDiffLabel(resumableSession.diff) }}</span>
+          <span
+            v-if="resumableTagChipText"
+            class="quiz-meta-chip"
+            data-resume-chip="tag"
+          >
+            {{ resumableTagChipText }}
+          </span>
           <span class="quiz-resume-progress tabular-nums">
             {{
               t('quiz.resume.progress', {
@@ -63,6 +70,38 @@
           >
             <span v-if="item.cefrTone" class="cefr-dot" aria-hidden="true" />
             <span>{{ formatDiffLabel(item.diff) }}</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="quiz-setup-group">
+        <span class="quiz-setup-label">{{ t('quiz.setup.tagLabel') }}</span>
+        <div
+          class="quiz-choice-rail quiz-tag-rail"
+          role="group"
+          :aria-label="t('quiz.setup.tagLabel')"
+        >
+          <button
+            type="button"
+            class="cefr-pill quiz-choice-pill quiz-tag-pill"
+            :class="{'is-active': prefs.tag === null}"
+            data-quiz-tag="all"
+            :aria-pressed="prefs.tag === null"
+            @click="emit('update-prefs', {tag: null})"
+          >
+            {{ t('quiz.setup.tagAll') }}
+          </button>
+          <button
+            v-for="tag in QUIZ_EXAM_TAGS"
+            :key="tag"
+            type="button"
+            class="cefr-pill quiz-choice-pill quiz-tag-pill"
+            :class="{'is-active': prefs.tag === tag}"
+            :data-quiz-tag="tag"
+            :aria-pressed="prefs.tag === tag"
+            @click="emit('update-prefs', {tag})"
+          >
+            {{ formatTagPillLabel(tag) }}
           </button>
         </div>
       </div>
@@ -179,11 +218,14 @@
 import {computed} from 'vue';
 import {formatInteger} from '../../composables/format';
 import {useI18n, type MessageKey} from '../../composables/i18n';
-import {MASTERED_STREAK_THRESHOLD} from '../../composables/quiz_storage';
+import {formatQuizTagLabel} from '../../composables/quiz_format';
+import {MASTERED_STREAK_THRESHOLD, type QuizPrefsPatch} from '../../composables/quiz_storage';
 import type {SpeechAvailability} from '../../composables/speech';
 import {
+  QUIZ_EXAM_TAGS,
   QUIZ_ROUND_SIZES,
   type QuizDiff,
+  type QuizExamTag,
   type QuizMode,
   type QuizPrefsData,
   type QuizSessionData,
@@ -212,9 +254,7 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  'update-prefs': [
-    patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize' | 'avoidMastered'>>,
-  ];
+  'update-prefs': [patch: QuizPrefsPatch];
   start: [];
   resume: [];
   discard: [];
@@ -297,9 +337,27 @@ function formatDiffLabel(diff: QuizDiff): string {
   return t('quiz.setup.diffC1C2');
 }
 
+function formatTagPillLabel(tag: QuizExamTag): string {
+  // Read `locale.value` so Vue tracks reactive locale changes for `examTagLabel`.
+  void locale.value;
+  return formatQuizTagLabel(tag);
+}
+
 const resumableSourceLabel = computed<string>(() =>
   props.resumableSession ? t(SOURCE_LABEL_KEYS[props.resumableSession.source]) : '',
 );
+
+const resumableTagChipText = computed<string>(() => {
+  void locale.value;
+  const s = props.resumableSession;
+  if (!s || s.source !== 'random' || !s.tag) {
+    return '';
+  }
+  return t('quiz.history.labeledChip', {
+    label: t('quiz.setup.tagLabel'),
+    value: formatQuizTagLabel(s.tag),
+  });
+});
 
 const resumableTotal = computed<number>(() => {
   const s = props.resumableSession;

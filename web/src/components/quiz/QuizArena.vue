@@ -9,6 +9,13 @@
         <span class="quiz-correct-chip">
           {{ t('quiz.arena.correctCount', {count: progress.correct}) }}
         </span>
+        <span
+          v-if="tagChipText"
+          class="quiz-meta-chip quiz-arena-tag-chip"
+          data-arena-chip="tag"
+        >
+          {{ tagChipText }}
+        </span>
       </div>
       <button
         type="button"
@@ -341,10 +348,12 @@ import {Check, ChevronDown, X} from '@lucide/vue';
 import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
 import {useI18n} from '../../composables/i18n';
 import {prefersReducedMotion} from '../../composables/motion';
+import {formatQuizTagLabel} from '../../composables/quiz_format';
 import type {QuizSessionProgress} from '../../composables/quiz_session';
 import {useSpeech, type SpeechAccent, type SpeechController} from '../../composables/speech';
 import type {
   QuestionKind,
+  QuizExamTag,
   QuizOption,
   QuizSessionAnswer,
   QuizSessionQuestion,
@@ -368,10 +377,13 @@ const props = withDefaults(
     shortcutsDisabled?: boolean;
     /** Shared speech controller injected from QuizView (defaults to a local `useSpeech()`). */
     speech?: SpeechController;
+    /** Exam word-list filter active for this random round (omitted when untagged or non-random). */
+    tag?: QuizExamTag;
   }>(),
   {
     shortcutsDisabled: false,
     speech: undefined,
+    tag: undefined,
   },
 );
 
@@ -386,8 +398,19 @@ const emit = defineEmits<{
 const INTERACTIVE_ENTER_SELECTOR =
   'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [contenteditable]:not([contenteditable="false"])';
 
-const {t} = useI18n();
+const {locale, t} = useI18n();
 const speech = props.speech ?? useSpeech();
+
+const tagChipText = computed<string>(() => {
+  void locale.value;
+  if (!props.tag) {
+    return '';
+  }
+  return t('quiz.history.labeledChip', {
+    label: t('quiz.setup.tagLabel'),
+    value: formatQuizTagLabel(props.tag),
+  });
+});
 const arenaRef = ref<HTMLElement | null>(null);
 const promptFocusRef = ref<HTMLElement | null>(null);
 const listenAccent = ref<SpeechAccent>('en-US');

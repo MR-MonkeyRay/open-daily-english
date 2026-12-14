@@ -9,7 +9,6 @@
 import {computed, shallowRef, type ComputedRef} from 'vue';
 import {
   QUESTION_KINDS,
-  QUIZ_DIFFS,
   QUIZ_MODES,
   QUIZ_SOURCES,
   QUIZ_WORD_DIFFS,
@@ -19,7 +18,9 @@ import {
   type QuizCefrLevel,
   type QuizClearResult,
   type QuizDailyTrendEntry,
+  type QuizDeckKey,
   type QuizDiff,
+  type QuizExamTag,
   type QuizHistoryAggregates,
   type QuizHistoryData,
   type QuizMode,
@@ -48,6 +49,9 @@ import {
   isQuizWordDiff,
   isValidQuizHeadword,
   isValidQuizRevision,
+  makeQuizDeckKey,
+  normalizeQuizDeckKey,
+  normalizeQuizExamTag,
   QUIZ_MAX_OFFSET,
   QUIZ_SEED_RE,
 } from './quiz_validation';
@@ -186,6 +190,7 @@ export function createDefaultQuizPrefs(): QuizPrefsData {
     diff: 0,
     roundSize: 10,
     avoidMastered: true,
+    tag: null,
     decks: {},
   };
 }
@@ -296,16 +301,20 @@ export function sanitizeQuizPrefs(raw: unknown): QuizPrefsData {
   if (!isRecord(raw)) {
     return defaults;
   }
-  const decks: Partial<Record<QuizDiff, DeckCursor>> = {};
+  const decks: Partial<Record<QuizDeckKey, DeckCursor>> = {};
   if (isRecord(raw.decks)) {
-    for (const diff of QUIZ_DIFFS) {
-      const key = String(diff);
-      if (!hasOwn(raw.decks, key)) {
+    for (const rawKey of Object.keys(raw.decks)) {
+      const normalizedKey = normalizeQuizDeckKey(rawKey);
+      if (!normalizedKey) {
         continue;
       }
-      const cleanDeck = sanitizeDeckCursor(raw.decks[key]);
-      if (cleanDeck) {
-        decks[diff] = cleanDeck;
+      const cleanDeck = sanitizeDeckCursor(raw.decks[rawKey]);
+      if (!cleanDeck) {
+        continue;
+      }
+      // Prefer canonical key over alias (e.g. '3:ky' over '3:kaoyan') if both appear.
+      if (!hasOwn(decks, normalizedKey) || rawKey === normalizedKey) {
+        decks[normalizedKey] = cleanDeck;
       }
     }
   }
@@ -315,6 +324,7 @@ export function sanitizeQuizPrefs(raw: unknown): QuizPrefsData {
     roundSize: isQuizRoundSize(raw.roundSize) ? raw.roundSize : defaults.roundSize,
     avoidMastered:
       typeof raw.avoidMastered === 'boolean' ? raw.avoidMastered : defaults.avoidMastered,
+    tag: normalizeQuizExamTag(raw.tag),
     decks,
   };
 }
@@ -489,12 +499,14 @@ export function sanitizeQuizSession(raw: unknown): QuizSessionData | null {
   }
 
   const datasetVersion = isNonNegativeInt(raw.datasetVersion) ? raw.datasetVersion : undefined;
+  const tag = raw.source === 'random' ? normalizeQuizExamTag(raw.tag) : null;
 
   return {
     sessionId: raw.sessionId,
     source: raw.source,
     mode: raw.mode,
     diff: raw.diff,
+    ...(tag !== null ? {tag} : {}),
     roundSize: raw.roundSize,
     deck,
     questions,
@@ -689,11 +701,13 @@ function sanitizeSessionSummary(raw: unknown): QuizSessionSummary | null {
       wrongWords.push(w);
     }
   }
+  const tag = raw.source === 'random' ? normalizeQuizExamTag(raw.tag) : null;
   return {
     sessionId: raw.sessionId,
     source: raw.source,
     mode: raw.mode,
     diff: raw.diff,
+    ...(tag !== null ? {tag} : {}),
     total: raw.total,
     correct: Math.min(raw.correct, raw.total),
     durationMs: raw.durationMs,
@@ -777,17 +791,29 @@ export interface CompleteSessionInput {
   source: QuizSource;
   mode: QuizMode;
   diff: QuizDiff;
+  tag?: QuizExamTag;
   durationMs: number;
   completedAt?: string;
   outcomes: readonly CompletedQuestionOutcome[];
   wrongWords: readonly string[];
 }
 
-/** Updates preference fields (`mode`, `diff`, `roundSize`, `avoidMastered`) while preserving deck cursors. */
-export function updateQuizPrefs(
-  prefs: QuizPrefsData,
-  patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize' | 'avoidMastered'>>,
-): QuizPrefsData {
+/** Allowed patch fields for `updateQuizPrefs` / `storage.updatePrefs`. */
+export type QuizPrefsPatch = Partial<
+  Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize' | 'avoidMastered' | 'tag'>
+>;
+
+/** Updates preference fields while preserving all persisted deck cursors. */
+export function updateQuizPrefs(prefs: QuizPrefsData, patch: QuizPrefsPatch): QuizPrefsData {
+  let nextTag = prefs.tag;
+  if (patch.tag === null) {
+    nextTag = null;
+  } else if (patch.tag !== undefined) {
+    const normalized = normalizeQuizExamTag(patch.tag);
+    if (normalized !== null) {
+      nextTag = normalized;
+    }
+  }
   return {
     mode: patch.mode !== undefined && isQuizMode(patch.mode) ? patch.mode : prefs.mode,
     diff: patch.diff !== undefined && isQuizDiff(patch.diff) ? patch.diff : prefs.diff,
@@ -797,26 +823,34 @@ export function updateQuizPrefs(
         : prefs.roundSize,
     avoidMastered:
       typeof patch.avoidMastered === 'boolean' ? patch.avoidMastered : prefs.avoidMastered,
+    tag: nextTag,
     decks: {...prefs.decks},
   };
 }
 
-/** Reads the persisted deck cursor for a difficulty tier, or `null` if none exists. */
-export function getDeckCursor(prefs: QuizPrefsData, diff: QuizDiff): DeckCursor | null {
-  return hasOwn(prefs.decks, String(diff)) ? (prefs.decks[diff] ?? null) : null;
+/** Reads the persisted deck cursor for a `(diff, tag)` pair, or `null` if none exists. */
+export function getDeckCursor(
+  prefs: QuizPrefsData,
+  diff: QuizDiff,
+  tag?: QuizExamTag | null,
+): DeckCursor | null {
+  const key = makeQuizDeckKey(diff, normalizeQuizExamTag(tag));
+  return hasOwn(prefs.decks, key) ? (prefs.decks[key] ?? null) : null;
 }
 
-/** Sets or clears a difficulty tier's deck cursor inside preferences. */
+/** Sets or clears a `(diff, tag)` deck cursor inside preferences without disturbing other decks. */
 export function setDeckCursor(
   prefs: QuizPrefsData,
   diff: QuizDiff,
   cursor: DeckCursor | null,
+  tag?: QuizExamTag | null,
 ): QuizPrefsData {
-  const nextDecks: Partial<Record<QuizDiff, DeckCursor>> = {...prefs.decks};
+  const key = makeQuizDeckKey(diff, normalizeQuizExamTag(tag));
+  const nextDecks: Partial<Record<QuizDeckKey, DeckCursor>> = {...prefs.decks};
   if (cursor === null) {
-    delete nextDecks[diff];
+    delete nextDecks[key];
   } else {
-    nextDecks[diff] = {...cursor};
+    nextDecks[key] = {...cursor};
   }
   return {
     ...prefs,
@@ -1073,11 +1107,13 @@ export function recordCompletedSession(
     }
   }
 
+  const tag = input.source === 'random' ? normalizeQuizExamTag(input.tag) : null;
   const summary: QuizSessionSummary = {
     sessionId: input.sessionId,
     source: input.source,
     mode: input.mode,
     diff: input.diff,
+    ...(tag !== null ? {tag} : {}),
     total,
     correct,
     durationMs: Math.max(0, Math.round(Number.isFinite(input.durationMs) ? input.durationMs : 0)),
@@ -1220,11 +1256,9 @@ export interface QuizStorageController {
   matchesStorageArea: (area: Storage | null) => boolean;
 
   // Prefs & deck cursors
-  updatePrefs: (
-    patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize' | 'avoidMastered'>>,
-  ) => void;
-  getDeckCursor: (diff: QuizDiff) => DeckCursor | null;
-  saveDeckCursor: (diff: QuizDiff, cursor: DeckCursor | null) => void;
+  updatePrefs: (patch: QuizPrefsPatch) => void;
+  getDeckCursor: (diff: QuizDiff, tag?: QuizExamTag | null) => DeckCursor | null;
+  saveDeckCursor: (diff: QuizDiff, cursor: DeckCursor | null, tag?: QuizExamTag | null) => void;
 
   // In-progress session
   saveSession: (nextSession: QuizSessionData | null) => void;
@@ -1696,17 +1730,19 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     );
   }
 
-  function updatePrefs(
-    patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize' | 'avoidMastered'>>,
-  ): void {
+  function updatePrefs(patch: QuizPrefsPatch): void {
     mutatePrefs((current) => updateQuizPrefs(current, patch));
   }
 
-  function getDeckCursorForDiff(diff: QuizDiff): DeckCursor | null {
-    return getDeckCursor(prefs.value, diff);
+  function getDeckCursorForKey(diff: QuizDiff, tag?: QuizExamTag | null): DeckCursor | null {
+    return getDeckCursor(prefs.value, diff, tag);
   }
 
-  function saveDeckCursor(diff: QuizDiff, cursor: DeckCursor | null): void {
+  function saveDeckCursor(
+    diff: QuizDiff,
+    cursor: DeckCursor | null,
+    tag?: QuizExamTag | null,
+  ): void {
     if (!isQuizDiff(diff)) {
       return;
     }
@@ -1714,7 +1750,7 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     if (cursor !== null && !cleanCursor) {
       return;
     }
-    mutatePrefs((current) => setDeckCursor(current, diff, cleanCursor));
+    mutatePrefs((current) => setDeckCursor(current, diff, cleanCursor, tag));
   }
 
   function saveSession(nextSession: QuizSessionData | null): void {
@@ -2012,7 +2048,7 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     reloadSession,
     matchesStorageArea,
     updatePrefs,
-    getDeckCursor: getDeckCursorForDiff,
+    getDeckCursor: getDeckCursorForKey,
     saveDeckCursor,
     saveSession,
     clearSession,

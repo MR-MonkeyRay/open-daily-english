@@ -18,6 +18,7 @@ import {
 import type {
   DeckCursor,
   QuestionKind,
+  QuizExamTag,
   QuizMode,
   QuizOption,
   QuizQuestion,
@@ -71,7 +72,8 @@ export type QuizSessionPhase =
 
 /** Stable notice codes surfaced for F6/F7 localization. */
 export type QuizSessionNotice =
-  | {code: 'deck-exhausted'}
+  | {code: 'deck-exhausted'; tag?: QuizExamTag; candidateTotal?: number; smallPool?: boolean}
+  | {code: 'empty-tag-pool'; tag: QuizExamTag}
   | {code: 'revision-changed'}
   | {code: 'revision-changed-mid-round'}
   | {code: 'session-changed-externally'}
@@ -547,6 +549,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       source: session.source,
       mode: session.mode,
       diff: session.diff,
+      ...(session.source === 'random' && session.tag ? {tag: session.tag} : {}),
       total: 0,
       correct: 0,
       durationMs: 0,
@@ -605,6 +608,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
         source: session.source,
         mode: session.mode,
         diff: session.diff,
+        ...(session.source === 'random' && session.tag ? {tag: session.tag} : {}),
         durationMs,
         completedAt,
         outcomes,
@@ -618,6 +622,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       source: session.source,
       mode: session.mode,
       diff: session.diff,
+      ...(session.source === 'random' && session.tag ? {tag: session.tag} : {}),
       total,
       correct: correctCount,
       durationMs,
@@ -670,6 +675,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       offset: randomDeck.nextOffset,
       count: Math.min(QUIZ_MAX_COUNT, gap),
       ...(randomDeck.revision !== undefined ? {revision: randomDeck.revision} : {}),
+      ...(current.tag !== undefined ? {tag: current.tag} : {}),
     };
 
     const result = await executePageRequest(req);
@@ -695,7 +701,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       if (!sessionNow) {
         return 'stop';
       }
-      storage.saveDeckCursor(sessionNow.diff, null);
+      storage.saveDeckCursor(sessionNow.diff, null, sessionNow.tag ?? null);
       // Zero answers recorded yet: discard any buffered questions and start a fresh deck
       // from offset=0 without revision (only requests that sent revision get 409, so this cannot loop).
       if (sessionNow.answers.length === 0 && req.revision !== undefined) {
@@ -757,6 +763,25 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       return 'stop';
     }
 
+    // Empty tagged pool on the first page: return to setup with a specific notice rather than starting an empty round.
+    if (
+      sessionNow.tag !== undefined &&
+      sessionNow.questions.length === 0 &&
+      result.data.page.candidate_total === 0
+    ) {
+      storage.saveDeckCursor(sessionNow.diff, null, sessionNow.tag);
+      storage.clearSession();
+      activeSession.value = null;
+      randomDeck = null;
+      roundCappedState.value = false;
+      consecutiveEmptyPages = 0;
+      masteredWordsToSkip = new Set();
+      skippedMasteredCount = 0;
+      noticeState.value = {code: 'empty-tag-pool', tag: sessionNow.tag};
+      phaseState.value = 'idle';
+      return 'stop';
+    }
+
     const {added, skippedExcluded} = appendDeduplicatedQuestions(
       sessionNow.questions,
       result.data.questions,
@@ -781,7 +806,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       candidateTotal: result.data.page.candidate_total,
       updatedAt: ts,
     };
-    storage.saveDeckCursor(sessionNow.diff, cursor);
+    storage.saveDeckCursor(sessionNow.diff, cursor, sessionNow.tag ?? null);
 
     const updatedSession: QuizSessionData = {
       ...sessionNow,
@@ -803,10 +828,25 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
 
     if (result.data.page.next_offset === null) {
       roundCappedState.value = true;
-      noticeState.value =
-        skippedMasteredCount > 0 && updatedSession.questions.length < updatedSession.roundSize
-          ? {code: 'mastered-skipped-short-round'}
-          : {code: 'deck-exhausted'};
+      if (
+        skippedMasteredCount > 0 &&
+        updatedSession.questions.length < updatedSession.roundSize
+      ) {
+        noticeState.value = {code: 'mastered-skipped-short-round'};
+      } else if (
+        sessionNow.tag !== undefined &&
+        result.data.page.candidate_total > 0 &&
+        result.data.page.candidate_total < updatedSession.roundSize
+      ) {
+        noticeState.value = {
+          code: 'deck-exhausted',
+          tag: sessionNow.tag,
+          candidateTotal: result.data.page.candidate_total,
+          smallPool: true,
+        };
+      } else {
+        noticeState.value = {code: 'deck-exhausted'};
+      }
     } else if (updatedSession.questions.length >= updatedSession.roundSize) {
       roundCappedState.value = true;
     } else if (consecutiveEmptyPages >= QUIZ_MAX_CONSECUTIVE_EMPTY_PAGES) {
@@ -999,8 +1039,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
 
   async function startRandomRound(): Promise<void> {
     const epoch = resetInFlightControl();
-    const {diff, mode, roundSize} = storage.prefs.value;
-    const existingCursor = storage.getDeckCursor(diff);
+    const {diff, mode, roundSize, tag} = storage.prefs.value;
+    const existingCursor = storage.getDeckCursor(diff, tag);
     const ts = now().toISOString();
 
     noticeState.value = null;
@@ -1038,6 +1078,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       source: 'random',
       mode,
       diff,
+      ...(tag !== null ? {tag} : {}),
       roundSize,
       deck: initialDeck,
       questions: [],

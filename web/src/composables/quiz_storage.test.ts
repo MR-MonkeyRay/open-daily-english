@@ -765,6 +765,7 @@ describe('quiz_storage', () => {
         diff: 4,
         roundSize: 30,
         avoidMastered: true,
+        tag: null,
         decks: {},
       });
 
@@ -1495,6 +1496,94 @@ describe('quiz_storage', () => {
       expect(store.importBackup(incoming)).toBe('readonly');
       expect(store.storageMode.value).toBe('readonly');
       expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook)).toBe(futureRaw);
+    });
+  });
+
+  describe('exam word-list tag and per-(diff, tag) deck cursors', () => {
+    it('sanitizes prefs tag and deck cursor keys (canonicalizing kaoyan -> ky and dropping oxford/unknown)', () => {
+      const sampleCursor = {
+        seed: '00000000000000000000000000000001',
+        revision: 'q1.42',
+        nextOffset: 10,
+        candidateTotal: 1424,
+        updatedAt: '2026-12-14T08:00:00.000Z',
+      };
+      const altCursor = {...sampleCursor, seed: '00000000000000000000000000000002', nextOffset: 20};
+
+      // Legacy prefs without tag default tag to null and keep numeric diff deck keys.
+      const legacy = sanitizeQuizPrefs({
+        mode: 'en-zh',
+        diff: 3,
+        roundSize: 10,
+        decks: {'3': sampleCursor},
+      });
+      expect(legacy.tag).toBeNull();
+      expect(legacy.decks['3']).toEqual(sampleCursor);
+
+      // kaoyan canonicalizes to ky for both tag and deck keys; oxford and unknown keys are dropped.
+      const sanitized = sanitizeQuizPrefs({
+        mode: 'en-zh',
+        diff: 3,
+        roundSize: 10,
+        tag: 'Kaoyan',
+        decks: {
+          '3': sampleCursor,
+          '3:cet4': altCursor,
+          '3:kaoyan': altCursor,
+          '3:oxford': altCursor,
+          '3:unknown': altCursor,
+          '6:cet4': altCursor,
+          '3:': altCursor,
+          bad: altCursor,
+        },
+      });
+      expect(sanitized.tag).toBe('ky');
+      expect(Object.keys(sanitized.decks).sort()).toEqual(['3', '3:cet4', '3:ky']);
+
+      // Unknown or oxford tag value becomes null.
+      expect(sanitizeQuizPrefs({tag: 'oxford'}).tag).toBeNull();
+      expect(sanitizeQuizPrefs({tag: 'random-tag'}).tag).toBeNull();
+      expect(sanitizeQuizPrefs({tag: ''}).tag).toBeNull();
+    });
+
+    it('isolates cursors per (diff, tag) key and preserves cursor map across concurrent tabs', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const tabA = createQuizStorage({now: clock.now});
+      const tabB = createQuizStorage({now: clock.now});
+
+      const cursorUntagged = {
+        seed: '00000000000000000000000000000001',
+        revision: 'q1.42',
+        nextOffset: 10,
+        candidateTotal: 3000,
+        updatedAt: clock.now().toISOString(),
+      };
+      const cursorCet4 = {
+        seed: '00000000000000000000000000000002',
+        revision: 'q1.42',
+        nextOffset: 20,
+        candidateTotal: 1424,
+        updatedAt: clock.now().toISOString(),
+      };
+      const cursorIelts = {
+        seed: '00000000000000000000000000000003',
+        revision: 'q1.42',
+        nextOffset: 30,
+        candidateTotal: 900,
+        updatedAt: clock.now().toISOString(),
+      };
+
+      tabA.saveDeckCursor(3, cursorUntagged);
+      tabA.saveDeckCursor(3, cursorCet4, 'cet4');
+      // Tab B updates prefs.tag and writes an independent ielts cursor without wiping Tab A's cursors.
+      tabB.updatePrefs({tag: 'ielts'});
+      tabB.saveDeckCursor(3, cursorIelts, 'ielts');
+
+      const reloaded = createQuizStorage({now: clock.now});
+      expect(reloaded.prefs.value.tag).toBe('ielts');
+      expect(reloaded.getDeckCursor(3)).toEqual(cursorUntagged);
+      expect(reloaded.getDeckCursor(3, 'cet4')).toEqual(cursorCet4);
+      expect(reloaded.getDeckCursor(3, 'ielts')).toEqual(cursorIelts);
     });
   });
 });

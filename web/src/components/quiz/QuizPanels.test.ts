@@ -1283,5 +1283,79 @@ describe('F7 Quiz panels', () => {
         wrapper.unmount();
       }
     });
+
+    it('renders word-list chips in Summary and History for tagged random rounds only, while untagged and review rounds omit them', async () => {
+      const taggedSummary: QuizSessionSummary = {
+        sessionId: 'sess-tag-1',
+        source: 'random',
+        mode: 'en-zh',
+        diff: 3,
+        tag: 'cet4',
+        total: 10,
+        correct: 9,
+        durationMs: 40_000,
+        completedAt: '2026-12-14T15:00:00.000Z',
+        wrongWords: [],
+      };
+      const summaryWrap = mount(QuizSummary, {
+        props: {
+          summary: taggedSummary,
+          canRetryWrong: false,
+          hasActiveWrongWords: false,
+        },
+      });
+      expect(summaryWrap.find('[data-summary-chip="tag"]').text()).toBe('词表：四级');
+      setLocale('en');
+      await nextTick();
+      expect(summaryWrap.find('[data-summary-chip="tag"]').text()).toBe('Word list: CET-4');
+      setLocale('zh-CN');
+      await nextTick();
+      summaryWrap.unmount();
+
+      // History with tagged random, untagged random, and review rounds.
+      const historyWithTag: QuizHistoryData = {
+        ...makeFixtureHistory(),
+        recentSessions: [
+          taggedSummary,
+          {
+            sessionId: 'sess-untagged',
+            source: 'random',
+            mode: 'en-zh',
+            diff: 2,
+            total: 10,
+            correct: 7,
+            durationMs: 30_000,
+            completedAt: '2026-12-14T14:00:00.000Z',
+            wrongWords: [],
+          },
+          {
+            sessionId: 'sess-review',
+            source: 'review',
+            mode: 'mixed',
+            diff: 0,
+            total: 5,
+            correct: 5,
+            durationMs: 20_000,
+            completedAt: '2026-12-14T13:00:00.000Z',
+            wrongWords: [],
+          },
+        ],
+      };
+      const histWrap = mount(QuizHistoryPanel, {
+        props: {
+          history: historyWithTag,
+          onClearHistory: () => 'ok',
+          onClearAllData: () => 'ok',
+        },
+      });
+      const items = histWrap.findAll('.quiz-recent-item');
+      expect(items[0]!.find('[data-recent-chip="tag"]').text()).toBe('词表：四级');
+      expect(items[1]!.find('[data-recent-chip="tag"]').exists()).toBe(false);
+      expect(items[2]!.find('[data-recent-chip="tag"]').exists()).toBe(false);
+      setLocale('en');
+      await nextTick();
+      expect(items[0]!.find('[data-recent-chip="tag"]').text()).toBe('Word list: CET-4');
+      histWrap.unmount();
+    });
   });
 });

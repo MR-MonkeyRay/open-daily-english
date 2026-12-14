@@ -744,6 +744,13 @@
   justify-content: space-between;
 }
 
+.quiz-summary-chips {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .quiz-summary-title {
   color: var(--ink-primary);
   font-size: 1.18rem;

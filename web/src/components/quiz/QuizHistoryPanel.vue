@@ -272,6 +272,13 @@
                 >
                   {{ item.diffText }}
                 </span>
+                <span
+                  v-if="item.tagText"
+                  class="quiz-meta-chip"
+                  data-recent-chip="tag"
+                >
+                  {{ item.tagText }}
+                </span>
               </div>
             </div>
             <div class="quiz-recent-result">
@@ -450,6 +457,7 @@ import {
   formatQuizAccuracy,
   formatQuizDiffLabel,
   formatQuizDuration,
+  formatQuizTagLabel,
   formatTrendAxisDate,
 } from '../../composables/quiz_format';
 import {
@@ -963,6 +971,13 @@ const recentRows = computed(() =>
             label: t('quiz.setup.diffLabel'),
             value: formatQuizDiffLabel(session.diff, locale.value),
           }),
+    tagText:
+      session.source === 'random' && session.tag
+        ? t('quiz.history.labeledChip', {
+            label: t('quiz.setup.tagLabel'),
+            value: formatQuizTagLabel(session.tag),
+          })
+        : null,
     scoreText: t('quiz.summary.score', {
       correct: formatInteger(session.correct, locale.value),
       total: formatInteger(session.total, locale.value),

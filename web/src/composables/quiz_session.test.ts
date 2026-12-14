@@ -2074,4 +2074,144 @@ describe('quiz_session', () => {
       engineResume.dispose();
     });
   });
+
+  describe('exam word-list filter (tag)', () => {
+    it('keeps cursors separate per (diff, tag), resumes legacy untagged cursor, resends tag on resume, and scopes 409 per deck key', async () => {
+      const backend = createMemoryStorage();
+      const clock = makeClock();
+      const storage = createQuizStorage({storage: backend, now: clock.now});
+
+      // Seed a legacy untagged '3' cursor and verify untagged random round resumes it cleanly.
+      storage.saveDeckCursor(3, {
+        seed: '00000000000000000000000000000011',
+        revision: 'q1.42',
+        nextOffset: 10,
+        candidateTotal: 500,
+        updatedAt: clock.now().toISOString(),
+      });
+
+      const requests: QuizPageRequest[] = [];
+      const fetchPage = vi.fn<FetchQuizPageFn>(async (req) => {
+        requests.push({...req});
+        if (
+          req.tag === 'cet4' &&
+          req.seed === '00000000000000000000000000000022' &&
+          req.revision === 'q1.42'
+        ) {
+          return {kind: 'revision-changed'};
+        }
+        return makeRandomOk(
+          [makeQuestion(req.offset + 1, `${req.tag ?? 'all'}-${req.offset + 1}`, 3)],
+          {
+            offset: req.offset,
+            next_offset: req.offset + 1,
+            candidate_total: 500,
+            skipped: 0,
+          },
+        );
+      });
+
+      const engine = createQuizSession({storage, fetchPage, now: clock.now});
+
+      // 1. Untagged round continues legacy '3' cursor at offset=10 with no tag.
+      storage.updatePrefs({diff: 3, tag: null, roundSize: 10});
+      await engine.startRandomRound();
+      expect(requests[0]).toMatchObject({
+        seed: '00000000000000000000000000000011',
+        diff: 3,
+        offset: 10,
+        revision: 'q1.42',
+      });
+      expect(requests[0]!.tag).toBeUndefined();
+      engine.abandon();
+
+      // 2. Tagged 'cet4' round starts its own deck at offset=0 without disturbing untagged '3'.
+      storage.updatePrefs({diff: 3, tag: 'cet4', roundSize: 10});
+      await engine.startRandomRound();
+      const cet4First = requests.find((r) => r.tag === 'cet4')!;
+      expect(cet4First.offset).toBe(0);
+      expect(cet4First.tag).toBe('cet4');
+      expect(storage.getDeckCursor(3)?.seed).toBe('00000000000000000000000000000011');
+      expect(storage.getDeckCursor(3, 'cet4')?.seed).toBe(cet4First.seed);
+      engine.dispose();
+
+      // 3. Reload & resume resends tag='cet4' on subsequent pages.
+      const resumedRequests: QuizPageRequest[] = [];
+      const fetchResume = vi.fn<FetchQuizPageFn>(async (req) => {
+        resumedRequests.push({...req});
+        return makeRandomOk(
+          [makeQuestion(900 + req.offset, `resumed-${req.offset}`, 3)],
+          {offset: req.offset, next_offset: null, candidate_total: req.offset + 1, skipped: 0},
+        );
+      });
+      const storage2 = createQuizStorage({storage: backend, now: clock.now});
+      const engine2 = createQuizSession({storage: storage2, fetchPage: fetchResume, now: clock.now});
+      await engine2.resume();
+      // Step to the last loaded question to trigger prefetch/load of next page.
+      while (engine2.phase.value === 'answering') {
+        engine2.answer(engine2.currentQuestion.value!.answer_id);
+        await engine2.next();
+      }
+      expect(resumedRequests.length).toBeGreaterThan(0);
+      expect(resumedRequests.every((r) => r.tag === 'cet4')).toBe(true);
+      expect(engine2.lastSummary.value?.tag).toBe('cet4');
+      expect(storage2.history.value.recentSessions[0]?.tag).toBe('cet4');
+      engine2.dispose();
+
+      // 4. 409 revision-changed on '3:cet4' drops only '3:cet4' and leaves untagged '3' intact.
+      storage2.saveDeckCursor(3, {
+        seed: '00000000000000000000000000000022',
+        revision: 'q1.42',
+        nextOffset: 5,
+        candidateTotal: 1424,
+        updatedAt: clock.now().toISOString(),
+      }, 'cet4');
+      const engine3 = createQuizSession({storage: storage2, fetchPage, now: clock.now});
+      await engine3.startRandomRound();
+      expect(storage2.getDeckCursor(3)?.seed).toBe('00000000000000000000000000000011');
+      expect(storage2.getDeckCursor(3, 'cet4')?.seed).not.toBe(
+        '00000000000000000000000000000022',
+      );
+      engine3.dispose();
+    });
+
+    it('returns to setup on empty tagged pool (candidate_total=0) and reports small-pool exhaustion via deck-exhausted', async () => {
+      const backend = createMemoryStorage();
+      const clock = makeClock();
+      const storage = createQuizStorage({storage: backend, now: clock.now});
+      storage.updatePrefs({diff: 5, tag: 'zk', roundSize: 10});
+
+      // 1. Empty pool -> returns directly to idle (setup) with empty-tag-pool notice, no session or history.
+      const fetchEmpty = vi.fn<FetchQuizPageFn>(async () =>
+        makeRandomOk([], {offset: 0, next_offset: null, candidate_total: 0, skipped: 0}),
+      );
+      const engineEmpty = createQuizSession({storage, fetchPage: fetchEmpty, now: clock.now});
+      await engineEmpty.startRandomRound();
+      expect(engineEmpty.phase.value).toBe('idle');
+      expect(engineEmpty.notice.value).toEqual({code: 'empty-tag-pool', tag: 'zk'});
+      expect(storage.session.value).toBeNull();
+      expect(storage.history.value.aggregates.totalSessions).toBe(0);
+      engineEmpty.dispose();
+
+      // 2. Small pool (candidate_total=2 < roundSize=10) -> reuses deck-exhausted with smallPool=true.
+      const fetchSmall = vi.fn<FetchQuizPageFn>(async () =>
+        makeRandomOk(
+          [makeQuestion(1, 'zk-c1-1', 5), makeQuestion(2, 'zk-c1-2', 5)],
+          {offset: 0, next_offset: null, candidate_total: 2, skipped: 0},
+        ),
+      );
+      const engineSmall = createQuizSession({storage, fetchPage: fetchSmall, now: clock.now});
+      await engineSmall.startRandomRound();
+      expect(engineSmall.phase.value).toBe('answering');
+      expect(engineSmall.progress.value.total).toBe(2);
+      expect(engineSmall.notice.value).toEqual({
+        code: 'deck-exhausted',
+        tag: 'zk',
+        candidateTotal: 2,
+        smallPool: true,
+      });
+      expect(storage.getDeckCursor(5, 'zk')?.nextOffset).toBeNull();
+      engineSmall.dispose();
+    });
+  });
 });

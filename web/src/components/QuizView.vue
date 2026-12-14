@@ -154,6 +154,7 @@
         :focus-prompt-token="focusPromptToken"
         :shortcuts-disabled="pendingPracticeWords !== null"
         :speech="speech"
+        :tag="engine.session.value?.source === 'random' ? engine.session.value.tag : undefined"
         @answer="onAnswer"
         @next="onNext"
         @toggle-option="onToggleOption"
@@ -233,11 +234,12 @@ import {
   useQuizStorage,
   type QuizBackupPayload,
   type QuizImportResult,
+  type QuizPrefsPatch,
   type QuizStorageController,
 } from '../composables/quiz_storage';
 import {useSpeech, type SpeechController} from '../composables/speech';
 import {renderUiMessage} from '../composables/ui_message';
-import type {QuizClearResult, QuizPrefsData, QuizUnavailableReason} from '../quiz_types';
+import type {QuizClearResult, QuizUnavailableReason} from '../quiz_types';
 import type {QuizTab} from '../types';
 import AppIcon from './AppIcon.vue';
 import QuizArena from './quiz/QuizArena.vue';
@@ -418,7 +420,15 @@ const sessionNoticeText = computed<string>(() => {
     return '';
   }
   if (notice.code === 'deck-exhausted') {
+    if (notice.smallPool && notice.candidateTotal !== undefined) {
+      return t('quiz.notice.deckExhaustedSmallPool', {
+        count: formatInteger(notice.candidateTotal, locale.value),
+      });
+    }
     return t('quiz.notice.deckExhausted');
+  }
+  if (notice.code === 'empty-tag-pool') {
+    return t('quiz.notice.emptyTagPool');
   }
   if (notice.code === 'revision-changed') {
     return t('quiz.notice.revisionChanged');
@@ -487,9 +497,7 @@ function selectTab(nextTab: QuizTab): void {
   }
 }
 
-function onUpdatePrefs(
-  patch: Partial<Pick<QuizPrefsData, 'mode' | 'diff' | 'roundSize' | 'avoidMastered'>>,
-): void {
+function onUpdatePrefs(patch: QuizPrefsPatch): void {
   storage.updatePrefs(patch);
 }
 

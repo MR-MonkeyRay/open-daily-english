@@ -2,9 +2,18 @@
   <section class="quiz-card quiz-summary-card" :aria-label="headingText">
     <div class="quiz-summary-head">
       <h3 class="quiz-summary-title">{{ headingText }}</h3>
-      <span v-if="summary.total > 0" class="quiz-meta-chip quiz-summary-source-chip">
-        {{ sourceLabel }}
-      </span>
+      <div v-if="summary.total > 0" class="quiz-summary-chips">
+        <span class="quiz-meta-chip quiz-summary-source-chip">
+          {{ sourceLabel }}
+        </span>
+        <span
+          v-if="tagChipText"
+          class="quiz-meta-chip quiz-summary-tag-chip"
+          data-summary-chip="tag"
+        >
+          {{ tagChipText }}
+        </span>
+      </div>
     </div>
 
     <div
@@ -126,7 +135,11 @@ import {computed} from 'vue';
 import {buildExploreWordHref, isPlainPrimaryClick} from '../../composables/explore_link';
 import {formatInteger} from '../../composables/format';
 import {useI18n, type MessageKey} from '../../composables/i18n';
-import {formatQuizAccuracy, formatQuizDuration} from '../../composables/quiz_format';
+import {
+  formatQuizAccuracy,
+  formatQuizDuration,
+  formatQuizTagLabel,
+} from '../../composables/quiz_format';
 import type {
   QuizCefrLevel,
   QuizSessionQuestion,
@@ -177,6 +190,17 @@ const {locale, t} = useI18n();
 const headingText = computed<string>(() =>
   props.summary.total > 0 ? t('quiz.summary.title') : t('quiz.summary.emptyTitle'),
 );
+
+const tagChipText = computed<string>(() => {
+  void locale.value;
+  if (props.summary.source !== 'random' || !props.summary.tag) {
+    return '';
+  }
+  return t('quiz.history.labeledChip', {
+    label: t('quiz.setup.tagLabel'),
+    value: formatQuizTagLabel(props.summary.tag),
+  });
+});
 
 const sourceLabel = computed<string>(() => t(SOURCE_LABEL_KEYS[props.summary.source]));
 

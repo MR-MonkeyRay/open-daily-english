@@ -4,9 +4,15 @@
  * durations, and practice word selection).
  */
 
-import type {QuizDiff, WrongBookEntry} from '../quiz_types';
+import type {QuizDiff, QuizExamTag, WrongBookEntry} from '../quiz_types';
+import {examTagLabel} from './exam_tags';
 import {formatInteger, formatPercent} from './format';
 import type {Locale} from './i18n';
+
+/** Formats a canonical quiz exam word-list tag using the shared localized exam tag labels. */
+export function formatQuizTagLabel(tag: QuizExamTag): string {
+  return examTagLabel(tag) ?? tag.toUpperCase();
+}
 
 /** Formats a quiz difficulty tier label (`0` = Mixed, `1..4` = A1..B2, `5` = C1–C2). */
 export function formatQuizDiffLabel(diff: QuizDiff, locale: Locale): string {

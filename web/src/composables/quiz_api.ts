@@ -10,6 +10,7 @@ import {
   QUIZ_UNAVAILABLE_REASONS,
   type QuizDiff,
   type QuizEnvelope,
+  type QuizExamTag,
   type QuizMeta,
   type QuizPage,
   type QuizRandomData,
@@ -24,6 +25,7 @@ import {
   isQuizQuestion,
   isValidQuizHeadword,
   isValidQuizRevision,
+  normalizeQuizExamTag,
   QUIZ_MAX_OFFSET,
   QUIZ_MAX_REVIEW_WORDS,
   QUIZ_MAX_WORD_CODE_POINTS,
@@ -68,6 +70,8 @@ export interface QuizPageRequest {
   offset: number;
   count: number;
   revision?: string;
+  /** Optional single exam word-list filter (random mode only). */
+  tag?: QuizExamTag;
 }
 
 /** Query parameters for review-mode `GET /api/v1/quiz`. */
@@ -146,6 +150,13 @@ export function buildQuizPageUrl(params: QuizPageRequest): string {
   if (params.revision !== undefined) {
     assertValidRevision(params.revision);
   }
+  let canonicalTag: QuizExamTag | null = null;
+  if (params.tag !== undefined) {
+    canonicalTag = normalizeQuizExamTag(params.tag);
+    if (!canonicalTag) {
+      throw new Error('Quiz tag must be a supported exam word-list code');
+    }
+  }
 
   const query = new URLSearchParams();
   query.set('seed', params.seed);
@@ -154,6 +165,9 @@ export function buildQuizPageUrl(params: QuizPageRequest): string {
   query.set('count', String(params.count));
   if (params.revision !== undefined) {
     query.set('revision', params.revision);
+  }
+  if (canonicalTag !== null) {
+    query.set('tag', canonicalTag);
   }
   return `${QUIZ_API_PATH}?${query.toString()}`;
 }

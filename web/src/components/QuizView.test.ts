@@ -1489,4 +1489,140 @@ describe('QuizView.vue', () => {
       }
     });
   });
+
+  describe('exam word-list selector, chips, and empty/small pool notices', () => {
+    it('renders the word-list rail (without oxford), handles empty and small pools, and shows localized chips across arena, summary, and history', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      const q1 = makeLongLabelQuestion();
+      let mode: 'empty' | 'small' = 'empty';
+      const fetchPage: FetchQuizPageFn = vi.fn(async () => {
+        if (mode === 'empty') {
+          return {
+            kind: 'ok' as const,
+            data: {
+              questions: [],
+              page: {offset: 0, next_offset: null, candidate_total: 0, skipped: 0},
+            },
+            meta: makeMeta({count: 0}),
+          };
+        }
+        return {
+          kind: 'ok' as const,
+          data: {
+            questions: [q1],
+            page: {offset: 0, next_offset: null, candidate_total: 2, skipped: 1},
+          },
+          meta: makeMeta({count: 1}),
+        };
+      });
+      const engine = createQuizSession({storage, fetchPage});
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage},
+      });
+
+      try {
+        // 1. Word-list rail has All + 8 exam tags (ky for 考研, never oxford) in both locales.
+        const tagPills = () => wrapper.findAll('.quiz-tag-pill');
+        expect(tagPills().map((p) => p.attributes('data-quiz-tag'))).toEqual([
+          'all',
+          'zk',
+          'gk',
+          'cet4',
+          'cet6',
+          'ky',
+          'ielts',
+          'toefl',
+          'gre',
+        ]);
+        expect(wrapper.find('[data-quiz-tag="oxford"]').exists()).toBe(false);
+        expect(tagPills().map((p) => p.text())).toEqual([
+          '全部',
+          '中考',
+          '高考',
+          '四级',
+          '六级',
+          '考研',
+          'IELTS',
+          'TOEFL',
+          'GRE',
+        ]);
+        setLocale('en');
+        await nextTick();
+        expect(tagPills().map((p) => p.text())).toEqual([
+          'All',
+          'Zhongkao',
+          'Gaokao',
+          'CET-4',
+          'CET-6',
+          'Kaoyan',
+          'IELTS',
+          'TOEFL',
+          'GRE',
+        ]);
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 2. Selecting 考研 persists 'ky'; selecting 中考 persists 'zk'.
+        await wrapper.find('.quiz-tag-pill[data-quiz-tag="ky"]').trigger('click');
+        expect(storage.prefs.value.tag).toBe('ky');
+        await wrapper.find('.quiz-tag-pill[data-quiz-tag="zk"]').trigger('click');
+        expect(storage.prefs.value.tag).toBe('zk');
+
+        // 3. Empty tagged pool returns directly to setup with localized notice in both locales.
+        await wrapper.find('.quiz-start-btn').trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('idle');
+        expect(wrapper.find('.quiz-setup-panel').exists()).toBe(true);
+        expect(wrapper.find('.quiz-session-notice').text()).toBe(
+          '所选词表在此难度下没有可出题的词，请更换难度或词表。',
+        );
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-session-notice').text()).toContain(
+          'No eligible words match this word list and difficulty',
+        );
+        setLocale('zh-CN');
+        await nextTick();
+
+        // 4. Small tagged pool starts, shows small-pool exhaustion notice + Arena tag chip, and propagates to Summary + History.
+        mode = 'small';
+        await wrapper.find('.quiz-start-btn').trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('answering');
+        expect(wrapper.find('.quiz-session-notice').text()).toContain('共 2 词');
+        expect(wrapper.find('[data-arena-chip="tag"]').text()).toBe('词表：中考');
+
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-session-notice').text()).toContain('2 words');
+        expect(wrapper.find('[data-arena-chip="tag"]').text()).toBe('Word list: Zhongkao');
+        setLocale('zh-CN');
+        await nextTick();
+
+        // Finish the 1-question round -> Summary shows tag chip and notice.
+        await wrapper.find('.quiz-option-btn[data-option-id="5001"]').trigger('click');
+        await nextTick();
+        await wrapper.find('.quiz-next-btn').trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('summary');
+        expect(wrapper.find('[data-summary-chip="tag"]').text()).toBe('词表：中考');
+
+        // Switch to History tab -> recent round shows tag chip in both locales.
+        await wrapper.setProps({tab: 'history'});
+        await nextTick();
+        expect(wrapper.find('[data-recent-chip="tag"]').text()).toBe('词表：中考');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('[data-recent-chip="tag"]').text()).toBe('Word list: Zhongkao');
+        expect(wrapper.findAll('[style]')).toHaveLength(0);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
+  });
 });

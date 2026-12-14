@@ -6,7 +6,11 @@
 
 import {
   QUIZ_CEFR_LEVELS,
+  QUIZ_EXAM_TAGS,
   type QuizCefrLevel,
+  type QuizDeckKey,
+  type QuizDiff,
+  type QuizExamTag,
   type QuizOption,
   type QuizPrompt,
   type QuizQuestion,
@@ -24,6 +28,7 @@ const QUIZ_REVISION_FORMAT_RE = /^q1\.(?:0|[1-9][0-9]{0,19})$/;
 const MAX_QUIZ_REVISION_UINT64 = '18446744073709551615';
 
 const VALID_CEFR_LEVELS: ReadonlySet<string> = new Set<string>(QUIZ_CEFR_LEVELS);
+const VALID_EXAM_TAGS: ReadonlySet<string> = new Set<string>(QUIZ_EXAM_TAGS);
 const VALID_CEFR_SOURCES: ReadonlySet<string> = new Set<string>([
   'cefrj',
   'octanove',
@@ -53,6 +58,54 @@ export function isQuizWordDiff(value: unknown): value is QuizWordDiff {
 
 export function isQuizCefrLevel(value: unknown): value is QuizCefrLevel {
   return typeof value === 'string' && VALID_CEFR_LEVELS.has(value);
+}
+
+/**
+ * Normalizes a raw exam word-list code to its canonical `QuizExamTag`
+ * (case-insensitive, trims whitespace, maps `kaoyan` -> `ky`), returning `null`
+ * for unknown values (including `oxford`, empty strings, and non-strings).
+ */
+export function normalizeQuizExamTag(raw: unknown): QuizExamTag | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const cleaned = raw.trim().toLowerCase();
+  if (cleaned === 'kaoyan') {
+    return 'ky';
+  }
+  return VALID_EXAM_TAGS.has(cleaned) ? (cleaned as QuizExamTag) : null;
+}
+
+/** Builds the deck cursor storage key: `'<diff>'` or `'<diff>:<tag>'`. */
+export function makeQuizDeckKey(diff: QuizDiff, tag?: QuizExamTag | null): QuizDeckKey {
+  return tag ? (`${diff}:${tag}` as QuizDeckKey) : (`${diff}` as QuizDeckKey);
+}
+
+/**
+ * Validates and canonicalizes a deck cursor key (`'<diff>'` or `'<diff>:<tag>'`).
+ * Canonicalizes `kaoyan` to `ky` and drops any unknown key forms.
+ */
+export function normalizeQuizDeckKey(rawKey: string): QuizDeckKey | null {
+  if (/^[0-5]$/.test(rawKey)) {
+    return rawKey as QuizDeckKey;
+  }
+  const colonIdx = rawKey.indexOf(':');
+  if (colonIdx !== 1) {
+    return null;
+  }
+  const diffPart = rawKey.slice(0, 1);
+  if (!/^[0-5]$/.test(diffPart)) {
+    return null;
+  }
+  const tagPart = rawKey.slice(2);
+  if (!tagPart || tagPart !== tagPart.trim()) {
+    return null;
+  }
+  const canonicalTag = normalizeQuizExamTag(tagPart);
+  if (!canonicalTag) {
+    return null;
+  }
+  return `${diffPart}:${canonicalTag}` as QuizDeckKey;
 }
 
 export function isCefrSource(value: unknown): value is CefrSource {
