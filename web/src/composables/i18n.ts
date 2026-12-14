@@ -482,6 +482,13 @@ const MESSAGES = {
     'quiz.tab.wrongbook': '错题本',
     'quiz.tab.history': '成绩历史',
     'quiz.comingSoon': '词汇自我测验功能即将上线，敬请期待。',
+    'quiz.error.invalidResponse': '测验数据格式异常，请稍后重试',
+    'quiz.error.network': '无法连接服务器，请检查网络后重试',
+    'quiz.error.httpStatus': '加载测验失败 (HTTP {status})',
+    'quiz.error.notReady': '词库正在准备中，请稍后重试',
+    'quiz.error.rateLimited': '请求过于频繁，请稍后再试',
+    'quiz.error.rateLimitedRetryAfter': '请求过于频繁，请在 {seconds} 秒后重试',
+    'quiz.error.revisionChanged': '词库已更新，已为你准备新题组',
 
     // Async View Loading & Recovery
     'asyncView.loadFailedTitle': '无法加载「{view}」视图',
@@ -962,6 +969,13 @@ const MESSAGES = {
     'quiz.tab.wrongbook': 'Wrong Book',
     'quiz.tab.history': 'History',
     'quiz.comingSoon': 'Vocabulary self-quiz is coming soon.',
+    'quiz.error.invalidResponse': 'Received an invalid quiz response. Please try again.',
+    'quiz.error.network': "Can't reach the server. Check your connection and retry.",
+    'quiz.error.httpStatus': 'Failed to load quiz (HTTP {status})',
+    'quiz.error.notReady': 'The vocabulary dataset is getting ready. Please retry shortly.',
+    'quiz.error.rateLimited': 'Too many requests. Please wait a moment and try again.',
+    'quiz.error.rateLimitedRetryAfter': 'Too many requests. Please retry in {seconds}s.',
+    'quiz.error.revisionChanged': 'The dataset was updated. A fresh quiz deck is ready.',
 
     // Async View Loading & Recovery
     'asyncView.loadFailedTitle': 'Unable to load the {view} view',
