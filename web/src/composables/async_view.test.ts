@@ -8,6 +8,7 @@ import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {defineComponent, h} from 'vue';
 import AsyncViewError from '../components/AsyncViewError.vue';
 import DocsSkeleton from '../components/DocsSkeleton.vue';
+import QuizSkeleton from '../components/QuizSkeleton.vue';
 import {useAsyncViewRecovery, type AsyncViewRecovery} from './async_view';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from './i18n';
 
@@ -92,6 +93,29 @@ describe('AsyncViewError.vue & DocsSkeleton.vue', () => {
     const custom = mount(DocsSkeleton, {props: {label: 'Custom docs label'}});
     expect(custom.find('.docs-skeleton').attributes('aria-label')).toBe('Custom docs label');
     custom.unmount();
+  });
+
+  it('renders AsyncViewError for quiz view and QuizSkeleton with locale-aware aria-label', async () => {
+    const err = mount(AsyncViewError, {
+      props: {view: 'quiz', isPreloadError: false},
+    });
+    expect(err.find('.async-view-error-title').text()).toContain('测验');
+    setLocale('en');
+    await err.vm.$nextTick();
+    expect(err.find('.async-view-error-title').text()).toContain('Quiz');
+    err.unmount();
+
+    setLocale('zh-CN');
+    const zh = mount(QuizSkeleton);
+    expect(zh.find('.quiz-skeleton').attributes('role')).toBe('status');
+    expect(zh.find('.quiz-skeleton').attributes('aria-busy')).toBe('true');
+    expect(zh.find('.quiz-skeleton').attributes('aria-label')).toBe('正在加载词汇测验');
+    zh.unmount();
+
+    setLocale('en');
+    const en = mount(QuizSkeleton);
+    expect(en.find('.quiz-skeleton').attributes('aria-label')).toBe('Loading vocabulary quiz');
+    en.unmount();
   });
 });
 
