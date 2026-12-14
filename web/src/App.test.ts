@@ -260,7 +260,10 @@ async function settle(): Promise<void> {
   await flushPromises();
 }
 
-async function switchView(wrapper: VueWrapper, label: '今日' | '词库' | '统计' | '文档'): Promise<void> {
+async function switchView(
+  wrapper: VueWrapper,
+  label: '今日' | '词库' | '测验' | '统计' | '文档',
+): Promise<void> {
   const navBtn = wrapper
     .findAll('.primary-nav .nav-link')
     .find((btn) => btn.text().trim() === label);
@@ -2283,12 +2286,12 @@ describe('App.vue integration', () => {
   });
 
   describe('stats view integration', () => {
-    it('places Stats 3rd in navigation and does not fetch /api/v1/stats on initial Today render', async () => {
+    it('lists all 5 views in order and does not fetch /api/v1/stats on initial Today render', async () => {
       const wrapper = mount(App);
       await settle();
 
       const navLabels = wrapper.findAll('.primary-nav .nav-link').map((btn) => btn.text().trim());
-      expect(navLabels).toEqual(['今日', '词库', '统计', '文档']);
+      expect(navLabels).toEqual(['今日', '词库', '测验', '统计', '文档']);
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/stats'))).toBe(false);
 
       await switchView(wrapper, '统计');
@@ -3288,6 +3291,212 @@ describe('App.vue integration', () => {
       await settle();
       expect(window.location.search).toBe('?view=explore&ref=nav');
       expect(wrapper.find('.headword').text()).toBe('resilience');
+      wrapper.unmount();
+    });
+  });
+
+  describe('quiz view skeleton, routing, and async loading', () => {
+    const originalLoadQuiz = asyncViewRuntime.loadQuizView;
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('lazily mounts placeholder QuizView on /?view=quiz without firing /api/v1/quiz or other view APIs', async () => {
+      window.history.replaceState(null, '', '/?view=quiz');
+      const wrapper = mount(App);
+      await settle();
+
+      expect(window.location.search).toBe('?view=quiz');
+      expect(wrapper.find('h1').text()).toBe('Open Daily English · 测验');
+      expect(wrapper.find('.quiz-stage').exists()).toBe(true);
+      expect(wrapper.find('.quiz-page-title').text()).toBe('词汇测验');
+
+      const tabButtons = wrapper.findAll('.quiz-subtab');
+      expect(tabButtons.map((b) => b.text().trim())).toEqual(['开始测验', '错题本', '成绩历史']);
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="start"]').attributes('aria-pressed')).toBe('true');
+      expect(wrapper.find('.quiz-placeholder-card').text()).toContain('即将上线');
+
+      expect(fetchedUrls()).toEqual(['/api/v1/meta']);
+      expect(fetchedUrls().some((u) => u.startsWith('/api/v1/quiz'))).toBe(false);
+
+      // Locale toggle updates placeholder QuizView copy live.
+      await wrapper.find('.locale-toggle-btn').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.quiz-page-title').text()).toBe('Vocabulary Quiz');
+      expect(wrapper.findAll('.quiz-subtab').map((b) => b.text().trim())).toEqual([
+        'Start Quiz',
+        'Wrong Book',
+        'History',
+      ]);
+      wrapper.unmount();
+    });
+
+    it('supports ?view=quiz&tab=wrongbook|history, normalizes invalid/foreign tab params, syncs popstate, and strips tab on exit', async () => {
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      const replaceSpy = vi.spyOn(window.history, 'replaceState');
+      try {
+        // 1. Direct open with ?view=quiz&tab=history activates history tab and keeps URL.
+        window.history.replaceState(null, '', '/?view=quiz&tab=history');
+        pushSpy.mockClear();
+        replaceSpy.mockClear();
+        const wHistory = mount(App);
+        await settle();
+        expect(window.location.search).toBe('?view=quiz&tab=history');
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(replaceSpy).not.toHaveBeenCalled();
+        expect(wHistory.find('.quiz-subtab[data-quiz-tab="history"]').attributes('aria-pressed')).toBe('true');
+
+        // Clicking sub-tabs updates ?tab= via replaceState; default start tab drops ?tab=.
+        await wHistory.find('.quiz-subtab[data-quiz-tab="wrongbook"]').trigger('click');
+        await flushPromises();
+        expect(window.location.search).toBe('?view=quiz&tab=wrongbook');
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(replaceSpy).toHaveBeenCalledTimes(1);
+        expect(wHistory.find('.quiz-subtab[data-quiz-tab="wrongbook"]').attributes('aria-pressed')).toBe('true');
+
+        replaceSpy.mockClear();
+        await wHistory.find('.quiz-subtab[data-quiz-tab="start"]').trigger('click');
+        await flushPromises();
+        expect(window.location.search).toBe('?view=quiz');
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(replaceSpy).toHaveBeenCalledTimes(1);
+
+        // popstate switches across wrongbook -> history -> default start -> invalid tab without pushState.
+        pushSpy.mockClear();
+        window.history.replaceState(null, '', '/?view=quiz&tab=wrongbook');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(wHistory.find('.quiz-subtab[data-quiz-tab="wrongbook"]').attributes('aria-pressed')).toBe('true');
+
+        window.history.replaceState(null, '', '/?view=quiz&tab=history');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(wHistory.find('.quiz-subtab[data-quiz-tab="history"]').attributes('aria-pressed')).toBe('true');
+
+        window.history.replaceState(null, '', '/?view=quiz');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(wHistory.find('.quiz-subtab[data-quiz-tab="start"]').attributes('aria-pressed')).toBe('true');
+
+        replaceSpy.mockClear();
+        window.history.replaceState(null, '', '/?view=quiz&tab=bogus');
+        replaceSpy.mockClear();
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(replaceSpy).toHaveBeenCalled();
+        expect(window.location.search).toBe('?view=quiz');
+        expect(wHistory.find('.quiz-subtab[data-quiz-tab="start"]').attributes('aria-pressed')).toBe('true');
+
+        // Leaving Quiz drops ?tab=; returning restores active tab.
+        await wHistory.find('.quiz-subtab[data-quiz-tab="history"]').trigger('click');
+        await flushPromises();
+        expect(window.location.search).toBe('?view=quiz&tab=history');
+
+        await switchView(wHistory, '文档');
+        expect(window.location.search).toBe('?view=docs');
+
+        await switchView(wHistory, '测验');
+        expect(window.location.search).toBe('?view=quiz&tab=history');
+        expect(wHistory.find('.quiz-subtab[data-quiz-tab="history"]').attributes('aria-pressed')).toBe('true');
+        wHistory.unmount();
+
+        // 2. Cold load normalizes invalid/default ?tab= on Quiz and strips ?tab= on other views.
+        window.history.replaceState(null, '', '/?view=quiz&tab=bogus&ref=nav');
+        const wInvalid = mount(App);
+        await settle();
+        expect(window.location.search).toBe('?view=quiz&ref=nav');
+        expect(wInvalid.find('.quiz-subtab[data-quiz-tab="start"]').attributes('aria-pressed')).toBe('true');
+        wInvalid.unmount();
+
+        window.history.replaceState(null, '', '/?view=quiz&tab=start');
+        const wStartParam = mount(App);
+        await settle();
+        expect(window.location.search).toBe('?view=quiz');
+        wStartParam.unmount();
+
+        window.history.replaceState(null, '', '/?tab=history&ref=nav#top');
+        const wToday = mount(App);
+        await settle();
+        expect(window.location.search).toBe('?ref=nav');
+        expect(window.location.hash).toBe('#top');
+        wToday.unmount();
+
+        window.history.replaceState(null, '', '/stats?tab=wrongbook&range=30d&ref=nav');
+        const wStatsPath = mount(App);
+        await settle();
+        expect(window.location.pathname).toBe('/');
+        expect(window.location.search).toBe('?view=stats&range=30d&ref=nav');
+        wStatsPath.unmount();
+      } finally {
+        pushSpy.mockRestore();
+        replaceSpy.mockRestore();
+      }
+    });
+
+    it('renders QuizSkeleton after delay without leaking attrs, shows localized AsyncViewError on load failure, and recovers on Retry or revisit', async () => {
+      const reloadSpy = vi.spyOn(asyncViewRuntime, 'reloadPage').mockImplementation(() => {});
+      let resolveQuiz!: (mod: unknown) => void;
+      let attempts = 0;
+      const quizSpy = vi.spyOn(asyncViewRuntime, 'loadQuizView').mockImplementation(() => {
+        attempts += 1;
+        if (attempts === 1) {
+          return Promise.reject(new TypeError('Failed to fetch QuizView chunk'));
+        }
+        if (attempts === 2) {
+          return new Promise((resolve) => {
+            resolveQuiz = resolve;
+          });
+        }
+        return originalLoadQuiz();
+      });
+
+      const wrapper = mount(App);
+      await settle();
+
+      // 1. First load fails -> AsyncViewError displays Quiz view name in zh-CN and en.
+      await switchView(wrapper, '测验');
+      expect(quizSpy).toHaveBeenCalledTimes(1);
+      expect(reloadSpy).not.toHaveBeenCalled();
+
+      const errorCard = wrapper.find('.async-view-error[role="alert"]');
+      expect(errorCard.exists()).toBe(true);
+      expect(errorCard.find('.async-view-error-title').text()).toContain('测验');
+      expect(errorCard.find('.async-view-error-title').text()).toContain('无法加载');
+
+      await wrapper.find('.locale-toggle-btn').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.async-view-error-title').text()).toContain('Quiz');
+
+      // Switch back to zh-CN, navigate away (clears quiz error state), then return -> shows QuizSkeleton after delay.
+      await wrapper.find('.locale-toggle-btn').trigger('click');
+      await switchView(wrapper, '今日');
+      expect(wrapper.find('.async-view-error').exists()).toBe(false);
+
+      const quizNav = wrapper
+        .findAll('.primary-nav .nav-link')
+        .find((b) => b.text().trim() === '测验')!;
+      await quizNav.trigger('click');
+      await flushPromises();
+      expect(quizSpy).toHaveBeenCalledTimes(2);
+      expect(wrapper.find('.quiz-skeleton').exists()).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(160);
+      await flushPromises();
+      const skeleton = wrapper.find('.quiz-skeleton');
+      expect(skeleton.exists()).toBe(true);
+      expect(skeleton.attributes('aria-busy')).toBe('true');
+      expect(skeleton.attributes('aria-label')).toBe('正在加载词汇测验');
+      expect(skeleton.attributes('tab')).toBeUndefined();
+
+      resolveQuiz(await originalLoadQuiz());
+      await settle();
+      expect(wrapper.find('.quiz-stage').exists()).toBe(true);
+      expect(wrapper.find('.quiz-skeleton').exists()).toBe(false);
       wrapper.unmount();
     });
   });

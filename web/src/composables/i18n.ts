@@ -22,6 +22,7 @@ const MESSAGES = {
     'nav.aria': '主导航',
     'nav.today': '今日',
     'nav.explore': '词库',
+    'nav.quiz': '测验',
     'nav.stats': '统计',
     'nav.docs': '文档',
     'topbar.themeAria': '切换到{label}模式',
@@ -472,6 +473,16 @@ const MESSAGES = {
     'stats.quoteCat.proverb': '谚语',
     'stats.quoteCat.science': '科学',
 
+    // Quiz
+    'quiz.stageAria': '词汇测验',
+    'quiz.loadingAria': '正在加载词汇测验',
+    'quiz.title': '词汇测验',
+    'quiz.tabsAria': '测验子页',
+    'quiz.tab.start': '开始测验',
+    'quiz.tab.wrongbook': '错题本',
+    'quiz.tab.history': '成绩历史',
+    'quiz.comingSoon': '词汇自我测验功能即将上线，敬请期待。',
+
     // Async View Loading & Recovery
     'asyncView.loadFailedTitle': '无法加载「{view}」视图',
     'asyncView.loadFailedMessage': '视图组件加载失败，请检查网络后重试或刷新页面。',
@@ -491,6 +502,7 @@ const MESSAGES = {
     'nav.aria': 'Primary navigation',
     'nav.today': 'Today',
     'nav.explore': 'Explore',
+    'nav.quiz': 'Quiz',
     'nav.stats': 'Stats',
     'nav.docs': 'Docs',
     'topbar.themeAria': 'Switch to {label} mode',
@@ -940,6 +952,16 @@ const MESSAGES = {
     'stats.quoteCat.courage': 'Courage',
     'stats.quoteCat.proverb': 'Proverb',
     'stats.quoteCat.science': 'Science',
+
+    // Quiz
+    'quiz.stageAria': 'Vocabulary Quiz',
+    'quiz.loadingAria': 'Loading vocabulary quiz',
+    'quiz.title': 'Vocabulary Quiz',
+    'quiz.tabsAria': 'Quiz sections',
+    'quiz.tab.start': 'Start Quiz',
+    'quiz.tab.wrongbook': 'Wrong Book',
+    'quiz.tab.history': 'History',
+    'quiz.comingSoon': 'Vocabulary self-quiz is coming soon.',
 
     // Async View Loading & Recovery
     'asyncView.loadFailedTitle': 'Unable to load the {view} view',
