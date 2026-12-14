@@ -704,6 +704,18 @@ a {
   margin-bottom: 18px;
 }
 
+.quiz-return-banner {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+  margin: 0 0 16px;
+}
+
+.quiz-return-btn {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
 .notice-banner {
   background: var(--bg-subtle);
   border: 1px solid var(--border-hairline);

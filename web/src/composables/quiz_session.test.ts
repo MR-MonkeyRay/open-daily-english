@@ -8,6 +8,7 @@
  */
 
 import {describe, expect, it, vi} from 'vitest';
+import {effectScope} from 'vue';
 import randomFixture from '../../../api/examples/quiz-random.json';
 import reviewFixture from '../../../api/examples/quiz-review.json';
 import type {
@@ -23,6 +24,8 @@ import type {
 import {
   QUIZ_MAX_CONSECUTIVE_EMPTY_PAGES,
   createQuizSession,
+  resetSharedQuizSession,
+  useQuizSession,
   type FetchQuizPageFn,
   type FetchQuizReviewFn,
 } from './quiz_session';
@@ -1422,5 +1425,23 @@ describe('quiz_session', () => {
     expect(page2Attempts).toBe(3);
     expect(enginePrefetch.phase.value).toBe('answering');
     expect(enginePrefetch.currentQuestion.value?.prompt.word).toBe('q4');
+  });
+
+  it('returns one shared detached useQuizSession() instance that survives caller effectScope disposal', () => {
+    resetSharedQuizSession();
+    try {
+      let fromFirstScope: ReturnType<typeof useQuizSession> | undefined;
+      const scopeA = effectScope();
+      scopeA.run(() => {
+        fromFirstScope = useQuizSession();
+      });
+      // Stopping the caller's component scope must NOT dispose the shared detached session.
+      scopeA.stop();
+
+      const fromSecondCall = useQuizSession();
+      expect(fromSecondCall).toBe(fromFirstScope);
+    } finally {
+      resetSharedQuizSession();
+    }
   });
 });

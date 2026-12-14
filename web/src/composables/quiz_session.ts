@@ -6,7 +6,15 @@
  * direct browser dependencies.
  */
 
-import {computed, getCurrentScope, onScopeDispose, shallowRef, type ComputedRef} from 'vue';
+import {
+  computed,
+  effectScope,
+  getCurrentScope,
+  onScopeDispose,
+  shallowRef,
+  type ComputedRef,
+  type EffectScope,
+} from 'vue';
 import type {
   DeckCursor,
   QuestionKind,
@@ -1266,7 +1274,26 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
   };
 }
 
-/** Creates a quiz session engine wired to the shared quiz storage and API client. */
-export function useQuizSession(options: CreateQuizSessionOptions = {}): QuizSessionController {
-  return createQuizSession(options);
+let sharedQuizSessionScope: EffectScope | null = null;
+let sharedQuizSession: QuizSessionController | null = null;
+
+/**
+ * Returns the shared app-wide quiz session engine, lazily created inside a
+ * detached `effectScope(true)` so it survives `QuizView` unmounts across view
+ * switches. Use `createQuizSession()` for isolated test instances.
+ */
+export function useQuizSession(): QuizSessionController {
+  if (!sharedQuizSession) {
+    sharedQuizSessionScope = effectScope(true);
+    sharedQuizSession = sharedQuizSessionScope.run(() => createQuizSession())!;
+  }
+  return sharedQuizSession;
+}
+
+/** Disposes and clears the shared quiz session singleton (for test isolation). */
+export function resetSharedQuizSession(): void {
+  sharedQuizSession?.dispose();
+  sharedQuizSessionScope?.stop();
+  sharedQuizSession = null;
+  sharedQuizSessionScope = null;
 }

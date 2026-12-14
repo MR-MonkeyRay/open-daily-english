@@ -79,6 +79,20 @@
           {{ t('asyncView.reload') }}
         </button>
       </div>
+      <div
+        v-if="activeView === 'explore' && quizReturn"
+        class="notice-banner notice-banner-inline quiz-return-banner"
+        role="region"
+        :aria-label="t('quiz.returnBannerAria')"
+      >
+        <button
+          type="button"
+          class="btn-link quiz-return-btn"
+          @click="returnToQuiz"
+        >
+          {{ t('quiz.returnBanner', {index: quizReturn.index, total: quizReturn.total}) }}
+        </button>
+      </div>
       <Transition name="view-fade" mode="out-in" @after-leave="onViewAfterLeave">
         <!-- View 1: Today -->
         <TodayView
@@ -103,6 +117,7 @@
           :key="asyncViews.viewKey('quiz')"
           :tab="quizTab"
           @tab-change="onQuizTabChange"
+          @open-word="onQuizOpenWord"
         />
 
         <!-- View 4: Public Statistics -->
@@ -335,6 +350,7 @@ const initialRoute = readInitialRouteFromUrl();
 const activeView = ref<ActiveView>(initialRoute.view);
 const statsRange = ref<StatsRange>(initialRoute.statsRange);
 const quizTab = ref<QuizTab>(initialRoute.quizTab);
+const quizReturn = ref<{index: number; total: number} | null>(null);
 
 const asyncViews = useAsyncViewRecovery();
 
@@ -568,6 +584,7 @@ function setView(view: ActiveView, options: SetViewOptions = {}): void {
   todayViewRef.value?.closeDateMenu();
   if (view !== 'explore') {
     explore.onLeaveView();
+    quizReturn.value = null;
   }
   activeView.value = view;
 
@@ -631,6 +648,23 @@ function handlePopState(): void {
 function onQuizTabChange(nextTab: QuizTab): void {
   quizTab.value = nextTab;
   syncQuizTabQueryParam(nextTab);
+}
+
+function onQuizOpenWord(payload: {word: string; index: number; total: number}): void {
+  const trimmed = payload.word.trim();
+  if (!trimmed) {
+    return;
+  }
+  quizReturn.value = {index: payload.index, total: payload.total};
+  explore.openFromStatsWord(trimmed, (targetWord) =>
+    setView('explore', {skipExploreWords: true, word: targetWord}),
+  );
+}
+
+function returnToQuiz(): void {
+  quizReturn.value = null;
+  quizTab.value = 'start';
+  setView('quiz');
 }
 
 function onStatsRangeChange(nextRange: StatsRange): void {
