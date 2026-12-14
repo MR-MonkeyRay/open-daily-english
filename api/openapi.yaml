@@ -573,7 +573,7 @@ paths:
           description: >
             Random mode only. Supply one comma-separated list of exam codes:
             `zk`, `gk`, `cet4`, `cet6`, `ky`, `kaoyan`, `ielts`, `toefl`, `gre`.
-            Codes are trimmed, lowercased and deduplicated. A prompt may match
+            Codes are trimmed, lowercased and deduplicated; empty items (as in `cet4,`) are ignored. A prompt may match
             any listed code; either `ky` or `kaoyan` matches both spellings.
             Omit to allow all exam lists and untagged words. Distractors still
             come from the entire core pool in the prompt's tier. An empty

@@ -514,7 +514,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 | `seed` | `string` | **必填** | 客户端生成的 32 位小写十六进制字符串（128 位）；随机和复习模式都使用它重放题目或选项顺序。 |
 | `revision` | `string` | 不传 | `q1.` 后接 1–20 个十进制数字。续页时必须原样传回 `meta.revision`；不匹配返回 `409 Quiz Revision Changed`。 |
 | `diff` | `int` | `0` | 仅随机模式。难度 `0–5`（`0` 混合；`A1=1, A2=2, B1=3, B2=4, C1/C2=5`；无可识别 CEFR 时，柯林斯 `≥4→2`、`3→3`、其余 `4`）。整数越界返回 `400 Invalid Diff Parameter`。 |
-| `tag` | `string` | 不过滤 | 仅随机模式。考试词表代码 `zk,gk,cet4,cet6,ky,kaoyan,ielts,toefl,gre`，多个用逗号分隔，命中任一即可。忽略大小写和各项首尾空白，重复项去重；`ky` 和 `kaoyan` 均匹配两种写法。空值、仅含逗号或空白、含未知代码或重复传参均返回 `400 Invalid Query Parameter`。 |
+| `tag` | `string` | 不过滤 | 仅随机模式。考试词表代码 `zk,gk,cet4,cet6,ky,kaoyan,ielts,toefl,gre`，多个用逗号分隔，命中任一即可。忽略大小写、各项首尾空白与空项（如 `cet4,`），重复项去重；`ky` 和 `kaoyan` 均匹配两种写法。空值、仅含逗号或空白、含未知代码或重复传参均返回 `400 Invalid Query Parameter`。 |
 | `offset` | `int` | `0` | 仅随机模式。候选扫描位置 `0–2147483647`，不是已返回题数；大于 `0` 时必须传 `revision`。 |
 | `count` | `int` | `10` | 仅随机模式。本页最多扫描 `1–10` 个候选；整数越界返回 `400 Invalid Count Parameter`。 |
 | `word` | `string[]` | 不传（随机模式） | 复习模式，每个词头传一个 `word=`，共 `1–5` 个互不相同的原样词头，每个 `1–128` 个 Unicode 码点。不能与 `diff`、`tag`、`offset` 或 `count` 同传。 |
