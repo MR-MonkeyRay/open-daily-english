@@ -1,6 +1,7 @@
 package sampler_test
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -86,6 +87,35 @@ func TestQuizDeckOffsetBoundaries(t *testing.T) {
 	page := snap.QuizDeckPage(quizSeed, 0, 1, math.MaxInt)
 	if len(page.IDs) != 3 || page.Scanned != 3 || page.CandidateTotal != 4 || !page.Exhausted {
 		t.Errorf("QuizDeckPage with oversized count = %+v, want last 3 candidates", page)
+	}
+}
+
+func TestQuizDeckInvalidInputs(t *testing.T) {
+	snap := buildTestSnapshot()
+	for _, tc := range []struct {
+		name   string
+		snap   *sampler.Snapshot
+		diff   int
+		offset int
+		count  int
+		total  int
+	}{
+		{name: "nil_snapshot", snap: nil, diff: 0, count: 1},
+		{name: "empty_snapshot", snap: quizSnapshot(1, nil), diff: 0, count: 1},
+		{name: "negative_diff", snap: snap, diff: -1, count: 1},
+		{name: "diff_above_range", snap: snap, diff: 6, count: 1},
+		{name: "negative_offset", snap: snap, diff: 0, offset: -1, count: 1},
+		{name: "zero_count", snap: snap, diff: 0, count: 0, total: 4},
+		{name: "negative_count", snap: snap, diff: 0, count: -1, total: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page := tc.snap.QuizDeckPage(quizSeed, tc.diff, tc.offset, tc.count)
+			if len(page.IDs) != 0 || page.Scanned != 0 || page.CandidateTotal != tc.total ||
+				page.Exhausted != (tc.total == 0) {
+				t.Errorf("QuizDeckPage() = %+v, want no IDs, no scans, total %d, exhausted %v",
+					page, tc.total, tc.total == 0)
+			}
+		})
 	}
 }
 
@@ -183,31 +213,12 @@ func TestQuizDistractorsPreferOverlappingPOSInPromptTier(t *testing.T) {
 		t.Errorf("changing seed did not change the distractors: %v", got)
 	}
 
-	// Find the same prompt through different page cuts of a mixed deck.
-	for _, count := range []int{3, 10} {
-		found := false
-		for offset := 0; ; {
-			page := snap.QuizDeckPage(quizSeed, 0, offset, count)
-			for _, id := range page.IDs {
-				got := snap.QuizDistractorIDs(quizSeed, id)
-				if id == promptID {
-					found = true
-					if !slices.Equal(got, want) {
-						t.Errorf("mixed deck with count=%d returned %v for prompt, want %v", count, got, want)
-					}
-				}
-			}
-			if page.Exhausted {
-				break
-			}
-			if page.Scanned == 0 {
-				t.Fatalf("mixed deck with count=%d stalled at offset %d", count, offset)
-			}
-			offset += page.Scanned
-		}
-		if !found {
-			t.Errorf("mixed deck with count=%d did not include prompt %d", count, promptID)
-		}
+	// Drawing for other prompts must not advance shared RNG state.
+	for _, id := range want {
+		snap.QuizDistractorIDs(quizSeed, id)
+	}
+	if got := snap.QuizDistractorIDs(quizSeed, promptID); !slices.Equal(got, want) {
+		t.Errorf("replaying after other draws = %v, want %v", got, want)
 	}
 }
 
@@ -221,6 +232,43 @@ func TestQuizDistractorsFillFromRemainingOverlappingPOS(t *testing.T) {
 	want := []uint32{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
 	if !slices.Equal(got, want) {
 		t.Errorf("sorted candidates = %v, want every other same-POS ID %v", got, want)
+	}
+}
+
+func TestQuizDistractorsFillAfterOneToSevenPreferredCandidates(t *testing.T) {
+	for preferredCount := 1; preferredCount <= 7; preferredCount++ {
+		t.Run(fmt.Sprintf("preferred_%d", preferredCount), func(t *testing.T) {
+			words := []sampler.WordEntry{{
+				ID: 1, CEFR: "B1", POSMask: 1, DailyEligible: true,
+			}}
+			for i := 0; i < preferredCount; i++ {
+				words = append(words, sampler.WordEntry{
+					ID: uint32(i + 2), CEFR: "B1", POSMask: 1, DailyEligible: true,
+				})
+			}
+			for i := 0; i < 16; i++ {
+				words = append(words, sampler.WordEntry{
+					ID: uint32(100 + i), CEFR: "B1", POSMask: 2, DailyEligible: true,
+				})
+			}
+
+			snap := quizSnapshot(42, words)
+			got := snap.QuizDistractorIDs(quizSeed, 1)
+			if len(got) != 12 {
+				t.Fatalf("QuizDistractorIDs() = %v, want 12 candidates", got)
+			}
+			for i, id := range got {
+				_, pos, ok := snap.QuizWordInfo(id)
+				if id == 1 || !ok || slices.Contains(got[:i], id) {
+					t.Errorf("candidate %d in %v is the prompt, not core or duplicated", id, got)
+				}
+				wantPreferred := i < preferredCount
+				if preferred := pos&1 != 0; preferred != wantPreferred {
+					t.Errorf("candidate %d at index %d has POS mask %b, preferred = %v, want %v",
+						id, i, pos, preferred, wantPreferred)
+				}
+			}
+		})
 	}
 }
 

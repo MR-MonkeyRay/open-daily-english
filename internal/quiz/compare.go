@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
 )
 
 const (
@@ -18,7 +18,15 @@ const (
 )
 
 func headwordKey(word string) string {
-	return comparisonKey(norm.NFKC.String(word))
+	return comparisonKey(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		if r == 'ʼ' || r == '’' {
+			return '\''
+		}
+		return r
+	}, norm.NFKD.String(word)))
 }
 
 func comparisonKey(s string) string {
@@ -30,26 +38,38 @@ func comparisonKey(s string) string {
 	}, s)
 }
 
-func glossItems(zh string) []string {
+type glossItem struct {
+	key   string
+	runes int
+}
+
+func glossItems(zh, pos string) []glossItem {
 	text := stripNotes(norm.NFKC.String(zh))
-	var items []string
-	for _, item := range strings.FieldsFunc(text, func(r rune) bool {
+	var items []glossItem
+	// Keep periods inside ellipses and English abbreviations until keying.
+	for item := range strings.FieldsFuncSeq(text, func(r rune) bool {
 		return strings.ContainsRune(",;、/|。!?\r\n\u2028\u2029", r)
 	}) {
-		// A full stop separates items after consuming any POS abbreviation.
-		for item != "" {
-			var gloss string
-			gloss, item, _ = strings.Cut(stripPOSPrefix(item), ".")
-			if key := comparisonKey(gloss); key != "" {
-				items = append(items, key)
+		key := comparisonKey(stripPOSPrefix(item))
+		if key == "" {
+			continue
+		}
+		n := utf8.RuneCountInString(key)
+		// Keep lexical endings such as 地 in the noun 草地.
+		if n >= 2 && (pos == "adj" || pos == "adv") {
+			last, size := utf8.DecodeLastRuneInString(key)
+			if last == '的' || (pos == "adv" && last == '地') {
+				key = key[:len(key)-size]
+				n--
 			}
 		}
+		items = append(items, glossItem{key, n})
 	}
 	return items
 }
 
-// stripNotes removes balanced, possibly nested notes without splitting items
-// on the punctuation inside them. Unclosed brackets do not hide later items.
+// stripNotes replaces balanced, possibly nested notes with item boundaries.
+// Unclosed brackets do not hide later items.
 func stripNotes(s string) string {
 	var out strings.Builder
 	var closers []rune
@@ -59,6 +79,7 @@ func stripNotes(s string) string {
 			closers = closers[:n-1]
 			if len(closers) == 0 {
 				out.WriteString(s[kept:start])
+				out.WriteByte(';')
 				kept = i + utf8.RuneLen(r)
 			}
 			continue
@@ -87,30 +108,38 @@ func noteCloser(r rune) rune {
 		return '】'
 	case '〔':
 		return '〕'
+	case '〈':
+		return '〉'
+	case '{':
+		return '}'
 	}
 	return 0
 }
 
 func stripPOSPrefix(s string) string {
 	s = strings.TrimSpace(s)
+	// Accept both "vt. & vi." and "vt & vi.", but consume only complete
+	// prefixes so an unknown abbreviation remains part of the gloss.
+	rest := s
 	for {
-		i := strings.IndexAny(s, ".:")
+		i := strings.IndexAny(rest, ".:&")
 		if i < 0 {
 			return s
 		}
-		code := strings.ToLower(strings.TrimSpace(s[:i]))
-		switch code {
-		case "vt", "vi", "aux", "num", "det", "art", "abbr", "pl":
-		default:
-			if lexicon.POSBit(code) == 0 {
-				return s
-			}
+		code := strings.ToLower(strings.TrimSpace(rest[:i]))
+		if _, ok := normalize.POSAliasMap[code]; !ok && code != "det" {
+			return s
 		}
-		s = strings.TrimSpace(s[i+1:])
+		sep := rest[i]
+		rest = strings.TrimSpace(rest[i+1:])
+		if sep != '&' {
+			s = rest
+			rest = strings.TrimSpace(strings.TrimPrefix(rest, "&"))
+		}
 	}
 }
 
-func glossConflict(a, b []string) bool {
+func glossConflict(a, b []glossItem) bool {
 	for _, x := range a {
 		for _, y := range b {
 			if sameGloss(x, y) {
@@ -121,42 +150,51 @@ func glossConflict(a, b []string) bool {
 	return false
 }
 
-func sameGloss(a, b string) bool {
-	if a == b {
+func sameGloss(a, b glossItem) bool {
+	if a.key == b.key {
 		return true
 	}
-	short, long := utf8.RuneCountInString(a), utf8.RuneCountInString(b)
-	if short > long {
-		short, long = long, short
+	if a.runes > b.runes {
 		a, b = b, a
 	}
-	if short >= minContainmentRunes && strings.Contains(b, a) {
+	if a.runes >= minContainmentRunes && strings.Contains(b.key, a.key) {
 		return true
 	}
-	limit := long / runesPerEdit
-	return short >= minFuzzyRunes && long <= maxFuzzyRunes &&
-		long-short <= limit && editDistance(a, b) <= limit
+	limit := b.runes / runesPerEdit
+	return limit > 0 && a.runes >= minFuzzyRunes && b.runes <= maxFuzzyRunes &&
+		b.runes-a.runes <= limit && editDistance(a.key, b.key, limit) <= limit
 }
 
-// editDistance computes rune-based Levenshtein distance with one row.
-// The caller bounds both strings to maxFuzzyRunes.
-func editDistance(a, b string) int {
-	bRunes := []rune(b)
+// editDistance returns the rune-based Levenshtein distance, or any value
+// above limit when no match is possible. Inputs are bounded by maxFuzzyRunes.
+func editDistance(a, b string, limit int) int {
+	var letters [maxFuzzyRunes + 1]rune
 	var row [maxFuzzyRunes + 1]int
-	for j := 1; j <= len(bRunes); j++ {
-		row[j] = j
+	n := 0
+	for _, r := range b {
+		n++
+		letters[n], row[n] = r, n
 	}
+	i := 0
 	for _, x := range a {
-		diagonal := row[0]
-		row[0]++
-		for j, y := range bRunes {
+		i++
+		// A path outside this band already costs more than limit.
+		lo, hi := max(1, i-limit), min(n, i+limit)
+		diagonal := row[lo-1]
+		row[lo-1] = i
+		rowMin := i
+		for j := lo; j <= hi; j++ {
 			cost := 0
-			if x != y {
+			if x != letters[j] {
 				cost = 1
 			}
-			next := min(row[j]+1, row[j+1]+1, diagonal+cost)
-			diagonal, row[j+1] = row[j+1], next
+			next := min(row[j-1]+1, row[j]+1, diagonal+cost)
+			diagonal, row[j] = row[j], next
+			rowMin = min(rowMin, next)
+		}
+		if rowMin > limit {
+			return limit + 1
 		}
 	}
-	return row[len(bRunes)]
+	return row[n]
 }

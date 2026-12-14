@@ -75,6 +75,36 @@ func TestAssembleQuestionLabelSelection(t *testing.T) {
 	}
 }
 
+func TestAssembleQuestionLabelPriority(t *testing.T) {
+	long := strings.Repeat("港", 33)
+	short := strings.Repeat("港", 32)
+	for _, tc := range []struct {
+		name          string
+		first, second lexicon.Sense
+	}{
+		{"short_before_bilingual", lexicon.Sense{POS: "n", ZH: long, EN: "a port"}, lexicon.Sense{POS: "n", ZH: "港口"}},
+		{"exactly_32_before_33", lexicon.Sense{POS: "n", ZH: long}, lexicon.Sense{POS: "n", ZH: short}},
+		{"matching_POS_before_short_bilingual", lexicon.Sense{POS: "v", ZH: "庇护", EN: "to shelter"}, lexicon.Sense{POS: "n", ZH: long}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := noun(2, "harbor", "")
+			candidate.Word.Senses = []lexicon.Sense{tc.first, tc.second}
+			q, reason := quiz.AssembleQuestion(noun(1, "orchard", "果园").Word, tier, []quiz.Candidate{
+				candidate, noun(3, "meadow", "草地"), noun(4, "corridor", "走廊"),
+			}, seed, 42)
+			if reason != quiz.NoSkip {
+				t.Fatalf("AssembleQuestion skipped: %s", reason)
+			}
+			checkLabels(t, q)
+			for _, option := range q.Options {
+				if option.ID == candidate.Word.ID && option.LabelSenseIndex != 1 {
+					t.Errorf("label = %q, want second sense %q", option.Label, tc.second.ZH)
+				}
+			}
+		})
+	}
+}
+
 func TestAssembleQuestionRejectsLabelMatchingAnotherPromptSense(t *testing.T) {
 	prompt := noun(1, "harbor", "港口；港湾").Word
 	prompt.Senses = append(prompt.Senses, lexicon.Sense{POS: "v", ZH: "庇护；怀有（想法）"})
@@ -94,6 +124,27 @@ func TestAssembleQuestionRejectsLabelMatchingAnotherPromptSense(t *testing.T) {
 	checkLabels(t, q)
 }
 
+func TestAssembleQuestionUsesEachSensesPOS(t *testing.T) {
+	prompt := lexicon.Word{ID: 1, Word: "fast", Senses: []lexicon.Sense{{POS: "adj", ZH: "快的"}}}
+	hidden := noun(2, "rapidly", "迅速")
+	hidden.Word.Senses = append(hidden.Word.Senses, lexicon.Sense{POS: "adv", ZH: "快地"})
+	distinct := noun(3, "happy", "愉快的")
+	distinct.Word.Senses[0].POS = "adj"
+	q, reason := quiz.AssembleQuestion(prompt, tier, []quiz.Candidate{
+		hidden, distinct, noun(4, "meadow", "草地"), noun(5, "orchard", "果园"),
+	}, seed, 42)
+	if reason != quiz.NoSkip {
+		t.Fatalf("AssembleQuestion skipped: %s", reason)
+	}
+	assertOptionSet(t, q, []uint32{1, 3, 4, 5})
+	checkLabels(t, q)
+	for _, option := range q.Options {
+		if option.ID == prompt.ID && option.Label != "快的" {
+			t.Errorf("answer label = %q, want the original 快的", option.Label)
+		}
+	}
+}
+
 func TestAssembleQuestionRejectsAmbiguousCandidates(t *testing.T) {
 	prompt := noun(1, "Harbor", "ｎ．港　口（供船只停泊；俗称）；海港")
 	hidden := noun(9, "dock", "码头")
@@ -108,7 +159,7 @@ func TestAssembleQuestionRejectsAmbiguousCandidates(t *testing.T) {
 	}{
 		{"normalized_synonym", noun(9, "port", "vt．海港【地理】"), ""},
 		{"second_sense_answers_prompt", hidden, ""},
-		{"single_rune_item", noun(9, "lion", "狮．猫"), "猫"},
+		{"single_rune_item", noun(9, "lion", "狮；猫"), "猫"},
 		{"contains_prompt_item", noun(9, "port", "船只停靠的港口"), ""},
 		{"similar_prompt_item", noun(9, "botany", "野生植物园"), "野生植物区"},
 		{"case_only_variant", noun(9, "harbor", "驻扎地"), ""},
@@ -217,33 +268,36 @@ func TestAssembleQuestionOptionOrder(t *testing.T) {
 		t.Errorf("same derivation inputs changed the question (-first +second):\n%s", diff)
 	}
 	for _, field := range []string{"seed", "revision", "prompt ID"} {
-		orders := make(map[[4]uint32]bool)
-		for i := range uint8(8) {
-			s, revision := seed, uint64(42)
-			switch field {
-			case "seed":
-				s[0] += i
-			case "revision":
-				revision += uint64(i) << 32
-			case "prompt ID":
-				prompt.ID = 1 + uint32(i)<<8
-			}
-			q, reason := quiz.AssembleQuestion(prompt, tier, candidates, s, revision)
-			if reason != quiz.NoSkip {
-				t.Fatalf("AssembleQuestion skipped: %s", reason)
-			}
-			var order [4]uint32
-			for j, opt := range q.Options {
-				order[j] = opt.ID
-				if opt.ID == q.AnswerID {
-					order[j] = 1 // Compare positions, not changed prompt IDs.
+		t.Run(field, func(t *testing.T) {
+			word := prompt
+			orders := make(map[[4]uint32]bool)
+			for i := range uint8(8) {
+				s, revision := seed, uint64(42)
+				switch field {
+				case "seed":
+					s[0] += i
+				case "revision":
+					revision += uint64(i) << 32
+				case "prompt ID":
+					word.ID = 1 + uint32(i)<<8
 				}
+				q, reason := quiz.AssembleQuestion(word, tier, candidates, s, revision)
+				if reason != quiz.NoSkip {
+					t.Fatalf("AssembleQuestion skipped: %s", reason)
+				}
+				var order [4]uint32
+				for j, opt := range q.Options {
+					order[j] = opt.ID
+					if opt.ID == q.AnswerID {
+						order[j] = 1 // Compare positions, not changed prompt IDs.
+					}
+				}
+				orders[order] = true
 			}
-			orders[order] = true
-		}
-		if len(orders) == 1 {
-			t.Errorf("varying %s left all option orders unchanged", field)
-		}
+			if len(orders) == 1 {
+				t.Errorf("varying %s left all option orders unchanged", field)
+			}
+		})
 	}
 }
 

@@ -35,18 +35,12 @@ const (
 // either skip reason maps to NotEnoughOptions in review mode. The result
 // shares read-only senses and IPA with the hydrated words.
 func AssembleQuestion(prompt lexicon.Word, diff int, candidates []Candidate, seed [16]byte, revision uint64) (Question, SkipReason) {
-	labelIndex, answerItems := selectLabel(prompt.Senses, "")
+	labelIndex, promptGlosses := selectLabel(prompt.Senses, "")
 	if labelIndex < 0 {
 		return Question{}, SkipNoPromptLabel
 	}
-	var promptItems []string
-	for i, sense := range prompt.Senses {
-		items := answerItems
-		if i != labelIndex {
-			items = glossItems(sense.ZH)
-		}
-		promptItems = append(promptItems, items...)
-	}
+	answerItems := promptGlosses[labelIndex]
+	promptItems := uniqueItems(promptGlosses)
 	answer := makeOption(prompt, diff, labelIndex)
 	q := Question{
 		Prompt: Prompt{
@@ -58,8 +52,9 @@ func AssembleQuestion(prompt lexicon.Word, diff int, candidates []Candidate, see
 	}
 
 	keys := [4]string{headwordKey(prompt.Word)}
-	var labels [4][]string
+	var labels [4][]glossItem
 	n := 1
+candidatesLoop:
 	for _, candidate := range candidates {
 		word := candidate.Word
 		if candidate.Diff != diff || slices.ContainsFunc(q.Options[:n], func(o Option) bool { return o.ID == word.ID }) {
@@ -69,18 +64,23 @@ func AssembleQuestion(prompt lexicon.Word, diff int, candidates []Candidate, see
 		if slices.Contains(keys[:n], key) {
 			continue
 		}
-		index, items := selectLabel(word.Senses, answer.LabelPOS)
+		index, glosses := selectLabel(word.Senses, answer.LabelPOS)
+		if index < 0 {
+			continue
+		}
+		items := glosses[index]
 		// A displayed label can translate another sense of the English prompt.
-		if index < 0 || glossConflict(items, promptItems) || slices.ContainsFunc(labels[1:n], func(previous []string) bool {
+		if glossConflict(items, promptItems) || slices.ContainsFunc(labels[1:n], func(previous []glossItem) bool {
 			return glossConflict(items, previous)
 		}) {
 			continue
 		}
-		// A hidden sense can answer the reverse (Chinese-to-English) question.
-		if slices.ContainsFunc(word.Senses, func(s lexicon.Sense) bool {
-			return glossConflict(answerItems, glossItems(s.ZH))
-		}) {
-			continue
+		// Only hidden senses remain: the displayed label was already
+		// compared with every prompt sense, including the answer.
+		for i, hidden := range glosses {
+			if i != index && glossConflict(answerItems, hidden) {
+				continue candidatesLoop
+			}
 		}
 		q.Options[n] = makeOption(word, diff, index)
 		keys[n], labels[n] = key, items
@@ -93,35 +93,46 @@ func AssembleQuestion(prompt lexicon.Word, diff int, candidates []Candidate, see
 	return Question{}, SkipNotEnoughDistractors
 }
 
+func uniqueItems(glosses [][]glossItem) []glossItem {
+	seen := make(map[string]bool)
+	var items []glossItem
+	for _, sense := range glosses {
+		for _, item := range sense {
+			if !seen[item.key] {
+				seen[item.key] = true
+				items = append(items, item)
+			}
+		}
+	}
+	return items
+}
+
 // selectLabel prefers matching POS (when supplied), then labels within the
 // length cap, then bilingual senses. Ties keep the earliest usable sense in
 // the original order. A usable label must have nonempty comparison items.
-func selectLabel(senses []lexicon.Sense, pos string) (int, []string) {
+func selectLabel(senses []lexicon.Sense, pos string) (int, [][]glossItem) {
 	best, bestRank := -1, -1
-	var bestItems []string
+	glosses := make([][]glossItem, len(senses))
 	for i, sense := range senses {
-		length := utf8.RuneCountInString(strings.TrimSpace(sense.ZH))
-		if length == 0 {
+		glosses[i] = glossItems(sense.ZH, sense.POS)
+		if len(glosses[i]) == 0 {
 			continue
 		}
 		rank := 0
 		if pos != "" && sense.POS == pos {
 			rank += 4
 		}
-		if length <= shortLabelRunes {
+		if utf8.RuneCountInString(strings.TrimSpace(sense.ZH)) <= shortLabelRunes {
 			rank += 2
 		}
 		if strings.TrimSpace(sense.EN) != "" {
 			rank++
 		}
-		if rank <= bestRank {
-			continue
-		}
-		if items := glossItems(sense.ZH); len(items) > 0 {
-			best, bestRank, bestItems = i, rank, items
+		if rank > bestRank {
+			best, bestRank = i, rank
 		}
 	}
-	return best, bestItems
+	return best, glosses
 }
 
 func makeOption(word lexicon.Word, diff, index int) Option {
