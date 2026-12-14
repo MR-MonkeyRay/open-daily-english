@@ -335,3 +335,117 @@ func assertOptionSet(t *testing.T, q quiz.Question, want []uint32) {
 		t.Errorf("option IDs = %v, want %v", got, want)
 	}
 }
+
+// Sample lines 1, 21, 516 and 1021: prefer compatible alternatives without
+// dropping a usable question when the candidate pool is thin.
+func TestAssembleQuestionPrefersMatchingDistractors(t *testing.T) {
+	choose := noun(133626, "choose", "选择, 宁愿, 欲；作出选择, 愿意")
+	choose.Word.Senses[0].POS = "v"
+	lot := noun(408889, "lot", "运气, 签, 抽签, 份额, 许多, 一堆")
+	long := noun(172737, "crossroads", "十字路口, 交叉路口, 聚会的中心地点, (喻)需作抉择的重要关头, 紧要关头")
+	factories := noun(250024, "factories", "工厂, 车厂(factory复数形式)")
+	fruit := noun(277725, "fruit", "水果, 果类, 结果")
+	cloud := noun(141884, "cloud", "云, 阴暗, 烟雾, 疑团")
+	banana := noun(65824, "banana", "香蕉")
+	code := noun(144287, "code", "代码, 密码, 法规, 法典").Word
+	for _, tc := range []struct {
+		name  string
+		early quiz.Candidate
+	}{
+		{"wrong_POS", choose},
+		{"many_items", lot},
+		{"long", long},
+		{"plural_note", factories},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidates := []quiz.Candidate{fruit, tc.early, cloud, banana}
+			q, skip := quiz.AssembleQuestion(code, tier, candidates, seed, 42)
+			if skip != quiz.NoSkip {
+				t.Fatal(skip)
+			}
+			checkLabels(t, q)
+			assertOptionSet(t, q, []uint32{65824, 141884, 144287, 277725})
+
+			q, skip = quiz.AssembleQuestion(code, tier, candidates[:3], seed, 42)
+			if skip != quiz.NoSkip {
+				t.Fatalf("lost fallback: %s", skip)
+			}
+			checkLabels(t, q)
+		})
+	}
+}
+
+func TestAssembleQuestionAvoidsFormatGiveaway(t *testing.T) {
+	// Lines 1043 and 1132: an unavoidable reference can be the answer.
+	// Keep a neutral first match, then look for similar formats.
+	doctors := noun(209302, "doctors", "医生(doctor的复数)")
+	candles := noun(111588, "candles", "蜡烛, 烛台(candle复数形式)")
+	roach := noun(144095, "cockroach", "蟑螂")
+	hostility := noun(332001, "hostility", "敌意, 敌对, 反对")
+	asphalt := noun(51181, "asphalt", "柏油")
+	for _, tc := range []struct {
+		prompt     quiz.Candidate
+		candidates []quiz.Candidate
+		want       []uint32
+	}{
+		{doctors, []quiz.Candidate{roach, hostility, asphalt, candles}, []uint32{111588, 144095, 209302, 332001}},
+		{asphalt, []quiz.Candidate{candles, roach, hostility, noun(339134, "hypocrisy", "伪善")}, []uint32{51181, 111588, 144095, 332001}},
+	} {
+		q, skip := quiz.AssembleQuestion(tc.prompt.Word, tier, tc.candidates, seed, 42)
+		if skip != quiz.NoSkip {
+			t.Fatal(skip)
+		}
+		checkLabels(t, q)
+		assertOptionSet(t, q, tc.want)
+	}
+}
+
+func TestAssembleQuestionPrefersLexicalSenses(t *testing.T) {
+	// Sample lines 683 and 115: the noun entries are just conjugation notes.
+	drunk := noun(215626, "drunk", "drink的过去式")
+	drunk.Word.Senses[0].EN = "someone who is intoxicated"
+	drunk.Word.Senses = append([]lexicon.Sense{{POS: "adj", ZH: "喝醉了的"}}, drunk.Word.Senses...)
+	broken := noun(99552, "broken", "break的过去分词")
+	broken.Word.Senses = append([]lexicon.Sense{{POS: "adj", ZH: "坏掉的, 打破的, 断掉的"}}, broken.Word.Senses...)
+	farmer := noun(253491, "farmer", "农夫, 农场主")
+	guitar := noun(307610, "guitar", "吉他")
+	swim := noun(680212, "swim", "游泳, 漂浮, 潮流, 眩晕")
+	for _, tc := range []struct {
+		prompt, other quiz.Candidate
+		want          uint32
+	}{
+		{drunk, farmer, drunk.Word.ID},
+		{farmer, broken, broken.Word.ID},
+	} {
+		q, skip := quiz.AssembleQuestion(tc.prompt.Word, tier, []quiz.Candidate{tc.other, guitar, swim}, seed, 42)
+		if skip != quiz.NoSkip {
+			t.Fatal(skip)
+		}
+		checkLabels(t, q)
+		for _, o := range q.Options {
+			if o.ID == tc.want && (o.LabelSenseIndex != 0 || o.LabelPOS != "adj") {
+				t.Errorf("%s: got %q (%s), want original adjective sense", o.Word, o.Label, o.LabelPOS)
+			}
+		}
+	}
+}
+
+func TestAssembleQuestionKeepsMeaningfulSenseWithInflectionNote(t *testing.T) {
+	// Live sample: stove's noun sense also carries a note, but 火炉 is still
+	// the meaning learners need; the rarer verb sense must not replace it.
+	stove := noun(651470, "stove", "火炉, 窑；stave的过去式和过去分词")
+	stove.Word.Senses = append(stove.Word.Senses, lexicon.Sense{POS: "v", ZH: "用火炉烤"})
+	farmer := noun(253491, "farmer", "农夫, 农场主")
+	guitar := noun(307610, "guitar", "吉他")
+	swim := noun(680212, "swim", "游泳, 漂浮, 潮流, 眩晕")
+	q, skip := quiz.AssembleQuestion(stove.Word, tier, []quiz.Candidate{farmer, guitar, swim}, seed, 42)
+	if skip != quiz.NoSkip {
+		t.Fatal(skip)
+	}
+	checkLabels(t, q)
+	for _, o := range q.Options {
+		if o.ID == stove.Word.ID && (o.LabelSenseIndex != 0 || o.LabelPOS != "n" || q.Prompt.POS != "n") {
+			t.Errorf("stove: got %q (%s, sense %d), want the noun sense", o.Label, o.LabelPOS, o.LabelSenseIndex)
+		}
+	}
+}

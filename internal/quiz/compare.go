@@ -47,9 +47,7 @@ func glossItems(zh, pos string) []glossItem {
 	text := stripNotes(norm.NFKC.String(zh))
 	var items []glossItem
 	// Keep periods inside ellipses and English abbreviations until keying.
-	for item := range strings.FieldsFuncSeq(text, func(r rune) bool {
-		return strings.ContainsRune(",;、/|。!?\r\n\u2028\u2029", r)
-	}) {
+	for item := range strings.FieldsFuncSeq(text, isGlossSeparator) {
 		key := comparisonKey(stripPOSPrefix(item))
 		if key == "" {
 			continue
@@ -66,6 +64,11 @@ func glossItems(zh, pos string) []glossItem {
 		items = append(items, glossItem{key, n})
 	}
 	return items
+}
+
+// isGlossSeparator reports whether r separates gloss items in NFKC text.
+func isGlossSeparator(r rune) bool {
+	return strings.ContainsRune(",;、/|。!?\r\n\u2028\u2029", r)
 }
 
 // stripNotes replaces balanced, possibly nested notes with item boundaries.
