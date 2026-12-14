@@ -40,14 +40,18 @@ func (a alignment) isKnown(token string) bool {
 	return known
 }
 
-func loadAlignment(ctx context.Context, conn *sql.Conn, lemmaLookup map[string]string, written *wordIDs) (alignment, error) {
+func (w writtenKeys) aligned(id int64) bool {
+	return w.words == nil || w.words.has(id) || contains(w.alignedEditions, id)
+}
+
+func loadAlignment(ctx context.Context, conn *sql.Conn, lemmaLookup map[string]string, written writtenKeys) (alignment, error) {
 	a := alignment{make(map[string]headwordMatch), make(map[string]string), lemmaLookup}
 	err := batch(ctx, conn, func(sqlCtx context.Context, tx *sql.Tx) (err error) {
-		var editions map[int64]struct{}
-		if written != nil {
-			var err error
-			editions, err = alignmentEditionIDs(sqlCtx, tx)
-			if err != nil {
+		if written.words != nil {
+			if err := forEachEditionWord(sqlCtx, tx, func(id int64) error {
+				written.alignedEditions[id] = struct{}{}
+				return nil
+			}); err != nil {
 				return err
 			}
 		}
@@ -66,7 +70,7 @@ func loadAlignment(ctx context.Context, conn *sql.Conn, lemmaLookup map[string]s
 			if err := rows.Scan(&id, &word, &raw); err != nil {
 				return err
 			}
-			if _, retained := editions[id]; written != nil && !written.has(id) && !retained {
+			if !written.aligned(id) {
 				continue
 			}
 			lower := pystr.Lower(word)
@@ -90,21 +94,33 @@ func loadAlignment(ctx context.Context, conn *sql.Conn, lemmaLookup map[string]s
 	return a, err
 }
 
-func alignmentEditionIDs(ctx context.Context, tx *sql.Tx) (_ map[int64]struct{}, err error) {
+// Check every edition, including words already pruned from staging. Restoring
+// those words alone would not fix links to the wrong case variant.
+func (w writtenKeys) verifyAlignment(ctx context.Context, tx *sql.Tx) error {
+	return forEachEditionWord(ctx, tx, func(id int64) error {
+		if !w.aligned(id) {
+			return fmt.Errorf("daily_editions added word %d after example alignment; retry the full import", id)
+		}
+		return nil
+	})
+}
+
+func forEachEditionWord(ctx context.Context, tx *sql.Tx, visit func(int64) error) (err error) {
 	rows, err := tx.QueryContext(ctx, "SELECT DISTINCT word_id FROM daily_editions")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { err = errors.Join(err, rows.Close()) }()
-	ids := make(map[int64]struct{})
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			return nil, err
+			return err
 		}
-		ids[id] = struct{}{}
+		if err := visit(id); err != nil {
+			return err
+		}
 	}
-	return ids, rows.Err()
+	return rows.Err()
 }
 
 func overrideLemmas(lemmas map[string]string, raw, headword string) error {
@@ -159,7 +175,7 @@ func upsertExamples(ctx context.Context, conn *sql.Conn, examples corpus.Example
 			continue
 		}
 		if count == 0 {
-			a, err = loadAlignment(ctx, conn, lemmaLookup, written.words)
+			a, err = loadAlignment(ctx, conn, lemmaLookup, written)
 			if err != nil {
 				return count, links, err
 			}

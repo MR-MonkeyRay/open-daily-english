@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -18,11 +19,13 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/config"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
 )
 
 // Publisher tests require an explicit disposable database. The repo-wide
 // API tests use open_daily_english, populated by the Go ETL in CI.
-func liveConn(t testing.TB, role string, mutate bool) *sql.Conn {
+func liveSettings(t testing.TB, role string) config.DatabaseSettings {
 	t.Helper()
 	rawPort := os.Getenv("TEST_MYSQL_PORT")
 	if rawPort == "" {
@@ -51,7 +54,12 @@ func liveConn(t testing.TB, role string, mutate bool) *sql.Conn {
 	default:
 		t.Fatalf("unknown live database role %q", role)
 	}
-	db, err := Open(settings)
+	return settings
+}
+
+func liveConn(t testing.TB, role string, mutate bool) *sql.Conn {
+	t.Helper()
+	db, err := Open(liveSettings(t, role))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,6 +359,125 @@ func TestLiveFullAlignmentUsesSurvivingWords(t *testing.T) {
 	liveVerify(t, rw, full)
 }
 
+func TestLiveFullAlignmentRejectsNewEditionWord(t *testing.T) {
+	rw := liveWriter(t)
+	ro := liveConn(t, "RO", false)
+	words := []corpus.Word{liveWord("orbit"), liveWord("Orbit")}
+	examples := []corpus.Example{liveExample("test:orbit", "The moons orbit planets alongside other stars.")}
+	quotes := []corpus.Quote{liveQuote("Practice makes perfect.")}
+	prior := livePublish(t, rw, liveInput("seed", words, examples, quotes))
+	lower := liveInt(t, rw, "SELECT id FROM words WHERE word='orbit'")
+	upper := liveInt(t, rw, "SELECT id FROM words WHERE word='Orbit'")
+	quote := liveInt(t, rw, "SELECT id FROM daily_quotes")
+
+	// The quote stream runs after example alignment and before pruning.
+	full := func(day string, id int64) Input {
+		input := liveInput("full", words[1:], examples, nil)
+		input.Quotes = func(yield func(corpus.Quote, error) bool) {
+			liveInsertEdition(t, ro, day, id, quote)
+			yield(quotes[0], nil)
+		}
+		return input
+	}
+	_, err := Publish(t.Context(), rw, full("2038-01-02", lower))
+	if err == nil || !strings.Contains(err.Error(), "after example alignment") {
+		t.Fatalf("Publish = %v, want retry after newly protected lowercase word", err)
+	}
+	liveVerify(t, rw, prior)
+	liveWantInt(t, rw, lower, "SELECT word_id FROM word_example_map")
+
+	// On retry the lowercase word is protected. Another edition referencing
+	// an already aligned word must not prevent publication.
+	summary := livePublish(t, rw, full("2038-01-03", upper))
+	liveVerify(t, rw, summary)
+	liveWantInt(t, rw, 1, "SELECT COUNT(*) FROM word_example_map WHERE word_id=?", lower)
+	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM word_example_map WHERE word_id=?", upper)
+}
+
+func TestLiveFullAlignmentSerializesEditionInsertAtRename(t *testing.T) {
+	rw := liveWriter(t)
+	words := []corpus.Word{liveWord("orbit"), liveWord("Orbit")}
+	examples := []corpus.Example{liveExample("test:orbit", "The moons orbit planets alongside other stars.")}
+	quotes := []corpus.Quote{liveQuote("Practice makes perfect.")}
+	livePublish(t, rw, liveInput("seed", words, examples, quotes))
+	lower := liveInt(t, rw, "SELECT id FROM words WHERE word='orbit'")
+	upper := liveInt(t, rw, "SELECT id FROM words WHERE word='Orbit'")
+	quote := liveInt(t, rw, "SELECT id FROM daily_quotes")
+	stale := sampler.NewSnapshot(1, 1, 1, 1, "",
+		[]sampler.WordEntry{{ID: uint32(lower), DailyEligible: true}}, []sampler.QuoteEntry{{ID: uint32(quote)}})
+
+	settings := liveSettings(t, "RO")
+	cfg := mysql.NewConfig()
+	cfg.Net, cfg.Addr = "tcp", net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port))
+	cfg.User, cfg.Passwd, cfg.DBName, cfg.ParseTime = settings.User, settings.Password, settings.Name, true
+	api, err := store.NewConfiguredMySQL(cfg, 1, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = api.Close() }()
+	observer := liveConn(t, "RO", false)
+	const day = "2038-01-03"
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// Pin a live table until RENAME is waiting. Other reads can still proceed.
+	reader := liveConn(t, "RO", false)
+	tx, err := reader.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, "SELECT 1 FROM words LIMIT 1"); err != nil {
+		t.Fatal(err)
+	}
+	var summary Summary
+	published := make(chan error, 1)
+	go func() {
+		var err error
+		summary, err = Publish(ctx, rw, liveInput("full", words[1:], examples, quotes))
+		published <- err
+	}()
+	// Wait on observable server state, not elapsed time or application logs.
+	waitFor := func(conn *sql.Conn, query string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for liveInt(t, conn, query) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatalf("database never reached expected state: %s", query)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	writerObserver := liveConn(t, "RW", false)
+	waitFor(writerObserver, `SELECT COUNT(*) FROM information_schema.PROCESSLIST
+		WHERE DB=DATABASE() AND STATE='Waiting for table metadata lock' AND INFO LIKE 'RENAME TABLE %'`)
+	done := make(chan error, 1)
+	go func() {
+		_, err := api.ResolveDailyEdition(ctx, day, day, "UTC", "salt", stale, true)
+		done <- err
+	}()
+	waitFor(observer, `SELECT COUNT(*) FROM information_schema.PROCESSLIST
+		WHERE DB=DATABASE() AND ID<>CONNECTION_ID()
+		AND (STATE='User lock' OR INFO LIKE 'SELECT GET_LOCK(%')`)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-published; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	liveWantInt(t, rw, upper, "SELECT word_id FROM daily_editions WHERE edition_date=?", day)
+	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM words WHERE id=?", lower)
+	liveWantInt(t, rw, 1, "SELECT COUNT(*) FROM word_example_map WHERE word_id=?", upper)
+	liveVerify(t, rw, summary)
+}
+
 func TestLiveFullRejectsLosingAllLinksToPrunedWords(t *testing.T) {
 	rw := liveWriter(t)
 	words := []corpus.Word{liveWord("retire"), liveWord("keep"), liveWord("stay")}
@@ -459,7 +586,7 @@ func TestLiveLateEditionRestoredAtSwap(t *testing.T) {
 	ro := liveConn(t, "RO", false)
 	liveInsertEdition(t, ro, "2038-01-03", wordID, quoteID)
 
-	got, err := atomicPublish(t.Context(), rw, "mode:full", nil, time.Now())
+	got, err := atomicPublish(t.Context(), rw, "mode:full", nil, writtenKeys{}, time.Now())
 	if want := (Summary{Version: 2, WordCount: 2, ExampleCount: 1, QuoteCount: 2}); err != nil || got != want {
 		t.Fatalf("atomicPublish = (%+v, %v), want (%+v, nil)", got, err, want)
 	}
@@ -787,7 +914,7 @@ func BenchmarkLoadAlignment200K(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		got, err := loadAlignment(b.Context(), conn, lemmas, nil)
+		got, err := loadAlignment(b.Context(), conn, lemmas, writtenKeys{})
 		if err != nil || len(got.ids) != 200_000 {
 			b.Fatalf("loadAlignment returned %d headwords: %v", len(got.ids), err)
 		}

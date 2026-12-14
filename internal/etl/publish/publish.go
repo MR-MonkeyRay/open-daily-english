@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/store/dblock"
 )
 
 const batchSize = 1000
@@ -45,9 +46,10 @@ type Input struct {
 }
 
 type writtenKeys struct {
-	words    *wordIDs
-	examples map[string]struct{}
-	quotes   map[string]struct{}
+	words           *wordIDs
+	examples        map[string]struct{}
+	quotes          map[string]struct{}
+	alignedEditions map[int64]struct{}
 }
 
 func logStage(ctx context.Context, start time.Time, message string) {
@@ -89,7 +91,12 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 	}
 	var written writtenKeys
 	if input.Mode == "full" {
-		written = writtenKeys{&wordIDs{pages: make(map[int64]*[1 << (wordIDPageShift - 6)]uint64)}, make(map[string]struct{}), make(map[string]struct{})}
+		written = writtenKeys{
+			words:           &wordIDs{pages: make(map[int64]*[1 << (wordIDPageShift - 6)]uint64)},
+			examples:        make(map[string]struct{}),
+			quotes:          make(map[string]struct{}),
+			alignedEditions: make(map[int64]struct{}),
+		}
 	}
 	logStage(ctx, start, "Staging words and senses")
 	words, err := upsertWords(ctx, conn, input.Words, written.words, budget, start)
@@ -125,7 +132,7 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 	if input.SourceTag == "" {
 		input.SourceTag = "mode:" + input.Mode
 	}
-	return atomicPublish(ctx, conn, input.SourceTag, input.Fingerprint, start)
+	return atomicPublish(ctx, conn, input.SourceTag, input.Fingerprint, written, start)
 }
 
 var autoIncrement = regexp.MustCompile(`\bAUTO_INCREMENT=([0-9]+)`)
@@ -325,15 +332,33 @@ func renameTables() string {
 	return "RENAME TABLE " + strings.Join(parts, ", ")
 }
 
-func atomicPublish(ctx context.Context, conn *sql.Conn, sourceTag string, fingerprint *string, start time.Time) (Summary, error) {
+func swapCorpus(ctx context.Context, conn *sql.Conn, written writtenKeys, start time.Time) (err error) {
+	if len(written.examples) > 0 {
+		// Keep API inserts out between the last edition check and the implicit
+		// commit at RENAME. Do not hold this lock during staging or counting.
+		var release func() error
+		release, err = dblock.Edition(context.WithoutCancel(ctx), conn)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, release()) }()
+		if err := batch(ctx, conn, written.verifyAlignment); err != nil {
+			return err
+		}
+	}
 	logStage(ctx, start, "Swapping corpus tables")
 	if err := ctx.Err(); err != nil {
-		return Summary{}, err
+		return err
 	}
-	sqlCtx := context.WithoutCancel(ctx)
-	if _, err := conn.ExecContext(sqlCtx, renameTables()); err != nil {
+	_, err = conn.ExecContext(context.WithoutCancel(ctx), renameTables())
+	return err
+}
+
+func atomicPublish(ctx context.Context, conn *sql.Conn, sourceTag string, fingerprint *string, written writtenKeys, start time.Time) (Summary, error) {
+	if err := swapCorpus(ctx, conn, written, start); err != nil {
 		return Summary{}, fmt.Errorf("swap corpus tables: %w", err)
 	}
+	sqlCtx := context.WithoutCancel(ctx)
 
 	// RENAME implicitly commits. From here on, leave _old on any failure;
 	// only the repair and metadata update share a rollback boundary.

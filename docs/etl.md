@@ -258,6 +258,10 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 ### 6.5 每日候选重算与原子换表
 
+`full` 模式在换表前复查刊期引用。若例句对齐后有新增刊期保护了未参与对齐的词条，导入会在换表前中止，保留线上数据。请重试导入，让该词条参与例句对齐。
+
+从最终复查到 `RENAME TABLE`，ETL 与 API 新增刊期共用同库的短时命名锁（`ode_day:` 加数据库名的 SHA-1），不影响已有刊期的读取。**滚动升级时，先更新所有会新增刊期的 API 实例，再执行全量导入。** 旧版 API 和直接写表的脚本不会自动遵守此锁。
+
 1. **每日候选重算（`recomputeEligibility`）**：每次查询 `id > after` 的首个存在主键 `first`（自动跳过大段 ID 空洞），按 `[first, first + 19999]` ID 跨度分段提交更新。当且仅当词条同时满足以下三项时 `is_daily_eligible = 1`：
    - **权威来源/词表**：`cefr_source IN ('cefrj','octanove','curated')`、`oxford_3000 = 1`、`collins >= 1` 或 `tag_csv` 命中 `(zk|gk|cet4|cet6|ky|kaoyan|ielts|toefl|gre)`；
    - **双语释义完整**：至少存在一条 `zh_def` 与 `en_def` 均非 `NULL` 的词义；

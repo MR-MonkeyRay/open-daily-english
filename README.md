@@ -105,7 +105,7 @@ curl -fsS "http://127.0.0.1:10620/api/v1/stats?range=7d"
 
 ### 数据同步与运维
 
-首次引导完成后不会定时运行 ETL。可在 `deployments/` 下按需手动执行（或在仓库根目录使用 `ETL_MODE=full make compose-etl`）：
+首次引导完成后不会定时运行 ETL。滚动升级时，请先更新所有 API 实例，再执行 `full` 导入，以免旧版 API 在换表时并发写入刊期。可在 `deployments/` 下按需手动执行（或在仓库根目录使用 `ETL_MODE=full make compose-etl`）：
 
 ```bash
 # 常驻容器内执行增量/全量同步、只读校验或仅执行迁移
