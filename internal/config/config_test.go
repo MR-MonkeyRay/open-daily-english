@@ -452,11 +452,17 @@ func TestDatabaseQueryTimeout(t *testing.T) {
 		want       time.Duration
 	}{
 		{"default", "", 5 * time.Second},
+		{"write above default", "server: {write_timeout: 6s}", 5 * time.Second},
+		{"write equal to default", "server: {write_timeout: 5s}", 2500 * time.Millisecond},
+		{"legacy short write", "server: {write_timeout: 4s}\ndatabase: {host: localhost}", 2 * time.Second},
+		{"subsecond write", "server: {write_timeout: 250ms}", 125 * time.Millisecond},
 		{"configured", "server: {write_timeout: 2s}\ndatabase: {query_timeout: 500ms}", 500 * time.Millisecond},
 		{"zero", "database: {query_timeout: 0s}", 0},
 		{"negative", "database: {query_timeout: -2s}", 0},
 		{"equal", "database: {query_timeout: 15s}", 0},
-		{"above", "server: {write_timeout: 4s}", 0},
+		{"explicit default equal", "server: {write_timeout: 5s}\ndatabase: {query_timeout: 5s}", 0},
+		{"above", "server: {write_timeout: 4s}\ndatabase: {query_timeout: 5s}", 0},
+		{"zero with short write", "server: {write_timeout: 4s}\ndatabase: {query_timeout: 0s}", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "api.yaml")

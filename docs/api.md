@@ -41,7 +41,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 | `ETag` / `Vary` | `"9f86d08..."` | 可缓存成功响应输出强 `ETag` 与 `Vary: Accept, Accept-Encoding`（`HEAD` 同步携带 `Content-Length`）；无 `seed` 的 `no-store` 随机接口仅输出 `Vary: Accept`；探针、`/metrics`、`OPTIONS` 与错误响应不输出两者。 |
 | `RateLimit-Limit` / `Remaining` / `Reset` | `50` / `49` / `1` | 仅在开启 Go 应用层限流（`security.rate_limit.enabled: true`）且访问非豁免业务路由时输出；超限时额外输出 `Retry-After`。 |
 
-单次请求内的所有同步数据库操作（含连接池等待、查询与当日刊期补建）共享 `database.query_timeout`（默认 `5s`，须大于 `0` 且小于 `server.write_timeout`；网关对 `/api/*` 默认设 `10s` 代理读超时），超时沿用各端点的数据库错误响应。
+单次请求内的所有同步数据库操作（含连接池等待、查询与当日刊期补建）共享 `database.query_timeout`。省略时默认 `5s`；若 `server.write_timeout ≤ 5s` 则取写超时的一半。显式值须大于 `0` 且小于 `server.write_timeout`。网关对 `/api/*` 默认设 `10s` 代理读超时。超时沿用各端点的数据库错误响应。
 
 ## 2. 内容协商与 8 种输出格式
 

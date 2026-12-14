@@ -208,6 +208,20 @@ func Load(path string) (Config, error) {
 	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("decode yaml config %q: %w", path, err)
 	}
+	if cfg.Database.QueryTimeout >= cfg.Server.WriteTimeout {
+		// Shorten only the inherited default, never an explicit timeout.
+		var supplied struct {
+			Database struct {
+				QueryTimeout *time.Duration `yaml:"query_timeout"`
+			} `yaml:"database"`
+		}
+		if err := doc.Decode(&supplied); err != nil {
+			return Config{}, fmt.Errorf("decode yaml config %q: %w", path, err)
+		}
+		if supplied.Database.QueryTimeout == nil {
+			cfg.Database.QueryTimeout = cfg.Server.WriteTimeout / 2
+		}
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, fmt.Errorf("validate config %q: %w", path, err)
 	}

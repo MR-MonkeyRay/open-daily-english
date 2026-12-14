@@ -46,7 +46,8 @@ database:
   # 单个连接最大复用存活时长（<= 0 时自动重置为 15m；支持单位：s、m、h）
   conn_max_lifetime: 15m
   # 单次 HTTP 请求的数据库总预算（含连接池等待），须为正且小于 server.write_timeout。
-  query_timeout: 5s
+  # 使用旧版镜像时请保持注释；新版会为较短的 HTTP 写超时自动缩短默认预算。
+  # query_timeout: 5s
   # 数据库建连、读、写超时时长（0 表示不限制驱动层单次 I/O；支持单位：ms、s、m）
   connect_timeout: 5s
   read_timeout: 5s
