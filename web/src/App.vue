@@ -90,7 +90,7 @@
           class="btn-link quiz-return-btn"
           @click="returnToQuiz"
         >
-          {{ t('quiz.returnBanner', {index: quizReturn.index, total: quizReturn.total}) }}
+          {{ quizReturnBannerText }}
         </button>
       </div>
       <Transition name="view-fade" mode="out-in" @after-leave="onViewAfterLeave">
@@ -347,10 +347,30 @@ const theme = useTheme();
 // never renders (and then animates away) the Today view first.
 const initialDate = readInitialDateFromUrl();
 const initialRoute = readInitialRouteFromUrl();
+interface QuizReturnState {
+  tab: QuizTab;
+  index?: number;
+  total?: number;
+}
+
 const activeView = ref<ActiveView>(initialRoute.view);
 const statsRange = ref<StatsRange>(initialRoute.statsRange);
 const quizTab = ref<QuizTab>(initialRoute.quizTab);
-const quizReturn = ref<{index: number; total: number} | null>(null);
+const quizReturn = ref<QuizReturnState | null>(null);
+
+const quizReturnBannerText = computed<string>(() => {
+  const ret = quizReturn.value;
+  if (!ret) {
+    return '';
+  }
+  if (ret.index !== undefined && ret.total !== undefined) {
+    return t('quiz.returnBanner', {index: ret.index, total: ret.total});
+  }
+  if (ret.tab === 'wrongbook') {
+    return t('quiz.returnBannerWrongBook');
+  }
+  return t('quiz.returnBannerQuiz');
+});
 
 const asyncViews = useAsyncViewRecovery();
 
@@ -650,20 +670,30 @@ function onQuizTabChange(nextTab: QuizTab): void {
   syncQuizTabQueryParam(nextTab);
 }
 
-function onQuizOpenWord(payload: {word: string; index: number; total: number}): void {
+function onQuizOpenWord(payload: {
+  word: string;
+  tab?: QuizTab;
+  index?: number;
+  total?: number;
+}): void {
   const trimmed = payload.word.trim();
   if (!trimmed) {
     return;
   }
-  quizReturn.value = {index: payload.index, total: payload.total};
+  const targetTab: QuizTab = payload.tab ?? quizTab.value;
+  quizReturn.value =
+    payload.index !== undefined && payload.total !== undefined
+      ? {tab: targetTab, index: payload.index, total: payload.total}
+      : {tab: targetTab};
   explore.openFromStatsWord(trimmed, (targetWord) =>
     setView('explore', {skipExploreWords: true, word: targetWord}),
   );
 }
 
 function returnToQuiz(): void {
+  const targetTab = quizReturn.value?.tab ?? DEFAULT_QUIZ_TAB;
   quizReturn.value = null;
-  quizTab.value = 'start';
+  quizTab.value = targetTab;
   setView('quiz');
 }
 

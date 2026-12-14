@@ -1,10 +1,10 @@
 /**
  * @fileoverview Component tests for QuizView, QuizSetupPanel, QuizArena,
- * QuizOptionDetail, and QuizRoundSummary: setup & prefs persistence, EN->ZH
- * and ZH->EN rendering, mouse & keyboard answering/reveal/expand/next/focus,
- * input key guard, notices, errors & retry, resume card, storage degradation
- * notices, word-link click interception, expansion survival across unmount,
- * and CSP (no inline style attributes).
+ * QuizOptionDetail, QuizSummary, QuizWrongBook, and QuizHistoryPanel: setup &
+ * prefs persistence, EN->ZH and ZH->EN rendering, mouse & keyboard
+ * answering/reveal/expand/next/focus, input key guard, notices, errors & retry,
+ * resume card, storage degradation notices, word-link click interception,
+ * expansion survival across unmount, wrong-book practice handoff, and CSP.
  */
 
 import {flushPromises, mount} from '@vue/test-utils';
@@ -591,11 +591,13 @@ describe('QuizView.vue', () => {
     }
     expect(wrapper.emitted('open-word')).toBeUndefined();
 
-    // Plain primary click prevents default and emits open-word with 1-based index & round total.
+    // Plain primary click prevents default and emits open-word with tab, 1-based index & round total.
     const plainEv = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
     meadowLink.element.dispatchEvent(plainEv);
     expect(plainEv.defaultPrevented).toBe(true);
-    expect(wrapper.emitted('open-word')).toEqual([[{word: 'meadow', index: 1, total: 2}]]);
+    expect(wrapper.emitted('open-word')).toEqual([
+      [{word: 'meadow', tab: 'start', index: 1, total: 2}],
+    ]);
 
     // Unmount QuizView (without disposing engine!) and remount -> exact phase, question, and custom expansions survive.
     wrapper.unmount();
@@ -609,5 +611,87 @@ describe('QuizView.vue', () => {
     expect(remountCards[2]!.find('.quiz-option-detail').exists()).toBe(true);
     expect(remountCards[3]!.find('.quiz-option-detail').exists()).toBe(false);
     remounted.unmount();
+  });
+
+  it('starts wrong-book practice in priority order, switches to the start tab, and emits tab-scoped open-word from summary and wrongbook', async () => {
+    const backend = createMemoryStorage();
+    let tick = 0;
+    const timestamps = [
+      '2026-12-01T10:00:00.000Z',
+      '2026-12-02T10:00:00.000Z',
+      '2026-12-03T10:00:00.000Z',
+      '2026-12-04T10:00:00.000Z',
+      '2026-12-05T10:00:00.000Z',
+      '2026-12-06T10:00:00.000Z',
+    ];
+    const storage = createQuizStorage({
+      storage: backend,
+      now: () => new Date(timestamps[Math.min(tick++, timestamps.length - 1)]!),
+    });
+    // Record 3 active wrong words with distinct streak / wrongCount / lastSeenAt:
+    // - 'alpha': streak 1, wrong 1 -> 3rd priority
+    // - 'gamma': streak 0, wrong 2, older lastSeenAt -> 1st priority
+    // - 'beta':  streak 0, wrong 1 -> 2nd priority
+    storage.recordWrong({
+      word: 'gamma',
+      id: 1,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'n', zh: '伽马'}],
+    });
+    storage.recordWrong({
+      word: 'gamma',
+      id: 1,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'n', zh: '伽马'}],
+    });
+    storage.recordWrong({
+      word: 'alpha',
+      id: 2,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'n', zh: '阿尔法'}],
+    });
+    storage.recordCorrect('alpha'); // correctStreak = 1
+    storage.recordWrong({
+      word: 'beta',
+      id: 3,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'n', zh: '贝塔'}],
+    });
+
+    const fixtureReview = cloneJson(reviewFixture as unknown as QuizEnvelope<QuizReviewData>);
+    const fetchReview = vi.fn<FetchQuizReviewFn>(async () => ({
+      kind: 'ok',
+      data: fixtureReview.data,
+      meta: fixtureReview.meta,
+    }));
+    const engine = createQuizSession({storage, fetchReview});
+    const startReviewSpy = vi.spyOn(engine, 'startReviewRound');
+
+    const wrapper = mount(QuizView, {
+      props: {tab: 'wrongbook', session: engine, storage},
+    });
+
+    // Clicking a word link in WrongBook emits {word, tab: 'wrongbook'} without index/total.
+    const firstWordLink = wrapper.find('.quiz-wrongbook-word-link');
+    const firstWord = wrapper.find('.quiz-wrongbook-word').text();
+    const linkEv = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+    firstWordLink.element.dispatchEvent(linkEv);
+    expect(linkEv.defaultPrevented).toBe(true);
+    expect(wrapper.emitted('open-word')).toEqual([[{word: firstWord, tab: 'wrongbook'}]]);
+
+    // Clicking Practice switches to start tab and calls startReviewRound with prioritized words.
+    await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted('tab-change')).toEqual([['start']]);
+    expect(startReviewSpy).toHaveBeenCalledWith(['gamma', 'beta', 'alpha']);
+    expect(fetchReview).toHaveBeenCalledWith(
+      expect.objectContaining({words: ['gamma', 'beta', 'alpha']}),
+      expect.any(AbortSignal),
+    );
+    wrapper.unmount();
   });
 });

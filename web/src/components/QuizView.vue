@@ -37,7 +37,7 @@
     <template v-if="props.tab === 'start'">
       <!-- Engine notice (exhausted deck, 409 revision change, empty-pages limit, unavailable review words) -->
       <div
-        v-if="sessionNoticeText"
+        v-if="sessionNoticeText && engine.phase.value !== 'summary'"
         class="notice-banner quiz-session-notice"
         role="status"
       >
@@ -121,25 +121,44 @@
         @abandon="onAbandon"
       />
 
-      <!-- Minimal round summary (replaced by F7) -->
-      <QuizRoundSummary
+      <!-- Round summary -->
+      <QuizSummary
         v-else-if="engine.phase.value === 'summary' && engine.lastSummary.value"
         :summary="engine.lastSummary.value"
+        :wrong-questions="engine.lastWrongQuestions.value"
+        :notice-text="sessionNoticeText"
         :can-retry-wrong="engine.canRetryWrong.value"
+        :has-active-wrong-words="hasActiveWrongWords"
         @next-round="onStartRandomRound"
         @retry-wrong="onStartRetryRound"
+        @practice-wrong-book="onPracticeWrongBookFromSummary"
         @back-to-setup="onAbandon"
+        @open-word="onOpenWordFromSummary"
       />
     </template>
 
-    <!-- Wrong book & history placeholders (F7) -->
-    <div v-else class="empty-state-card quiz-placeholder-card">
-      <span class="empty-state-medallion" aria-hidden="true">
-        <AppIcon name="graduation-cap" :size="20" class="empty-state-icon" />
-      </span>
-      <h3 class="quiz-placeholder-title">{{ t(activeTabLabelKey) }}</h3>
-      <p class="empty-state-text">{{ t('quiz.comingSoon') }}</p>
-    </div>
+    <!-- Wrong book sub-tab -->
+    <QuizWrongBook
+      v-else-if="props.tab === 'wrongbook'"
+      :wrong-book="storage.wrongBook.value"
+      :round-size="storage.prefs.value.roundSize"
+      :on-clear-mastered="onClearMasteredWrongWords"
+      @mark-mastered="onMarkMastered"
+      @restore-active="onRestoreActive"
+      @delete-word="onDeleteWrongWord"
+      @practice="onStartPracticeWords"
+      @open-word="onOpenWordFromWrongBook"
+      @go-to-start="selectTab('start')"
+    />
+
+    <!-- History sub-tab -->
+    <QuizHistoryPanel
+      v-else
+      :history="storage.history.value"
+      :on-clear-history="onClearHistory"
+      :on-clear-all-data="onClearAllData"
+      @go-to-start="selectTab('start')"
+    />
   </section>
 </template>
 
@@ -160,15 +179,18 @@ import '../styles/quiz.css';
 
 import {computed, ref, shallowRef, toRaw, watch} from 'vue';
 import {useI18n, type MessageKey} from '../composables/i18n';
+import {selectPracticeWords} from '../composables/quiz_format';
 import {useQuizSession} from '../composables/quiz_session';
 import {useQuizStorage, type QuizStorageController} from '../composables/quiz_storage';
 import {renderUiMessage} from '../composables/ui_message';
-import type {QuizPrefsData, QuizUnavailableReason} from '../quiz_types';
+import type {QuizClearResult, QuizPrefsData, QuizUnavailableReason} from '../quiz_types';
 import type {QuizTab} from '../types';
 import AppIcon from './AppIcon.vue';
 import QuizArena from './quiz/QuizArena.vue';
-import QuizRoundSummary from './quiz/QuizRoundSummary.vue';
+import QuizHistoryPanel from './quiz/QuizHistoryPanel.vue';
 import QuizSetupPanel from './quiz/QuizSetupPanel.vue';
+import QuizSummary from './quiz/QuizSummary.vue';
+import QuizWrongBook from './quiz/QuizWrongBook.vue';
 
 const props = defineProps<{
   tab: QuizTab;
@@ -180,7 +202,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'tab-change': [tab: QuizTab];
-  'open-word': [payload: {word: string; index: number; total: number}];
+  'open-word': [payload: {word: string; tab: QuizTab; index?: number; total?: number}];
 }>();
 
 const QUIZ_SUBTABS: readonly {id: QuizTab; labelKey: MessageKey}[] = [
@@ -188,12 +210,6 @@ const QUIZ_SUBTABS: readonly {id: QuizTab; labelKey: MessageKey}[] = [
   {id: 'wrongbook', labelKey: 'quiz.tab.wrongbook'},
   {id: 'history', labelKey: 'quiz.tab.history'},
 ];
-
-const TAB_LABEL_KEYS: Record<QuizTab, MessageKey> = {
-  start: 'quiz.tab.start',
-  wrongbook: 'quiz.tab.wrongbook',
-  history: 'quiz.tab.history',
-};
 
 const UNAVAILABLE_REASON_KEYS: Record<QuizUnavailableReason, MessageKey> = {
   word_not_found: 'quiz.unavailable.word_not_found',
@@ -209,7 +225,9 @@ const engineCacheKey = toRaw(engine);
 const focusPromptToken = ref<number>(0);
 const expandedOptionIds = shallowRef<ReadonlySet<number>>(new Set());
 
-const activeTabLabelKey = computed<MessageKey>(() => TAB_LABEL_KEYS[props.tab]);
+const hasActiveWrongWords = computed<boolean>(() =>
+  Object.values(storage.wrongBook.value.entries).some((entry) => entry.status === 'active'),
+);
 
 const activeQuestionKey = computed<string>(() => {
   const s = engine.session.value;
@@ -343,6 +361,51 @@ function onStartRetryRound(): void {
   engine.startRetryRound();
 }
 
+function onStartPracticeWords(words: string[]): void {
+  if (words.length === 0) {
+    return;
+  }
+  expansionCacheByEngine.delete(engineCacheKey);
+  if (props.tab !== 'start') {
+    emit('tab-change', 'start');
+  }
+  void engine.startReviewRound(words);
+}
+
+function onPracticeWrongBookFromSummary(): void {
+  const words = selectPracticeWords(
+    storage.wrongBook.value.entries,
+    storage.prefs.value.roundSize,
+  );
+  onStartPracticeWords(words);
+}
+
+function onMarkMastered(word: string): void {
+  storage.markMastered(word);
+}
+
+function onRestoreActive(word: string): void {
+  storage.restoreActive(word);
+}
+
+function onDeleteWrongWord(word: string): void {
+  storage.deleteWrongWord(word);
+}
+
+function onClearMasteredWrongWords(): QuizClearResult {
+  return storage.clearMasteredWrongWords();
+}
+
+function onClearHistory(): QuizClearResult {
+  return storage.clearHistory();
+}
+
+function onClearAllData(): QuizClearResult {
+  expansionCacheByEngine.delete(engineCacheKey);
+  engine.abandon();
+  return storage.clearAllData();
+}
+
 function onResume(): void {
   void engine.resume();
 }
@@ -386,6 +449,14 @@ function onOpenWord(word: string): void {
   const p = engine.progress.value;
   const index = p.index + 1;
   const total = Math.max(p.total, p.loaded, index);
-  emit('open-word', {word, index, total});
+  emit('open-word', {word, tab: 'start', index, total});
+}
+
+function onOpenWordFromSummary(word: string): void {
+  emit('open-word', {word, tab: 'start'});
+}
+
+function onOpenWordFromWrongBook(word: string): void {
+  emit('open-word', {word, tab: 'wrongbook'});
 }
 </script>

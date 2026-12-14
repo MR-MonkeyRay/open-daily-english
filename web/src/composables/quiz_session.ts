@@ -149,6 +149,7 @@ export interface QuizSessionController {
   readonly notice: ComputedRef<QuizSessionNotice | null>;
   readonly error: ComputedRef<QuizSessionError | null>;
   readonly lastSummary: ComputedRef<QuizSessionSummary | null>;
+  readonly lastWrongQuestions: ComputedRef<readonly QuizSessionQuestion[]>;
   readonly canRetryWrong: ComputedRef<boolean>;
   readonly isPrefetching: ComputedRef<boolean>;
 
@@ -1260,6 +1261,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     notice: computed(() => noticeState.value),
     error: computed(() => errorState.value),
     lastSummary: computed(() => lastSummaryState.value),
+    lastWrongQuestions: computed(() => lastWrongQuestionsState.value),
     canRetryWrong: computed(() => lastWrongQuestionsState.value.length > 0),
     isPrefetching: computed(() => isPrefetchingState.value),
     startRandomRound,
