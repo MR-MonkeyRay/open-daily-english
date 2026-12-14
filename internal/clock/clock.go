@@ -72,7 +72,8 @@ func SecondsUntilNextMidnight(now time.Time) int {
 		_, offset := at.Zone()
 		next := tomorrow.Add(-time.Duration(offset) * time.Second)
 		_, end := at.ZoneBounds()
-		if end.IsZero() || next.Before(end) {
+		// Extrapolated zone bounds can end at or before at on a leap year's last day.
+		if end.IsZero() || !end.After(at) || next.Before(end) {
 			return max(1, int(next.Sub(now).Seconds()))
 		}
 		ey, em, ed := end.Date()

@@ -107,6 +107,7 @@ func TestDateChangesAtMidnightTransitions(t *testing.T) {
 		{"midnight repeated, first occurrence already passed", "America/Havana", "2024-11-03T04:30:00Z", 24*3600 + 30*60},
 		{"whole date skipped", "Pacific/Apia", "2011-12-30T09:30:00Z", 30 * 60},
 		{"clock crosses into previous date", "Antarctica/Casey", "2010-03-04T14:30:00Z", 30 * 60},
+		{"non-advancing zone bound", "Europe/London", "2040-12-31T12:00:00Z", 43200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			loc, err := time.LoadLocation(tc.timezone)
