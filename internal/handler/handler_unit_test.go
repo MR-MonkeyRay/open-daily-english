@@ -633,6 +633,33 @@ func TestRateLimitMiddlewareUsesTrustedClientIPs(t *testing.T) {
 	})
 }
 
+func TestRateLimitResetAfterLastToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clk := fakeClock{now: time.Now(), tz: "UTC"}
+		mux := handler.New(newMemStore(), memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			RateLimitEnabled: true, RateLimitRPS: 0.5, RateLimitBurst: 1,
+		}).Routes()
+		for _, tc := range []struct {
+			wait   time.Duration
+			status int
+			reset  string
+			retry  string
+		}{
+			{0, http.StatusOK, "2", ""},
+			{500 * time.Millisecond, http.StatusTooManyRequests, "2", "2"},
+			{time.Second, http.StatusTooManyRequests, "1", "1"},
+			{500 * time.Millisecond, http.StatusOK, "2", ""},
+		} {
+			time.Sleep(tc.wait)
+			rec := get(mux, "/api/v1/meta")
+			h := rec.Header()
+			if rec.Code != tc.status || h.Get("RateLimit-Remaining") != "0" || h.Get("RateLimit-Reset") != tc.reset || h.Get("Retry-After") != tc.retry {
+				t.Errorf("after %v: got %d, %v; want %d, remaining 0, reset %q, retry %q", tc.wait, rec.Code, h, tc.status, tc.reset, tc.retry)
+			}
+		}
+	})
+}
+
 func TestRateLimitMiddlewareRejectsNewClientsAtCapacity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		clk := fakeClock{now: time.Now(), tz: "Asia/Shanghai"}

@@ -188,6 +188,20 @@ func TestNewIPLimiterDefaults(t *testing.T) {
 	}
 }
 
+func TestIPLimiterResetAccountsForPartialRefill(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lim := newIPLimiter(0.25, 2)
+		const client = "198.51.100.1"
+		if ok, remaining, reset := lim.allow(client); !ok || remaining != 1 || reset != 1 {
+			t.Fatalf("first request = (%v, %d, %d), want (true, 1, 1)", ok, remaining, reset)
+		}
+		time.Sleep(1500 * time.Millisecond)
+		if ok, remaining, reset := lim.allow(client); !ok || remaining != 0 || reset != 3 {
+			t.Errorf("after partial refill = (%v, %d, %d), want (true, 0, 3)", ok, remaining, reset)
+		}
+	})
+}
+
 func TestIPLimiterBucketsIPv6By64(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		lim := newIPLimiter(1, 1)

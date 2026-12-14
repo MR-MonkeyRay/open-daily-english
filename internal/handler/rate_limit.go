@@ -122,6 +122,7 @@ func (l *ipLimiter) allow(ip string) (bool, int, int) {
 	defer l.mu.Unlock()
 
 	now := time.Now()
+	var st *bucketState
 	elem, exists := l.clients[ip]
 	if !exists {
 		if len(l.clients) == maxLimiterClients {
@@ -134,20 +135,25 @@ func (l *ipLimiter) allow(ip string) (bool, int, int) {
 			delete(l.clients, st.ip)
 			l.recent.Remove(oldest)
 		}
-		st := &bucketState{ip: ip, tokens: float64(l.burst - 1), last: now}
+		st = &bucketState{ip: ip, tokens: float64(l.burst)}
 		l.clients[ip] = l.recent.PushFront(st)
-		return true, l.burst - 1, 1
+	} else {
+		st = elem.Value.(*bucketState)
+		l.recent.MoveToFront(elem)
+		elapsed := now.Sub(st.last).Seconds()
+		st.tokens = math.Min(float64(l.burst), st.tokens+elapsed*l.rps)
 	}
-
-	st := elem.Value.(*bucketState)
-	l.recent.MoveToFront(elem)
-	elapsed := now.Sub(st.last).Seconds()
 	st.last = now
-	st.tokens = math.Min(float64(l.burst), st.tokens+elapsed*l.rps)
-	if st.tokens >= 1.0 {
-		st.tokens -= 1.0
-		return true, int(st.tokens), 1
+	allowed := st.tokens >= 1
+	if allowed {
+		st.tokens--
 	}
-	needed := (1.0 - st.tokens) / l.rps
-	return false, 0, int(math.Ceil(needed))
+	if missing := 1 - st.tokens; missing > l.rps {
+		seconds := math.Ceil(missing / l.rps)
+		if seconds >= math.MaxInt {
+			return allowed, 0, math.MaxInt
+		}
+		return allowed, 0, int(seconds)
+	}
+	return allowed, int(st.tokens), 1
 }

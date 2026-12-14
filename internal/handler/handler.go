@@ -792,10 +792,10 @@ func (a *API) serveRequest(w http.ResponseWriter, r *http.Request, clientIP stri
 	}
 
 	if a.limiter != nil && !rateLimitExempt(r.URL.Path) {
-		ok, rem, retryAfter := a.limiter.allow(clientIP)
+		ok, rem, resetSeconds := a.limiter.allow(clientIP)
 		w.Header().Set("RateLimit-Limit", strconv.Itoa(a.limiter.burst))
 		w.Header().Set("RateLimit-Remaining", strconv.Itoa(rem))
-		reset := strconv.Itoa(max(retryAfter, 1))
+		reset := strconv.Itoa(resetSeconds)
 		w.Header().Set("RateLimit-Reset", reset)
 		if !ok {
 			w.Header().Set("Retry-After", reset)
