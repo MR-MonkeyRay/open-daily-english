@@ -4,15 +4,53 @@ package quiz
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"iter"
 	"math/rand/v2"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 )
 
-const shortLabelRunes = 32 // Long labels remain eligible when no short sense is available.
+const (
+	shortLabelRunes = 32
+	shortLabelItems = 5 // 90th percentile in the 1,200-question sample.
+)
+
+// Require an English base even in parenthetical notes; 最高级会议 is lexical.
+var inflectionReference = regexp.MustCompile(`[a-zA-Z]\s*的?\s*(?:名词|动词|形容词|副词)?(?:过去式|过去时|过去分词|现在分词|现在时|现在式|复数|单数|第三人称|比较级|最高级|变形)`)
+
+// inflectionNotes reports whether zh mentions an inflection note such as
+// "drink的过去式" and whether every gloss item is one. Format matching uses the
+// first; choosing a sense uses the second, because "火炉, 窑；stave的过去式和
+// 过去分词" still gives the common meaning of stove.
+func inflectionNotes(zh string) (mentions, only bool) {
+	// Avoid normalizing long, entirely Chinese definitions.
+	if !strings.ContainsFunc(zh, func(r rune) bool { return 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' }) {
+		return false, false
+	}
+	only = true
+	for item := range strings.FieldsFuncSeq(norm.NFKC.String(zh), isGlossSeparator) {
+		if strings.TrimSpace(item) == "" {
+			continue
+		}
+		if inflectionReference.MatchString(item) {
+			mentions = true
+		} else {
+			only = false
+		}
+	}
+	return mentions, mentions && only
+}
+
+func referencesInflection(zh string) bool {
+	mentions, _ := inflectionNotes(zh)
+	return mentions
+}
 
 // Candidate pairs a hydrated distractor with its tier from the captured snapshot.
 type Candidate struct {
@@ -55,19 +93,16 @@ func AssembleQuestion(prompt lexicon.Word, diff int, candidates []Candidate, see
 	var labels [4][]glossItem
 	n := 1
 candidatesLoop:
-	for _, candidate := range candidates {
-		word := candidate.Word
-		if candidate.Diff != diff || slices.ContainsFunc(q.Options[:n], func(o Option) bool { return o.ID == word.ID }) {
+	for candidate := range rankedDistractors(candidates, answer, answerItems) {
+		word := candidate.word
+		if slices.ContainsFunc(q.Options[:n], func(o Option) bool { return o.ID == word.ID }) {
 			continue
 		}
 		key := headwordKey(word.Word)
 		if slices.Contains(keys[:n], key) {
 			continue
 		}
-		index, glosses := selectLabel(word.Senses, answer.LabelPOS)
-		if index < 0 {
-			continue
-		}
+		index, glosses := candidate.index, candidate.glosses
 		items := glosses[index]
 		// A displayed label can translate another sense of the English prompt.
 		if glossConflict(items, promptItems) || slices.ContainsFunc(labels[1:n], func(previous []glossItem) bool {
@@ -82,7 +117,7 @@ candidatesLoop:
 				continue candidatesLoop
 			}
 		}
-		q.Options[n] = makeOption(word, diff, index)
+		q.Options[n] = makeOption(*word, diff, index)
 		keys[n], labels[n] = key, items
 		n++
 		if n == len(q.Options) {
@@ -91,6 +126,67 @@ candidatesLoop:
 		}
 	}
 	return Question{}, SkipNotEnoughDistractors
+}
+
+type distractor struct {
+	word    *lexicon.Word
+	index   int
+	glosses [][]glossItem
+	penalty int
+}
+
+// The sampler matches any sense, not necessarily the displayed one. Try
+// matching labels first, keeping sampler order within each rank. Defer rather
+// than discard weaker options so rare parts of speech can still fill a quiz.
+func rankedDistractors(candidates []Candidate, answer Option, answerItems []glossItem) iter.Seq[distractor] {
+	return func(yield func(distractor) bool) {
+		compact := compactLabel(answer.Label, answerItems)
+		reference := referencesInflection(answer.Label)
+		firstMatch := true
+		var deferred []distractor
+		for i := range candidates {
+			word := &candidates[i].Word
+			if candidates[i].Diff != answer.Diff || word.ID == answer.ID {
+				continue
+			}
+			index, glosses := selectLabel(word.Senses, answer.LabelPOS)
+			if index < 0 {
+				continue
+			}
+			label := word.Senses[index]
+			d := distractor{word: word, index: index, glosses: glosses}
+			if label.POS != answer.LabelPOS {
+				d.penalty += 4
+			}
+			// Leave the first POS match format-neutral. Otherwise a lone
+			// long list or conjugation note can give away the answer.
+			if firstMatch && label.POS == answer.LabelPOS {
+				firstMatch = false
+			} else {
+				if reference != referencesInflection(label.ZH) {
+					d.penalty += 2
+				}
+				if compact != compactLabel(label.ZH, glosses[index]) {
+					d.penalty++
+				}
+			}
+			if d.penalty != 0 {
+				deferred = append(deferred, d)
+			} else if !yield(d) {
+				return
+			}
+		}
+		slices.SortStableFunc(deferred, func(a, b distractor) int { return a.penalty - b.penalty })
+		for _, d := range deferred {
+			if !yield(d) {
+				return
+			}
+		}
+	}
+}
+
+func compactLabel(zh string, items []glossItem) bool {
+	return len(items) <= shortLabelItems && utf8.RuneCountInString(zh) <= shortLabelRunes
 }
 
 func uniqueItems(glosses [][]glossItem) []glossItem {
@@ -107,9 +203,9 @@ func uniqueItems(glosses [][]glossItem) []glossItem {
 	return items
 }
 
-// selectLabel prefers matching POS (when supplied), then labels within the
-// length cap, then bilingual senses. Ties keep the earliest usable sense in
-// the original order. A usable label must have nonempty comparison items.
+// selectLabel prefers senses that are not only inflection notes, then matching
+// POS (when supplied), then short labels, then bilingual senses. Ties keep
+// the earliest usable sense with nonempty comparison items.
 func selectLabel(senses []lexicon.Sense, pos string) (int, [][]glossItem) {
 	best, bestRank := -1, -1
 	glosses := make([][]glossItem, len(senses))
@@ -119,6 +215,9 @@ func selectLabel(senses []lexicon.Sense, pos string) (int, [][]glossItem) {
 			continue
 		}
 		rank := 0
+		if _, only := inflectionNotes(sense.ZH); !only {
+			rank += 8
+		}
 		if pos != "" && sense.POS == pos {
 			rank += 4
 		}
