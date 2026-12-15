@@ -1949,5 +1949,37 @@
       "C1",
       "octanove"
     ]
-  }
+  },
+  "tatoeba_proverbs": [
+    {
+      "attribution": "Tatoeba #2 (Ada) & #25 (Mei) · CC BY 2.0 FR",
+      "author": "Proverb",
+      "category": "proverb",
+      "en": "The wind passes; the bridge remains.",
+      "key_zh": false,
+      "license": "CC-BY-2.0-FR",
+      "source": "tatoeba_proverb",
+      "zh": "风过桥留。"
+    },
+    {
+      "attribution": "Tatoeba #9 & #30 · CC BY 2.0 FR",
+      "author": "Proverb",
+      "category": "proverb",
+      "en": "A quiet night reveals a dragon's breath.",
+      "key_zh": false,
+      "license": "CC-BY-2.0-FR",
+      "source": "tatoeba_proverb",
+      "zh": "静夜闻龙息。"
+    },
+    {
+      "attribution": "Tatoeba #12 & #25 (Mei) · CC BY 2.0 FR",
+      "author": "Proverb",
+      "category": "proverb",
+      "en": "The wind passes; the bridge remains.",
+      "key_zh": false,
+      "license": "CC-BY-2.0-FR",
+      "source": "tatoeba_proverb",
+      "zh": "风过桥留。"
+    }
+  ]
 }

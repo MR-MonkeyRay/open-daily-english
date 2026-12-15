@@ -50,6 +50,12 @@ func TestParserGoldens(t *testing.T) {
 			case "cedict_limited":
 				params := unmarshalGolden[limited](t, expected)
 				compareGolden(t, params.Records, quoteRows(t, ParseCEDICTQuotes(fixture("cedict.txt.gz"), &params.MaxRows)))
+			case "tatoeba_proverbs":
+				simp := tatoebaSimplifier(t)
+				for _, suffix := range []string{".tsv", ".tsv.bz2"} {
+					paths := tatoebaFixtures(suffix)
+					compareGolden(t, expected, quoteRows(t, ParseTatoebaProverbs(paths, simp)))
+				}
 			case "cefr_map", "cefrj_only", "octanove_only":
 				cefrj, octanove := fixture("cefrj.csv"), fixture("octanove_c1c2.csv")
 				switch key {
