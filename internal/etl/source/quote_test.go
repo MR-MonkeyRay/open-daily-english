@@ -63,6 +63,8 @@ func TestQuoteProfanity(t *testing.T) {
 		"Don't shit where you eat.", "to bitch endlessly", "FUCKING hell", "piss off", "a whore",
 		"sexual", "sexually", "actual sex", "Sex-crazy!", "prostitute", "prostitution", "brothel", "brothels",
 		"obscene", "lust", "lusts", "lustful", "lusting",
+		"to talk bullshit", "horseshit", "motherfucker", "arsehole", "a whorehouse", "whoring",
+		"he lusted after power", "to gaze lustfully", "to hurl obscenities", "obscenity", "obscenely rich",
 	} {
 		if !quoteProfaneEN.MatchString(s) {
 			t.Errorf("%q was not flagged", s)
@@ -70,7 +72,7 @@ func TestQuoteProfanity(t *testing.T) {
 	}
 	for _, s := range []string{
 		"Every cock crows on its own dunghill.", "An ass in a lion's skin.", "Dickens", "bastion", "passing",
-		"the fairer sex", "lustrous", "licentious",
+		"the fairer sex", "lustrous", "licentious", "luster", "lusty", "wanderlust", "shiitake", "Scunthorpe",
 	} {
 		if quoteProfaneEN.MatchString(s) {
 			t.Errorf("%q was flagged", s)

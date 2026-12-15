@@ -18,7 +18,7 @@ import (
 
 // Revision identifies the merge rules in the import fingerprint.
 // Bump it whenever the rules change, including spelling and stopword lists.
-const Revision = "4"
+const Revision = "5"
 
 // Bump Revision whenever the blocklist changes.
 var blockedZH = map[string]bool{
@@ -73,7 +73,7 @@ func Merge(sources ...Source) corpus.Quotes {
 				}
 				// Variant spellings of one idiom or proverb (温故知新 and
 				// 温故而知新) share a gloss and most of their characters.
-				han := hanSet(q.ZH)
+				han := hanSet(zh)
 				keptZH := variantMatch(variants[en], han, 50)
 				// Longer sayings can have entirely different translations.
 				compareZH := q.Category != corpus.CategoryIdiom && len(han) >= 4

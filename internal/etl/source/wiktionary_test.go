@@ -122,7 +122,16 @@ func TestWiktionarySemicolonsAndLiterals(t *testing.T) {
 		{"甲，乙", "ready?; Take care", "Ready? Take care."},
 		{"甲，乙", "go now.; Be quick", "Go now. Be quick."},
 		{"甲，乙", "first; USA", "First; USA."},
-		{"甲，乙", "first; A second", "First; A second."},
+		{"甲，乙", "first; A second", "First. A second."},
+		{"甲，乙", "Go now!; I will follow.", "Go now! I will follow."},
+		{"甲，乙", `He said, "Listen!"; Then act`, `He said, "Listen!" Then act.`},
+		{"甲，乙", "Wait…; Then act", "Wait… Then act."},
+		// A lowercase rendering cannot continue a finished sentence.
+		{"甲，乙", "Every cloud has a silver lining. / Alt; sunshine follows rain.", "Every cloud has a silver lining."},
+		// Only a top-level slash separates renderings.
+		{"甲", "Even a wise person (scholar / sage) makes mistakes.", "Even a wise person (scholar / sage) makes mistakes."},
+		{"甲", "“yes / no” is not enough", "“Yes / no” is not enough."},
+		{"甲", "first (a / b...)", ""},
 		{"甲", "Every cloud has a silver lining. / A setback may turn out to be a blessing in disguise.", "Every cloud has a silver lining."},
 		{"甲，乙", "first / other / more; second / another", "First; second."},
 		{"甲", "either/or", "Either/or."},

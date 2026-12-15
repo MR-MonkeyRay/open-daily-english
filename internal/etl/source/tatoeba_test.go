@@ -302,6 +302,10 @@ func TestTidyChinese(t *testing.T) {
 		{"甲,乙,丙,丁", "甲，乙，丙，丁"},
 		{"我叫 Tom , 你呢 ？", "我叫 Tom , 你呢？"},
 		{"1,000 元", "1,000 元"},
+		{"真的吗?!", "真的吗？！"},
+		{"太棒了!!", "太棒了！！"},
+		{"他说：“人无完人.”", "他说：“人无完人。”"},
+		{"爱情就像麻疹───一生总要经历一次。", "爱情就像麻疹——一生总要经历一次。"},
 	} {
 		if got := tidyChinese(tc.in); got != tc.want {
 			t.Errorf("tidyChinese(%q) = %q, want %q", tc.in, got, tc.want)

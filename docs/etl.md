@@ -183,9 +183,9 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | :--- | :--- | :--- | ---: | :--- |
 | 内置种子（`wikiquote`、`public_domain`、`curated`） | `quote`、`proverb` | `CC-BY-SA-4.0` 或 `CC0-1.0` | 12 | 沿用种子中的双语文本与逐条署名。 |
 | [《论语》](../internal/etl/source/analects.go)（`classics`） | `quote` | `MIT` | 215 | 按[对齐表](../internal/etl/source/analects_align.json)配对 chinese-poetry 中文原文（MIT）与 James Legge 英译（公有领域，Standard Ebooks 版本贡献为 CC0）。只取中英说话人一致的单人语录，去掉引语前缀与外层引号。 |
-| [Tatoeba](../internal/etl/source/tatoeba.go)（`tatoeba_proverb`） | `proverb` | `CC-BY-2.0-FR` | 184 | 用 5 份分语言导出文件关联带谚语或俗语标签的英文句子及中文译文。排除影响句对的维护标签和仅讨论谚语的句子，优先选无需繁转简的译文。选定后规范汉字后的半角标点，将「──」改为「——」，保留小数点和英文缩写。 |
+| [Tatoeba](../internal/etl/source/tatoeba.go)（`tatoeba_proverb`） | `proverb` | `CC-BY-2.0-FR` | 184 | 用 5 份分语言导出文件关联带谚语或俗语标签的英文句子及中文译文。排除影响句对的维护标签和仅讨论谚语的句子，优先选无需繁转简的译文。选定后规范汉字后的半角标点（包括引号前的句点和连用的「?!」），将两个以上连续的「─」改为「——」，保留小数点和英文缩写。 |
 | [CC-CEDICT](../internal/etl/source/cedict.go)（`cc_cedict`） | `idiom`、`proverb` | `CC-BY-SA-4.0` | 5,994 | 带 `proverb` 或 `saying` 标签的词条归入谚语。仅标为 `idiom` 时，简体词头超过 4 个汉字（不计标点）也归入谚语，如「一山不容二虎」；其余归入成语。无上述标签但含全角逗号且长度至少 7 个码点的词头也算谚语。英文优先用引申义，跳过交叉引用和用法说明。 |
-| [Wiktionary](../internal/etl/source/wiktionary.go)（`wiktionary`） | `proverb` | `CC-BY-SA-4.0` | 573 | 限 `lang_code=zh`、`pos=proverb` 且词条或义项属于 `Mandarin proverbs`。优先取规范简体形式，英文排除异体引用、冒犯性义项、用法说明和含括号省略补文的片段。以 ` / ` 分隔的译法只取第一种。拼接两段译文时，若第二段以英文大写字母接小写字母开头，则另起一句，否则用分号连接。 |
+| [Wiktionary](../internal/etl/source/wiktionary.go)（`wiktionary`） | `proverb` | `CC-BY-SA-4.0` | 573 | 限 `lang_code=zh`、`pos=proverb` 且词条或义项属于 `Mandarin proverbs`。优先取规范简体形式，英文排除异体引用、冒犯性义项、用法说明和含括号省略补文的片段。括号和引号之外以 ` / ` 分隔的译法只取第一种。拼接两段译文时，若第二段以大写字母接小写字母或以单独的 `A`、`I` 开头，则另起一句；若第一段已以句末标点结束而第二段小写开头，只取第一段；否则用分号连接。 |
 
 - **繁转简**：Tatoeba 译文和缺少可用简体形式的 Wiktionary 词头，只有检测到繁体标记才逐字转换。映射表来自 CC-CEDICT 等长繁简词头对；最常见对应字占比低于 95% 的字视为歧义字，转换时遇到就跳过该候选。
 - **粗俗用语过滤**：[中英文词表](../internal/etl/source/quote.go)用于 Tatoeba、CC-CEDICT 和 Wiktionary，涵盖脏话、排泄物及性相关粗俗用语。中文命中即跳过整条；英文按完整单词或短语匹配，命中时 Tatoeba 跳过整对句子，两个词典仅剔除相应译文片段。单独的 `sex` 和 `lustrous` 不命中。

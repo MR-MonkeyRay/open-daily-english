@@ -315,12 +315,27 @@ func TestMergeVariants(t *testing.T) {
 			idiom("温故而知新", "To review the old and know the new."),
 			idiom("新故知温", "to review the old and know the new"),
 			other, friends,
-			// An English-keyed proverb is checked the same way.
-			corpus.Quote{ZH: "目空一切。", EN: "Arrogant!", Category: corpus.CategoryProverb},
+			// An English-keyed proverb with a different Chinese key is
+			// checked the same way.
+			corpus.Quote{ZH: "目空一切啊。", EN: "Arrogant!", Category: corpus.CategoryProverb},
 			distant),
 	), first, arrogant, other, friends, distant)
 	const want = `dropped_zh=温故而知新 kept_zh=温故知新 en_key="to review the old and know the new"`
 	if !strings.Contains(logs.String(), "level=DEBUG") || !strings.Contains(logs.String(), want) {
 		t.Errorf("expected debug log with %q, got %q", want, logs.String())
 	}
+	if summary := "second: kept=3 dropped(empty=0 blocked=0 zh=0 variant=3 en=0 near=0)"; !strings.Contains(logs.String(), summary) {
+		t.Errorf("expected summary %q, got %q", summary, logs.String())
+	}
+}
+
+func TestMergeVariantThreshold(t *testing.T) {
+	idiom := func(zh string) corpus.Quote {
+		return corpus.Quote{ZH: zh, EN: "same gloss", KeyZH: true, Category: corpus.CategoryIdiom}
+	}
+	// An English-keyed record claims the gloss for later Chinese-keyed ones.
+	english := corpus.Quote{ZH: "甲乙丙。", EN: "Same gloss!", Category: corpus.CategoryProverb}
+	half := idiom("甲乙丁")   // 2 shared of 4 combined: exactly half, a variant.
+	below := idiom("甲乙戊己") // 2 shared of 5 combined: kept.
+	checkQuotes(t, quotemerge.Merge(source("first", english), source("second", half, below)), english, below)
 }

@@ -14,7 +14,7 @@ import (
 
 // QuoteRulesRevision is part of the import fingerprint. Bump it whenever
 // a quote parser's filtering or selection rules change.
-const QuoteRulesRevision = "2"
+const QuoteRulesRevision = "3"
 
 // Usage notes describe the expression rather than translate it.
 var quoteUsage = regexp.MustCompile(`(?i)^(used (to|for|as|when|in|of|by)|describes?|describing|refers? to|referring to|said (of|to|about|when|by)|this (phrase|idiom|saying|proverb|expression)|many translations|often used|usually used)\b`)
@@ -23,23 +23,33 @@ var quoteUsage = regexp.MustCompile(`(?i)^(used (to|for|as|when|in|of|by)|descri
 // clause, so another gloss may still win; profane Chinese drops the record.
 // "cock" and "ass" are left out: roosters and donkeys appear in proverbs.
 var (
-	quoteProfaneEN = regexp.MustCompile(`(?i)\b(fuck\w*|shit\w*|cunts?|bitch\w*|assholes?|whores?|sluts?|piss(es|ed|ing)?|` +
-		`sexual(ly)?|actual sex|sex-crazy|prostitut\w*|brothels?|obscene|lust(s|ful|ing)?)\b`)
+	quoteProfaneEN = regexp.MustCompile(`(?i)\b((mother)?fuck\w*|(bull|horse)?shit\w*|cunts?|bitch\w*|a(ss|rse)holes?|` +
+		`whor(es?|ed|ing|ehouses?)|sluts?|piss(es|ed|ing)?|sexual(ly)?|actual sex|sex-crazy|prostitut\w*|brothels?|` +
+		`obscen(e|ely|ity|ities)|lust(s|ed|ing|ful|fully)?)\b`)
 	quoteProfaneZH = regexp.MustCompile(`[屄屌肏屎尿屁婊嫖娼]|他妈的|操你|茅坑|茅房`)
 )
 
+var boxDashes = regexp.MustCompile(`─{2,}`)
+
 // chinesePunctuation leaves Latin abbreviations and decimal points intact.
 func chinesePunctuation(s string) string {
-	runes := []rune(strings.ReplaceAll(s, "──", "——"))
+	runes := []rune(boxDashes.ReplaceAllString(s, "——"))
 	for i, r := range runes {
-		if i == 0 || !unicode.Is(unicode.Han, runes[i-1]) {
+		if i == 0 {
+			continue
+		}
+		prev := runes[i-1]
+		// A run such as "?!" follows its first, already converted, mark.
+		markRun := (r == '?' || r == '!') && (prev == '？' || prev == '！')
+		if !unicode.Is(unicode.Han, prev) && !markRun {
 			continue
 		}
 		switch r {
 		case ';', ',', ':', '?', '!':
 			runes[i] = r + ('！' - '!')
 		case '.':
-			if i+1 == len(runes) || unicode.IsSpace(runes[i+1]) || unicode.Is(unicode.Han, runes[i+1]) {
+			if i+1 == len(runes) || unicode.IsSpace(runes[i+1]) || unicode.Is(unicode.Han, runes[i+1]) ||
+				strings.ContainsRune(`”’」』）》】"'`, runes[i+1]) {
 				runes[i] = '。'
 			}
 		}

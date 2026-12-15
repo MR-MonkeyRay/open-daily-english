@@ -236,7 +236,8 @@ func wiktionaryDialect(tag string) bool {
 var (
 	wiktionaryReference  = regexp.MustCompile(`(?i)^(short for|alternative form of|abbreviation of|see\s+(also|above|below)\b)`)
 	wiktionaryLiteral    = regexp.MustCompile(`(?i)^(lit\.|literally\b)\s*`)
-	wiktionarySentence   = regexp.MustCompile(`^[A-Z][a-z]`)
+	wiktionarySentence   = regexp.MustCompile(`^([A-Z][a-z]|[AI] )`)
+	wiktionaryEnd        = regexp.MustCompile(`([.!?]["'”’»)\]]*|…)$`)
 	wiktionaryCompletion = regexp.MustCompile(`\((\.\.\.|…)|(\.\.\.|…)\)`)
 )
 
@@ -266,14 +267,20 @@ func (e *wiktionaryEntry) english(chinese string) string {
 	return ""
 }
 
+// A capitalized second rendering starts a new sentence. A lowercase one
+// cannot follow a finished sentence, so the first rendering stands alone.
 func joinWiktionarySegments(first, second string) string {
-	if !wiktionarySentence.MatchString(second) {
-		return first + "; " + second
+	ended := wiktionaryEnd.MatchString(first)
+	switch {
+	case wiktionarySentence.MatchString(second):
+		if !ended {
+			first += "."
+		}
+		return first + " " + second
+	case ended:
+		return first
 	}
-	if !strings.HasSuffix(first, ".") && !strings.HasSuffix(first, "!") && !strings.HasSuffix(first, "?") {
-		first += "."
-	}
-	return first + " " + second
+	return first + "; " + second
 }
 
 // Senses marked like this are not fit for a daily quote.
@@ -303,11 +310,11 @@ func wiktionaryChineseClauses(chinese string) int {
 }
 
 func wiktionaryGlossSegments(gloss string) []string {
-	parts := wiktionarySplitSemicolons(gloss)
+	parts := wiktionarySplitTop(gloss, "; ")
 	var plain []string
 	var literal string
 	for _, part := range parts {
-		part, _, _ = strings.Cut(part, " / ")
+		part = wiktionarySplitTop(part, " / ")[0]
 		part = strings.TrimSpace(part)
 		label := wiktionaryLiteral.FindString(part)
 		part = strings.TrimSpace(strings.TrimPrefix(part, label))
@@ -328,9 +335,9 @@ func wiktionaryGlossSegments(gloss string) []string {
 	return plain
 }
 
-// Split only top-level semicolons: parenthetical notes and quoted text are
-// part of a translation, not separators between renderings.
-func wiktionarySplitSemicolons(s string) []string {
+// Split only at a top-level separator: parenthetical notes and quoted text
+// are part of a translation, not separators between renderings.
+func wiktionarySplitTop(s, sep string) []string {
 	var parts []string
 	start, depth := 0, 0
 	var quote rune
@@ -359,9 +366,9 @@ func wiktionarySplitSemicolons(s string) []string {
 			quote = r
 		case r == '\'' && (i == 0 || i+1 == len(s) || s[i-1] == ' '):
 			quote = r
-		case r == ';' && depth == 0 && i+1 < len(s) && s[i+1] == ' ':
+		case depth == 0 && strings.HasPrefix(s[i:], sep):
 			parts = append(parts, s[start:i])
-			start = i + 2
+			start = i + len(sep)
 		}
 	}
 	return append(parts, s[start:])
