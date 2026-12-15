@@ -49,12 +49,15 @@ type Example struct {
 	AudioURL    *string
 }
 
-// Quote is one daily quote. The publisher trims EN and ZH, skips a quote when
-// either is empty, keys it by normalize.SHA1Hex(EN), and stores an empty
-// Author as "Anonymous" and an empty Category as "wisdom".
+// Quote is one daily quote. The publisher trims EN and ZH and skips the quote
+// if either is empty. The default key is normalize.SHA1Hex(EN). With KeyZH,
+// the publisher skips empty QuoteZHKey results and uses
+// normalize.SHA1Hex("zh\x00" + normalize.QuoteZHKey(ZH)) instead. Author defaults
+// to "Anonymous" and Category to "wisdom". Updates preserve the quote's ID.
 type Quote struct {
 	EN          string
 	ZH          string
+	KeyZH       bool
 	Author      string
 	Category    string
 	Source      string

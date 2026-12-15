@@ -2361,6 +2361,50 @@
       }
     }
   ],
+  "quote_zh_key": [
+    {
+      "input": [
+        "数不胜数"
+      ],
+      "output": "数不胜数"
+    },
+    {
+      "input": [
+        " 「数　不，胜\t数！」 "
+      ],
+      "output": "数不胜数"
+    },
+    {
+      "input": [
+        "数不,胜数!"
+      ],
+      "output": "数不胜数"
+    },
+    {
+      "input": [
+        "不计其数"
+      ],
+      "output": "不计其数"
+    },
+    {
+      "input": [
+        "第１２章（Ａ）"
+      ],
+      "output": "第12章A"
+    },
+    {
+      "input": [
+        "第12章(A)"
+      ],
+      "output": "第12章A"
+    },
+    {
+      "input": [
+        "☆＋，。\n￥"
+      ],
+      "output": ""
+    }
+  ],
   "score_example_sentence": [
     {
       "input": [

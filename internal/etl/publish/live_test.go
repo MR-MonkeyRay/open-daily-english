@@ -270,6 +270,45 @@ func TestLiveIdempotentPublishAndLeastPrivilege(t *testing.T) {
 	liveWantInt(t, rw, 1, "SELECT COUNT(*) FROM daily_editions WHERE edition_date='2038-01-01'")
 }
 
+func TestLiveQuoteNaturalKeys(t *testing.T) {
+	rw := liveWriter(t)
+	words := []corpus.Word{liveWord("innumerable")}
+	legacy := liveQuote("innumerable")
+	first, second := legacy, legacy
+	first.KeyZH, first.ZH = true, "数不胜数！"
+	second.KeyZH, second.ZH = true, "不计其数"
+	empty := liveQuote("No Chinese key")
+	empty.KeyZH, empty.ZH = true, "， ☆ 。"
+	quotes := []corpus.Quote{first, second, legacy, empty}
+	if got := livePublish(t, rw, liveInput("seed", words, nil, quotes)); got.QuoteCount != 3 {
+		t.Fatalf("seed Publish = %+v, want three quotes and no empty Chinese key", got)
+	}
+
+	const byHash = "SELECT id FROM daily_quotes WHERE quote_hash = ?"
+	firstHash := normalize.SHA1Hex("zh\x00数不胜数")
+	secondHash := normalize.SHA1Hex("zh\x00不计其数")
+	legacyHash := normalize.SHA1Hex(legacy.EN)
+	firstID := liveInt(t, rw, byHash, firstHash)
+	secondID := liveInt(t, rw, byHash, secondHash)
+	legacyID := liveInt(t, rw, byHash, legacyHash)
+	if firstID == secondID || firstID == legacyID || secondID == legacyID {
+		t.Fatalf("quotes with the same gloss share IDs: %d, %d, %d", firstID, secondID, legacyID)
+	}
+
+	first.ZH, first.EN, first.Source = "「数不胜数!」", "countless — too many to count", "cc_cedict"
+	legacy.Source = "public_domain"
+	// A full publish also checks that pruning uses the same keys as insertion.
+	quotes = []corpus.Quote{first, second, legacy}
+	if got := livePublish(t, rw, liveInput("full", words, nil, quotes)); got.QuoteCount != 3 {
+		t.Fatalf("full Publish = %+v, want three quotes", got)
+	}
+	liveWantInt(t, rw, firstID, `SELECT id FROM daily_quotes
+		WHERE quote_hash=? AND zh_quote=? AND en_quote=? AND char_len=? AND source=?`,
+		firstHash, first.ZH, first.EN, len([]rune(first.EN)), first.Source)
+	liveWantInt(t, rw, secondID, byHash, secondHash)
+	liveWantInt(t, rw, legacyID, "SELECT id FROM daily_quotes WHERE quote_hash=? AND source=?", legacyHash, legacy.Source)
+}
+
 func TestLiveStagingPreservesAutoIncrement(t *testing.T) {
 	rw := liveWriter(t)
 	keep := liveWord("keep")

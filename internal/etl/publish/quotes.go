@@ -28,6 +28,14 @@ func upsertQuotes(ctx context.Context, conn *sql.Conn, quotes corpus.Quotes, wri
 		if en == "" || zh == "" {
 			continue
 		}
+		key := en
+		if quote.KeyZH {
+			canonical := normalize.QuoteZHKey(zh)
+			if canonical == "" {
+				continue
+			}
+			key = "zh\x00" + canonical
+		}
 		author, category := quote.Author, quote.Category
 		if author == "" {
 			author = "Anonymous"
@@ -35,7 +43,7 @@ func upsertQuotes(ctx context.Context, conn *sql.Conn, quotes corpus.Quotes, wri
 		if category == "" {
 			category = "wisdom"
 		}
-		hash := normalize.SHA1Hex(en)
+		hash := normalize.SHA1Hex(key)
 		params = append(params, []any{hash, en, zh, author, category, min(pystr.Len(en), 65535),
 			quote.Source, quote.Attribution, quote.License})
 		if written != nil {

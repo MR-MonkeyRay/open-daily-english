@@ -12,6 +12,14 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+func nfkc(text string) string {
+	normalized := norm.NFKC.String(text)
+	if strings.Contains(normalized, norm.GraphemeJoiner) {
+		return normalizeWithoutStreamLimit(text)
+	}
+	return normalized
+}
+
 type combiningRune struct {
 	r   rune
 	ccc uint8

@@ -125,7 +125,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | :--- | :--- | :--- |
 | `words` | `36` 词头 / `38` 词义 | 含 `word`, `ipa_uk`, `ipa_us`, `cefr`, `cefr_source`（`"curated"`）, `ngsl_tier`, `collins`, `oxford_3000`, `tags`（直接作为 `tag_csv` 写入，不重排）, `exchange`（有序词形映射）, `senses`（`[pos, zh_def, en_def, source]` 数组，按下标生成 `sort_order`）；`sw` 与 `word_len` 在发布写入时计算。 |
 | `examples` | `23` 条双语例句 | 自然键 `tatoeba_cc0:001`–`023`（`source="curated_cc0"`, `license="CC0-1.0"`）；发布时动态计算 `word_count`、质量评分并与当前暂存词表做词形对齐。 |
-| `quotes` | `12` 条双语名言 | 含 `en`, `zh`, `author`, `category`, `source`, `attribution`, `license`；发布时以 `SHA1Hex(en)` 生成 40 位自然键 `quote_hash`。 |
+| `quotes` | `12` 条双语名言 | 含 `en`, `zh`, `author`, `category`, `source`, `attribution`, `license`；内置种子沿用英文键 `quote_hash = SHA1Hex(en)`，中文原文作键的规则见第 6.3 节。 |
 
 ### 3.2 上游固定清单
 
@@ -167,11 +167,11 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 ## 5. 归一化与评分规则
 
-为保证跨语言迁移后自然键、词义切分与词例对齐 100% 确定性一致，`internal/etl/pystr` 与 `normalize`（当前 `RulesRevision = "2"`）遵循以下四项 Unicode 基线：
+为保证跨语言迁移后自然键、词义切分与词例对齐 100% 确定性一致，`internal/etl/pystr` 与 `normalize`（当前 `RulesRevision = "3"`）遵循以下四项 Unicode 基线：
 - **空白与分行**：去空白/切词识别完整 Unicode 空白及 ASCII 分隔符 `U+001C–U+001F`、`U+0085`、`U+2028`、`U+2029`；分行识别 `\r`、`\n`、`\r\n`、`\v`、`\f`、`U+001C–U+001E`、`U+0085`、`U+2028`、`U+2029`（**不含 `U+001F`**）。
 - **大小写与字符类**：`Lower`/`Upper` 执行完整 Unicode 映射（如 `İ → i\u0307`、希腊词尾 `ς`），而显式正则字符类 `[A-Za-z0-9]` 严格限定于 ASCII。
 - **码点计数与截断**：所有长度限制（`96`、`128`、`255`、`word_len`、`char_len`）均按 Unicode 码点（rune）计数，而非 UTF-8 字节数。
-- **NFKC 范围**：仅 `NormalizeText` 执行基于 Unicode 17.0 的 NFKC 归一化，且禁用 `x/text` 在长组合字符序列中自动插入 `U+034F` 的流安全截断行为。
+- **NFKC 范围**：`NormalizeText` 与 `QuoteZHKey` 均执行基于 Unicode 17.0 的 NFKC 归一化，且禁用 `x/text` 在长组合字符序列中自动插入 `U+034F` 的流安全截断行为。
 
 ### 5.1 词性（POS）位掩码与别名归一
 
@@ -194,7 +194,8 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 - **控制字符清理**：词头、标签、词形、Kaikki `ipa` 及内置种子的所有单行元数据（含种子音标与署名）调用 `StripControls`，直接移除全部 C0（含 `\t`/`\n`/`\r`）、DEL 与 C1（种子可选列清空后转为 `NULL`）。内置种子的多行释义、例句与名言调用 `StripMultilineControls`（保留 `\n` 与 `\t`，其余 C0/C1 分行控制符转 `\n`、`U+001F` 转空格并移除其余控制符）；上游多行释义与例句经 `NormalizeText` 将 `\t` 与连续空白折叠为空格，ECDICT `phonetic` 与 ManyThings `attribution` 再经 `NormalizeSingleLine` 将 `\n` 转为空格。该清理仅作用于当次读取的输入字段，未重写或因刊期保护保留的历史记录维持原样。
 - **`NormalizeTags`**：将 `tag_raw` 去空白转小写后按空白、`,`、`|` 切分去重，并入小写 `ngsl_tier`（若有），按码点升序排序后以 `,` 拼接并截断至 `128` 码点（空集返回 `NULL`）。
 - **`ParseECDICTExchange`**：按 `/` 切段，取首个 `:` 分割键值并去空白；忽略空键/空值，重复键原地更新值并保留首次插入顺序。
-- **`SHA1Hex`**：计算 `SHA-1(UTF-8(Lower(Strip(text))))`，输出 40 位小写十六进制（用于 `quote_hash`）；`SHA1Digest` 返回同一摘要的 20 字节原始表示，用于 ManyThings 例句去重。
+- **`QuoteZHKey`**：先执行 NFKC，再移除所有空白、Unicode 标点（`P*`）与符号（`S*`），保留汉字、字母和数字等。仅用于生成中文键，不改写展示文本（如 `「数不胜数！」` 与 `数不胜数` 的键相同）。
+- **`SHA1Hex`**：计算 `SHA-1(UTF-8(Lower(Strip(text))))`，输出 40 位小写十六进制。名言的 `quote_hash` 默认为 `SHA1Hex(en)`，指定 `KeyZH` 时为 `SHA1Hex("zh\x00" + QuoteZHKey(zh))`，用 `zh` 和一个 NUL 字节作为前缀区分两类键。`SHA1Digest` 返回同一摘要的 20 字节原始表示，用于 ManyThings 例句去重。
 
 ### 5.3 双语词义拆分（`SplitBilingualSenses`）
 
@@ -244,7 +245,9 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 1. **前次恢复与复制暂存（`RecoverSwap` → `createStaging`）**：先恢复残留 `_old` 表（见第 7.1 节）；随后单条 `DROP TABLE IF EXISTS` 清理全部 10 张 `_staging`/`_old` 表，按序对五张表执行 `CREATE TABLE <staging> LIKE <live>` 并 `INSERT INTO <staging> SELECT * FROM <live>`（**`full` 模式下 `word_senses_staging` 保持空表不复制**）。每张表复制后立即在不可取消上下文中 `COMMIT`（防止取消时大事务回滚卡死会话），并通过 `SHOW CREATE TABLE` 匹配 `\bAUTO_INCREMENT=([0-9]+)` 同步自增高水位，避免复用已删 ID。
 2. **词条与释义（`upsertWords`，每 `1,000` 条一事务）**：`word_len = min(码点数, 255)`；`cefr` 为 `NULL` 时强制清空 `cefr_source`；非空 `exchange` 按首次插入键序序列化为 `: ` / `, ` 分隔且直出非 ASCII 字符的 JSON（空则写 `NULL`）。`words` 冲突时 `ipa_uk`/`ipa_us`/`cefr`/`ngsl_tier`/`tag_csv`/`exchange_json` 以非 `NULL` 新值优先（`COALESCE(VALUES(col), col)`），`cefr_source` 在新 `cefr` 非 `NULL` 时同步更新，`collins` 与 `oxford_3000` 取 `GREATEST`，`pos_mask` 按位或；反查本批 `word_id` 后写入 `word_senses_staging`，`(word_id, pos, sort_order)` 冲突时非 `NULL` 释义覆盖且 `source` 恒更新为新值。
 3. **例句与词例对齐（`upsertExamples`，每 `1,000` 条一事务）**：首条合格例句触发扫描 `words_staging` 构建内存对齐表（`full` 仅索引本次写入或已有刊期引用的词条）——精确全小写词头优先绑定 ID，无全小写词头时仅唯一大小写变体可绑定 ID（2 个及以上变体置空防误配）；`exchange_json`（非法 JSON 忽略，但数组/`null` 等合法非对象 JSON 直接报错中止）中键属于 `{'p','d','i','3','r','t','s'}` 的字符串词形覆盖上游 `lemma_lookup`（同词形多词头声称时大 ID 胜出）。`examples` 按 `source_key` 冲突时全量覆盖非键列（缺失的 `source_ref_id`/`audio_url` 清为 `NULL`），随后先删除本批 `example_id` 的全部旧 `word_example_map_staging` 行，再批量写入新 `(word_id, example_id, rank_score)`。
-4. **名言（`upsertQuotes`，单事务一次提交）**：去空白后中英任一为空则跳过，`author` 缺省 `Anonymous`，`category` 缺省 `wisdom`，`char_len = min(英文码点数, 65535)`；`quote_hash` 冲突时更新 `zh_quote`, `author`, `category`, `attribution`, `license`，保留原 `en_quote`, `char_len`, `source`。
+4. **名言（`upsertQuotes`，单事务一次提交）**：去首尾空白后中英任一为空则跳过，`author` 缺省 `Anonymous`，`category` 缺省 `wisdom`，`char_len = min(英文码点数, 65535)`。
+   - 默认沿用英文键 `quote_hash = SHA1Hex(en)`。中文原文为准的名言指定 `KeyZH = true`，改用 `quote_hash = SHA1Hex("zh\x00" + QuoteZHKey(zh))`；若 `QuoteZHKey(zh)` 为空则跳过。同一英译可对应多条不同的中文成语。
+   - `quote_hash` 冲突时保留原 `id`，更新 `en_quote`, `zh_quote`, `author`, `category`, `char_len`, `source`, `attribution`, `license`。
 
 ### 6.4 `full` 模式缩减保护与裁剪
 

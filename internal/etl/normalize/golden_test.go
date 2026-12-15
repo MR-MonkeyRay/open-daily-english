@@ -51,6 +51,7 @@ func TestGolden(t *testing.T) {
 	handlers := map[string]runCase{
 		"strip_word":       unary(normalize.StripWord),
 		"normalize_text":   unary(normalize.NormalizeText),
+		"quote_zh_key":     unary(normalize.QuoteZHKey),
 		"canonicalize_pos": unary(normalize.CanonicalizePOS),
 		"compute_pos_mask": func(t *testing.T, a []json.RawMessage) any {
 			return normalize.ComputePOSMask(arg[[]string](t, a, 0))

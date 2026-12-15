@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS word_example_map (
 -- 5. Bilingual Daily Quotes & Proverbs Pool
 CREATE TABLE IF NOT EXISTS daily_quotes (
     id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    quote_hash  CHAR(40) NOT NULL COMMENT 'SHA-1 of normalized en_quote',
+    quote_hash  CHAR(40) NOT NULL COMMENT 'SHA1Hex(en_quote) or SHA1Hex("zh" + NUL + QuoteZHKey(zh_quote))',
     en_quote    TEXT NOT NULL,
     zh_quote    TEXT NOT NULL,
     author      VARCHAR(128) NOT NULL DEFAULT 'Anonymous',
