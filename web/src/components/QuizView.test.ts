@@ -1075,6 +1075,9 @@ describe('QuizView.vue', () => {
       });
       const listenBtn3 = wUnknown.find('.quiz-choice-pill[data-quiz-mode="listen-zh"]');
       expect((listenBtn3.element as HTMLButtonElement).disabled).toBe(false);
+      // Hidden on text-only modes to avoid visual noise; shown once Listening is selected.
+      expect(wUnknown.find('#quiz-listen-mode-hint').exists()).toBe(false);
+      await listenBtn3.trigger('click');
       expect(wUnknown.find('#quiz-listen-mode-hint').text()).toContain('可能无法播放');
       wUnknown.unmount();
       unknownVoices.controller.dispose();

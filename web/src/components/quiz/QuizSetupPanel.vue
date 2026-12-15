@@ -305,7 +305,11 @@ const listenModeHintText = computed<string>(() => {
   if (props.speechAvailability === 'no-english-voice') {
     return t('quiz.setup.listenNoVoice');
   }
-  if (props.speechAvailability === 'ready' && !props.speechVoicesKnown) {
+  if (
+    props.speechAvailability === 'ready' &&
+    !props.speechVoicesKnown &&
+    props.prefs.mode === 'listen-zh'
+  ) {
     return t('quiz.setup.listenVoicesUnknown');
   }
   return '';

@@ -2214,6 +2214,28 @@ describe('quiz_session', () => {
       expect(storage.getDeckCursor(5, 'zk')?.nextOffset).toBeNull();
       engineSmall.dispose();
     });
+
+    it('returns to setup with insufficient-pool when offset=0 has candidates but zero questions assemble', async () => {
+      const backend = createMemoryStorage();
+      const clock = makeClock();
+      const storage = createQuizStorage({storage: backend, now: clock.now});
+      storage.updatePrefs({diff: 2, tag: 'zk', roundSize: 10});
+
+      const fetchUnplayable = vi.fn<FetchQuizPageFn>(async () =>
+        makeRandomOk([], {offset: 0, next_offset: null, candidate_total: 2, skipped: 2}),
+      );
+      const engine = createQuizSession({storage, fetchPage: fetchUnplayable, now: clock.now});
+      await engine.startRandomRound();
+      expect(engine.phase.value).toBe('idle');
+      expect(engine.notice.value).toEqual({
+        code: 'insufficient-pool',
+        tag: 'zk',
+        candidateTotal: 2,
+      });
+      expect(storage.session.value).toBeNull();
+      expect(storage.getDeckCursor(2, 'zk')).toBeNull();
+      engine.dispose();
+    });
   });
 
   it('stops a stale tab when another tab prefetches more questions or advances the deck cursor', async () => {

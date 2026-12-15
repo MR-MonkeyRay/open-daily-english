@@ -74,6 +74,7 @@ export type QuizSessionPhase =
 export type QuizSessionNotice =
   | {code: 'deck-exhausted'; tag?: QuizExamTag; candidateTotal?: number; smallPool?: boolean}
   | {code: 'empty-tag-pool'; tag: QuizExamTag}
+  | {code: 'insufficient-pool'; tag?: QuizExamTag; candidateTotal: number}
   | {code: 'revision-changed'}
   | {code: 'revision-changed-mid-round'}
   | {code: 'session-changed-externally'}
@@ -819,6 +820,32 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       masteredWordsToSkip = new Set();
       skippedMasteredCount = 0;
       noticeState.value = {code: 'empty-tag-pool', tag: sessionNow.tag};
+      phaseState.value = 'idle';
+      return 'stop';
+    }
+
+    // Fresh deck scan (offset=0) where candidates exist but zero four-option questions can be assembled:
+    // return directly to setup instead of trapping the user in an empty summary reshuffle loop.
+    if (
+      req.offset === 0 &&
+      sessionNow.questions.length === 0 &&
+      result.data.questions.length === 0 &&
+      result.data.page.next_offset === null &&
+      result.data.page.candidate_total > 0
+    ) {
+      storage.saveDeckCursor(sessionNow.diff, null, sessionNow.tag ?? null);
+      storage.clearSession();
+      activeSession.value = null;
+      randomDeck = null;
+      roundCappedState.value = false;
+      consecutiveEmptyPages = 0;
+      masteredWordsToSkip = new Set();
+      skippedMasteredCount = 0;
+      noticeState.value = {
+        code: 'insufficient-pool',
+        ...(sessionNow.tag !== undefined ? {tag: sessionNow.tag} : {}),
+        candidateTotal: result.data.page.candidate_total,
+      };
       phaseState.value = 'idle';
       return 'stop';
     }
