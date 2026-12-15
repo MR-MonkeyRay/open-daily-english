@@ -22,6 +22,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/config"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/publish"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/source"
 )
@@ -35,6 +36,9 @@ const (
 	goldenS5English     = "the lanternfish glows quietly under dark ocean waves."
 	goldenS5Chinese     = "灯笼鱼在漆黑的海浪下安静地发光。"
 	goldenS5Attribution = "Updated ManyThings attribution"
+
+	// Pin S4 to the legacy seed quote that sorted first before upstream quotes.
+	goldenEditionQuote = "Fortune favors the prepared mind."
 )
 
 // TestPipelineDatabaseGoldens exercises the complete fixture parser -> pipeline
@@ -306,7 +310,8 @@ func goldenInsertEdition(t *testing.T, cfg config.Config) {
 	if err := conn.QueryRowContext(t.Context(), "SELECT id FROM words WHERE word = ?", goldenDropWord).Scan(&wordID); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.QueryRowContext(t.Context(), "SELECT id FROM daily_quotes ORDER BY quote_hash LIMIT 1").Scan(&quoteID); err != nil {
+	if err := conn.QueryRowContext(t.Context(), "SELECT id FROM daily_quotes WHERE quote_hash = ?",
+		normalize.SHA1Hex(goldenEditionQuote)).Scan(&quoteID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := conn.ExecContext(t.Context(),
@@ -513,7 +518,18 @@ func goldenRewriteManyThings(t *testing.T, path string, rewrite func([]byte) ([]
 
 func goldenCompareDatabase(t *testing.T, cfg config.Config, scenario string) {
 	t.Helper()
-	wantData, err := os.ReadFile(filepath.Join(goldenOutputDir, "db_"+scenario+".json"))
+	path := filepath.Join(goldenOutputDir, "db_"+scenario+".json")
+	_, conn := goldenDB(t, cfg)
+	got := make(map[string]any, len(goldenQueries))
+	for _, table := range goldenQueries {
+		got[table.name] = goldenDumpTable(t, conn, table.name, table.query)
+	}
+	if os.Getenv("ODE_UPDATE_GOLDEN") == "1" {
+		goldenWriteDatabase(t, path, got)
+		return
+	}
+
+	wantData, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,13 +539,26 @@ func goldenCompareDatabase(t *testing.T, cfg config.Config, scenario string) {
 	if err := decoder.Decode(&want); err != nil {
 		t.Fatal(err)
 	}
-	_, conn := goldenDB(t, cfg)
 	for _, table := range goldenQueries {
-		got := goldenDumpTable(t, conn, table.name, table.query)
-		if diff := cmp.Diff(want[table.name], got); diff != "" {
+		if diff := cmp.Diff(want[table.name], got[table.name]); diff != "" {
 			t.Errorf("%s (-Python +Go):\n%s", table.name, diff)
 		}
 	}
+}
+
+func goldenWriteDatabase(t *testing.T, path string, snapshot map[string]any) {
+	t.Helper()
+	var data bytes.Buffer
+	encoder := json.NewEncoder(&data)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(snapshot); err != nil {
+		t.Fatalf("encode %s: %v", path, err)
+	}
+	if err := os.WriteFile(path, data.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("updated %s", path)
 }
 
 // Match the columns and row order in the frozen database goldens. Comparing

@@ -26,6 +26,9 @@ const (
 	goldenEditionDay = "2035-01-01"
 	goldenPrunedWord = "lanternfish"
 	goldenPrunedLine = "The lanternfish glows quietly under dark ocean waves."
+
+	// Pin S4 to the legacy seed quote that sorted first before upstream quotes.
+	goldenEditionQuote = "Fortune favors the prepared mind."
 )
 
 // These are the JSON shapes from the Python fixture generators, kept local
@@ -157,6 +160,9 @@ func goldenExamples(rows []goldenExample) corpus.Examples {
 }
 
 func TestPublishDatabaseGoldens(t *testing.T) {
+	if os.Getenv("ODE_UPDATE_GOLDEN") == "1" {
+		t.Skip("ODE_UPDATE_GOLDEN is set; only TestPipelineDatabaseGoldens updates database snapshots")
+	}
 	for _, scenario := range []struct {
 		name, mode  string
 		base, prune bool
@@ -236,7 +242,8 @@ func insertGoldenEdition(t *testing.T, ctx context.Context, conn *sql.Conn) {
 	if err := conn.QueryRowContext(ctx, "SELECT id FROM words WHERE word = ?", goldenPrunedWord).Scan(&wordID); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.QueryRowContext(ctx, "SELECT id FROM daily_quotes ORDER BY quote_hash LIMIT 1").Scan(&quoteID); err != nil {
+	if err := conn.QueryRowContext(ctx, "SELECT id FROM daily_quotes WHERE quote_hash = ?",
+		normalize.SHA1Hex(goldenEditionQuote)).Scan(&quoteID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := conn.ExecContext(ctx,

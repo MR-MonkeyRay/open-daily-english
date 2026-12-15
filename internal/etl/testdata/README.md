@@ -36,3 +36,16 @@
 | `db_S5.json` | 重建 `S2` → 注入例句脏元数据（含非空 `audio_url`），改写夹具例句首字母小写、译文与第 3 列署名并新增 `fixturecomet` → 执行 `incremental`：验证 `source_key` 冲突保留 `examples.id`、全量覆盖非键列（`audio_url` 清回 `NULL`）并重算 `rank_score`（`98 → 90`）。 |
 
 快照按业务键排序并保留数据库分配的 ID；`exchange_json` 比较反序列化后的 JSON 结构；不记录时间戳与 `etl_fingerprint`，但校验 `etl_source_ts` 模式标记。
+
+如需重新生成 `db_S1.json` 至 `db_S5.json`，在仓库根目录执行以下命令（将 `<port>`、`<db>` 替换为**可丢弃的专用测试库**的端口与库名）：
+
+```sh
+ODE_UPDATE_GOLDEN=1 TEST_MYSQL_PORT=<port> TEST_MYSQL_DB=<db> go test -count=1 -p 1 -run '^TestPipelineDatabaseGoldens$' ./internal/etl/pipeline
+```
+
+仅 `pipeline` 测试写入快照；设置了 `ODE_UPDATE_GOLDEN` 时，`publish` 测试会跳过快照比对。核对快照差异后，取消设置该变量，串行重跑两组测试：
+
+```sh
+unset ODE_UPDATE_GOLDEN
+TEST_MYSQL_PORT=<port> TEST_MYSQL_DB=<db> go test -count=1 -p 1 -run '^Test(Pipeline|Publish)DatabaseGoldens$' ./internal/etl/pipeline ./internal/etl/publish
+```
