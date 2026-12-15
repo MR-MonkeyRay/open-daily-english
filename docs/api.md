@@ -142,7 +142,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 
 `GET /api/v1/daily`（支持 `.ext` 后缀与全部 8 种格式）
 
-- **当日惰性落库与不可变历史**：请求服务端今日且尚未落库时，以 `HMAC-SHA256(daily_secret_salt, "daily:" + date)` 结合近 365 天去重策略从 `is_daily_eligible = 1` 核心池（核心池为空时回退全库）确定性选出一词，并从名言池中选出一言（成语 `idiom` 不参与，库中只有成语时才回退全部名言），经 `INSERT IGNORE` 写入 `daily_editions`；一旦落库，后续词库扩容或更换盐值均不改变既有刊期。
+- **当日惰性落库与不可变历史**：请求服务端今日且尚未落库时，以 `HMAC-SHA256(daily_secret_salt, "daily:" + date)` 结合近 365 天去重策略从 `is_daily_eligible = 1` 核心池（核心池为空时回退全库）确定性选出一词，并搭配一条名言（`quote`）或谚语（`proverb`）。每日候选池排除成语（`idiom`），仅当库中只有成语时才回退到全库。选中的词条与名言 ID 经 `INSERT IGNORE` 写入 `daily_editions`，后续扩容或更换盐值不会改变已选 ID。
 - **历史查询（只读不补写）**：① 命中该日记录 → 原样返回（`immutable`）；② 无该日记录但存在更早刊期 → 回退至 `edition_date <= date` 的最近一期，写入 `meta.fallback_from_date`；③ 早于全库首期记录 → 按该日期纯内存确定性计算返回（不写库，无 `fallback_from_date`）。
 
 | 参数 | 类型 | 默认值 | 约束与说明 |
@@ -207,7 +207,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
     "utc_offset": "+08:00",
     "next_rollover_in_sec": 39600,
     "count": 1,
-    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
 }
 ```
@@ -264,7 +264,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
     "server_timezone": "Asia/Shanghai",
     "utc_offset": "+08:00",
     "count": 2,
-    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
 }
 ```
@@ -291,13 +291,22 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 
 `GET /api/v1/quotes/random`（支持 `.ext` 后缀与全部 8 种格式）
 
+> **破坏性变更**：新版语料的 `category` 按类型而非主题分类。原主题值 `wisdom`、`learning`、`perseverance`、`literature`、`curiosity`、`life`、`time`、`courage`、`science` 不再使用。请更新筛选条件；若没有匹配记录，JSON 响应为 `200 OK` 且 `data` 为 `[]`。
+
 | 参数 | 类型 | 默认值 | 约束与说明 |
 | :--- | :--- | :--- | :--- |
 | `count` | `int` | `1` | 抽样上限 `1–20`（越界返回 `400 Invalid Count Parameter`）。 |
 | `seed` | `string` | 空（真随机） | 去首尾空白后非空时启用 `ChaCha8` 确定性抽样，返回 `Cache-Control: public, max-age=86400` 与强 `ETag`。 |
-| `category` | `string` | 不过滤 | 逗号分隔名言分类（可用枚举见 `/api/v1/meta` 的 `quote_categories`）。 |
+| `category` | `string` | 不过滤 | `quote`（名言）、`proverb`（谚语）、`idiom`（成语）。逗号分隔，匹配任一类型，不区分大小写。当前可用类型及数量见 `/api/v1/meta` 的 `data.quote_categories`。 |
 | `min_len` / `max_len` | `int` | `0` / `0` | 英文名言字符长度上下界 `0–1000`（`0` 不限；两界均正且 `min_len > max_len` 返回 `400 Invalid Length Range`）。 |
 | `format` / `theme` / `select` | 见第 2–3 节 | 见第 2–3 节 | 支持全部 8 种格式、`theme` 与 `select` 参数。 |
+
+随机抽样包含成语。只有内置种子的词库中没有成语；升级后尚未[重新导入](../README.md#数据同步与运维)的词库仍可能返回旧分类。
+
+```http
+GET /api/v1/quotes/random?category=idiom
+GET /api/v1/quotes/random?category=quote,proverb&count=3
+```
 
 ### 4.6 词典模糊搜索
 
@@ -328,7 +337,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 
 `GET /api/v1/meta`（支持 `.json` / `.yaml` 后缀；仅接受可选查询参数 `format`）
 
-直接从内存快照返回服务标识 `service`（`"open-daily-english"`）、版本 `version`、词库版本 `dataset_version`、词条/例句/名言计数、更新时间 `updated_at`（不可用时为空串 `""`）、服务器本地日期与时区偏移、8 种格式列表、9 项开源语料致谢 `attributions` 及四组筛选项分布（零计数项省略：**`cefr_levels` 按等级名 `A1`–`C2` 升序排列**；其余按 `count` 降序、同计数 `name` 升序排列）。已初始化的空快照仍返回 `200 OK`；仅快照指针尚未初始化时返回 `503 Snapshot Not Ready`。
+直接从内存快照返回服务标识 `service`（`"open-daily-english"`）、版本 `version`、词库版本 `dataset_version`、词条/例句/名言计数、更新时间 `updated_at`（不可用时为空串 `""`）、服务器本地日期与时区偏移、8 种格式列表、12 项开源语料致谢 `attributions` 及四组筛选项分布（零计数项省略：**`cefr_levels` 按等级名 `A1`–`C2` 升序排列**；其余按 `count` 降序、同计数 `name` 升序排列）。已初始化的空快照仍返回 `200 OK`；仅快照指针尚未初始化时返回 `503 Snapshot Not Ready`。
 
 首次启动的后台 `bootstrap` 上游导入完成后会立即触发内存快照热切换；手动执行 `ode-etl` 发布新版本后，API 会在下一个 `lexicon.reload_poll_interval` 周期自动重载（详见 [ETL 行为参考](etl.md#8-启动引导指纹与恢复)）。
 
@@ -372,7 +381,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
       "updated_at": "2026-12-04T09:00:00Z",
       "word_count": 770609,
       "example_count": 27616,
-      "quote_count": 1200,
+      "quote_count": 6707,
       "daily_pool_word_count": 8056,
       "cefr_levels": [
         { "name": "C2", "count": 18400 },
@@ -387,9 +396,9 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
         { "name": "toefl", "count": 6980 }
       ],
       "quote_categories": [
-        { "name": "idiom", "count": 5600 },
-        { "name": "quote", "count": 420 },
-        { "name": "proverb", "count": 390 }
+        { "name": "idiom", "count": 5537 },
+        { "name": "proverb", "count": 947 },
+        { "name": "quote", "count": 223 }
       ],
       "ngsl_tiers": [
         { "name": "unlisted", "count": 765458 },
@@ -472,7 +481,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
     "server_date": "2026-12-06",
     "server_timezone": "Asia/Shanghai",
     "utc_offset": "+08:00",
-    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
+    "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
 }
 ```

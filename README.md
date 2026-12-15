@@ -23,6 +23,7 @@ Open Daily English 是面向自托管场景的只读双语词典、每日刊期�
 - **四视图双语单页应用**：包含 `Today`（今日词卡与月度日历）、`Explore`（多维抽样、模糊联想与精确查词）、`Stats`（调用统计与词库年鉴）和 `Docs`（内置接口文档）；支持按需懒加载与分包更新恢复、明暗主题、中英双语及 URL 深链，零外部字体 CDN 依赖。
 - **8 种输出格式协商**：支持通过路径后缀（`.md` / `.svg` / `.yaml` 等）、`?format=` 或 `Accept` 头输出 `JSON`、`Plain Text`、`CSV`、`XML`、`YAML`、`Markdown`、`SVG`（明暗双色矢量卡片）与 `JavaScript`（纯 DOM 零 `innerHTML` 挂件）。
 - **无锁内存抽样与确定性每日一词**：通过 `atomic.Pointer` 持有紧凑词库索引，微秒级完成多维过滤与主键回表；每日刊期由 `HMAC-SHA256(salt, "daily:" + date)` 结合近 365 天去重策略确定性选出，写入 `daily_editions` 永久固化。
+- **双语名言、谚语与成语**：每日刊期从名言和谚语中抽选（仅当全库都是成语时才回退到全库）；随机接口可用 `/api/v1/quotes/random?category=idiom` 单独抽取成语。ETL 只选用已有的人工译文或释义。
 - **隐私优先的公开统计**：`GET /api/v1/stats` 仅按小时桶与天桶聚合 `2xx` `GET` 业务调用，不记录 IP、User-Agent、请求 ID 或搜索词；热词严格限定于核心候选池且须跨多个时间桶达标，支持 `0600` 原子落盘、同进度环比与零数据库查询预计算。
 - **语料溯源与原子发布**：`JSON`、`YAML`、`XML` 完整保留例句与名言的 `source`、`attribution`、`license`。`ode-etl` 支持 `seed`、`incremental`、`full` 三种模式，通过 `_staging` 暂存表与单条 `RENAME TABLE` 原子切换五张语料表。
 - **生产级安全基线**：容器默认以非特权 `1000:1000`、只读根文件系统、`cap_drop: ALL` 与日志轮转运行；数据库拆分只读/追加账号 `ode_api_ro` 与导入账号 `ode_etl_rw`；Nginx 网关内置分路由单 IP 限流、Gzip 压缩与严格 CSP 头，并屏蔽外部访问 `/metrics`。
@@ -105,7 +106,9 @@ curl -fsS "http://127.0.0.1:10620/api/v1/stats?range=7d"
 
 ### 数据同步与运维
 
-首次引导完成后不会定时运行 ETL。滚动升级时，请先更新所有 API 实例，再执行 `full` 导入，以免旧版 API 在换表时并发写入刊期。可在 `deployments/` 下按需手动执行（或在仓库根目录使用 `ETL_MODE=full make compose-etl`）：
+> **升级名言库（破坏性变更）**：已完成上游导入的部署不会因重启自动重导。更新所有 API 实例后，在仓库根目录执行一次 `ETL_MODE=incremental make compose-etl`。名言分类由主题改为类型，请将旧的 `category=wisdom` 等筛选改为 `quote`（名言）、`proverb`（谚语）或 `idiom`（成语）。可在 `/api/v1/meta` 的 `data.quote_categories` 查看导入结果。
+
+首次引导完成后不会定时运行 ETL。如需 `full` 导入，请先更新所有 API 实例，以免旧版 API 在换表时并发写入刊期。可在 `deployments/` 下按需手动执行（或在仓库根目录使用 `ETL_MODE=full make compose-etl`）：
 
 ```bash
 # 常驻容器内执行增量/全量同步、只读校验或仅执行迁移
@@ -120,11 +123,11 @@ docker compose run --rm --no-deps --entrypoint ode-etl api-server --mode increme
 
 | 模式 | 导入内容与清理策略 |
 | :--- | :--- |
-| `seed` | 仅写入内置精选种子词库，不联网下载上游语料，不清理既有数据。 |
-| `incremental` | 导入上游语料，**不清理**本次未写入的旧词条或旧释义；仍会复制并重写五张语料暂存表（非仅写差量）。 |
+| `seed` | 仅写入内置种子语料（含 12 条双语记录：9 条名言和 3 条谚语），不联网下载上游语料，不清理既有数据。 |
+| `incremental` | 导入上游语料，**不清理**本次未写入的旧词条、释义、例句或名言；仍会复制并重写五张语料暂存表（非仅写差量）。 |
 | `full` | 全量重建词义并清理未写入条目（自动保留已发布刊期引用的词条、释义与名言）；禁止配置调试行数上限，`kaikki_jsonl_path` 若配置须为现有普通文件。 |
 
-- **安全防呆与跳过规则**：任一上游源有效记录为 `0` 时直接中止；`full` 模式若将删减超 `50%` 的现有词条、例句或名言则拒绝换表（确认上游缩减后加 `--allow-shrink`）；输入指纹未变时自动跳过（输出 `"skipped": true`，`--force` 可强制重发）；数据库 ETL 锁被占用时返回退出码 `75`。
+- **安全防呆与跳过规则**：任一启用的词条、例句或名言上游产出 `0` 条有效记录时中止（四个名言上游分别在合并去重前计数）；`full` 模式若将删减超 `50%` 的现有词条、例句或名言则拒绝换表（确认上游缩减后加 `--allow-shrink`）；输入指纹未变时自动跳过（输出 `"skipped": true`，`--force` 可强制重发）；数据库 ETL 锁被占用时返回退出码 `75`。
 - **资源与低峰建议**：`incremental` 与 `full` 均会复制整套语料表（MariaDB 12.3 实测约 `2 分钟`，`ode-etl` 峰值 RSS 约 `170 MB`），换表瞬间可能短暂等待元数据锁，建议在低峰期运行。
 - **写凭据物理隔离（可选）**：默认同容器共享挂载；若需彻底隔离写库凭据，可从 `docker-compose.yml` 的 `api-server` 移除 `etl.yaml`（及其密码文件）挂载，仅在初始化与手动同步时通过一次性容器挂载：
   ```bash
@@ -187,7 +190,7 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 | `GET /api/v1/daily/history` | `json` `csv` `xml` `yaml` `markdown` | 获取截至 `before`（含）最近 `1–30` 期已落库完整刊期（按日期倒序）。 |
 | `GET /api/v1/daily/calendar` | `json` `csv` `yaml` | 指定 `month=YYYY-MM` 月度已落库刊期摘要及全库归档首末日期边界。 |
 | `GET /api/v1/words/random` | 全部 8 种 | 按词池（`core`/`all`）、CEFR、词性、标签、难度、词长及可选 `seed` 无放回抽样 `1–50` 词。 |
-| `GET /api/v1/quotes/random` | 全部 8 种 | 按分类、长度及可选 `seed` 无放回抽样 `1–20` 条双语名言。 |
+| `GET /api/v1/quotes/random` | 全部 8 种 | 按类型（`quote` / `proverb` / `idiom`）、英文长度及可选 `seed` 无放回抽样 `1–20` 条。 |
 | `GET /api/v1/dictionary` | `json`（仅 `Accept`） | 词典模糊搜索（`q` 去除首尾空白后最多 64 个 Unicode 码点且至少含 3 个 ASCII 字母，`limit` `1–20`，默认 `8`，省略例句）。 |
 | `GET /api/v1/dictionary/{word}` | `json` `text` `markdown` `xml` `yaml` `svg` | 按词头精确查词（区分大小写优先，回退归一化 `sw`；查单词 `"random"` 须走此路径；旧别名 `/api/v1/words/{word}` 已弃用）。 |
 | `GET /api/v1/meta` | `json` `yaml` | 服务版本、词库版本与规模、各维度计数分布、服务器时钟与开源语料致谢列表。 |
@@ -233,7 +236,9 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 | `etl.data_dir` | `"/work/data"` | 上游语料下载与 `.etag.json` 缓存目录（从仓库根目录运行时可改为 `"./deployments/data/etl"`）。 |
 | `etl.init_schema` / `verify_after_import` | `true` / `true` | 导入前自动建表并应用 `001`–`006` 迁移；发布后执行数据完整性校验。 |
 | `etl.max_upstream_words` / `max_upstream_examples` | 未启用 | 调试用正整数上限，限制读取的 ECDICT 原始记录数与 ManyThings 原始行数（`full` 模式禁止设置）。 |
-| `etl.kaikki_jsonl_path` / `manythings_sha256` / `http_user_agent` | 未启用 | 离线 Kaikki `.jsonl[.gz]` 路径（仅 `full` 模式生效）、ManyThings 64 位小写 SHA-256 固定值与自定义抓取 `User-Agent`。 |
+| `etl.kaikki_jsonl_path` / `http_user_agent` | 未启用 | 离线 Kaikki 英文词条 `.jsonl[.gz]` 路径（仅 `full` 模式生效，不影响中文谚语下载）与自定义抓取 `User-Agent`。 |
+| `etl.upstream_sha256` | 未启用 | 按[上游清单键](docs/etl.md#32-上游固定清单)为滚动更新的文件指定 SHA-256（64 位小写十六进制字符串），摘要不符时中止导入。 |
+| `etl.manythings_sha256` | 未启用 | `etl.upstream_sha256.manythings_cmn` 的兼容别名；同时配置时两者必须相同。 |
 
 - **密码文件与数据库连接加密**：API 与 ETL 的 `password` 和 `password_file` 均互斥；密码文件仅剥除末尾一组 `CRLF` 或单个 `LF` 且不得为空（ETL 额外要求有效 UTF-8）。`database.tls.mode` 支持 `disabled`、`skip-verify`、`verify-full`；`ca_file`（须使用标准 `CERTIFICATE` PEM 块）与 `server_name` 仅限 `verify-full` 使用，细则见 [`docs/etl.md`](docs/etl.md#23-database-与-tls-配置)。
 
@@ -303,6 +308,7 @@ open-daily-english/
 │   │   ├── pystr/                 # 冻结语料语义的 Unicode 字符串与数值解析层
 │   │   ├── seed/                  # go:embed 内嵌精选种子语料
 │   │   ├── source/                # 上游下载、ETag 缓存、SHA-256 校验与各语料解析器
+│   │   ├── quotemerge/            # 双语名言、谚语与成语按来源优先级合并去重
 │   │   ├── publish/               # MySQL 暂存、001–006 内嵌 SQL/迁移、原子换表与恢复
 │   │   ├── pipeline/              # 模式编排、bootstrap、管线指纹与跳过判定
 │   │   └── testdata/              # 合成上游夹具与回归测试黄金快照说明
@@ -337,16 +343,21 @@ open-daily-english/
 | 语料 / 项目 | 用途 | 许可证 | 来源与接入方式 |
 | :--- | :--- | :--- | :--- |
 | **ECDICT** | 核心英汉词头、释义、音标、词形变化、考试标签与柯林斯星级 | MIT License | [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT)（`incremental` / `full` 自动拉取） |
-| **Kaikki.org / Wiktionary** | 英文词义与音标扩充 | CC BY-SA 4.0 | [kaikki.org](https://kaikki.org/dictionary/English/)（`full` 模式可选离线导入，种子含精选扩充） |
+| **Kaikki.org / Wiktionary** | 普通话谚语及英文释义；英文词义与音标扩充 | CC BY-SA 4.0 | [中文谚语](https://kaikki.org/dictionary/Chinese/pos-proverb/)（`incremental` / `full` 自动拉取）；[英文词条](https://kaikki.org/dictionary/English/)（`full` 可选离线导入，种子含精选扩充） |
 | **Open English WordNet** | 英文词义交叉校验参考（预标注于内置精选词条） | CC BY 4.0 | [globalwordnet/english-wordnet](https://github.com/globalwordnet/english-wordnet) |
 | **CEFR-J Vocabulary Profile v1.5** | `A1`–`B2` 欧洲共同语言参考框架分级 | Attribution Required | [Tokyo University of Foreign Studies (Tono Lab)](http://www.cefr-j.org/)（`incremental` / `full` 自动拉取） |
 | **Octanove Vocabulary Profile C1/C2** | `C1`–`C2` 高阶词汇分级补充 | CC BY-SA 4.0 | [octanove/vocabulary-profile](https://github.com/octanove/vocabulary-profile)（`incremental` / `full` 自动拉取） |
 | **New General Service List 1.2** | 核心高频通用/口语/学术/商务词表分层（预标注于内置种子） | CC BY-SA 4.0 | Browne, Culligan & Phillips ([newgeneralservicelist.com](https://www.newgeneralservicelist.com/)) |
-| **Tatoeba & ManyThings.org** | 英汉双语例句及词形对齐映射 | CC BY 2.0 FR | [Tatoeba Project](https://tatoeba.org/) · [ManyThings.org](https://www.manythings.org/anki/)（`incremental` / `full` ETag 同步） |
-| **English Wikiquote** | 双语名言出处（预收录于内置名言库） | CC BY-SA 4.0 | [en.wikiquote.org](https://en.wikiquote.org/) |
-| **Open Daily English Curated** | 内置自编双语例句（`curated_cc0`）、公有领域名言与谚语译文 | CC0 1.0 / Public Domain | `internal/etl/seed/seed_corpus.json`（词条释义与 Wikiquote 名言仍遵循各自上游许可证） |
+| **Tatoeba & ManyThings.org** | 带谚语标签的英文句子及人工中文译文；英汉双语例句 | CC BY 2.0 FR | 谚语取自 [Tatoeba 分语言导出](https://downloads.tatoeba.org/exports/per_language/)，例句取自 [ManyThings.org](https://www.manythings.org/anki/)（`incremental` / `full` 自动拉取） |
+| **CC-CEDICT** | 中文成语、谚语及英文释义；繁简字映射 | CC BY-SA 4.0 | [MDBG 导出](https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz)（`incremental` / `full` 自动拉取） |
+| **chinese-poetry** | 《论语》中文原文 | MIT License | [chinese-poetry/chinese-poetry](https://github.com/chinese-poetry/chinese-poetry/tree/b8594f81a89752241442f2ce267d6f66f96704ee)（固定版本；双语记录标记为 `MIT`） |
+| **James Legge / Standard Ebooks** | 《论语》英译 | 译文为公有领域作品；版本贡献采用 CC0 1.0 | [Standard Ebooks 英译本](https://github.com/standardebooks/confucius_analects_james-legge/tree/236b8cad1d7688a3d67507a3dfa044a8b9f54fc3)（固定版本） |
+| **English Wikiquote** | 内置 5 条名言（`wikiquote`），含异文与转述 | CC BY-SA 4.0 | [en.wikiquote.org](https://en.wikiquote.org/)（原作、出处与转述关系见逐条署名） |
+| **Open Daily English Curated** | 内置 23 条自编双语例句（`curated_cc0`），以及 4 条公有领域作品或谚语（`public_domain`）和 3 条出处未定的格言或谚语（`curated`）的中译 | 例句与中译为 CC0 1.0 | [种子语料](internal/etl/seed/seed_corpus.json)（英文出处见各条 `attribution`） |
 
 > **数据库磁盘容量**：`seed` 模式约占 `15 MB`；导入上游约 `77` 万词条与 `2.8` 万例句后稳态约占 `350–500 MB`。原子换表期间需同时容纳线上表、`_staging` 暂存表及 Binlog/Undo 日志，请预留至少 **`1.0–1.5 GB`** 可用空间。
+>
+> **下载缓存**：`incremental` 与 `full` 还需在 `etl.data_dir` 为新增名言语料留出约 `48 MB`（其中 Tatoeba 的 `eng_sentences_detailed.tsv.bz2` 约 `35 MB`）。更新时还需容纳正在下载的临时文件。
 
 ### 许可证
 
