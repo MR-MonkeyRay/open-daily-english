@@ -60,7 +60,18 @@ function stripWrappingQuotes(raw: string): string {
     } else {
       let depth = 1;
       let closedEarly = false;
-      for (const ch of inner) {
+      for (let i = 0; i < inner.length; i += 1) {
+        const ch = inner[i]!;
+        // Ignore intraword typographic apostrophes (e.g. ‘Don’t give up.’)
+        if (
+          ch === '\u2019' &&
+          i > 0 &&
+          i + 1 < inner.length &&
+          /[A-Za-z]/.test(inner[i - 1]!) &&
+          /[A-Za-z]/.test(inner[i + 1]!)
+        ) {
+          continue;
+        }
         if (ch === open) {
           depth += 1;
         } else if (ch === close) {

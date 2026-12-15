@@ -158,6 +158,7 @@ export interface QuizSessionController {
   readonly lastSummary: ComputedRef<QuizSessionSummary | null>;
   readonly lastWrongQuestions: ComputedRef<readonly QuizSessionQuestion[]>;
   readonly canRetryWrong: ComputedRef<boolean>;
+  readonly isEmptyPoolExhausted: ComputedRef<boolean>;
   readonly isPrefetching: ComputedRef<boolean>;
 
   startRandomRound: () => Promise<void>;
@@ -320,9 +321,11 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
   let sessionEpoch = 0;
   let randomDeck: RandomDeckProgress | null = null;
   const roundCappedState = shallowRef<boolean>(false);
+  const emptyPoolExhaustedState = shallowRef<boolean>(false);
   let consecutiveEmptyPages = 0;
   let masteredWordsToSkip: ReadonlySet<string> = new Set();
   let skippedMasteredCount = 0;
+  let startedFromFreshDeck = false;
   let reviewUnavailable: QuizUnavailable[] = [];
   let inFlightPromise: Promise<void> | null = null;
   let prefetchPausedAfterError = false;
@@ -417,6 +420,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     activeSession.value = null;
     randomDeck = null;
     roundCappedState.value = false;
+    emptyPoolExhaustedState.value = false;
     consecutiveEmptyPages = 0;
     masteredWordsToSkip = new Set();
     skippedMasteredCount = 0;
@@ -816,6 +820,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       activeSession.value = null;
       randomDeck = null;
       roundCappedState.value = false;
+    emptyPoolExhaustedState.value = false;
       consecutiveEmptyPages = 0;
       masteredWordsToSkip = new Set();
       skippedMasteredCount = 0;
@@ -824,31 +829,6 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       return 'stop';
     }
 
-    // Fresh deck scan (offset=0) where candidates exist but zero four-option questions can be assembled:
-    // return directly to setup instead of trapping the user in an empty summary reshuffle loop.
-    if (
-      req.offset === 0 &&
-      sessionNow.questions.length === 0 &&
-      result.data.questions.length === 0 &&
-      result.data.page.next_offset === null &&
-      result.data.page.candidate_total > 0
-    ) {
-      storage.saveDeckCursor(sessionNow.diff, null, sessionNow.tag ?? null);
-      storage.clearSession();
-      activeSession.value = null;
-      randomDeck = null;
-      roundCappedState.value = false;
-      consecutiveEmptyPages = 0;
-      masteredWordsToSkip = new Set();
-      skippedMasteredCount = 0;
-      noticeState.value = {
-        code: 'insufficient-pool',
-        ...(sessionNow.tag !== undefined ? {tag: sessionNow.tag} : {}),
-        candidateTotal: result.data.page.candidate_total,
-      };
-      phaseState.value = 'idle';
-      return 'stop';
-    }
 
     const {added, skippedExcluded} = appendDeduplicatedQuestions(
       sessionNow.questions,
@@ -894,6 +874,35 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       consecutiveEmptyPages = 0;
     }
 
+    // Fresh deck scan (single-page or multi-page) where candidates exist in the corpus
+    // but zero playable four-option questions could be assembled (and none were locally skipped):
+    // return directly to setup with insufficient-pool rather than entering an empty summary loop.
+    if (
+      startedFromFreshDeck &&
+      updatedSession.questions.length === 0 &&
+      skippedMasteredCount === 0 &&
+      result.data.page.candidate_total > 0 &&
+      result.data.page.next_offset === null
+    ) {
+      storage.saveDeckCursor(sessionNow.diff, null, sessionNow.tag ?? null);
+      storage.clearSession();
+      activeSession.value = null;
+      randomDeck = null;
+      roundCappedState.value = false;
+    emptyPoolExhaustedState.value = false;
+      consecutiveEmptyPages = 0;
+      masteredWordsToSkip = new Set();
+      skippedMasteredCount = 0;
+      startedFromFreshDeck = false;
+      noticeState.value = {
+        code: 'insufficient-pool',
+        ...(sessionNow.tag !== undefined ? {tag: sessionNow.tag} : {}),
+        candidateTotal: result.data.page.candidate_total,
+      };
+      phaseState.value = 'idle';
+      return 'stop';
+    }
+
     if (result.data.page.next_offset === null) {
       roundCappedState.value = true;
       if (
@@ -913,6 +922,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
           smallPool: true,
         };
       } else {
+        emptyPoolExhaustedState.value =
+          startedFromFreshDeck && result.data.page.candidate_total === 0;
         noticeState.value = {code: 'deck-exhausted'};
       }
     } else if (updatedSession.questions.length >= updatedSession.roundSize) {
@@ -1120,7 +1131,12 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     consecutiveEmptyPages = 0;
     masteredWordsToSkip = snapshotMasteredWords();
     skippedMasteredCount = 0;
+    startedFromFreshDeck =
+      existingCursor === null ||
+      existingCursor.nextOffset === null ||
+      existingCursor.nextOffset === 0;
     roundCappedState.value = false;
+    emptyPoolExhaustedState.value = false;
     storage.clearSession();
 
     let initialDeck: QuizSessionDeck | null = null;
@@ -1202,6 +1218,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     }
 
     roundCappedState.value = false;
+    emptyPoolExhaustedState.value = false;
     activeSession.value = initialSession;
     storage.saveSession(initialSession);
     phaseState.value = 'loading';
@@ -1378,6 +1395,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     activeSession.value = null;
     randomDeck = null;
     roundCappedState.value = false;
+    emptyPoolExhaustedState.value = false;
     consecutiveEmptyPages = 0;
     masteredWordsToSkip = new Set();
     skippedMasteredCount = 0;
@@ -1393,6 +1411,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     activeSession.value = null;
     randomDeck = null;
     roundCappedState.value = false;
+    emptyPoolExhaustedState.value = false;
     consecutiveEmptyPages = 0;
     masteredWordsToSkip = new Set();
     skippedMasteredCount = 0;
@@ -1571,6 +1590,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       () => phaseState.value === 'summary' && lastWrongQuestionsState.value.length > 0,
     ),
     isPrefetching: computed(() => isPrefetchingState.value),
+    isEmptyPoolExhausted: computed(() => emptyPoolExhaustedState.value),
     startRandomRound,
     startReviewRound,
     startRetryRound,

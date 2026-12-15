@@ -301,8 +301,7 @@ const summaryNextRoundBlockedReason = computed<string>(() => {
   if (
     engine.lastSummary.value?.total === 0 &&
     engine.lastSummary.value.source === 'random' &&
-    engine.notice.value?.code === 'deck-exhausted' &&
-    !engine.notice.value.smallPool
+    engine.isEmptyPoolExhausted.value
   ) {
     return t('quiz.summary.emptyPoolNextBlocked');
   }

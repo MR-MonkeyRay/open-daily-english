@@ -69,6 +69,7 @@ describe('QuoteBox.vue', () => {
       ['"Fortune favors the prepared mind."', 'Fortune favors the prepared mind.'],
       ['“Fortune favors the bold.”', 'Fortune favors the bold.'],
       ["‘Don't give up.’", "Don't give up."],
+      ["‘Don’t give up.’", "Don’t give up."],
       ['“Yes / no” is not enough.', '“Yes / no” is not enough.'],
       ['Never say "never".', 'Never say "never".'],
       ['Never say "never"', 'Never say "never"'],
