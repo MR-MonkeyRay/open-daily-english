@@ -75,7 +75,7 @@ func TestMergePrecedence(t *testing.T) {
 		{"gloss after English", corpus.Quote{EN: idiom.EN, ZH: "乙"}, idiom, false},
 		{"idiom first zh collision", idiom, other, true},
 		{"English first zh collision", other, idiom, true},
-		{"empty keys", corpus.Quote{EN: "!", ZH: "。"}, corpus.Quote{EN: "?", ZH: "！"}, false},
+		{"empty zh keys", corpus.Quote{EN: "Yes!", ZH: "。"}, corpus.Quote{EN: "No?", ZH: "！"}, false},
 		// quote_hash lowercases, so the Chinese key must too.
 		{"zh Latin case", corpus.Quote{EN: "Going Dutch.", ZH: "AA制", KeyZH: true}, corpus.Quote{EN: "Split the bill.", ZH: "aa制", KeyZH: true}, true},
 		{"zh format characters", corpus.Quote{EN: "Be brave.", ZH: "勇敢"}, corpus.Quote{EN: "Have courage.", ZH: "勇\u200b敢\ufeff"}, true},
@@ -125,12 +125,33 @@ func TestNearMatches(t *testing.T) {
 	}
 }
 
-func TestMergeOrderAndSummary(t *testing.T) {
+func mergeLogs(t *testing.T, level slog.Level) *bytes.Buffer {
+	t.Helper()
 	var logs bytes.Buffer
 	prior := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: level})))
 	t.Cleanup(func() { slog.SetDefault(prior) })
+	return &logs
+}
 
+func TestMergePublisherEnglishKeys(t *testing.T) {
+	logs := mergeLogs(t, slog.LevelInfo)
+	// ENKey uses simple lowercase, but the publisher expands İ to i + U+0307.
+	first := corpus.Quote{EN: "İstanbul is far away", ZH: "甲"}
+	other := corpus.Quote{EN: "i\u0307stanbul is far away", ZH: "乙"}
+	gloss := corpus.Quote{EN: "!!!", ZH: "丙", KeyZH: true}
+	checkQuotes(t, quotemerge.Merge(source("Tatoeba",
+		corpus.Quote{EN: "!!!", ZH: first.ZH},
+		corpus.Quote{EN: "!!!", ZH: other.ZH},
+		first, other), source("idioms", gloss)), first, gloss)
+	const want = "Tatoeba: kept=1 dropped(empty=2 zh=0 variant=0 en=1 near=0)"
+	if !strings.Contains(logs.String(), want) {
+		t.Errorf("expected %q in %q", want, logs.String())
+	}
+}
+
+func TestMergeOrderAndSummary(t *testing.T) {
+	logs := mergeLogs(t, slog.LevelInfo)
 	first := corpus.Quote{EN: "Red blue green gold", ZH: "甲"}
 	second := corpus.Quote{EN: "Honour", ZH: "乙"}
 	third := corpus.Quote{EN: "Patience", ZH: "丙"}
@@ -220,6 +241,7 @@ func TestMergeSkipsUnpublishableRecords(t *testing.T) {
 }
 
 func TestMergeVariants(t *testing.T) {
+	logs := mergeLogs(t, slog.LevelDebug)
 	idiom := func(zh, en string) corpus.Quote {
 		return corpus.Quote{ZH: zh, EN: en, KeyZH: true, Category: corpus.CategoryIdiom}
 	}
@@ -243,4 +265,8 @@ func TestMergeVariants(t *testing.T) {
 			corpus.Quote{ZH: "目空一切。", EN: "Arrogant!", Category: corpus.CategoryProverb},
 			distant),
 	), first, arrogant, other, friends, distant)
+	const want = `dropped_zh=温故而知新 kept_zh=温故知新 en_key="to review the old and know the new"`
+	if !strings.Contains(logs.String(), "level=DEBUG") || !strings.Contains(logs.String(), want) {
+		t.Errorf("expected debug log with %q, got %q", want, logs.String())
+	}
 }

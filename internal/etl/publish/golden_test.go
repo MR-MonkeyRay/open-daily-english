@@ -187,6 +187,16 @@ func goldenExamples(rows []goldenExample) corpus.Examples {
 func TestPublisherGoldenQuotes(t *testing.T) {
 	seed := readPublisherGolden[goldenSeedInputs](t, "../seed/seed_corpus.json")
 	upstream := readPublisherGolden[goldenUpstreamInputs](t, goldenDBDir+"parsers.json")
+	snapshot := readPublisherGolden[struct {
+		Quotes []struct {
+			EN   string `json:"en_quote"`
+			Hash string `json:"quote_hash"`
+		} `json:"daily_quotes"`
+	}](t, goldenDBDir+"db_S2.json")
+	byHash := make(map[string]string)
+	for _, row := range snapshot.Quotes {
+		byHash[row.Hash] = row.EN
+	}
 	var total, chineseKeys int
 	for q, err := range upstream.mergedQuotes(corpus.Slice(seed.Quotes)) {
 		if err != nil {
@@ -195,6 +205,8 @@ func TestPublisherGoldenQuotes(t *testing.T) {
 		total++
 		if q.KeyZH {
 			chineseKeys++
+		} else if hash := normalize.SHA1Hex(normalize.QuoteENKey(q.EN)); byHash[hash] != q.EN {
+			t.Errorf("golden quote_hash %s: got English %q, want %q", hash, q.EN, byHash[hash])
 		}
 	}
 	// Only seed and Tatoeba use English keys.
@@ -271,7 +283,7 @@ func TestPublishDatabaseGoldens(t *testing.T) {
 			for _, table := range goldenDumpQueries {
 				got := dumpGoldenTable(t, ctx, conn, table.name, table.query)
 				if diff := cmp.Diff(want[table.name], got); diff != "" {
-					t.Errorf("%s (-Python +Go):\n%s", table.name, diff)
+					t.Errorf("%s (-want +got):\n%s", table.name, diff)
 				}
 			}
 			if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {

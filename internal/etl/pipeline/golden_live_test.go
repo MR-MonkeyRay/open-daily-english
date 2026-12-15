@@ -545,7 +545,7 @@ func goldenCompareDatabase(t *testing.T, cfg config.Config, scenario string) {
 	}
 	for _, table := range goldenQueries {
 		if diff := cmp.Diff(want[table.name], got[table.name]); diff != "" {
-			t.Errorf("%s (-Python +Go):\n%s", table.name, diff)
+			t.Errorf("%s (-want +got):\n%s", table.name, diff)
 		}
 	}
 }

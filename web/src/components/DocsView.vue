@@ -614,7 +614,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "author": "Louis Pasteur",
       "category": "quote",
       "source": "wikiquote",
-      "attribution": "Wikiquote (Louis Pasteur) · CC BY-SA 4.0",
+      "attribution": "Variant of Louis Pasteur, lecture at the University of Lille (1854) / Wikiquote · CC BY-SA 4.0",
       "license": "CC-BY-SA-4.0"
     }
   },
@@ -658,7 +658,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
         "senses": [{ "pos": "n", "zh": "意外发现珍奇事物的本领；机缘巧合", "en": "the occurrence and development of events by chance in a happy or beneficial way", "source": "kaikki+oewn" }],
         "examples": [{ "en": "Finding that rare bilingual edition in a tiny bookstore was pure serendipity.", "zh": "在一家小书店里淘到那本罕见的双语版纯属机缘巧合。", "source": "curated_cc0", "attribution": "Open Daily English Curated Bilingual Corpus · CC0 1.0", "license": "CC0-1.0" }]
       },
-      "quote": { "id": 1, "en": "Fortune favors the prepared mind.", "zh": "机遇偏爱有准备的头脑。", "author": "Louis Pasteur", "category": "quote", "source": "wikiquote", "attribution": "Wikiquote (Louis Pasteur) · CC BY-SA 4.0", "license": "CC-BY-SA-4.0" }
+      "quote": { "id": 1, "en": "Fortune favors the prepared mind.", "zh": "机遇偏爱有准备的头脑。", "author": "Louis Pasteur", "category": "quote", "source": "wikiquote", "attribution": "Variant of Louis Pasteur, lecture at the University of Lille (1854) / Wikiquote · CC BY-SA 4.0", "license": "CC-BY-SA-4.0" }
     }
   ],
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
@@ -751,13 +751,13 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     responseJson: `{
   "data": [
     {
-      "id": 12,
-      "en": "Simplicity is the ultimate sophistication.",
-      "zh": "至繁归于至简。",
-      "author": "Clare Boothe Luce",
+      "id": 3,
+      "en": "Simplicity is prerequisite for reliability.",
+      "zh": "简洁是可靠的先决条件。",
+      "author": "Edsger W. Dijkstra",
       "category": "quote",
       "source": "wikiquote",
-      "attribution": "Wikiquote (Clare Boothe Luce) · CC BY-SA 4.0",
+      "attribution": "How do we tell truths that might hurt? (EWD498, 1975) / Wikiquote · CC BY-SA 4.0",
       "license": "CC-BY-SA-4.0"
     }
   ],
@@ -857,7 +857,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "cefr_levels": [{ "name": "B2", "count": 620 }, { "name": "C1", "count": 480 }],
     "pos_list": [{ "name": "n", "count": 1420 }, { "name": "v", "count": 860 }],
     "tags": [{ "name": "ielts", "count": 980 }, { "name": "gre", "count": 540 }],
-    "quote_categories": [{ "name": "quote", "count": 90 }],
+    "quote_categories": [{ "name": "quote", "count": 150 }, { "name": "proverb", "count": 60 }, { "name": "idiom", "count": 30 }],
     "attributions": [
       "skywind3000/ECDICT (MIT License)", "Kaikki.org / Wiktionary via Wiktextract (CC BY-SA 4.0)", "Open English WordNet (CC BY 4.0)",
       "CEFR-J Vocabulary Profile v1.5 (Tono Lab, TUFS; attribution required)", "Octanove Vocabulary Profile C1/C2 v1.0 (CC BY-SA 4.0)", "New General Service List 1.2 (CC BY-SA 4.0)",
@@ -893,12 +893,12 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       "updated_at": "2026-12-04T09:00:00Z",
       "word_count": 770609,
       "example_count": 27616,
-      "quote_count": 6930,
+      "quote_count": 6422,
       "daily_pool_word_count": 8056,
       "cefr_levels": [{ "name": "C2", "count": 18400 }, { "name": "C1", "count": 12600 }, { "name": "B2", "count": 7800 }, { "name": "B1", "count": 4900 }, { "name": "A2", "count": 2400 }, { "name": "A1", "count": 1200 }],
       "pos_list": [{ "name": "n", "count": 412500 }, { "name": "adj", "count": 168200 }, { "name": "v", "count": 124800 }, { "name": "adv", "count": 38400 }],
       "tags": [{ "name": "gre", "count": 7490 }, { "name": "toefl", "count": 6980 }, { "name": "ielts", "count": 5040 }, { "name": "cet6", "count": 4520 }, { "name": "cet4", "count": 3860 }],
-      "quote_categories": [{ "name": "idiom", "count": 5500 }, { "name": "proverb", "count": 1200 }, { "name": "quote", "count": 230 }],
+      "quote_categories": [{ "name": "idiom", "count": 5298 }, { "name": "proverb", "count": 901 }, { "name": "quote", "count": 223 }],
       "ngsl_tiers": [{ "name": "unlisted", "count": 765458 }, { "name": "NGSL", "count": 2801 }, { "name": "NAWL", "count": 963 }, { "name": "TSL", "count": 680 }, { "name": "BSL", "count": 520 }, { "name": "NGSL_SPOKEN", "count": 187 }],
       "collins_stars": [{ "name": "0", "count": 741289 }, { "name": "1", "count": 13620 }, { "name": "2", "count": 7240 }, { "name": "3", "count": 4810 }, { "name": "4", "count": 2290 }, { "name": "5", "count": 1360 }],
       "word_length_buckets": [{ "name": "9-12", "count": 312400 }, { "name": "5-8", "count": 289500 }, { "name": "13+", "count": 134209 }, { "name": "1-4", "count": 34500 }]

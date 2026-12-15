@@ -19,6 +19,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/config"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/seed"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
 )
@@ -314,6 +315,131 @@ func TestLiveQuoteNaturalKeys(t *testing.T) {
 	}
 	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM daily_quotes WHERE quote_hash=?", secondHash)
 	liveWantInt(t, rw, firstID, byHash, firstHash)
+}
+
+// Compare display fields in Go, not under the table's case-insensitive collation.
+func liveCheckQuote(t *testing.T, rw *sql.Conn, hash string, want corpus.Quote) int64 {
+	t.Helper()
+	var id int64
+	var charLen int
+	got := corpus.Quote{KeyZH: want.KeyZH}
+	err := rw.QueryRowContext(t.Context(), `SELECT id, en_quote, zh_quote, author, category, char_len,
+		source, attribution, license FROM daily_quotes WHERE quote_hash=?`, hash).Scan(
+		&id, &got.EN, &got.ZH, &got.Author, &got.Category, &charLen, &got.Source, &got.Attribution, &got.License)
+	if err != nil {
+		t.Fatalf("read quote %q: %v", want.EN, err)
+	}
+	liveCommit(t, rw)
+	if wantLen := len([]rune(want.EN)); got != want || charLen != wantLen {
+		t.Errorf("quote %d = %+v (char_len=%d), want %+v (char_len=%d)", id, got, charLen, want, wantLen)
+	}
+	return id
+}
+
+func TestLiveIncrementalQuoteUpgrade(t *testing.T) {
+	rw := liveWriter(t)
+	// Original seed_corpus.json at 5f85bd6, before the category and attribution corrections.
+	legacy := []corpus.Quote{
+		{EN: "Fortune favors the prepared mind.", ZH: "机遇偏爱有准备的头脑。",
+			Author: "Louis Pasteur", Category: "wisdom", Source: "wikiquote",
+			Attribution: "Wikiquote (Louis Pasteur) · CC BY-SA 4.0", License: "CC-BY-SA-4.0"},
+		{EN: "The limits of my language mean the limits of my world.", ZH: "我语言的界限，意味着我世界的界限。",
+			Author: "Ludwig Wittgenstein", Category: "learning", Source: "wikiquote",
+			Attribution: "Tractatus Logico-Philosophicus / Wikiquote · CC BY-SA 4.0", License: "CC-BY-SA-4.0"},
+		{EN: "Simplicity is prerequisite for reliability.", ZH: "简洁是可靠的先决条件。",
+			Author: "Edsger W. Dijkstra", Category: "science", Source: "wikiquote",
+			Attribution: "Wikiquote (EWD498) · CC BY-SA 4.0", License: "CC-BY-SA-4.0"},
+		{EN: "Well begun is half done.", ZH: "良好的开端是成功的一半。",
+			Author: "Aristotle", Category: "proverb", Source: "tatoeba_proverb",
+			Attribution: "Tatoeba Proverb Subset · CC0 1.0", License: "CC0-1.0"},
+		{EN: "A drop of ink may make a million think.", ZH: "一滴墨水，可启迪百万人深思。",
+			Author: "Lord Byron", Category: "literature", Source: "public_domain",
+			Attribution: "Don Juan (1821, Public Domain) · CC0 1.0", License: "CC0-1.0"},
+		{EN: "Still waters run deep.", ZH: "静水流深。",
+			Author: "English Proverb", Category: "proverb", Source: "tatoeba_proverb",
+			Attribution: "Tatoeba Proverb Subset · CC0 1.0", License: "CC0-1.0"},
+		{EN: "Knowledge speaks, but wisdom listens.", ZH: "知识善于言辞，而智慧懂得倾听。",
+			Author: "Jimi Hendrix", Category: "wisdom", Source: "wikiquote",
+			Attribution: "Wikiquote · CC BY-SA 4.0", License: "CC-BY-SA-4.0"},
+		{EN: "Little strokes fell great oaks.", ZH: "水滴石穿，绳锯木断。",
+			Author: "Benjamin Franklin", Category: "proverb", Source: "public_domain",
+			Attribution: "Poor Richard's Almanack (1750, Public Domain) · CC0 1.0", License: "CC0-1.0"},
+		{EN: "What I cannot create, I do not understand.", ZH: "凡我不能亲手创造之物，我便尚未真正理解。",
+			Author: "Richard P. Feynman", Category: "science", Source: "wikiquote",
+			Attribution: "Wikiquote (Caltech Blackboard, 1988) · CC BY-SA 4.0", License: "CC-BY-SA-4.0"},
+		{EN: "To have another language is to possess a second soul.", ZH: "掌握另一门语言，就如同拥有第二个灵魂。",
+			Author: "Charlemagne", Category: "learning", Source: "wikiquote",
+			Attribution: "Wikiquote · CC BY-SA 4.0", License: "CC-BY-SA-4.0"},
+		{EN: "Smooth seas do not make skillful sailors.", ZH: "平静的海面练不出娴熟的水手。",
+			Author: "Proverb", Category: "proverb", Source: "tatoeba_proverb",
+			Attribution: "Tatoeba Proverb Subset · CC0 1.0", License: "CC0-1.0"},
+		{EN: "We are what we repeatedly do. Excellence, then, is not an act, but a habit.", ZH: "我们重复做的事造就了我们。因此，卓越不是一次行为，而是一种习惯。",
+			Author: "Will Durant", Category: "wisdom", Source: "wikiquote",
+			Attribution: "The Story of Philosophy / Wikiquote · CC BY-SA 4.0", License: "CC-BY-SA-4.0"},
+	}
+	livePublish(t, rw, liveInput("seed", []corpus.Word{liveWord("fortune")}, nil, legacy))
+	ids := make(map[string]int64)
+	for _, q := range legacy {
+		ids[q.EN] = liveCheckQuote(t, rw, normalize.SHA1Hex(q.EN), q)
+	}
+	const day = "2038-01-01"
+	wordID := liveInt(t, rw, "SELECT id FROM words WHERE word='fortune'")
+	firstID := ids[legacy[0].EN]
+	liveInsertEdition(t, liveConn(t, "RO", false), day, wordID, firstID)
+
+	upstream := []corpus.Quote{
+		{EN: "steady care endures; patient effort lasts", ZH: "细水长流", KeyZH: true,
+			Author: "Chinese Idiom", Category: corpus.CategoryIdiom, Source: "cc_cedict",
+			Attribution: "CC-CEDICT (MDBG) · CC BY-SA 4.0", License: corpus.LicenseCCBYSA40},
+		{EN: "A single hair feels the wind.", ZH: "细发知风", KeyZH: true,
+			Author: "Chinese Proverb", Category: corpus.CategoryProverb, Source: "wiktionary",
+			Attribution: "Wiktionary via kaikki.org · CC BY-SA 4.0", License: corpus.LicenseCCBYSA40},
+	}
+	input := Input{Mode: "incremental", Quotes: corpus.Concat(seed.Quotes(), corpus.Slice(upstream))}
+	got := livePublish(t, rw, input)
+	if want := int64(len(legacy) + len(upstream)); got.QuoteCount != want {
+		t.Fatalf("incremental quote count = %d, want %d", got.QuoteCount, want)
+	}
+	for q, err := range seed.Quotes() {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id := liveCheckQuote(t, rw, normalize.SHA1Hex(q.EN), q); id != ids[q.EN] {
+			t.Errorf("seed quote %q: ID = %d, want %d", q.EN, id, ids[q.EN])
+		}
+		delete(ids, q.EN)
+	}
+	if len(ids) != 0 {
+		t.Errorf("legacy quotes missing from current seed: %v", ids)
+	}
+	liveWantInt(t, rw, firstID, "SELECT quote_id FROM daily_editions WHERE edition_date=?", day)
+	for _, q := range upstream {
+		liveCheckQuote(t, rw, normalize.SHA1Hex("zh\x00"+q.ZH), q)
+	}
+}
+
+func TestLiveChineseQuoteUpsertRefreshesAllColumns(t *testing.T) {
+	rw := liveWriter(t)
+	original := corpus.Quote{
+		EN: "Review the old and learn the new.", ZH: "温故而知新。", KeyZH: true,
+		Author: "Confucius", Category: corpus.CategoryQuote, Source: "classics",
+		Attribution: "Analects 2.11 · test fixture", License: corpus.LicenseMIT,
+	}
+	livePublish(t, rw, liveInput("seed", []corpus.Word{liveWord("review")}, nil, []corpus.Quote{original}))
+	hash := normalize.SHA1Hex("zh\x00温故而知新")
+	id := liveCheckQuote(t, rw, hash, original)
+	updated := corpus.Quote{
+		EN: "to gain fresh insights by reviewing the past", ZH: "温故而知新", KeyZH: true,
+		Author: "Chinese Idiom", Category: corpus.CategoryIdiom, Source: "cc_cedict",
+		Attribution: "CC-CEDICT (MDBG) · CC BY-SA 4.0", License: corpus.LicenseCCBYSA40,
+	}
+	got := livePublish(t, rw, liveInput("incremental", nil, nil, []corpus.Quote{updated}))
+	if got.QuoteCount != 1 {
+		t.Fatalf("incremental quote count = %d, want 1", got.QuoteCount)
+	}
+	if newID := liveCheckQuote(t, rw, hash, updated); newID != id {
+		t.Errorf("updated quote ID = %d, want %d", newID, id)
+	}
 }
 
 func TestLiveStagingPreservesAutoIncrement(t *testing.T) {

@@ -26,7 +26,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `full` | ECDICT → Kaikki（配置路径时）→ 内置种子 `words` | ManyThings → 内置种子 `examples` | `word_senses` 从空表重建；裁剪本次未写入的词条、例句、名言与孤立关联，自动保留已发布刊期引用。 |
 
 - **名言、谚语与成语**：`seed` 离线读取 12 条内置记录；`incremental` 与 `full` 将种子和四个名言上游[合并去重](#46-名言谚语与成语)，在词条和例句之后写入 `daily_quotes`。
-- **连库前非空检查**：上游导入先按清单拉取文件，构建 CEFR 与 lemma 映射，再探读 ECDICT、ManyThings 及启用的本地 Kaikki 英文词条。四个名言上游在合并时分别按跨源去重前的有效记录数检查。任一词条、例句或名言上游产出 `0` 条即中止。`--pending-only` 会先建短连接加锁预检 `dataset_meta`，无需同步时不请求上游。
+- **连库前完整性检查**：上游导入先按清单拉取文件，构建 CEFR 与 lemma 映射，再探读 ECDICT、ManyThings 及启用的本地 Kaikki 英文词条。任一启用的词条、例句或名言上游产出 `0` 条有效记录，或任一名言上游下载失败、解析报错，都会中止整个导入（四个名言上游分别按跨源去重前的有效记录数检查）；词条、例句和名言均不发布，API 继续提供上一版数据。修复网络访问或等待上游恢复后重新运行。`--pending-only` 会先建短连接加锁预检 `dataset_meta`，无需同步时不请求上游。
 - **逐列合并与候选重算**：正式发布阶段按序流式读取词条和例句，冲突时按第 6.3 节逐列更新；名言直接使用已在内存中合并好的列表。每次实际发布都会全表重算 `words.is_daily_eligible`。
 
 ### 1.2 数据表与列
@@ -188,7 +188,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | [Wiktionary](../internal/etl/source/wiktionary.go)（`wiktionary`） | `proverb` | `CC-BY-SA-4.0` | 575 | 限 `lang_code=zh`、`pos=proverb` 且词条或义项属于 `Mandarin proverbs`。优先取规范简体形式，英文排除异体引用、冒犯性义项与用法说明。 |
 
 - **繁转简**：Tatoeba 译文和缺少可用简体形式的 Wiktionary 词头，只有检测到繁体标记才逐字转换。映射表来自 CC-CEDICT 等长繁简词头对；最常见对应字占比低于 95% 的字视为歧义字，转换时遇到就跳过该候选。
-- **合并去重**：[`quotemerge`](../internal/etl/quotemerge/) 按 **种子 →《论语》→ Tatoeba → CC-CEDICT → Wiktionary** 的顺序保留首条及其署名。所有记录都按 `QuoteZHKey` 去重；归一化英文相同且中文汉字集合 Jaccard 相似度 ≥ 0.5 的视为同一成语或谚语的异体写法（如「温故知新」与「温故而知新」），只保留先到的一条；种子和 Tatoeba 另按归一化英文及近似度去重（双方各至少 3 个不同实词、否定词个数奇偶相同、实词集合 Jaccard 相似度 ≥ 0.8）。
+- **合并去重**：[`quotemerge`](../internal/etl/quotemerge/) 按 **种子 →《论语》→ Tatoeba → CC-CEDICT → Wiktionary** 的顺序保留首条及其署名。所有记录都按 `QuoteZHKey` 去重；归一化英文相同且中文汉字集合 Jaccard 相似度 ≥ 0.5 的视为同一成语或谚语的异体写法（如「温故知新」与「温故而知新」），只保留先到的一条。种子和 Tatoeba 跳过英文比较键 `ENKey` 为空的记录，另按英文入库键 `QuoteENKey`、`ENKey` 及近似度去重（双方各至少 3 个不同实词、否定词个数奇偶相同、实词集合 Jaccard 相似度 ≥ 0.8）。
 - **入库自然键**：《论语》、CC-CEDICT 和 Wiktionary 以归一化中文为键，允许不同成语共用同一英译。种子和 Tatoeba 沿用英文键，更新同键记录时保留原行及 ID（见第 6.3 节）。
 
 本例合并后共 **6,422 条**：名言（`quote`）223 条、谚语（`proverb`）901 条、成语（`idiom`）5,298 条。每日刊期抽取名言或谚语，仅当全库都是成语时才回退到全库；随机接口可用 `/api/v1/quotes/random?category=idiom` 单独抽取成语。
@@ -330,7 +330,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 ### 8.2 管线指纹、跳过条件与升级重发
 
-- **管线版本（`pipelineRevision`）**：按大端长度前缀帧对所有内嵌 SQL（按相对 POSIX 路径排序）、`seed_corpus.json`、`analects_align.json`、`normalize.RulesRevision`、`quotemerge.Revision` 以及构建 `Version` 与 `GitCommit` 计算 SHA-256。修改归一化或合并规则时须递增相应版本号。
+- **管线版本（`pipelineRevision`）**：按大端长度前缀帧对所有内嵌 SQL（按相对 POSIX 路径排序）、`seed_corpus.json`、`analects_align.json`、`normalize.RulesRevision`、`quotemerge.Revision`、`source.QuoteRulesRevision` 以及构建 `Version` 与 `GitCommit` 计算 SHA-256。修改归一化规则、合并规则或名言解析器的筛选与选取规则时须递增相应版本号。
 - **输入指纹（`etl_fingerprint`）**：对按字典序排列键的紧凑 ASCII JSON `{kaikki, max_upstream_examples, max_upstream_words, mode, pipeline_revision, source_tag, upstream_sha256}` 计算 SHA-256（其中 `upstream_sha256` 记录各清单文件的实际摘要；`kaikki` 仅在 `full` 且配置路径时记录解析符号链接后的 `{mtime_ns, path, size}`，不哈希大文件内容）。
 - **跳过与升级行为**：在完成上游下载、词条与例句探读、名言合并、加锁、迁移与 `RecoverSwap` 后，若未传 `--force`、`dataset_meta.version >= 1`、`etl_fingerprint` 精确匹配且库内无任何五张语料表的 `_staging` / `_old` 残留，则跳过暂存与换表（返回 `"skipped": true`）。管线版本变化会使下次导入重新发布，但不会在服务重启时自动触发导入。升级所有 API 实例后，在仓库根目录执行一次 `ETL_MODE=incremental make compose-etl` 即可导入新名言库并更新种子分类。
 - **重建例句关联**：升级后可执行一次 `full` 导入，按留存词条与历史刊期保护词重新对齐 `word_example_map`（自行构建且版本与提交未变时可加 `--force`）。

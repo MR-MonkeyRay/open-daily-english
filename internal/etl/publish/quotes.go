@@ -28,13 +28,15 @@ func upsertQuotes(ctx context.Context, conn *sql.Conn, quotes corpus.Quotes, wri
 		if en == "" || zh == "" {
 			continue
 		}
-		key := en
+		var key string
 		if quote.KeyZH {
 			canonical := normalize.QuoteZHKey(zh)
 			if canonical == "" {
 				continue
 			}
 			key = "zh\x00" + canonical
+		} else {
+			key = normalize.QuoteENKey(en)
 		}
 		author, category := quote.Author, quote.Category
 		if author == "" {

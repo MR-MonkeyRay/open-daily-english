@@ -47,24 +47,27 @@ func TestPipelineRevision(t *testing.T) {
 		"sql/migrations/001.sql": {Data: []byte("m1")},
 	}
 	info := version.Info{Version: "v1.2.3", GitCommit: "abc"}
-	const want = "8d9511fa668748888399ead6b91ddfa7728e347b8c0ef05d9646cf950eef0d36"
-	get := func() string {
+	const want = "c7ff17f8928b38f86408758cb70734ca050bef6a237f376dc63db930156067c7"
+	get := func(quoteRules string) string {
 		t.Helper()
-		got, err := revision(files, []byte("[]"), []byte("{}"), "1", "2", info)
+		got, err := revision(files, []byte("[]"), []byte("{}"), "1", "2", quoteRules, info)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
-	if got := get(); got != want {
+	if got := get("1"); got != want {
 		t.Fatalf("revision = %s, want %s", got, want)
 	}
+	if got := get("2"); got == want {
+		t.Error("quote parser rules did not change revision")
+	}
 	info.BuildTime, info.GoVersion, info.Platform = "other", "other", "other"
-	if got := get(); got != want {
+	if got := get("1"); got != want {
 		t.Errorf("unrelated build metadata changed revision to %s", got)
 	}
 	info.GitCommit = "def"
-	if got := get(); got == want {
+	if got := get("1"); got == want {
 		t.Error("commit did not change revision")
 	}
 	a, err := pipelineRevision()

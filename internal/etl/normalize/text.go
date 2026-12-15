@@ -193,6 +193,12 @@ func NormalizeTags(raw, tier string) *string {
 	return &result
 }
 
+// QuoteENKey returns the text hashed for an English-keyed quote. Unlike the
+// merge's spelling comparison, it preserves punctuation and internal spaces.
+func QuoteENKey(en string) string {
+	return pystr.Lower(pystr.Strip(en))
+}
+
 // QuoteZHKey keys Chinese quote text; it does not produce display text. It
 // applies NFKC, removes whitespace, Unicode punctuation (P*), symbols (S*) and
 // invisible format characters (Cf), and lowercases Latin letters, as SHA1Hex

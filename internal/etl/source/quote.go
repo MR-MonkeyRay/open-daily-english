@@ -10,6 +10,10 @@ import (
 	"regexp"
 )
 
+// QuoteRulesRevision is part of the import fingerprint. Bump it whenever
+// a quote parser's filtering or selection rules change.
+const QuoteRulesRevision = "1"
+
 // Usage notes describe the expression rather than translate it.
 var quoteUsage = regexp.MustCompile(`(?i)^(used (to|for|as|when|in|of|by)|describes?|describing|refers? to|referring to|said (of|to|about|when|by)|this (phrase|idiom|saying|proverb|expression)|many translations|often used|usually used)\b`)
 

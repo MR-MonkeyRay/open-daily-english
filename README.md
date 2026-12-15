@@ -106,7 +106,9 @@ curl -fsS "http://127.0.0.1:10620/api/v1/stats?range=7d"
 
 ### 数据同步与运维
 
-> **升级名言库（破坏性变更）**：已完成上游导入的部署不会因重启自动重导。更新所有 API 实例后，在仓库根目录执行一次 `ETL_MODE=incremental make compose-etl`。名言分类由主题改为类型，请将旧的 `category=wisdom` 等筛选改为 `quote`（名言）、`proverb`（谚语）或 `idiom`（成语）。可在 `/api/v1/meta` 的 `data.quote_categories` 查看导入结果。
+> **升级名言库（破坏性变更）**：已完成上游导入的部署不会因重启自动重导。更新所有 API 实例后，在仓库根目录执行一次 `ETL_MODE=incremental make compose-etl`；离线或仅使用种子语料的部署可改为执行一次 `ETL_MODE=seed make compose-etl`，修正 12 条内置记录。名言分类由主题改为类型，请将旧的 `category=wisdom` 等筛选改为 `quote`（名言）、`proverb`（谚语）或 `idiom`（成语）。可在 `/api/v1/meta` 的 `data.quote_categories` 查看导入结果。
+>
+> `incremental` 与 `full` 除现有的 `raw.githubusercontent.com` 和 `www.manythings.org` 外，还会访问 `www.mdbg.net`、`downloads.tatoeba.org` 和 `kaikki.org`；限制出站访问的环境须放行这五个主机。
 
 首次引导完成后不会定时运行 ETL。如需 `full` 导入，请先更新所有 API 实例，以免旧版 API 在换表时并发写入刊期。可在 `deployments/` 下按需手动执行（或在仓库根目录使用 `ETL_MODE=full make compose-etl`）：
 
@@ -127,7 +129,7 @@ docker compose run --rm --no-deps --entrypoint ode-etl api-server --mode increme
 | `incremental` | 导入上游语料，**不清理**本次未写入的旧词条、释义、例句或名言；仍会复制并重写五张语料暂存表（非仅写差量）。 |
 | `full` | 全量重建词义并清理未写入条目（自动保留已发布刊期引用的词条、释义与名言）；禁止配置调试行数上限，`kaikki_jsonl_path` 若配置须为现有普通文件。 |
 
-- **安全防呆与跳过规则**：任一启用的词条、例句或名言上游产出 `0` 条有效记录时中止（四个名言上游分别在合并去重前计数）；`full` 模式若将删减超 `50%` 的现有词条、例句或名言则拒绝换表（确认上游缩减后加 `--allow-shrink`）；输入指纹未变时自动跳过（输出 `"skipped": true`，`--force` 可强制重发）；数据库 ETL 锁被占用时返回退出码 `75`。
+- **安全防呆与跳过规则**：任一启用的词条、例句或名言上游产出 `0` 条有效记录，或任一名言上游下载失败、解析报错，都会中止整个导入（四个名言上游分别在合并去重前计数）；词条、例句和名言均不发布，API 继续提供上一版数据。修复网络访问或等待上游恢复后重新运行。`full` 模式若将删减超 `50%` 的现有词条、例句或名言则拒绝换表（确认上游缩减后加 `--allow-shrink`）；输入指纹未变时自动跳过（输出 `"skipped": true`，`--force` 可强制重发）；数据库 ETL 锁被占用时返回退出码 `75`。
 - **资源与低峰建议**：`incremental` 与 `full` 均会复制整套语料表（MariaDB 12.3 实测约 `2 分钟`，`ode-etl` 峰值 RSS 约 `170 MB`），换表瞬间可能短暂等待元数据锁，建议在低峰期运行。
 - **写凭据物理隔离（可选）**：默认同容器共享挂载；若需彻底隔离写库凭据，可从 `docker-compose.yml` 的 `api-server` 移除 `etl.yaml`（及其密码文件）挂载，仅在初始化与手动同步时通过一次性容器挂载：
   ```bash

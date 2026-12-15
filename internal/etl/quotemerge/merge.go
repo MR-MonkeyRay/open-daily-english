@@ -18,7 +18,7 @@ import (
 
 // Revision identifies the merge rules in the import fingerprint.
 // Bump it whenever the rules change, including spelling and stopword lists.
-const Revision = "2"
+const Revision = "3"
 
 // Source names a quote stream for diagnostics.
 type Source struct {
@@ -27,16 +27,17 @@ type Source struct {
 }
 
 // Merge yields quotes in source order, breaking ties in favor of earlier
-// records. It drops records the publisher would skip (an empty side after
-// trimming, or an empty Chinese key under KeyZH) before they can claim a key.
+// records. It drops records with an empty side after trimming or an empty
+// comparison key in their key language before they can claim a key.
 // A nil source is empty. Merge stops at the first source error or when the
 // consumer stops.
 func Merge(sources ...Source) corpus.Quotes {
 	return func(yield func(corpus.Quote, error) bool) {
 		seenZH := make(map[string]bool)
 		seenEN := make(map[string]bool)
+		seenPublisherEN := make(map[string]bool)
 		near := nearIndex{postings: make(map[string][]int)}
-		variants := make(map[string][]map[rune]bool)
+		variants := make(map[string][]keptVariant)
 		summary := make([]string, 0, len(sources))
 		for _, source := range sources {
 			var kept, dropEmpty, dropZH, dropVariant, dropEN, dropNear int
@@ -50,7 +51,8 @@ func Merge(sources ...Source) corpus.Quotes {
 					return
 				}
 				zh := normalize.QuoteZHKey(q.ZH)
-				if pystr.Strip(q.EN) == "" || pystr.Strip(q.ZH) == "" || (q.KeyZH && zh == "") {
+				en := ENKey(q.EN)
+				if pystr.Strip(q.EN) == "" || pystr.Strip(q.ZH) == "" || (q.KeyZH && zh == "") || (!q.KeyZH && en == "") {
 					dropEmpty++
 					continue
 				}
@@ -60,15 +62,16 @@ func Merge(sources ...Source) corpus.Quotes {
 				}
 				// Variant spellings of one idiom or proverb (温故知新 and
 				// 温故而知新) share a gloss and most of their characters.
-				en := ENKey(q.EN)
 				han := hanSet(q.ZH)
-				if en != "" && len(han) > 0 && variant(variants[en], han) {
+				if keptZH := variantMatch(variants[en], han); keptZH != "" {
+					slog.Debug("Dropped quote variant", "dropped_zh", q.ZH, "kept_zh", keptZH, "en_key", en)
 					dropVariant++
 					continue
 				}
 				// Chinese-origin quotes can legitimately share an English gloss.
 				if !q.KeyZH {
-					if en != "" && seenEN[en] {
+					publisherKey := normalize.QuoteENKey(q.EN)
+					if seenEN[en] || seenPublisherEN[publisherKey] {
 						dropEN++
 						continue
 					}
@@ -76,15 +79,14 @@ func Merge(sources ...Source) corpus.Quotes {
 						dropNear++
 						continue
 					}
-					if en != "" {
-						seenEN[en] = true
-					}
+					seenEN[en] = true
+					seenPublisherEN[publisherKey] = true
 				}
 				if zh != "" {
 					seenZH[zh] = true
 				}
 				if en != "" && len(han) > 0 {
-					variants[en] = append(variants[en], han)
+					variants[en] = append(variants[en], keptVariant{zh: q.ZH, han: han})
 				}
 				kept++
 				if !yield(q, nil) {
@@ -108,21 +110,26 @@ func hanSet(s string) map[rune]bool {
 	return set
 }
 
-// variant reports whether han shares at least half of the combined Han
-// characters with a kept quote of the same English key.
-func variant(kept []map[rune]bool, han map[rune]bool) bool {
+type keptVariant struct {
+	zh  string
+	han map[rune]bool
+}
+
+// variantMatch returns the first kept text sharing at least half of the
+// combined Han characters with this quote, or "" if none matches.
+func variantMatch(kept []keptVariant, han map[rune]bool) string {
 	for _, other := range kept {
 		shared := 0
 		for r := range han {
-			if other[r] {
+			if other.han[r] {
 				shared++
 			}
 		}
-		if 2*shared >= len(han)+len(other)-shared {
-			return true
+		if 2*shared >= len(han)+len(other.han)-shared {
+			return other.zh
 		}
 	}
-	return false
+	return ""
 }
 
 // Each indexed quote contributes one posting per distinct content word.
