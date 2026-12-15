@@ -17,33 +17,42 @@ func guardShrink(ctx context.Context, conn *sql.Conn, written writtenKeys, copie
 	}
 	return batch(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
 		for _, entry := range []struct {
-			name    string
-			copied  int64
-			written int
+			name, table string
+			copied      int64
+			written     int
+			// referenced selects the id and key of staged rows that daily
+			// editions cite; pruneFull keeps those that were not written.
+			referenced string
+			has        func(int64, string) bool
 		}{
-			{"words", copied.words, written.words.count},
-			{"examples", copied.examples, len(written.examples)},
+			{"words", "words_staging", copied.words, written.words.count,
+				`SELECT DISTINCT w.id, '' FROM daily_editions d JOIN words_staging w ON w.id = d.word_id`,
+				func(id int64, _ string) bool { return written.words.has(id) }},
+			{"examples", "examples_staging", copied.examples, len(written.examples), "", nil},
+			{"quotes", "daily_quotes_staging", copied.quotes, len(written.quotes),
+				`SELECT DISTINCT q.id, q.quote_hash FROM daily_editions d JOIN daily_quotes_staging q ON q.id = d.quote_id`,
+				func(_ int64, key string) bool { return contains(written.quotes, key) }},
 		} {
 			if entry.copied == 0 {
 				continue
 			}
 			var total int64
-			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+entry.name+"_staging").Scan(&total); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+entry.table).Scan(&total); err != nil {
 				return err
 			}
 			deleted := total - int64(entry.written)
-			if entry.name == "words" && deleted > entry.copied/2 {
-				rows, err := tx.QueryContext(ctx, `SELECT DISTINCT d.word_id FROM daily_editions d
-					JOIN words_staging w ON w.id = d.word_id`)
+			if entry.referenced != "" && deleted > entry.copied/2 {
+				rows, err := tx.QueryContext(ctx, entry.referenced)
 				if err != nil {
 					return err
 				}
 				for rows.Next() {
 					var id int64
-					if err = rows.Scan(&id); err != nil {
+					var key string
+					if err = rows.Scan(&id, &key); err != nil {
 						break
 					}
-					if !written.words.has(id) {
+					if !entry.has(id, key) {
 						deleted--
 					}
 				}

@@ -137,7 +137,7 @@ func Publish(ctx context.Context, conn *sql.Conn, input Input) (summary Summary,
 
 var autoIncrement = regexp.MustCompile(`\bAUTO_INCREMENT=([0-9]+)`)
 
-type copiedRows struct{ words, examples int64 }
+type copiedRows struct{ words, examples, quotes int64 }
 
 func createStaging(ctx context.Context, conn *sql.Conn, rebuildSenses bool, copied *copiedRows, start time.Time) error {
 	sqlCtx := context.WithoutCancel(ctx)
@@ -181,6 +181,8 @@ func createStaging(ctx context.Context, conn *sql.Conn, rebuildSenses bool, copi
 				copied.words, err = result.RowsAffected()
 			case "examples":
 				copied.examples, err = result.RowsAffected()
+			case "daily_quotes":
+				copied.quotes, err = result.RowsAffected()
 			}
 			if err != nil {
 				return err

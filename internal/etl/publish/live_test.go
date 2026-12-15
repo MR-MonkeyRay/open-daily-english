@@ -868,23 +868,25 @@ func TestLiveFullShrinkGuard(t *testing.T) {
 		liveExample("test:retired", "Please retire the old examples."),
 		liveExample("test:obsolete", "Please discard all obsolete examples."),
 	}
-	quotes := []corpus.Quote{liveQuote("Practice makes perfect.")}
+	quotes := []corpus.Quote{liveQuote("Practice makes perfect."), liveQuote("An old quote."), liveQuote("An obsolete quote.")}
 	prior := livePublish(t, rw, liveInput("seed", words, examples, quotes))
 	for _, tc := range []struct {
 		words    []corpus.Word
 		examples []corpus.Example
+		quotes   []corpus.Quote
 		want     string
 	}{
-		{words[:1], examples, "prune 2 of 3 live words"},
-		{words, examples[:1], "prune 2 of 3 live examples"},
+		{words[:1], examples, quotes, "prune 2 of 3 live words"},
+		{words, examples[:1], quotes, "prune 2 of 3 live examples"},
+		{words, examples, quotes[:1], "prune 2 of 3 live quotes"},
 	} {
-		_, err := Publish(t.Context(), rw, liveInput("full", tc.words, tc.examples, quotes))
+		_, err := Publish(t.Context(), rw, liveInput("full", tc.words, tc.examples, tc.quotes))
 		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "--allow-shrink") {
 			t.Fatalf("Publish = %v; want %q and override guidance", err, tc.want)
 		}
 		liveVerify(t, rw, prior)
 	}
-	input := liveInput("full", words[:1], examples[:1], quotes)
+	input := liveInput("full", words[:1], examples[:1], quotes[:1])
 	input.AllowShrink = true
 	got := livePublish(t, rw, input)
 	if want := (Summary{Version: 2, WordCount: 1, ExampleCount: 1, QuoteCount: 1}); got != want {

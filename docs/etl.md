@@ -58,7 +58,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `--bootstrap` | 获取 ETL 锁、执行迁移/建表并恢复残留换表后，仅在 `dataset_meta.version == 0` 时发布内置种子（见第 8.1 节）。 |
 | `--pending-only` | 仅用于导入：持有写锁且恢复后，目标模式不是 `seed` 且来源仍为 `bootstrap:seed` 或 `recovery:unconfirmed` 才继续，否则跳过发布，按 `verify_after_import` 校验已发布的上游快照，成功后返回 `"skipped": true`。 |
 | `--force` | 普通导入时跳过输入指纹一致判定强制重发（不跳过下载校验、模式保护或数据库锁；其他子命令忽略）。 |
-| `--allow-shrink` | 允许 `full` 模式裁掉超过现有表行数 50% 的词条或例句（不跳过空源检查或整表清空保护）。 |
+| `--allow-shrink` | 允许 `full` 模式裁掉超过现有表行数 50% 的词条、例句或名言（不跳过空源检查或整表清空保护）。 |
 | `--lock-timeout SECONDS` | `GET_LOCK` 等待秒数（默认 `0` 立即返回；接受非负十进制整数及位间单下划线，负数或超 Go `int` 报用法错误）。 |
 | `-h`, `--help` / `--version` | 向 `stdout` 打印帮助或构建版本号后立即退出 `0`（不读取配置文件）。 |
 
@@ -252,7 +252,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 ### 6.4 `full` 模式缩减保护与裁剪
 
 仅在 `mode == "full"` 时按以下严格顺序执行：
-1. **50% 缩减阈值保护（`guardShrink`，未传 `--allow-shrink` 时先执行）**：若本轮写入的词条、例句、名言任一计数为 `0`，直接短路交由下一步报空输入错误；否则分别计算 `words_staging` 与 `examples_staging` 的预定删除数 `deleted = staging总数 - 本轮写入数`（词条扣减未写入但受 `daily_editions` 引用的保护词数）。若原 live 表非空且 `deleted > copied / 2`，拒绝发布并报错：`full import would prune <deleted> of <copied> live <words|examples> (over 50%); use --allow-shrink to proceed`。
+1. **50% 缩减阈值保护（`guardShrink`，未传 `--allow-shrink` 时先执行）**：若本轮写入的词条、例句、名言任一计数为 `0`，直接短路交由下一步报空输入错误；否则分别计算 `words_staging`、`examples_staging` 与 `daily_quotes_staging` 的预定删除数 `deleted = staging总数 - 本轮写入数`（词条和名言扣减未写入但受 `daily_editions` 引用、因而保留的行数）。若原 live 表非空且 `deleted > copied / 2`，拒绝发布并报错：`full import would prune <deleted> of <copied> live <words|examples|quotes> (over 50%); use --allow-shrink to proceed`。
 2. **分页裁剪与非空底线（`pruneFull`）**：
    - 本轮写入词条或名言数为 `0` 时立即报 `a full import must write at least one word and one quote`。
    - 按 `id > after ORDER BY id LIMIT 10000` 分页删除未写入行：`words` 与 `daily_quotes` 自动豁免被 `daily_editions` 引用的 ID；`examples` 无刊期豁免，但若存在待删行且本轮未写入任何例句，报 `a full import cannot remove every example`。
