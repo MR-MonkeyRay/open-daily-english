@@ -194,9 +194,9 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
       "en": "Fortune favors the prepared mind.",
       "zh": "机遇偏爱有准备的头脑。",
       "author": "Louis Pasteur",
-      "category": "wisdom",
+      "category": "quote",
       "source": "wikiquote",
-      "attribution": "Wikiquote (Louis Pasteur) · CC BY-SA 4.0",
+      "attribution": "Variant of Louis Pasteur, lecture at the University of Lille (1854) / Wikiquote · CC BY-SA 4.0",
       "license": "CC-BY-SA-4.0"
     }
   },
@@ -387,9 +387,9 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
         { "name": "toefl", "count": 6980 }
       ],
       "quote_categories": [
-        { "name": "wisdom", "count": 480 },
-        { "name": "learning", "count": 390 },
-        { "name": "perseverance", "count": 330 }
+        { "name": "idiom", "count": 5600 },
+        { "name": "quote", "count": 420 },
+        { "name": "proverb", "count": 390 }
       ],
       "ngsl_tiers": [
         { "name": "unlisted", "count": 765458 },

@@ -194,7 +194,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 - **控制字符清理**：词头、标签、词形、Kaikki `ipa` 及内置种子的所有单行元数据（含种子音标与署名）调用 `StripControls`，直接移除全部 C0（含 `\t`/`\n`/`\r`）、DEL 与 C1（种子可选列清空后转为 `NULL`）。内置种子的多行释义、例句与名言调用 `StripMultilineControls`（保留 `\n` 与 `\t`，其余 C0/C1 分行控制符转 `\n`、`U+001F` 转空格并移除其余控制符）；上游多行释义与例句经 `NormalizeText` 将 `\t` 与连续空白折叠为空格，ECDICT `phonetic` 与 ManyThings `attribution` 再经 `NormalizeSingleLine` 将 `\n` 转为空格。该清理仅作用于当次读取的输入字段，未重写或因刊期保护保留的历史记录维持原样。
 - **`NormalizeTags`**：将 `tag_raw` 去空白转小写后按空白、`,`、`|` 切分去重，并入小写 `ngsl_tier`（若有），按码点升序排序后以 `,` 拼接并截断至 `128` 码点（空集返回 `NULL`）。
 - **`ParseECDICTExchange`**：按 `/` 切段，取首个 `:` 分割键值并去空白；忽略空键/空值，重复键原地更新值并保留首次插入顺序。
-- **`QuoteZHKey`**：先执行 NFKC，再移除所有空白、Unicode 标点（`P*`）与符号（`S*`），保留汉字、字母和数字等。仅用于生成中文键，不改写展示文本（如 `「数不胜数！」` 与 `数不胜数` 的键相同）。
+- **`QuoteZHKey`**：先执行 NFKC，再移除所有空白、Unicode 标点（`P*`）、符号（`S*`）与不可见格式字符（`Cf`，如零宽空格、BOM），并把拉丁字母转为小写（与 `SHA1Hex` 一致），保留汉字、字母和数字等。仅用于生成中文键，不改写展示文本（如 `「数不胜数！」` 与 `数不胜数` 的键相同，`AA制` 与 `aa制` 的键相同）。
 - **`SHA1Hex`**：计算 `SHA-1(UTF-8(Lower(Strip(text))))`，输出 40 位小写十六进制。名言的 `quote_hash` 默认为 `SHA1Hex(en)`，指定 `KeyZH` 时为 `SHA1Hex("zh\x00" + QuoteZHKey(zh))`，用 `zh` 和一个 NUL 字节作为前缀区分两类键。`SHA1Digest` 返回同一摘要的 20 字节原始表示，用于 ManyThings 例句去重。
 
 ### 5.3 双语词义拆分（`SplitBilingualSenses`）
@@ -252,7 +252,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 ### 6.4 `full` 模式缩减保护与裁剪
 
 仅在 `mode == "full"` 时按以下严格顺序执行：
-1. **50% 缩减阈值保护（`guardShrink`，未传 `--allow-shrink` 时先执行）**：若本轮写入的词条、例句、名言任一计数为 `0`，直接短路交由下一步报空输入错误；否则分别计算 `words_staging`、`examples_staging` 与 `daily_quotes_staging` 的预定删除数 `deleted = staging总数 - 本轮写入数`（词条和名言扣减未写入但受 `daily_editions` 引用、因而保留的行数）。若原 live 表非空且 `deleted > copied / 2`，拒绝发布并报错：`full import would prune <deleted> of <copied> live <words|examples|quotes> (over 50%); use --allow-shrink to proceed`。
+1. **50% 缩减阈值保护（`guardShrink`，未传 `--allow-shrink` 时先执行）**：若本轮写入的词条或名言为 `0`，或 live 表原有例句而本轮未写入例句，直接短路交由下一步报空输入错误（live 表与本轮都没有例句时照常检查词条和名言）；否则分别计算 `words_staging`、`examples_staging` 与 `daily_quotes_staging` 的预定删除数 `deleted = staging总数 - 本轮写入数`（词条和名言扣减未写入但受 `daily_editions` 引用、因而保留的行数）。若原 live 表非空且 `deleted > copied / 2`，拒绝发布并报错：`full import would prune <deleted> of <copied> live <words|examples|quotes> (over 50%); use --allow-shrink to proceed`。
 2. **分页裁剪与非空底线（`pruneFull`）**：
    - 本轮写入词条或名言数为 `0` 时立即报 `a full import must write at least one word and one quote`。
    - 按 `id > after ORDER BY id LIMIT 10000` 分页删除未写入行：`words` 与 `daily_quotes` 自动豁免被 `daily_editions` 引用的 ID；`examples` 无刊期豁免，但若存在待删行且本轮未写入任何例句，报 `a full import cannot remove every example`。

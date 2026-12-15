@@ -43,7 +43,7 @@
 ODE_UPDATE_GOLDEN=1 TEST_MYSQL_PORT=<port> TEST_MYSQL_DB=<db> go test -count=1 -p 1 -run '^TestPipelineDatabaseGoldens$' ./internal/etl/pipeline
 ```
 
-仅 `pipeline` 测试写入快照；设置了 `ODE_UPDATE_GOLDEN` 时，`publish` 测试会跳过快照比对。核对快照差异后，取消设置该变量，串行重跑两组测试：
+仅 `pipeline` 测试写入快照；设置 `ODE_UPDATE_GOLDEN=1` 时，`publish` 测试会跳过快照比对。核对快照差异后，取消设置该变量，串行重跑两组测试：
 
 ```sh
 unset ODE_UPDATE_GOLDEN

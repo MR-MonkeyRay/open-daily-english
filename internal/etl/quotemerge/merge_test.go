@@ -76,6 +76,15 @@ func TestMergePrecedence(t *testing.T) {
 		{"idiom first zh collision", idiom, other, true},
 		{"English first zh collision", other, idiom, true},
 		{"empty keys", corpus.Quote{EN: "!", ZH: "。"}, corpus.Quote{EN: "?", ZH: "！"}, false},
+		// quote_hash lowercases, so the Chinese key must too.
+		{"zh Latin case", corpus.Quote{EN: "Going Dutch.", ZH: "AA制", KeyZH: true}, corpus.Quote{EN: "Split the bill.", ZH: "aa制", KeyZH: true}, true},
+		{"zh format characters", corpus.Quote{EN: "Be brave.", ZH: "勇敢"}, corpus.Quote{EN: "Have courage.", ZH: "勇\u200b敢\ufeff"}, true},
+		{"negation is not near", corpus.Quote{EN: "Smooth seas do not make skillful sailors.", ZH: "甲"},
+			corpus.Quote{EN: "Smooth seas make skillful sailors.", ZH: "乙"}, false},
+		{"double negation is positive", corpus.Quote{EN: "Smooth seas make skillful sailors.", ZH: "甲"},
+			corpus.Quote{EN: "Smooth seas never fail to make skillful sailors, not ever.", ZH: "乙"}, false},
+		{"same polarity is near", corpus.Quote{EN: "Smooth seas do not make skillful sailors.", ZH: "甲"},
+			corpus.Quote{EN: "Smooth seas do not make very skillful sailors.", ZH: "乙"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.first.Source = "seed"
@@ -139,8 +148,8 @@ func TestMergeOrderAndSummary(t *testing.T) {
 		source("last", fifth),
 	)
 	checkQuotes(t, stream, first, second, third, fourth, fifth)
-	const want = "seed: kept=2 dropped(zh=0 en=0 near=0); empty: kept=0 dropped(zh=0 en=0 near=0); " +
-		"upstream: kept=2 dropped(zh=1 en=1 near=1); last: kept=1 dropped(zh=0 en=0 near=0)"
+	const want = "seed: kept=2 dropped(empty=0 zh=0 en=0 near=0); empty: kept=0 dropped(empty=0 zh=0 en=0 near=0); " +
+		"upstream: kept=2 dropped(empty=0 zh=1 en=1 near=1); last: kept=1 dropped(empty=0 zh=0 en=0 near=0)"
 	if strings.Count(logs.String(), "\n") != 1 || !strings.Contains(logs.String(), want) {
 		t.Errorf("expected one summary containing %q, got %q", want, logs.String())
 	}
@@ -193,4 +202,19 @@ func TestMergeConsumerStops(t *testing.T) {
 	if got != first {
 		t.Errorf("got %+v, want first quote", got)
 	}
+}
+
+// Records the publisher would skip must not claim keys that a later, complete
+// record needs.
+func TestMergeSkipsUnpublishableRecords(t *testing.T) {
+	complete := corpus.Quote{EN: "Still waters run deep.", ZH: "静水流深。"}
+	stream := quotemerge.Merge(
+		source("broken",
+			corpus.Quote{EN: " ", ZH: complete.ZH},
+			corpus.Quote{EN: complete.EN, ZH: "\u3000"},
+			corpus.Quote{EN: "Punctuation only.", ZH: "！？", KeyZH: true}),
+		quotemerge.Source{Name: "disabled"},
+		source("upstream", complete, corpus.Quote{EN: "Another.", ZH: "！？", KeyZH: true}),
+	)
+	checkQuotes(t, stream, complete)
 }

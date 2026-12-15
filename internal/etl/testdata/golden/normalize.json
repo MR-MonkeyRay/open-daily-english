@@ -2390,17 +2390,35 @@
       "input": [
         "第１２章（Ａ）"
       ],
-      "output": "第12章A"
+      "output": "第12章a"
     },
     {
       "input": [
         "第12章(A)"
       ],
-      "output": "第12章A"
+      "output": "第12章a"
     },
     {
       "input": [
         "☆＋，。\n￥"
+      ],
+      "output": ""
+    },
+    {
+      "input": [
+        "AA制"
+      ],
+      "output": "aa制"
+    },
+    {
+      "input": [
+        "数\u200b不胜数\u2060\u200e"
+      ],
+      "output": "数不胜数"
+    },
+    {
+      "input": [
+        "\ufeff\u200b"
       ],
       "output": ""
     }

@@ -67,7 +67,20 @@ var americanSpelling = map[string]string{
 	"criticise": "criticize", "criticises": "criticizes", "criticised": "criticized",
 }
 
-// Ignore common function words only for near matches. Keep negations.
+// negation reports whether an ENKey word negates its clause. Near matches
+// compare polarity: an odd number of negations makes a quote negative.
+func negation(word string) bool {
+	switch word {
+	case "not", "no", "never", "nor", "neither", "nothing", "nobody", "none", "nowhere", "cannot",
+		"dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent", "cant", "couldnt",
+		"wont", "wouldnt", "shouldnt", "mustnt", "havent", "hasnt", "hadnt", "aint":
+		return true
+	}
+	return false
+}
+
+// Ignore common function words only for near matches. Negations stay content
+// words, and near matches also compare their polarity (see negation).
 func stopword(word string) bool {
 	switch word {
 	case "a", "an", "the",

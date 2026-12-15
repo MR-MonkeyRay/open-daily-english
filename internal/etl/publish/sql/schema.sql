@@ -78,9 +78,9 @@ CREATE TABLE IF NOT EXISTS daily_quotes (
     author      VARCHAR(128) NOT NULL DEFAULT 'Anonymous',
     category    VARCHAR(32) NOT NULL DEFAULT 'wisdom',
     char_len    SMALLINT UNSIGNED NOT NULL,
-    source      VARCHAR(32) NOT NULL COMMENT 'wikiquote | public_domain | tatoeba_proverb',
+    source      VARCHAR(32) NOT NULL COMMENT 'curated | public_domain | wikiquote | classics | tatoeba_proverb | cc_cedict | wiktionary',
     attribution VARCHAR(255) NOT NULL,
-    license     VARCHAR(32) NOT NULL COMMENT 'CC-BY-SA-4.0 | CC0-1.0',
+    license     VARCHAR(32) NOT NULL COMMENT 'CC0-1.0 | CC-BY-SA-4.0 | CC-BY-2.0-FR | Public-Domain',
     UNIQUE KEY uk_quote_hash (quote_hash),
     KEY idx_category (category)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -11,8 +11,9 @@ import (
 )
 
 func guardShrink(ctx context.Context, conn *sql.Conn, written writtenKeys, copied copiedRows) error {
-	// Leave the existing empty-input errors to pruneFull.
-	if written.words.count == 0 || len(written.quotes) == 0 || len(written.examples) == 0 {
+	// Leave the empty-input errors to pruneFull. An import without examples is
+	// fine when the live table has none, so it must not skip the other checks.
+	if written.words.count == 0 || len(written.quotes) == 0 || (copied.examples > 0 && len(written.examples) == 0) {
 		return nil
 	}
 	return batch(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {

@@ -46,7 +46,7 @@ func TestSeedQuotesValid(t *testing.T) {
 			t.Errorf("quote %d: source %q does not allow license %q", i, quote.Source, quote.License)
 		}
 		// QuoteBox strips leading and trailing quotation marks before display.
-		if strings.ContainsAny(quote.EN[:1]+quote.EN[len(quote.EN)-1:], "\"'“”‘’") {
+		if strings.Trim(quote.EN, "\"'“”‘’") != quote.EN {
 			t.Errorf("quote %d: English %q starts or ends with a quotation mark", i, quote.EN)
 		}
 		if quote.KeyZH {

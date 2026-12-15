@@ -193,15 +193,17 @@ func NormalizeTags(raw, tier string) *string {
 	return &result
 }
 
-// QuoteZHKey applies NFKC and removes whitespace, Unicode punctuation (P*)
-// and symbols (S*) from Chinese quote text for keying, not for display.
+// QuoteZHKey keys Chinese quote text; it does not produce display text. It
+// applies NFKC, removes whitespace, Unicode punctuation (P*), symbols (S*) and
+// invisible format characters (Cf), and lowercases Latin letters, as SHA1Hex
+// would, so callers that compare keys directly agree with quote_hash.
 func QuoteZHKey(zh string) string {
-	return strings.Map(func(r rune) rune {
-		if pystr.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) {
+	return pystr.Lower(strings.Map(func(r rune) rune {
+		if pystr.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r
-	}, nfkc(zh))
+	}, nfkc(zh)))
 }
 
 // SHA1Hex returns the stable corpus key for the trimmed, lowercased input.

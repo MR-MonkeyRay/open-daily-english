@@ -307,6 +307,13 @@ func TestLiveQuoteNaturalKeys(t *testing.T) {
 		firstHash, first.ZH, first.EN, len([]rune(first.EN)), first.Source)
 	liveWantInt(t, rw, secondID, byHash, secondHash)
 	liveWantInt(t, rw, legacyID, "SELECT id FROM daily_quotes WHERE quote_hash=? AND source=?", legacyHash, legacy.Source)
+
+	// A Chinese-keyed quote missing from a full import is pruned by its key.
+	if got := livePublish(t, rw, liveInput("full", words, nil, []corpus.Quote{first, legacy})); got.QuoteCount != 2 {
+		t.Fatalf("full Publish without the second idiom = %+v, want two quotes", got)
+	}
+	liveWantInt(t, rw, 0, "SELECT COUNT(*) FROM daily_quotes WHERE quote_hash=?", secondHash)
+	liveWantInt(t, rw, firstID, byHash, firstHash)
 }
 
 func TestLiveStagingPreservesAutoIncrement(t *testing.T) {
@@ -891,6 +898,28 @@ func TestLiveFullShrinkGuard(t *testing.T) {
 	got := livePublish(t, rw, input)
 	if want := (Summary{Version: 2, WordCount: 1, ExampleCount: 1, QuoteCount: 1}); got != want {
 		t.Fatalf("Publish with AllowShrink = %+v; want %+v", got, want)
+	}
+}
+
+// With no examples live or written, the guard must still check the other tables.
+func TestLiveFullShrinkGuardWithoutExamples(t *testing.T) {
+	rw := liveWriter(t)
+	words := []corpus.Word{liveWord("keep"), liveWord("retire"), liveWord("obsolete")}
+	quotes := []corpus.Quote{liveQuote("Practice makes perfect."), liveQuote("An old quote."), liveQuote("An obsolete quote.")}
+	prior := livePublish(t, rw, liveInput("seed", words, nil, quotes))
+	for _, tc := range []struct {
+		words  []corpus.Word
+		quotes []corpus.Quote
+		want   string
+	}{
+		{words[:1], quotes, "prune 2 of 3 live words"},
+		{words, quotes[:1], "prune 2 of 3 live quotes"},
+	} {
+		_, err := Publish(t.Context(), rw, liveInput("full", tc.words, nil, tc.quotes))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("Publish = %v; want %q", err, tc.want)
+		}
+		liveVerify(t, rw, prior)
 	}
 }
 
