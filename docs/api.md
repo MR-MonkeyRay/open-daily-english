@@ -142,7 +142,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 
 `GET /api/v1/daily`（支持 `.ext` 后缀与全部 8 种格式）
 
-- **当日惰性落库与不可变历史**：请求服务端今日且尚未落库时，以 `HMAC-SHA256(daily_secret_salt, "daily:" + date)` 结合近 365 天去重策略从 `is_daily_eligible = 1` 核心池（核心池为空时回退全库）确定性选出一词一言，经 `INSERT IGNORE` 写入 `daily_editions`；一旦落库，后续词库扩容或更换盐值均不改变既有刊期。
+- **当日惰性落库与不可变历史**：请求服务端今日且尚未落库时，以 `HMAC-SHA256(daily_secret_salt, "daily:" + date)` 结合近 365 天去重策略从 `is_daily_eligible = 1` 核心池（核心池为空时回退全库）确定性选出一词，并从名言池中选出一言（成语 `idiom` 不参与，库中只有成语时才回退全部名言），经 `INSERT IGNORE` 写入 `daily_editions`；一旦落库，后续词库扩容或更换盐值均不改变既有刊期。
 - **历史查询（只读不补写）**：① 命中该日记录 → 原样返回（`immutable`）；② 无该日记录但存在更早刊期 → 回退至 `edition_date <= date` 的最近一期，写入 `meta.fallback_from_date`；③ 早于全库首期记录 → 按该日期纯内存确定性计算返回（不写库，无 `fallback_from_date`）。
 
 | 参数 | 类型 | 默认值 | 约束与说明 |
