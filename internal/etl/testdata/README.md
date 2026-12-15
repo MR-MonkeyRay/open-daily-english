@@ -10,6 +10,7 @@
 | `cefrj.csv`、`octanove_c1c2.csv` | 两种表头列名回退、`/` 斜杠变体、大小写折叠、非法等级过滤与跨源合并（同级 CEFR-J 优先，Octanove 严格更低等级覆盖）。 |
 | `kaikki.jsonl`、`kaikki.jsonl.gz` | 同一份 Kaikki 输入：语言与空记录过滤、UK/US 音标标签优先级与先到先得、IPA 保留首尾空白与无斜杠原拼写、中文译文去重取前 5、每条 sense 取首个新英文释义且总计至多 3 条。 |
 | `kaikki-invalid.jsonl` | 独立错误样例：验证 Kaikki 严格拒绝非法 UTF-8，不替换为 `U+FFFD`。 |
+| `cedict.txt`、`cedict.txt.gz` | 同一份 CC-CEDICT 输入：成语与谚语标签、按全角逗号和字数识别无标签谚语、直译与意译优先级、同一义项内的分句拼接、英文清洗、长度与行数上限、中文键去重及繁转简歧义字排除。在 `upstream/` 下用 `gzip -n -c cedict.txt > cedict.txt.gz` 重新生成压缩文件。 |
 | `cmn-eng.txt`、`cmn-eng.zip` | 同一份 ManyThings TSV（ZIP 跳过 `_ABOUT.txt`、读取 `cmn.txt` 并忽略 `second.txt`）：覆盖低分过滤、英文 SHA-1 去重、缺省署名、`255` 码点截断、多余列及词形对齐规则。 |
 | `cmn-eng-no-corpus.zip` | 仅含说明文件与大写 `.TXT` 扩展名成员，验证无可用语料成员报错。 |
 

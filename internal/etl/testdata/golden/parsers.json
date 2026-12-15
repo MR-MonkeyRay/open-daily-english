@@ -1,4 +1,363 @@
 {
+  "cedict_gz": [
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "steady care endures; patient effort lasts",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "细水长流"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "inspiration arrives suddenly",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "星落成诗"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Slow boats reach the shore; patience completes the journey.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "慢舟到岸"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Clear bells awaken dreams.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "晨钟醒梦"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "A calm morning makes a calmer day.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "早起一刻，从容一天"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "quiet planning prevents haste",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "静思免忙"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "something helps somebody; somebody's patience protects something's value",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "互助成桥"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "clear roots support strong branches",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "根深叶茂"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "a valid fallback",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "纸上迷途"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Gentle rain arrives on time.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "春雨知时"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "words carry weight",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "石鸣有意"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "trouble gives way; hope returns",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "风转云开"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "moonlight shows the way",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "月照归途"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Does a careful question preserve punctuation?",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "步步生光"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Idiom text.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "双标同类"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "tidy wording",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "修辞收尾"
+    }
+  ],
+  "cedict_limited": {
+    "max_rows": 3,
+    "records": [
+      {
+        "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+        "author": "Chinese Idiom",
+        "category": "idiom",
+        "en": "steady care endures; patient effort lasts",
+        "key_zh": true,
+        "license": "CC-BY-SA-4.0",
+        "source": "cc_cedict",
+        "zh": "细水长流"
+      },
+      {
+        "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+        "author": "Chinese Idiom",
+        "category": "idiom",
+        "en": "inspiration arrives suddenly",
+        "key_zh": true,
+        "license": "CC-BY-SA-4.0",
+        "source": "cc_cedict",
+        "zh": "星落成诗"
+      },
+      {
+        "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+        "author": "Chinese Proverb",
+        "category": "proverb",
+        "en": "Slow boats reach the shore; patience completes the journey.",
+        "key_zh": true,
+        "license": "CC-BY-SA-4.0",
+        "source": "cc_cedict",
+        "zh": "慢舟到岸"
+      }
+    ]
+  },
+  "cedict_txt": [
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "steady care endures; patient effort lasts",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "细水长流"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "inspiration arrives suddenly",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "星落成诗"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Slow boats reach the shore; patience completes the journey.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "慢舟到岸"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Clear bells awaken dreams.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "晨钟醒梦"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "A calm morning makes a calmer day.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "早起一刻，从容一天"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "quiet planning prevents haste",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "静思免忙"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "something helps somebody; somebody's patience protects something's value",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "互助成桥"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "clear roots support strong branches",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "根深叶茂"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "a valid fallback",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "纸上迷途"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Gentle rain arrives on time.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "春雨知时"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "words carry weight",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "石鸣有意"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "trouble gives way; hope returns",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "风转云开"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "moonlight shows the way",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "月照归途"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Does a careful question preserve punctuation?",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "步步生光"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Idiom text.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "双标同类"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "en": "tidy wording",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "修辞收尾"
+    }
+  ],
   "cefr_map": {
     "case": [
       "A1",
