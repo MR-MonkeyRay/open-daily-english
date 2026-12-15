@@ -217,6 +217,7 @@ describe('DocsView.vue', () => {
     expect(paramNames).toEqual(['seed', 'revision', 'diff', 'tag', 'offset', 'count', 'word', 'format']);
     expect(quizCard.find('.common-params-details').exists()).toBe(false);
     expect(quizCard.text()).toContain('no-store');
+    expect(quizCard.text()).not.toContain('Cache-Control');
     expect(quizCard.text()).toContain('localStorage');
     expect(quizCard.text()).toContain('/api/v1/stats');
     expect(quizCard.text()).toContain('8 个参数');
@@ -267,6 +268,7 @@ describe('DocsView.vue', () => {
     expect(randomResp.data.page.offset + scanned).toBe(randomResp.data.page.next_offset);
     expect(randomResp.data.page.next_offset).toBe(3);
     expect(randomResp.meta.revision).toBe('q1.42');
+    expect(quizCard.text()).toContain("Legge's Analects via Standard Ebooks");
 
     await quizCard.find('[data-response-variant="review"]').trigger('click');
     await flushPromises();
@@ -280,6 +282,7 @@ describe('DocsView.vue', () => {
     expect(reviewResp.data.questions.length).toBeGreaterThan(0);
     expect(reviewResp.data.questions.every((q) => isQuizQuestion(q))).toBe(true);
     expect(reviewResp.meta.count).toBe(reviewResp.data.questions.length);
+    expect(quizCard.text()).toContain("Legge's Analects via Standard Ebooks");
     expect([
       ...reviewResp.data.questions.map((q) => q.prompt.word),
       ...reviewResp.data.unavailable.map((u) => u.word),
