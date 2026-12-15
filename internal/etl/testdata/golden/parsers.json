@@ -1,4 +1,36 @@
 {
+  "analects": [
+    {
+      "attribution": "Analects 1.2 · tr. James Legge via Standard Ebooks · zh: chinese-poetry (MIT)",
+      "author": "Zengzi",
+      "category": "quote",
+      "en": "My friend named his boat ‘Stillness.’",
+      "key_zh": true,
+      "license": "Public-Domain",
+      "source": "classics",
+      "zh": "吾友以‘静’名其舟。"
+    },
+    {
+      "attribution": "Analects 1.1 · tr. James Legge via Standard Ebooks · zh: chinese-poetry (MIT)",
+      "author": "Confucius",
+      "category": "quote",
+      "en": "Cross the bridge at dawn. Cross it at dusk. Behold!—the water is not the same.",
+      "key_zh": true,
+      "license": "Public-Domain",
+      "source": "classics",
+      "zh": "晨过桥，暮过桥，水不同矣。"
+    },
+    {
+      "attribution": "Analects 2.2 · tr. James Legge via Standard Ebooks · zh: chinese-poetry (MIT)",
+      "author": "Zixia",
+      "category": "quote",
+      "en": "When the clouds part, we see the North Star.",
+      "key_zh": true,
+      "license": "Public-Domain",
+      "source": "classics",
+      "zh": "云开则见北辰。"
+    }
+  ],
   "cedict_gz": [
     {
       "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",

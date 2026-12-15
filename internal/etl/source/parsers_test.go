@@ -43,6 +43,8 @@ func TestParserGoldens(t *testing.T) {
 	for key, expected := range cases {
 		t.Run(key, func(t *testing.T) {
 			switch key {
+			case "analects":
+				compareGolden(t, expected, quoteRows(t, analectsFixture()))
 			case "cedict_txt":
 				compareGolden(t, expected, quoteRows(t, ParseCEDICTQuotes(fixture("cedict.txt"), nil)))
 			case "cedict_gz":

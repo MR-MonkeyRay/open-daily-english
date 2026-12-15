@@ -10,6 +10,7 @@
 | `cefrj.csv`、`octanove_c1c2.csv` | 两种表头列名回退、`/` 斜杠变体、大小写折叠、非法等级过滤与跨源合并（同级 CEFR-J 优先，Octanove 严格更低等级覆盖）。 |
 | `kaikki.jsonl`、`kaikki.jsonl.gz` | 同一份 Kaikki 输入：语言与空记录过滤、UK/US 音标标签优先级与先到先得、IPA 保留首尾空白与无斜杠原拼写、中文译文去重取前 5、每条 sense 取首个新英文释义且总计至多 3 条。 |
 | `kaikki-invalid.jsonl` | 独立错误样例：验证 Kaikki 严格拒绝非法 UTF-8，不替换为 `U+FFFD`。 |
+| `analects/lunyu.json`、`analects/chapter-*.xhtml` | 两篇仿《论语》的合成语料。测试单独提供对齐表，验证按表中顺序配对、跳过未对齐段落、按英译本章号署名，保留行内标签中的文字和内层单引号，合并续段并去除续段起始引号与 `U+2060`，接受“said:”冒号引语，排除中英任一侧为对话、说话人不一致及超长语录。 |
 | `cedict.txt`、`cedict.txt.gz` | 同一份 CC-CEDICT 输入：成语与谚语标签、按全角逗号和字数识别无标签谚语、直译与意译优先级、同一义项内的分句拼接、英文清洗、长度与行数上限、中文键去重及繁转简歧义字排除。在 `upstream/` 下用 `gzip -n -c cedict.txt > cedict.txt.gz` 重新生成压缩文件。 |
 | `tatoeba/*.tsv`、`tatoeba/*.tsv.bz2` | 同一组 Tatoeba 英文标签、英中链接与英中两份句子明细：验证谚语标签筛选、维护标签与讨论谚语的句子排除、按编号优先选取简体译文、用 `cedict.txt` 繁转简、歧义字与缺失译文跳过、缺省用户名署名，以及按英文编号排序并保留重复句对。在 `upstream/tatoeba/` 下用 `bzip2 -k -9 *.tsv` 生成压缩副本（已有副本时加 `-f` 覆盖）。 |
 | `cmn-eng.txt`、`cmn-eng.zip` | 同一份 ManyThings TSV（ZIP 跳过 `_ABOUT.txt`、读取 `cmn.txt` 并忽略 `second.txt`）：覆盖低分过滤、英文 SHA-1 去重、缺省署名、`255` 码点截断、多余列及词形对齐规则。 |
