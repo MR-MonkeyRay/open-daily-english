@@ -4,19 +4,17 @@
 package source
 
 import (
-	"bufio"
 	"bytes"
-	"compress/gzip"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
@@ -30,16 +28,12 @@ func ParseWiktionaryProverbs(path string, simp *Simplifier, maxRows *int) corpus
 		var counts wiktionaryCounts
 		if err := readWiktionaryProverbs(path, simp, maxRows, &counts, yield); err != nil {
 			yield(corpus.Quote{}, fmt.Errorf("parse Wiktionary proverbs %s: %w", path, err))
-			return
 		}
-		slog.Info("Wiktionary proverbs", "kept", counts.kept, "not_mandarin", counts.notMandarin,
-			"no_gloss", counts.noGloss, "ambiguous_chinese", counts.ambiguousChinese,
-			"over_length", counts.overLength, "duplicate", counts.duplicate)
 	}
 }
 
 type wiktionaryCounts struct {
-	kept, notMandarin, noGloss, ambiguousChinese, overLength, duplicate int
+	kept, notMandarin, vulgar, noGloss, ambiguousChinese, overLength, duplicate int
 }
 
 func readWiktionaryProverbs(path string, simp *Simplifier, maxRows *int, counts *wiktionaryCounts, yield func(corpus.Quote, error) bool) error {
@@ -49,30 +43,23 @@ func readWiktionaryProverbs(path string, simp *Simplifier, maxRows *int, counts 
 	if maxRows != nil && *maxRows <= 0 {
 		return nil
 	}
-	f, err := os.Open(path)
+	r, closeReader, err := openQuoteLines(path)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
-	r := bufio.NewReader(f)
-	if corpusSuffix(path) == ".gz" {
-		gz, err := gzip.NewReader(r)
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		defer func() { _ = gz.Close() }()
-		gz.Multistream(false)
-		r = bufio.NewReader(&kaikkiGzip{input: r, member: gz})
-	}
+	defer closeReader()
 
 	seen := make(map[string]bool)
-	for line := 1; maxRows == nil || counts.kept < *maxRows; line++ {
+	for line := 1; ; line++ {
+		if maxRows != nil && counts.kept >= *maxRows {
+			return nil
+		}
 		raw, err := readKaikkiLine(r, line)
 		if errors.Is(err, io.EOF) {
-			break
+			slog.Info("Wiktionary proverbs", "kept", counts.kept, "not_mandarin", counts.notMandarin, "vulgar", counts.vulgar,
+				"no_gloss", counts.noGloss, "ambiguous_chinese", counts.ambiguousChinese,
+				"over_length", counts.overLength, "duplicate", counts.duplicate)
+			return nil
 		}
 		if err != nil {
 			return err
@@ -93,12 +80,15 @@ func readWiktionaryProverbs(path string, simp *Simplifier, maxRows *int, counts 
 			counts.ambiguousChinese++
 			continue
 		}
-		zh = strings.TrimSpace(zh)
+		if quoteProfaneZH.MatchString(zh) || quoteProfaneZH.MatchString(entry.Word) {
+			counts.vulgar++
+			continue
+		}
 		if utf8.RuneCountInString(zh) > cedictMaxZH {
 			counts.overLength++
 			continue
 		}
-		en := entry.english()
+		en := entry.english(zh)
 		if en == "" {
 			counts.noGloss++
 			continue
@@ -125,22 +115,23 @@ func readWiktionaryProverbs(path string, simp *Simplifier, maxRows *int, counts 
 		}
 		counts.kept++
 		if !yield(q, nil) {
-			break
+			return nil
 		}
 	}
-	return nil
 }
 
 type wiktionaryEntry struct {
 	Word       string               `json:"word"`
 	Categories []wiktionaryCategory `json:"categories"`
 	Forms      []struct {
-		Form string   `json:"form"`
-		Tags []string `json:"tags"`
+		Form    string   `json:"form"`
+		Tags    []string `json:"tags"`
+		RawTags []string `json:"raw_tags"`
 	} `json:"forms"`
 	Senses []struct {
 		Categories []wiktionaryCategory `json:"categories"`
 		Glosses    []string             `json:"glosses"`
+		Tags       []string             `json:"tags"`
 		AltOf      jsontext.Value       `json:"alt_of"`
 		FormOf     jsontext.Value       `json:"form_of"`
 	} `json:"senses"`
@@ -155,7 +146,7 @@ func (c *wiktionaryCategory) UnmarshalJSON(raw []byte) error {
 	var category struct {
 		Name string `json:"name"`
 	}
-	if err := jsonv2.Unmarshal(raw, &category); err != nil {
+	if err := jsonv2.Unmarshal(raw, &category, jsontext.AllowDuplicateNames(true)); err != nil {
 		return err
 	}
 	*c = wiktionaryCategory(category.Name)
@@ -195,46 +186,170 @@ func decodeWiktionaryProverb(raw []byte) (*wiktionaryEntry, error) {
 }
 
 func (e *wiktionaryEntry) chinese(simp *Simplifier) (string, bool) {
+	var alternative string
 	for _, form := range e.Forms {
-		if slices.Contains(form.Tags, "Simplified-Chinese") && !slices.ContainsFunc(form.Tags, wiktionaryDialect) {
-			return form.Form, true
+		if !wiktionarySimplified(form.Tags, form.RawTags) || slices.ContainsFunc(form.Tags, wiktionaryDialect) {
+			continue
+		}
+		zh := strings.TrimSpace(normalize.StripControls(form.Form))
+		if zh == "" {
+			continue
+		}
+		if !slices.ContainsFunc(form.Tags, wiktionaryNoncanonical) {
+			return zh, true
+		}
+		if alternative == "" && slices.Contains(form.Tags, "alternative") {
+			alternative = zh
 		}
 	}
-	return simp.Convert(e.Word)
+	if alternative != "" {
+		return alternative, true
+	}
+	return simp.Simplify(strings.TrimSpace(normalize.StripControls(e.Word)))
+}
+
+func wiktionarySimplified(tags, rawTags []string) bool {
+	return slices.Contains(tags, "Simplified-Chinese") || slices.ContainsFunc(rawTags, func(tag string) bool {
+		return strings.HasPrefix(tag, "simp.")
+	})
+}
+
+func wiktionaryNoncanonical(tag string) bool {
+	switch tag {
+	case "alternative", "archaic", "dated", "nonstandard", "misspelling":
+		return true
+	}
+	return false
 }
 
 func wiktionaryDialect(tag string) bool {
 	switch tag {
-	case "dialectal", "Mandarin", "Cantonese", "Hokkien", "Wu", "Hakka", "Teochew", "Taishanese", "Puxian-Min",
-		"Min", "Min-Nan", "Gan", "Xiang", "Jin", "Yue", "Shanghainese", "Fuzhounese":
+	case "dialectal", "regional", "Cantonese", "Hokkien", "Wu", "Hakka", "Teochew", "Taishanese", "Puxian-Min",
+		"Min", "Min-Nan", "Gan", "Xiang", "Jin", "Yue", "Shanghainese", "Fuzhounese", "Min-Dong",
+		"Eastern-Min", "Southern-Min", "Hainanese", "Sichuanese", "Beijing", "Northeastern-Mandarin",
+		"Southwestern-Mandarin", "Taiwanese-Hokkien":
 		return true
 	}
 	return false
 }
 
 var (
-	wiktionaryCJK       = regexp.MustCompile(`[` + cedictCJK + `]`)
-	wiktionaryReference = regexp.MustCompile(`(?i)^(short for|alternative form of|abbreviation of|see )`)
-	// Usage notes describe a proverb instead of translating it.
-	wiktionaryUsage = regexp.MustCompile(`(?i)^(used (to|for|as|when|of)|describes?|refers? to|said (of|to|about|when))\b`)
+	wiktionaryReference = regexp.MustCompile(`(?i)^(short for|alternative form of|abbreviation of|see\s+(also|above|below)\b)`)
+	wiktionaryLiteral   = regexp.MustCompile(`(?i)^(lit\.|literally\b)\s*`)
 )
 
-func (e *wiktionaryEntry) english() string {
+func (e *wiktionaryEntry) english(chinese string) string {
+	entryMandarin := slices.Contains(e.Categories, "Mandarin proverbs")
 	for _, sense := range e.Senses {
-		if sense.AltOf != nil || sense.FormOf != nil {
+		if !wiktionarySenseEligible(sense.Categories, entryMandarin) || lexicalTruthy(sense.AltOf) || lexicalTruthy(sense.FormOf) ||
+			slices.ContainsFunc(sense.Tags, wiktionaryOffensive) {
 			continue
 		}
 		for _, gloss := range sense.Glosses {
-			gloss = strings.Join(strings.Fields(gloss), " ")
-			// "; " separates equivalent renderings, best first.
-			gloss, _, _ = strings.Cut(gloss, "; ")
-			gloss = strings.TrimSpace(gloss)
-			if gloss == "" || wiktionaryCJK.MatchString(gloss) || wiktionaryReference.MatchString(gloss) ||
-				wiktionaryUsage.MatchString(gloss) {
+			gloss = normalize.StripControls(strings.Join(strings.Fields(gloss), " "))
+			if gloss == "" {
 				continue
+			}
+			segments := wiktionaryGlossSegments(gloss)
+			if len(segments) == 0 {
+				continue
+			}
+			if wiktionaryChineseClauses(chinese) >= 2 && len(segments) == 2 {
+				gloss = strings.Join(segments, "; ")
+			} else {
+				gloss = segments[0]
 			}
 			return formatCEDICT(gloss, corpus.CategoryProverb)
 		}
 	}
 	return ""
+}
+
+// Senses marked like this are not fit for a daily quote.
+func wiktionaryOffensive(tag string) bool {
+	switch tag {
+	case "vulgar", "derogatory", "offensive", "slur", "ethnic-slur":
+		return true
+	}
+	return false
+}
+
+func wiktionarySenseEligible(categories []wiktionaryCategory, entryMandarin bool) bool {
+	if slices.Contains(categories, "Mandarin proverbs") {
+		return true
+	}
+	if !entryMandarin {
+		return false
+	}
+	return !slices.ContainsFunc(categories, func(category wiktionaryCategory) bool {
+		name := string(category)
+		return name != "Chinese proverbs" && strings.HasSuffix(name, " proverbs")
+	})
+}
+
+func wiktionaryChineseClauses(chinese string) int {
+	return len(strings.FieldsFunc(chinese, func(r rune) bool { return strings.ContainsRune("，；,;", r) }))
+}
+
+func wiktionaryGlossSegments(gloss string) []string {
+	parts := wiktionarySplitSemicolons(gloss)
+	var plain []string
+	var literal string
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		label := wiktionaryLiteral.FindString(part)
+		part = strings.TrimSpace(strings.TrimPrefix(part, label))
+		if part == "" || quoteUsage.MatchString(part) || cedictNonEnglish.MatchString(part) || wiktionaryReference.MatchString(part) ||
+			quoteProfaneEN.MatchString(part) {
+			continue
+		}
+		if label == "" {
+			plain = append(plain, part)
+		} else if literal == "" {
+			literal = part
+		}
+	}
+	if len(plain) == 0 && literal != "" {
+		return []string{literal}
+	}
+	return plain
+}
+
+// Split only top-level semicolons: parenthetical notes and quoted text are
+// part of a translation, not separators between renderings.
+func wiktionarySplitSemicolons(s string) []string {
+	var parts []string
+	start, depth := 0, 0
+	var quote rune
+	for i, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				// An apostrophe within a word does not close a quotation.
+				if r == '\'' || r == '’' {
+					next, _ := utf8.DecodeRuneInString(s[i+utf8.RuneLen(r):])
+					if unicode.IsLetter(next) {
+						continue
+					}
+				}
+				quote = 0
+			}
+		case r == '(':
+			depth++
+		case r == ')' && depth > 0:
+			depth--
+		case r == '“':
+			quote = '”'
+		case r == '‘':
+			quote = '’'
+		case r == '"':
+			quote = r
+		case r == '\'' && (i == 0 || i+1 == len(s) || s[i-1] == ' '):
+			quote = r
+		case r == ';' && depth == 0 && i+1 < len(s) && s[i+1] == ' ':
+			parts = append(parts, s[start:i])
+			start = i + 2
+		}
+	}
+	return append(parts, s[start:])
 }

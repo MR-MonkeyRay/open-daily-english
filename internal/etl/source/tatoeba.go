@@ -20,17 +20,19 @@ import (
 	"unicode/utf8"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/pystr"
 	"golang.org/x/text/cases"
 )
 
-// TatoebaPaths names the four per-language TSV exports, plain or bzip2.
+// TatoebaPaths names the five per-language TSV exports, plain or bzip2.
 type TatoebaPaths struct {
-	Tags, Links, CmnSentences, EngSentences string
+	Tags, CmnTags, Links, CmnSentences, EngSentences string
 }
 
 // ParseTatoebaProverbs yields human-translated proverbs in English ID order.
-// The only changes to either trimmed sentence are unambiguous simplification
-// and tidying Chinese punctuation spacing.
+// Sentence cleanup strips controls, simplifies Traditional Chinese only when
+// detected, and tidies Chinese punctuation spacing.
 func ParseTatoebaProverbs(paths TatoebaPaths, simp *Simplifier) corpus.Quotes {
 	return func(yield func(corpus.Quote, error) bool) {
 		var counts tatoebaCounts
@@ -41,11 +43,11 @@ func ParseTatoebaProverbs(paths TatoebaPaths, simp *Simplifier) corpus.Quotes {
 }
 
 type tatoebaCounts struct {
-	kept, excludedTag, metaSentence, noChinese, ambiguousChinese, overLength int
+	kept, excludedTag, excludedCmnTag, metaSentence, vulgar, noEnglish, noChinese, ambiguousChinese, overLength int
 }
 
 var (
-	tatoebaMeta       = regexp.MustCompile(`(?i)\b(proverb|saying|adage|maxim)s?\b`)
+	tatoebaMeta       = regexp.MustCompile(`(?i:\b(?:proverbs?|adages?|maxims?|sayings)\b)|(?i:\b(?:a|an|the|this|that|old|famous|popular|common|wise)\s+saying\b)|\b\p{Lu}[\pL\pM'-]*\s+(?i:saying)\b`)
 	tatoebaHanComma   = regexp.MustCompile(`(\p{Han})\s*,\s*(\p{Han})`)
 	tatoebaPunctSpace = regexp.MustCompile(`\s*([，。！？；：、])\s*`)
 )
@@ -87,6 +89,16 @@ func readTatoebaProverbs(paths TatoebaPaths, simp *Simplifier, counts *tatoebaCo
 	if err != nil {
 		return err
 	}
+	err = readTatoebaTSV(paths.CmnTags, 2, func(id uint64, fields [][]byte) error {
+		if _, linked := cmn[id]; linked && tatoebaMaintenance(string(fields[1]), "cmn") {
+			delete(cmn, id)
+			counts.excludedCmnTag++
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
 	if err := readTatoebaSentences(paths.CmnSentences, "cmn", cmn); err != nil {
 		return err
 	}
@@ -96,6 +108,12 @@ func readTatoebaProverbs(paths TatoebaPaths, simp *Simplifier, counts *tatoebaCo
 
 	for _, id := range slices.Sorted(maps.Keys(eng)) {
 		en := eng[id]
+		if en.text == "" {
+			// A tag can outlive its sentence in the detailed export.
+			slog.Warn("Missing Tatoeba English sentence", "id", id)
+			counts.noEnglish++
+			continue
+		}
 		if tatoebaMeta.MatchString(en.text) {
 			counts.metaSentence++
 			continue
@@ -105,18 +123,17 @@ func readTatoebaProverbs(paths TatoebaPaths, simp *Simplifier, counts *tatoebaCo
 		switch {
 		case !found:
 			counts.noChinese++
-		case en.text == "":
-			// A tag can outlive its sentence in the detailed export.
-			slog.Warn("Missing Tatoeba English sentence", "id", id)
 		case zh.text == "":
 			counts.ambiguousChinese++
+		case quoteProfaneEN.MatchString(en.text) || quoteProfaneZH.MatchString(zh.text):
+			counts.vulgar++
 		case utf8.RuneCountInString(en.text) > 200 || utf8.RuneCountInString(zh.text) > 100:
 			counts.overLength++
 		default:
 			q := corpus.Quote{
 				EN: en.text, ZH: zh.text, KeyZH: false, Author: "Proverb",
 				Category: corpus.CategoryProverb, Source: "tatoeba_proverb", License: corpus.LicenseCCBY20FR,
-				Attribution: "Tatoeba " + en.credit() + " & " + zh.credit() + " · CC BY 2.0 FR",
+				Attribution: tatoebaAttribution(en, zh),
 			}
 			counts.kept++
 			if !yield(q, nil) {
@@ -125,9 +142,29 @@ func readTatoebaProverbs(paths TatoebaPaths, simp *Simplifier, counts *tatoebaCo
 		}
 	}
 	slog.Info("Tatoeba proverbs", "kept", counts.kept, "excluded_tag", counts.excludedTag,
-		"meta_sentence", counts.metaSentence, "no_chinese", counts.noChinese,
+		"excluded_cmn_tag", counts.excludedCmnTag, "meta_sentence", counts.metaSentence, "vulgar", counts.vulgar,
+		"no_english", counts.noEnglish, "no_chinese", counts.noChinese,
 		"ambiguous_chinese", counts.ambiguousChinese, "over_length", counts.overLength)
 	return nil
+}
+
+var tatoebaTranslationCheck = regexp.MustCompile(`^@check eng-to-([a-z]{3}) translation$`)
+
+// Ignore maintenance unrelated to the sentence text or the English–Mandarin
+// link. Mandarin transliteration tags concern romanization, not the Han text.
+func tatoebaMaintenance(tag, lang string) bool {
+	tag = strings.ToLower(strings.TrimSpace(tag))
+	if !strings.HasPrefix(tag, "@") || strings.Contains(tag, "audio") {
+		return false
+	}
+	switch tag {
+	case "@unblock", "@please adopt", "@change flag":
+		return false
+	case "@wrong transliteration":
+		return lang != "cmn"
+	}
+	match := tatoebaTranslationCheck.FindStringSubmatch(tag)
+	return match == nil || match[1] == "cmn"
 }
 
 func tatoebaCandidates(path string, counts *tatoebaCounts) (map[uint64]tatoebaSentence, error) {
@@ -136,14 +173,19 @@ func tatoebaCandidates(path string, counts *tatoebaCounts) (map[uint64]tatoebaSe
 	fold := cases.Fold()
 	err := readTatoebaTSV(path, 2, func(id uint64, fields [][]byte) error {
 		tag := fold.String(string(bytes.TrimSpace(fields[1])))
+		if strings.HasPrefix(tag, "@") {
+			if tatoebaMaintenance(tag, "eng") {
+				excluded[id] = true
+			}
+			return nil
+		}
 		switch tag {
-		case "@change", "@check", "@check translation", "@delete", "@duplicate",
-			"@needs native check", "@neologism", "@not a sentence", "@wrong translation":
-			excluded[id] = true
 		case "proverb", "proverb-like", "saying", "proverb (universal)", "translated-proverb":
 			eng[id] = tatoebaSentence{}
 		default:
-			if strings.HasSuffix(tag, " proverb") { // Includes "translated proverb".
+			if strings.HasSuffix(tag, " proverb") && !strings.HasPrefix(tag, "not ") &&
+				!strings.HasPrefix(tag, "anti") && !strings.HasPrefix(tag, "pseudo") &&
+				!strings.HasPrefix(tag, "modified") && !strings.HasPrefix(tag, "about") {
 				eng[id] = tatoebaSentence{}
 			}
 		}
@@ -166,10 +208,38 @@ type tatoebaSentence struct {
 
 func (s tatoebaSentence) credit() string {
 	credit := "#" + strconv.FormatUint(s.id, 10)
-	if s.user != "" && s.user != `\N` {
+	if s.user != "" {
 		credit += " (" + s.user + ")"
 	}
 	return credit
+}
+
+func tatoebaAttribution(en, zh tatoebaSentence) string {
+	const suffix = " · CC BY 2.0 FR"
+	if en.user == `\N` {
+		en.user = ""
+	}
+	if zh.user == `\N` {
+		zh.user = ""
+	}
+	build := func() string { return "Tatoeba " + en.credit() + " & " + zh.credit() + suffix }
+	attr := build()
+	if pystr.Len(attr) <= 255 {
+		return attr
+	}
+	// Divide the available username space evenly. If one username is shorter,
+	// the other receives the unused portion.
+	fixed := pystr.Len(attr) - pystr.Len(en.user) - pystr.Len(zh.user)
+	budget := 255 - fixed
+	enLimit, zhLimit := budget/2, budget-budget/2
+	if pystr.Len(en.user) < enLimit {
+		zhLimit += enLimit - pystr.Len(en.user)
+	} else if pystr.Len(zh.user) < zhLimit {
+		enLimit += zhLimit - pystr.Len(zh.user)
+	}
+	en.user = pystr.Truncate(en.user, enLimit)
+	zh.user = pystr.Truncate(zh.user, zhLimit)
+	return build()
 }
 
 func readTatoebaSentences(path, lang string, wanted map[uint64]tatoebaSentence) error {
@@ -178,7 +248,9 @@ func readTatoebaSentences(path, lang string, wanted map[uint64]tatoebaSentence) 
 			return fmt.Errorf("expected language %q, got %q", lang, fields[1])
 		}
 		if _, ok := wanted[id]; ok {
-			wanted[id] = tatoebaSentence{id, string(bytes.TrimSpace(fields[2])), string(fields[3])}
+			text := strings.TrimSpace(normalize.StripControls(string(fields[2])))
+			user := strings.TrimSpace(normalize.StripControls(string(fields[3])))
+			wanted[id] = tatoebaSentence{id, text, user}
 		}
 		return nil
 	})
@@ -193,7 +265,7 @@ func tatoebaChinese(ids []uint64, cmn map[uint64]tatoebaSentence, simp *Simplifi
 			continue
 		}
 		found = true
-		converted, ok := simp.Convert(s.text)
+		converted, ok := simp.Simplify(s.text)
 		if !ok {
 			continue
 		}
@@ -229,6 +301,7 @@ func readTatoebaTSV(path string, columns int, visit func(uint64, [][]byte) error
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
+		raw = bytes.TrimSuffix(raw, []byte{'\r'})
 		fields := bytes.SplitN(raw, []byte{'\t'}, columns+1)
 		if len(fields) != columns {
 			return fmt.Errorf("%s: line %d: expected %d columns", path, line, columns)

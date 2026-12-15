@@ -78,6 +78,7 @@ const (
 	LicenseCCBYSA40     = "CC-BY-SA-4.0"
 	LicenseCCBY20FR     = "CC-BY-2.0-FR"
 	LicenseCC0          = "CC0-1.0"
+	LicenseMIT          = "MIT"
 	LicensePublicDomain = "Public-Domain"
 )
 
@@ -88,7 +89,7 @@ var QuoteSourceLicenses = map[string][]string{
 	"curated":         {LicenseCC0},
 	"public_domain":   {LicenseCC0, LicensePublicDomain},
 	"wikiquote":       {LicenseCCBYSA40},
-	"classics":        {LicensePublicDomain},
+	"classics":        {LicensePublicDomain, LicenseMIT},
 	"tatoeba_proverb": {LicenseCCBY20FR},
 	"cc_cedict":       {LicenseCCBYSA40},
 	"wiktionary":      {LicenseCCBYSA40},

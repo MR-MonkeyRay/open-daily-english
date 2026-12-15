@@ -33,6 +33,22 @@ func TestCEDICTExamples(t *testing.T) {
 	for _, tc := range []struct {
 		line, zh, en, kind string
 	}{
+		{"空頭支票 空头支票 [kong1 tou2 zhi1 piao4] /bounced check; bad check/(idiom) empty promise/",
+			"空头支票", "empty promise", corpus.CategoryIdiom},
+		{"小菜一碟 小菜一碟 [xiao3 cai4 yi1 die2] /a small appetizer/a piece of cake; very easy (idiom)/",
+			"小菜一碟", "a piece of cake; very easy", corpus.CategoryIdiom},
+		{"新陳代謝 新陈代谢 [xin1 chen2 dai4 xie4] /metabolism (biology)/the new replaces the old (idiom)/",
+			"新陈代谢", "the new replaces the old", corpus.CategoryIdiom},
+		{"進退中繩 进退中绳 [jin4 tui4 zhong1 sheng2] /to advance or retreat, each has its rules (idiom from Zhuangzi); many translations are possible/",
+			"进退中绳", "to advance or retreat, each has its rules", corpus.CategoryIdiom},
+		{"進退有常 进退有常 [jin4 tui4 you3 chang2] /to advance or retreat, each has its rules (idiom from Zhuangzi); many translations are possible/",
+			"进退有常", "to advance or retreat, each has its rules", corpus.CategoryIdiom},
+		{"高聳入雲 高耸入云 [gao1 song3 ru4 yun2] /tall and erect, reaching through the clouds (idiom); used to describe tall mountain or skyscraper/",
+			"高耸入云", "tall and erect, reaching through the clouds", corpus.CategoryIdiom},
+		{"一瓶子不響，半瓶子晃蕩 一瓶子不响，半瓶子晃荡 [yi1 ping2 zi5 bu4 xiang3 , ban4 ping2 zi5 huang4 dang5] /lit. a full bottle makes no sound; a half-filled bottle sloshes (idiom)/fig. empty vessels make the most noise/",
+			"一瓶子不响，半瓶子晃荡", "Empty vessels make the most noise.", corpus.CategoryProverb},
+		{"見機行事 见机行事 [jian4 ji1 xing2 shi4] /see the opportunity and act (idiom); to act according to circumstances/to play it by ear/to use one's discretion/",
+			"见机行事", "see the opportunity and act; to act according to circumstances", corpus.CategoryIdiom},
 		{
 			"一蹶不振 一蹶不振 [yi1 jue2 bu4 zhen4] /one stumble, unable to rise (idiom); a setback leading to total collapse/ruined at a stroke/unable to recover after a minor hitch/",
 			"一蹶不振", "a setback leading to total collapse", corpus.CategoryIdiom,
@@ -152,13 +168,18 @@ func TestCEDICTKinds(t *testing.T) {
 
 func TestCEDICTEnglish(t *testing.T) {
 	for _, tc := range []struct{ senses, want string }{
+		{"lit. first; second (idiom)/plain", "plain"},
+		{"lit. one day, a thousand miles (idiom); rapid progress", "rapid progress"},
+		{"lit. first; second (idiom); meaning/plain", "meaning"},
+		{"(lit.) first; second; (fig.) third; explanation", "third; explanation"},
+		{"(idiom) lit. and fig. both/another", "both"},
 		{"plain; extra/fig. first; (fig.) next; last/fig. later", "first; next"},
 		{"plain; fig. better; explanation", "better; explanation"},
 		{"first; lit. literal; later", "first"},
 		{"fig. first; literal (idiom); later", "first"},
-		{"(fig.) first; see elsewhere; next/other", "first; next"},
+		{"(fig.) first; see above; next/other", "first; next"},
 		{"one (idiom)/second", "one"},
-		{"literal (idiom, from a book); see elsewhere/lit. last", "literal"},
+		{"literal (idiom, from a book); see above/lit. last", "literal"},
 		{"(idiom) (lit.) only literal/lit. later", "only literal"},
 		{"(idiom) (lit. and fig.) both/another", "both"},
 		{"fig. first (idiom); explanation", "first; explanation"},
@@ -168,14 +189,14 @@ func TestCEDICTEnglish(t *testing.T) {
 		{"(idiom) , \t only; ,", "only"},
 		{"(idiom) fig. Chinese 漢/plain", "plain"},
 		{"(idiom) fig. use [this]/fig. use|that/plain", "plain"},
-		{"(idiom) fig. 𠀀/あ/한/see elsewhere", ""},
+		{"(idiom) fig. 𠀀/あ/한/see above", ""},
 		{"(idiom) Keep this!", "Keep this!"},
 	} {
 		if got := cedictEnglish(tc.senses, corpus.CategoryIdiom); got != tc.want {
 			t.Errorf("idiom /%s/ = %q, want %q", tc.senses, got, tc.want)
 		}
 	}
-	for _, prefix := range []string{"see ", "variant of ", "old variant of ", "also written ", "abbr. for ", "CL:"} {
+	for _, prefix := range []string{"see also ", "see above ", "see below ", "variant of ", "old variant of ", "also written ", "abbr. for ", "CL:"} {
 		if got := cedictEnglish("(idiom) "+prefix+"another entry", corpus.CategoryIdiom); got != "" {
 			t.Errorf("cross-reference %q yielded %q", prefix, got)
 		}
@@ -184,7 +205,12 @@ func TestCEDICTEnglish(t *testing.T) {
 		{"(saying) déjà vu.", "Déjà vu."},
 		{"(proverb) 'enough!", "'Enough!"},
 		{"(saying) why?", "Why?"},
-		{"(saying) see nothing", ""},
+		{"(saying) “why?”", "“Why?”"},
+		{"(saying) 'enough!'", "'Enough!'"},
+		{"(saying) (enough.)", "(Enough.)"},
+		{"(saying) wait…", "Wait…"},
+		{"(saying) “wait”", "“Wait”."},
+		{"(saying) see nothing", "See nothing."},
 	} {
 		if got := cedictEnglish(tc.senses, corpus.CategoryProverb); got != tc.want {
 			t.Errorf("proverb /%s/ = %q, want %q", tc.senses, got, tc.want)
@@ -197,6 +223,7 @@ func TestCEDICTRuneLimits(t *testing.T) {
 	en := strings.Repeat("é", 200)
 	for _, tc := range []struct{ simp, senses, want string }{
 		{zh, "(idiom) " + en, en},
+		{zh + "\x7f", "(idiom) " + en + "\u0080", en},
 		{zh + "乙", "(idiom) short", ""},
 		{zh, "(idiom) " + en + "é/short", ""},
 		{zh, "(proverb) " + en, ""},
@@ -206,7 +233,7 @@ func TestCEDICTRuneLimits(t *testing.T) {
 	} {
 		line := fmt.Sprintf("甲 %s [jia3] /%s/", tc.simp, tc.senses)
 		got := cedictQuotes(t, ParseCEDICTQuotes(writeInput(t, "cedict.txt", line), nil))
-		if tc.want == "" && len(got) != 0 || tc.want != "" && (len(got) != 1 || got[0].EN != tc.want) {
+		if tc.want == "" && len(got) != 0 || tc.want != "" && (len(got) != 1 || got[0].EN != tc.want || got[0].ZH != zh) {
 			t.Errorf("%s: got %+v, want EN %q", line, got, tc.want)
 		}
 	}
@@ -215,11 +242,12 @@ func TestCEDICTRuneLimits(t *testing.T) {
 func TestCEDICTStream(t *testing.T) {
 	path := writeInput(t, "cedict.txt", strings.Join([]string{
 		"# header", "", "甲 甲 [jia3] /ordinary word/",
-		"乙 乙 [yi3] /(idiom) see elsewhere/",
+		"乙 乙 [yi3] /(idiom) see above/",
 		"乙 乙 [yi3] /(idiom) shared/",
 		"乙 乙！ [yi4] /(proverb) normalized duplicate/",
 		"丙 丙 [bing3] /(idiom) shared/",
 		"invalid",
+		"丁 丁 [ding1] /(idiom) never reached/",
 	}, "\r\n"))
 	stream := ParseCEDICTQuotes(path, new(2))
 	got := cedictQuotes(t, stream)
@@ -253,6 +281,7 @@ func TestCEDICTStream(t *testing.T) {
 
 func TestCEDICTMalformed(t *testing.T) {
 	for _, bad := range []string{
+		"# invalid comment \xff",
 		"甲 [jia3] /missing field/", "甲 甲 jia3 /missing brackets/", "甲 甲 [] /no pinyin/",
 		"甲 甲 [jia3] no slash/", "甲 甲 [jia3] /no slash", "甲 甲 [jia3] //",
 		"甲 甲 [jia3] /first//last/", "甲 甲 [jia3] /invalid \xff/",
@@ -327,5 +356,50 @@ func TestCEDICTSimplifier(t *testing.T) {
 		if got, ok := s.Convert(text); ok || got != "" {
 			t.Fatalf("Convert(%q) = %q, %v; want an ambiguous rejection", text, got, ok)
 		}
+	}
+}
+
+func TestCEDICTScriptDetection(t *testing.T) {
+	path := writeInput(t, "script.txt", `么 幺 [yao1] /one/
+什麼 什么 [shen2 me5] /what/
+覆 覆 [fu4] /cover/
+覆 复 [fu4] /repeat/
+後 后 [hou4] /after/
+頭髮 头发 [tou2 fa5] /hair/
+乾 乾 [qian2] /heaven/
+乾 干 [gan1] /dry/
+著 著 [zhu4] /write/
+著 着 [zhe5] /particle/`)
+	s, err := LoadCEDICTSimplifier(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Convert("那么"); got != "那幺" || !s.ambiguous['覆'] {
+		t.Fatalf("fixture does not reproduce both conversion hazards: %+v", s)
+	}
+	for in, want := range map[string]string{
+		"那么": "那么", "覆水难收": "覆水难收", "什麼": "什么", "後": "后", "頭髮": "头发",
+		"乾後": "", "著頭": "",
+	} {
+		if got, ok := s.Simplify(in); got != want || ok != (want != "") {
+			t.Errorf("Simplify(%q) = %q, %v, want %q", in, got, ok, want)
+		}
+	}
+}
+
+func TestCEDICTDistinctHanPairs(t *testing.T) {
+	// Repeating one pronunciation must not give it 95% of the vote.
+	input := strings.Repeat("參 参 [can1] /first/\n", 19) + `參 叁 [san1] /second/
+A B [a] /not Han/
+龍 X [x] /non-Han target/
+X 龙 [x] /non-Han source/
+於於於於於於於於於於於於於於於於於於於 于于于于于于于于于于于于于于于于于于于 [yu2] /nineteen/
+於 於 [Yu1] /identity/`
+	s, err := LoadCEDICTSimplifier(writeInput(t, "pairs.txt", input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.ambiguous['參'] || len(s.mapping) != 1 || s.mapping['於'] != '于' || !s.markers['於'] {
+		t.Fatalf("distinct Han pairs and inclusive 95%%/5%% boundaries: %+v", s)
 	}
 }

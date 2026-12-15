@@ -6,7 +6,7 @@
       "category": "quote",
       "en": "My friend named his boat ‘Stillness.’",
       "key_zh": true,
-      "license": "Public-Domain",
+      "license": "MIT",
       "source": "classics",
       "zh": "吾友以‘静’名其舟。"
     },
@@ -16,7 +16,7 @@
       "category": "quote",
       "en": "Cross the bridge at dawn. Cross it at dusk. Behold!—the water is not the same.",
       "key_zh": true,
-      "license": "Public-Domain",
+      "license": "MIT",
       "source": "classics",
       "zh": "晨过桥，暮过桥，水不同矣。"
     },
@@ -26,9 +26,19 @@
       "category": "quote",
       "en": "When the clouds part, we see the North Star.",
       "key_zh": true,
-      "license": "Public-Domain",
+      "license": "MIT",
       "source": "classics",
       "zh": "云开则见北辰。"
+    },
+    {
+      "attribution": "Analects 2.3 · tr. James Legge via Standard Ebooks · zh: chinese-poetry (MIT)",
+      "author": "Confucius",
+      "category": "quote",
+      "en": "When the lamp goes out, the stars shine.",
+      "key_zh": true,
+      "license": "MIT",
+      "source": "classics",
+      "zh": "灯灭而星明。"
     }
   ],
   "cedict_gz": [
@@ -2023,7 +2033,7 @@
       "key_zh": true,
       "license": "CC-BY-SA-4.0",
       "source": "wiktionary",
-      "zh": "一发知风"
+      "zh": "细发知风"
     },
     {
       "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
@@ -2054,6 +2064,36 @@
       "license": "CC-BY-SA-4.0",
       "source": "wiktionary",
       "zh": "石上生诗"
+    },
+    {
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Morning grows through hardship; evening rests in ease.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "wiktionary",
+      "zh": "晨忧，暮安"
+    },
+    {
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Every day is a good day.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "wiktionary",
+      "zh": "日日是好日"
+    },
+    {
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Wind crosses above the bridge, water passes below.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "wiktionary",
+      "zh": "桥上有风，桥下有水"
     }
   ]
 }

@@ -4,13 +4,11 @@
 package source
 
 import (
-	"bufio"
 	"bytes"
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"log/slog"
 	"regexp"
 	"strings"
 	"unicode"
@@ -34,17 +32,39 @@ func ParseCEDICTQuotes(path string, maxRows *int) corpus.Quotes {
 			return
 		}
 		seen := make(map[string]bool)
+		var notQuote, vulgar, noGloss, overLength, emptyKey, duplicate int
+		stopped := false
 		err := readCEDICT(path, func(e cedictEntry) bool {
+			e.simp = normalize.StripControls(e.simp)
 			kind := e.kind()
-			if kind == "" || pystr.Len(e.simp) > cedictMaxZH {
+			if kind == "" {
+				notQuote++
+				return true
+			}
+			if quoteProfaneZH.MatchString(e.simp) {
+				vulgar++
+				return true
+			}
+			if pystr.Len(e.simp) > cedictMaxZH {
+				overLength++
 				return true
 			}
 			en := cedictEnglish(e.senses, kind)
-			if en == "" || pystr.Len(en) > cedictMaxEN {
+			if en == "" {
+				noGloss++
+				return true
+			}
+			if pystr.Len(en) > cedictMaxEN {
+				overLength++
 				return true
 			}
 			key := normalize.QuoteZHKey(e.simp)
-			if key == "" || seen[key] {
+			if key == "" {
+				emptyKey++
+				return true
+			}
+			if seen[key] {
+				duplicate++
 				return true
 			}
 			seen[key] = true
@@ -57,10 +77,16 @@ func ParseCEDICTQuotes(path string, maxRows *int) corpus.Quotes {
 				Source: "cc_cedict", License: corpus.LicenseCCBYSA40,
 				Attribution: "CC-CEDICT (MDBG) · CC BY-SA 4.0",
 			}
-			return yield(q, nil) && (maxRows == nil || len(seen) < *maxRows)
+			stopped = !yield(q, nil)
+			return !stopped && (maxRows == nil || len(seen) < *maxRows)
 		})
 		if err != nil {
 			yield(corpus.Quote{}, fmt.Errorf("parse CC-CEDICT %s: %w", path, err))
+			return
+		}
+		if !stopped {
+			slog.Info("CC-CEDICT quotes", "kept", len(seen), "not_quote", notQuote, "vulgar", vulgar,
+				"no_gloss", noGloss, "over_length", overLength, "empty_key", emptyKey, "duplicate", duplicate)
 		}
 	}
 }
@@ -73,21 +99,11 @@ var cedictLine = regexp.MustCompile(`^(\S+) (\S+) \[([^\[\]/]+)\] /(.+)/$`)
 
 // Both consumers validate the entire entry, including headwords they skip.
 func readCEDICT(path string, visit func(cedictEntry) bool) error {
-	f, err := os.Open(path)
+	r, closeReader, err := openQuoteLines(path)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
-	r := bufio.NewReader(f)
-	if corpusSuffix(path) == ".gz" {
-		gz, err := gzip.NewReader(r)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = gz.Close() }()
-		gz.Multistream(false)
-		r = bufio.NewReader(&kaikkiGzip{input: r, member: gz})
-	}
+	defer closeReader()
 	for line := 1; ; line++ {
 		raw, err := readKaikkiLine(r, line)
 		if errors.Is(err, io.EOF) {
@@ -96,12 +112,12 @@ func readCEDICT(path string, visit func(cedictEntry) bool) error {
 		if err != nil {
 			return err
 		}
+		if !utf8.Valid(raw) {
+			return fmt.Errorf("line %d: invalid UTF-8", line)
+		}
 		raw = bytes.TrimSpace(raw)
 		if len(raw) == 0 || raw[0] == '#' {
 			continue
-		}
-		if !utf8.Valid(raw) {
-			return fmt.Errorf("line %d: invalid UTF-8", line)
 		}
 		fields := cedictLine.FindStringSubmatch(string(raw))
 		if fields == nil || strings.TrimSpace(fields[3]) == "" {
@@ -143,6 +159,7 @@ type cedictRank int
 
 const (
 	cedictFig cedictRank = iota
+	cedictTagged
 	cedictPlain
 	cedictLiteralish
 	cedictLit
@@ -155,10 +172,21 @@ func cedictEnglish(senses, kind string) string {
 	for sense := range strings.SplitSeq(senses, "/") {
 		// Only the next surviving clause in this sense can extend the winner.
 		wantNext := false
+		plain := cedictPlain
+		if cedictTag.MatchString(sense) {
+			plain = cedictTagged
+		}
+		literal := false
 		for sense != "" {
 			raw, rest, more := strings.Cut(sense, "; ")
 			sense = rest
-			text, rank := cedictClause(raw, more)
+			text, rank := cedictClause(raw, more, plain)
+			// A semicolon does not end a literal translation, but its
+			// trailing tag does: "lit. X (idiom); Y" gives Y as the meaning.
+			if literal && rank != cedictFig {
+				rank = cedictLit
+			}
+			literal = rank == cedictLit && !cedictEndTag.MatchString(strings.TrimSpace(raw))
 			if text == "" {
 				continue
 			}
@@ -166,7 +194,7 @@ func cedictEnglish(senses, kind string) string {
 				best, first, second = rank, text, ""
 				wantNext = true
 			} else if wantNext {
-				if rank == cedictFig || rank == cedictPlain {
+				if rank <= cedictPlain {
 					second = text
 				}
 				wantNext = false
@@ -182,19 +210,23 @@ func cedictEnglish(senses, kind string) string {
 	return formatCEDICT(first, kind)
 }
 
-func cedictClause(raw string, more bool) (string, cedictRank) {
+func cedictClause(raw string, more bool, plain cedictRank) (string, cedictRank) {
 	raw = strings.TrimSpace(raw)
 	s := strings.TrimSpace(cedictTag.ReplaceAllString(raw, " "))
 	label, rest, _ := strings.Cut(s, " ")
-	rank := cedictPlain
+	rank := plain
 	switch {
+	case strings.HasPrefix(s, "(lit. and fig.)"):
+		s = strings.TrimPrefix(s, "(lit. and fig.)")
+	case strings.HasPrefix(s, "lit. and fig."):
+		s = strings.TrimPrefix(s, "lit. and fig.")
 	case label == "lit." || label == "(lit.)":
 		rank, s = cedictLit, rest
 	case label == "fig." || label == "(fig.)":
 		rank, s = cedictFig, rest
-	case strings.HasPrefix(s, "(lit. and fig.)"):
-		s = strings.TrimPrefix(s, "(lit. and fig.)")
-	case more && cedictEndTag.MatchString(raw):
+	// "see the opportunity and act" is an imperative, not a reference
+	// or a literal preamble. Keep it together with its explanation.
+	case more && cedictEndTag.MatchString(raw) && label != "see":
 		rank = cedictLiteralish
 	}
 	return cleanCEDICT(s), rank
@@ -205,7 +237,7 @@ const cedictCJK = `\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Bopomofo}`
 var (
 	cedictNote       = regexp.MustCompile(`\([^()]*[` + cedictCJK + `\[][^()]*\)`)
 	cedictNonEnglish = regexp.MustCompile(`[` + cedictCJK + `\[|]`)
-	cedictReference  = regexp.MustCompile(`^(see |variant of|old variant of|also written|abbr\. for|CL:)`)
+	cedictReference  = regexp.MustCompile(`^(see\s+(also|above|below)\b|variant of|old variant of|also written|abbr\. for|CL:)`)
 	cedictWord       = regexp.MustCompile(`[\pL\pN_]+`)
 	cedictSlogan     = regexp.MustCompile(`(?i)\b(slogan|motto)s?\b`)
 	cedictLooseStop  = regexp.MustCompile(`\s+([.,;:!?])`)
@@ -214,9 +246,10 @@ var (
 func cleanCEDICT(s string) string {
 	s = cedictNote.ReplaceAllString(s, " ")
 	s = cedictLooseStop.ReplaceAllString(strings.Join(strings.Fields(s), " "), "$1")
-	s = strings.Trim(s, " ;,")
+	s = strings.Trim(normalize.StripControls(s), " ;,")
 	// Slogans and mottos describe a usage rather than translate the saying.
-	if cedictNonEnglish.MatchString(s) || cedictReference.MatchString(s) || cedictSlogan.MatchString(s) {
+	if cedictNonEnglish.MatchString(s) || cedictReference.MatchString(s) || cedictSlogan.MatchString(s) ||
+		quoteUsage.MatchString(s) || quoteProfaneEN.MatchString(s) {
 		return ""
 	}
 	// Match whole Unicode words, leaving possessive endings intact.
@@ -241,8 +274,11 @@ func formatCEDICT(s, kind string) string {
 			break
 		}
 	}
-	switch s[len(s)-1] {
-	case '.', '!', '?':
+	if strings.HasSuffix(s, "…") {
+		return s
+	}
+	end := strings.TrimRight(s, "\"'”’»)]}】」』）")
+	if strings.HasSuffix(end, ".") || strings.HasSuffix(end, "!") || strings.HasSuffix(end, "?") {
 		return s
 	}
 	return s + "."
@@ -252,13 +288,17 @@ func formatCEDICT(s, kind string) string {
 type Simplifier struct {
 	mapping   map[rune]rune
 	ambiguous map[rune]bool
+	markers   map[rune]bool
 }
 
 // cedictDominantPercent is the share of a traditional rune's aligned
 // occurrences that one counterpart must reach for an unambiguous mapping.
 const cedictDominantPercent = 95
 
-// LoadCEDICTSimplifier learns rune mappings from every entry whose traditional
+// A marker is rare on the simplified side relative to its traditional count.
+const cedictMarkerPercent = 5
+
+// LoadCEDICTSimplifier learns Han mappings from distinct pairs whose traditional
 // and simplified headwords have the same number of runes, aligned rune by rune.
 // Identity pairs count too: 乾 stays 乾 in 乾坤 but becomes 干 in 乾淨. A
 // traditional rune maps to its most frequent counterpart when that counterpart
@@ -266,14 +306,25 @@ const cedictDominantPercent = 95
 // ambiguous. A rune whose dominant counterpart is itself is left unchanged.
 func LoadCEDICTSimplifier(path string) (*Simplifier, error) {
 	counts := make(map[rune]map[rune]int)
+	simplified := make(map[rune]int)
+	seen := make(map[[2]string]bool)
 	err := readCEDICT(path, func(e cedictEntry) bool {
 		if utf8.RuneCountInString(e.trad) != utf8.RuneCountInString(e.simp) {
 			return true
 		}
+		pair := [2]string{e.trad, e.simp}
+		if seen[pair] {
+			return true
+		}
+		seen[pair] = true
 		simp := e.simp
 		for _, trad := range e.trad {
 			r, n := utf8.DecodeRuneInString(simp)
 			simp = simp[n:]
+			if !unicode.Is(unicode.Han, trad) || !unicode.Is(unicode.Han, r) {
+				continue
+			}
+			simplified[r]++
 			if counts[trad] == nil {
 				counts[trad] = make(map[rune]int)
 			}
@@ -284,7 +335,7 @@ func LoadCEDICTSimplifier(path string) (*Simplifier, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load CC-CEDICT simplifier %s: %w", path, err)
 	}
-	s := &Simplifier{mapping: make(map[rune]rune), ambiguous: make(map[rune]bool)}
+	s := &Simplifier{mapping: make(map[rune]rune), ambiguous: make(map[rune]bool), markers: make(map[rune]bool)}
 	for trad, targets := range counts {
 		total, top, topCount := 0, rune(0), 0
 		for target, n := range targets {
@@ -298,9 +349,23 @@ func LoadCEDICTSimplifier(path string) (*Simplifier, error) {
 			s.ambiguous[trad] = true
 		case top != trad:
 			s.mapping[trad] = top
+			if simplified[trad]*100 <= total*cedictMarkerPercent {
+				s.markers[trad] = true
+			}
 		}
 	}
 	return s, nil
+}
+
+// Simplify leaves simplified or script-neutral sentences intact. Without
+// evidence of traditional text, converting characters like 么 can corrupt them.
+func (s *Simplifier) Simplify(text string) (string, bool) {
+	for _, r := range text {
+		if s.markers[r] {
+			return s.Convert(text)
+		}
+	}
+	return text, true
 }
 
 // Convert leaves unknown runes unchanged. An ambiguous rune rejects the

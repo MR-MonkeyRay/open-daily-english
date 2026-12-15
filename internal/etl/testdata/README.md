@@ -10,10 +10,10 @@
 | `cefrj.csv`、`octanove_c1c2.csv` | 两种表头列名回退、`/` 斜杠变体、大小写折叠、非法等级过滤与跨源合并（同级 CEFR-J 优先，Octanove 严格更低等级覆盖）。 |
 | `kaikki.jsonl`、`kaikki.jsonl.gz` | 同一份 Kaikki 输入：语言与空记录过滤、UK/US 音标标签优先级与先到先得、IPA 保留首尾空白与无斜杠原拼写、中文译文去重取前 5、每条 sense 取首个新英文释义且总计至多 3 条。 |
 | `kaikki-invalid.jsonl` | 独立错误样例：验证 Kaikki 严格拒绝非法 UTF-8，不替换为 `U+FFFD`。 |
-| `kaikki-zh-proverb.jsonl`、`kaikki-zh-proverb.jsonl.gz` | 同一份维基词典中文谚语输入：按词条或义项的分类（字符串或对象）筛选普通话谚语，优先选用无方言标签的简体形式，否则用 `cedict.txt` 繁转简；验证歧义字排除、首条可用英文释义的选取（取分号前的第一种译法，跳过用法说明）与标点处理、中文键去重。在 `upstream/` 下用 `gzip -n -c kaikki-zh-proverb.jsonl > kaikki-zh-proverb.jsonl.gz` 重新生成压缩文件。 |
-| `analects/lunyu.json`、`analects/chapter-*.xhtml` | 两篇仿《论语》的合成语料。测试单独提供对齐表，验证按表中顺序配对、跳过未对齐段落、按英译本章号署名，保留行内标签中的文字和内层单引号，合并续段并去除续段起始引号与 `U+2060`，接受“said:”冒号引语，排除中英任一侧为对话、说话人不一致及超长语录。 |
-| `cedict.txt`、`cedict.txt.gz` | 同一份 CC-CEDICT 输入：成语与谚语标签、按全角逗号和字数识别无标签谚语、直译与意译优先级、同一义项内的分句拼接、英文清洗、长度与行数上限、中文键去重及繁转简歧义字排除。在 `upstream/` 下用 `gzip -n -c cedict.txt > cedict.txt.gz` 重新生成压缩文件。 |
-| `tatoeba/*.tsv`、`tatoeba/*.tsv.bz2` | 同一组 Tatoeba 英文标签、英中链接与英中两份句子明细：验证谚语标签筛选、维护标签与讨论谚语的句子排除、按编号优先选取简体译文、用 `cedict.txt` 繁转简、歧义字与缺失译文跳过、缺省用户名署名，以及按英文编号排序并保留重复句对。在 `upstream/tatoeba/` 下用 `bzip2 -k -9 *.tsv` 生成压缩副本（已有副本时加 `-f` 覆盖）。 |
+| `kaikki-zh-proverb.jsonl`、`kaikki-zh-proverb.jsonl.gz` | 同一份维基词典中文谚语输入：按词条和义项分类（字符串或对象）筛选普通话谚语，跳过仅属其他方言的义项。规范简体形式优先于异体，方言形式不参与选择；无合适形式时，检测到繁体标记才用 `cedict.txt` 转换，遇歧义字则跳过。验证中文键去重、英文标点及分号处理：双分句保留两段译文，单分句只取首选译法，剔除用法说明。在 `upstream/` 下用 `gzip -n -c kaikki-zh-proverb.jsonl > kaikki-zh-proverb.jsonl.gz` 重新生成压缩文件。 |
+| `analects/lunyu.json`、`analects/chapter-*.xhtml` | 两篇仿《论语》的合成语料。测试单独提供对齐表，验证按表中顺序配对、跳过未对齐段落、按英译本章号署名，保留行内标签中的文字和内层单引号，合并续段并去除续段起始引号与 `U+2060`，保留带闭引号的“said,”和“said:”引语，排除中文对话、说话人不一致及中文过长的语录。黄金文件验证 MIT 许可及中英来源署名。 |
+| `cedict.txt`、`cedict.txt.gz` | 同一份 CC-CEDICT 输入：成语与谚语标签、按全角逗号和字数识别无标签谚语、直译与意译优先级、同一义项内的分句拼接、英文清洗、长度与行数上限、中文键去重；另为谚语夹具提供繁转简映射和歧义字 `髮`。在 `upstream/` 下用 `gzip -n -c cedict.txt > cedict.txt.gz` 重新生成压缩文件。 |
+| `tatoeba/*.tsv`、`tatoeba/*.tsv.bz2` | 同一组 Tatoeba 英中两份标签、英中链接与两份句子明细：验证谚语标签筛选、排除两侧影响句子或译文的 `@` 维护标签（保留仅标注 `@wrong transliteration` 的中文句子）和讨论谚语的句子、优先选取无需转换的译文、同级取最小编号、用 `cedict.txt` 繁转简、同时含繁体标记和歧义字的译文跳过、英文或译文缺失、缺省用户名署名，以及按英文编号排序并保留重复句对。在 `upstream/tatoeba/` 下用 `bzip2 -k -9 *.tsv` 生成压缩副本（已有副本时加 `-f` 覆盖）。 |
 | `cmn-eng.txt`、`cmn-eng.zip` | 同一份 ManyThings TSV（ZIP 跳过 `_ABOUT.txt`、读取 `cmn.txt` 并忽略 `second.txt`）：覆盖低分过滤、英文 SHA-1 去重、缺省署名、`255` 码点截断、多余列及词形对齐规则。 |
 | `cmn-eng-no-corpus.zip` | 仅含说明文件与大写 `.TXT` 扩展名成员，验证无可用语料成员报错。 |
 

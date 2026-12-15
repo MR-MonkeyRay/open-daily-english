@@ -28,13 +28,41 @@ func TestAnalectsStream(t *testing.T) {
 	if err != nil || first.Author != "Zengzi" {
 		t.Fatalf("first quote = %+v, %v", first, err)
 	}
-	if rows := quoteRows(t, stream); len(rows) != 3 || rows[0]["zh"] != first.ZH {
+	if rows := quoteRows(t, stream); len(rows) != 4 || rows[0]["zh"] != first.ZH {
 		t.Fatalf("second iteration = %v", rows)
 	}
 	// The exported parser must always use the complete embedded table.
 	q, err := firstResult(t, ParseAnalects(analectsDir+"lunyu.json", []string{"a", "b"}))
 	if q != (corpus.Quote{}) || err == nil || !strings.Contains(err.Error(), "want 20") {
 		t.Fatalf("incomplete book list: %+v, %v", q, err)
+	}
+}
+
+func TestAnalectsEmbeddedAlignment(t *testing.T) {
+	var table map[int][][2]int
+	if err := decodeAnalectsJSON("analects_align.json", analectsAlignment, &table); err != nil {
+		t.Fatal(err)
+	}
+	if len(table) != 20 {
+		t.Fatalf("books = %d, want 20", len(table))
+	}
+	total := 0
+	for book := 1; book <= 20; book++ {
+		pairs := table[book]
+		if pairs == nil {
+			t.Fatalf("missing book %d", book)
+		}
+		previous := [2]int{}
+		for i, pair := range pairs {
+			if pair[0] < 1 || pair[1] < 1 || pair[0] <= previous[0] || pair[1] <= previous[1] {
+				t.Fatalf("book %d pair %d = %v after %v", book, i+1, pair, previous)
+			}
+			previous = pair
+			total++
+		}
+	}
+	if total != 481 {
+		t.Fatalf("pairs = %d, want 481", total)
 	}
 }
 
@@ -65,8 +93,11 @@ func TestAnalectsFilters(t *testing.T) {
 	const goodZH, goodEN = "子曰：“静。”", "The Master said, “Silence.”"
 	var counts analectsCounts
 	q, keep := counts.quote("子曰：“"+zh+"”", "The Master said, “"+en+"”")
-	if !keep || q.ZH != zh || q.EN != en {
+	if !keep || q.ZH != zh || q.EN != en || q.License != corpus.LicenseMIT {
 		t.Fatalf("quote at both rune limits: %+v", q)
+	}
+	if q, keep := counts.quote("子\x00曰：“静。”", "The Master\x00 said, “Silence.”"); !keep || q.ZH != "静。" || q.EN != "Silence." {
+		t.Fatalf("control cleanup: %+v, %v", q, keep)
 	}
 	// Legge once introduces a saying with a colon (4.12).
 	if q, keep := counts.quote(goodZH, "The Master said: “Silence.”"); !keep || q.EN != "Silence." {
@@ -78,6 +109,7 @@ func TestAnalectsFilters(t *testing.T) {
 		{"子曰：““静。””", goodEN},
 		{"颜渊曰：“静。”", goodEN},
 		{goodZH, "The Master said, “Silence?” Tsze-kung replied, “Yes.”"},
+		{goodZH, "The Master said, “Silence."},
 		{goodZH, "A stranger said, “Silence.”"},
 		{"子游曰：“静。”", "Tsze-hsiâ said, “Silence.”"},
 		{"子曰：“" + zh + "。”", goodEN},
@@ -87,7 +119,7 @@ func TestAnalectsFilters(t *testing.T) {
 			t.Errorf("unexpected quote: %+v", q)
 		}
 	}
-	want := analectsCounts{kept: 2, notZH: 4, notEN: 2, mismatch: 1, longZH: 1, longEN: 1}
+	want := analectsCounts{kept: 3, notZH: 4, notEN: 3, mismatch: 1, longZH: 1, longEN: 1}
 	if counts != want {
 		t.Fatalf("counts = %+v, want %+v", counts, want)
 	}
@@ -97,6 +129,9 @@ func TestAnalectsErrors(t *testing.T) {
 	const table = `{"1":[[1,1]]}`
 	const book = `[{"paragraphs":["子曰：“静。”"]}]`
 	const chapter = `<section id="chapter-1-1"><p>The Master said, “Silence.”</p></section>`
+	if _, err := firstResult(t, parseAnalects(t.TempDir()+"/missing-lunyu.json", []string{"ignored"}, []byte(table))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing lunyu: %v", err)
+	}
 	for _, tc := range []struct{ name, zh, en, align, want string }{
 		{"syntax", "[}", chapter, table, "lunyu.json: byte 2"},
 		{"wrong type", `[{"paragraphs":1}]`, chapter, table, "lunyu.json: byte "},
@@ -131,5 +166,40 @@ func TestAnalectsErrors(t *testing.T) {
 	}
 	if results != 2 {
 		t.Fatalf("got %d results; want one quote then a fatal error", results)
+	}
+}
+
+func TestAnalectsInputLimits(t *testing.T) {
+	oldFile, oldSection := analectsFileLimit, analectsSectionLimit
+	t.Cleanup(func() { analectsFileLimit, analectsSectionLimit = oldFile, oldSection })
+
+	analectsFileLimit = 8
+	path := writeInput(t, "large-lunyu.json", "123456789")
+	if _, err := firstResult(t, parseAnalects(path, []string{"ignored"}, []byte(`{"1":[[1,1]]}`))); err == nil || !strings.Contains(err.Error(), path+": exceeds 8 bytes") {
+		t.Fatalf("lunyu limit: %v", err)
+	}
+	chapter := writeInput(t, "large-chapter.xhtml", "123456789")
+	if _, err := readLeggeBook(chapter, 1); err == nil || !strings.Contains(err.Error(), chapter+": exceeds 8 bytes") {
+		t.Fatalf("chapter limit: %v", err)
+	}
+
+	analectsFileLimit, analectsSectionLimit = 1<<20, 7
+	chapter = writeInput(t, "large-section.xhtml", `<section id="chapter-1-1"><p>123</p><p>456<br/></p></section>`)
+	if _, err := readLeggeBook(chapter, 1); err == nil || !strings.Contains(err.Error(), chapter+": section chapter-1-1 exceeds 7 bytes") {
+		t.Fatalf("section limit: %v", err)
+	}
+}
+
+func TestAnalectsXHTMLHardening(t *testing.T) {
+	const xhtml = `<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+<section id="chapter-1-1"><p>The Master<br/>said<sup>note</sup><a epub:type="footnote noteref">1<i>hidden</i></a>, “First.</p>
+<section><p>“Nested.</p></section><p>“Last.”</p></section></body></html>`
+	path := writeInput(t, "chapter-1.xhtml", xhtml)
+	chapters, err := readLeggeBook(path, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := chapters["chapter-1-1"], "The Master said, “First. Nested. Last.”"; got != want {
+		t.Fatalf("chapter = %q, want %q", got, want)
 	}
 }

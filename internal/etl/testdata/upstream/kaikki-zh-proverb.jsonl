@@ -1,8 +1,11 @@
 {"pos":"proverb","lang_code":"zh","word":"石上留風","categories":["Chinese proverbs"],"senses":[{"categories":[{"name":"Cantonese proverbs"},"Hokkien proverbs"],"glosses":["only a regional saying"]}]}
 {"pos":"proverb","lang_code":"zh","word":"一髮知風","forms":[{"form":"一毛知风","tags":["alternative","Simplified-Chinese","Hokkien"]},{"form":" 一发知风　","tags":["alternative","Simplified-Chinese"]},{"form":"细发知风","tags":["Simplified-Chinese"]}],"senses":[{"categories":[{"name":"Mandarin proverbs","kind":"other"}],"glosses":["  a single\t hair   feels the wind  ","a later gloss"]}]}
-{"pos":"proverb","lang_code":"zh","word":"一发，知风。","categories":["Mandarin proverbs"],"senses":[{"glosses":["this duplicate must not replace the first"]}]}
-{"pos":"proverb","lang_code":"zh","word":" 風起,  龍醒 ","categories":[{"name":"Mandarin proverbs"}],"forms":[{"form":"风来龙醒","tags":["Simplified-Chinese","Wu"]}],"senses":[{"alt_of":[{"word":"甲"}],"glosses":["a variant"]},{"form_of":[{"word":"乙"}],"glosses":["another variant"]},{"glosses":["","mention of 龍","SeE elsewhere","does the wind wake the dragon?"]}]}
-{"pos":"proverb","lang_code":"zh","word":"一髮知春","categories":["Mandarin proverbs"],"senses":[{"glosses":["a hair knows spring"]}]}
-{"pos":"proverb","lang_code":"zh","word":"月照靜水","senses":[{"glosses":["  (at night)  still waters hold the moon!"]},{"categories":["Mandarin proverbs"],"glosses":["a later sense"]}]}
+{"pos":"proverb","lang_code":"zh","word":"细发，知风。","categories":["Mandarin proverbs"],"senses":[{"glosses":["this duplicate must not replace the first"]}]}
+{"pos":"proverb","lang_code":"zh","word":" 風起,  龍醒 ","categories":[{"name":"Mandarin proverbs"}],"forms":[{"form":"风来龙醒","tags":["Simplified-Chinese","Wu"]}],"senses":[{"alt_of":[{"word":"甲"}],"glosses":["a variant"]},{"form_of":[{"word":"乙"}],"glosses":["another variant"]},{"glosses":["","mention of 龍","SeE above","does the wind wake the dragon?"]}]}
+{"pos":"proverb","lang_code":"zh","word":"一髮知風","categories":["Mandarin proverbs"],"senses":[{"glosses":["a hair knows spring"]}]}
+{"pos":"proverb","lang_code":"zh","word":"月照靜水","senses":[{"categories":["Cantonese proverbs"],"glosses":["wrong regional gloss"]},{"categories":["Mandarin proverbs"],"glosses":["  (at night)  still waters hold the moon!"]}]}
 {"pos":"proverb","lang_code":"zh","word":"晨鐘知時","categories":["Mandarin proverbs"],"senses":[{"glosses":["short for a longer saying","alternative form of a phrase","abbreviation of an expression"]}]}
 {"pos":"proverb","lang_code":"zh","word":"石上生詩","categories":["Chinese proverbs","Mandarin proverbs"],"senses":[{"glosses":["a poem grows on stone."]}]}
+{"pos":"proverb","lang_code":"zh","word":"晨忧，暮安","categories":["Mandarin proverbs"],"senses":[{"glosses":["Morning grows through hardship; evening rests in ease."]}]}
+{"pos":"proverb","lang_code":"zh","word":"日日是好日","categories":["Mandarin proverbs"],"senses":[{"glosses":["Every day is a good day; Make the most of every day"]}]}
+{"pos":"proverb","lang_code":"zh","word":"桥上有风，桥下有水","categories":["Mandarin proverbs"],"senses":[{"glosses":["Wind crosses above the bridge, water passes below; this phrase praises the bridge"]}]}

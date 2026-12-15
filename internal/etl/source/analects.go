@@ -4,6 +4,7 @@
 package source
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -13,10 +14,17 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/pystr"
+)
+
+var (
+	analectsFileLimit    int64 = 16 << 20
+	analectsSectionLimit       = 1 << 20
 )
 
 // Only one-to-one matches: Legge sometimes splits or combines paragraphs.
@@ -59,7 +67,7 @@ func readAnalects(lunyuPath string, chapterPaths []string, alignment []byte, yie
 		return fmt.Errorf("chapter-%d.xhtml: got %d book paths, want %d per analects_align.json",
 			min(len(chapterPaths), len(table))+1, len(chapterPaths), len(table))
 	}
-	raw, err := os.ReadFile(lunyuPath)
+	raw, err := readAnalectsFile(lunyuPath)
 	if err != nil {
 		return err
 	}
@@ -113,6 +121,22 @@ func readAnalects(lunyuPath string, chapterPaths []string, alignment []byte, yie
 	return nil
 }
 
+func readAnalectsFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, analectsFileLimit+1))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if int64(len(data)) > analectsFileLimit {
+		return nil, fmt.Errorf("%s: exceeds %d bytes", path, analectsFileLimit)
+	}
+	return data, nil
+}
+
 func decodeAnalectsJSON(path string, data []byte, dst any) error {
 	err := jsonv2.Unmarshal(data, dst)
 	if err == nil {
@@ -132,6 +156,8 @@ type analectsCounts struct {
 }
 
 func (c *analectsCounts) quote(chinese, english string) (corpus.Quote, bool) {
+	chinese = normalize.StripControls(chinese)
+	english = normalize.StripControls(english)
 	speaker, body, _ := strings.Cut(chinese, "曰：“")
 	zh, closed := strings.CutSuffix(body, "”")
 	author := analectsSpeakers[speaker]
@@ -143,10 +169,11 @@ func (c *analectsCounts) quote(chinese, english string) (corpus.Quote, bool) {
 	if !found { // Legge once writes "The Master said: “…” (4.12).
 		intro, body, _ = strings.Cut(english, " said: “")
 	}
-	en := strings.TrimSpace(strings.TrimSuffix(body, "”"))
+	body, closed = strings.CutSuffix(body, "”")
+	en := strings.TrimSpace(body)
 	translated := leggeSpeakers[intro]
 	switch {
-	case translated == "" || en == "" || strings.ContainsAny(en, "“”"):
+	case translated == "" || !closed || en == "" || strings.ContainsAny(en, "“”"):
 		// Remaining double quotes mean a reply follows: a dialogue, not a saying.
 		c.notEN++
 	case translated != author:
@@ -159,7 +186,7 @@ func (c *analectsCounts) quote(chinese, english string) (corpus.Quote, bool) {
 		c.kept++
 		return corpus.Quote{
 			EN: en, ZH: zh, KeyZH: true, Author: author, Category: corpus.CategoryQuote,
-			Source: "classics", License: corpus.LicensePublicDomain,
+			Source: "classics", License: corpus.LicenseMIT,
 		}, true
 	}
 	return corpus.Quote{}, false
@@ -168,18 +195,18 @@ func (c *analectsCounts) quote(chinese, english string) (corpus.Quote, bool) {
 // Collect character data inside paragraphs, including nested inline markup.
 // The book title is also a paragraph, but outside any chapter-B-C section.
 func readLeggeBook(path string, book int) (map[string]string, error) {
-	f, err := os.Open(path)
+	raw, err := readAnalectsFile(path)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
-	d := xml.NewDecoder(f)
+	d := xml.NewDecoder(bytes.NewReader(raw))
 	prefix := fmt.Sprintf("chapter-%d-", book)
 	chapters := make(map[string]string)
 	var id string
 	var paragraph strings.Builder
 	var words []string
 	inParagraph := false
+	var sectionDepth, sectionSize int
 	for {
 		token, err := d.Token()
 		if errors.Is(err, io.EOF) {
@@ -191,18 +218,38 @@ func readLeggeBook(path string, book int) (map[string]string, error) {
 		}
 		switch t := token.(type) {
 		case xml.StartElement:
+			if t.Name.Local == "sup" || hasNoteref(t.Attr) {
+				if err := d.Skip(); err != nil {
+					line, col := d.InputPos()
+					return nil, fmt.Errorf("%s: line %d column %d: %w", path, line, col, err)
+				}
+				continue
+			}
 			switch t.Name.Local {
 			case "section":
-				for _, a := range t.Attr {
-					if a.Name.Local == "id" && strings.HasPrefix(a.Value, prefix) {
-						id = a.Value
+				if id != "" {
+					sectionDepth++
+				} else {
+					for _, a := range t.Attr {
+						if a.Name.Local == "id" && strings.HasPrefix(a.Value, prefix) {
+							id, sectionDepth, sectionSize = a.Value, 1, 0
+						}
 					}
 				}
 			case "p":
 				inParagraph = id != ""
+			case "br":
+				if inParagraph {
+					paragraph.WriteByte(' ')
+					sectionSize++
+				}
 			}
 		case xml.CharData:
 			if inParagraph {
+				if len(t) > analectsSectionLimit-sectionSize {
+					return nil, fmt.Errorf("%s: section %s exceeds %d bytes", path, id, analectsSectionLimit)
+				}
+				sectionSize += len(t)
 				paragraph.Write(t)
 			}
 		case xml.EndElement:
@@ -212,14 +259,33 @@ func readLeggeBook(path string, book int) (map[string]string, error) {
 				if len(words) > 0 {
 					text = strings.TrimPrefix(text, "“")
 				}
+				if len(words) > 0 && text != "" {
+					sectionSize++ // strings.Join inserts one space between paragraphs.
+				}
 				words = append(words, strings.Fields(text)...)
 				paragraph.Reset()
 				inParagraph = false
 			case t.Name.Local == "section" && id != "":
-				chapters[id] = strings.Join(words, " ")
-				words = words[:0]
-				id = ""
+				sectionDepth--
+				if sectionDepth == 0 {
+					chapters[id] = strings.Join(words, " ")
+					words = words[:0]
+					id = ""
+				}
 			}
 		}
+		if sectionSize > analectsSectionLimit {
+			return nil, fmt.Errorf("%s: section %s exceeds %d bytes", path, id, analectsSectionLimit)
+		}
 	}
+}
+
+func hasNoteref(attrs []xml.Attr) bool {
+	for _, attr := range attrs {
+		if attr.Name.Space == "http://www.idpf.org/2007/ops" && attr.Name.Local == "type" &&
+			slices.Contains(strings.Fields(attr.Value), "noteref") {
+			return true
+		}
+	}
+	return false
 }
