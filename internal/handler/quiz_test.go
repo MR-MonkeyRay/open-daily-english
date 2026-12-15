@@ -658,6 +658,8 @@ func checkQuizExampleShape(t *testing.T, path string, want, got any) {
 	default:
 		if fmt.Sprintf("%T", want) != fmt.Sprintf("%T", got) {
 			t.Errorf("%s: got %T, want %T", path, got, want)
+		} else if strings.HasSuffix(path, ".meta.license_notice") && (want != handler.LicenseNotice || got != handler.LicenseNotice) {
+			t.Errorf("%s: example=%q live=%q, want %q", path, want, got, handler.LicenseNotice)
 		}
 	}
 }

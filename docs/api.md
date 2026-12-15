@@ -34,7 +34,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 | 响应头 | 示例值 | 输出条件与说明 |
 | :--- | :--- | :--- |
 | `X-Service-Version` | `v0.2.2` | 当前运行的服务版本号（始终返回）。 |
-| `X-Dataset-Version` | `42` | 内存快照的 `dataset_meta.version`；未初始化时省略，已初始化的空快照返回 `0`。测验仅在通过快照就绪检查后返回此头，版本取自该请求捕获的快照。 |
+| `X-Dataset-Version` | `42` | 内存快照的 `dataset_meta.version`；快照指针未初始化时省略，已初始化但尚未就绪（如空快照 `503`）时仍由中间件返回当前版本（如 `0`），通过就绪检查的数据与测验响应则刷新为该请求捕获的快照版本。 |
 | `X-Server-Timezone` | `Asia/Shanghai` | 服务端活跃 IANA 时区名（始终返回）。 |
 | `X-Request-ID` | `8f3b2c9a1d4e7f0a` | 请求追踪 ID（仅当直连对端命中 `security.trusted_proxy_cidrs` 且传入单值 1–64 位 `[A-Za-z0-9._-]` 时复用，否则随机生成）。 |
 | `X-Content-Type-Options` | `nosniff` | 禁止客户端 MIME 嗅探（始终返回）。 |
