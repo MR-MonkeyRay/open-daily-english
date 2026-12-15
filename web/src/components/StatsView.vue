@@ -405,15 +405,15 @@
                     :key="item.name"
                     class="specimen-podium-slot"
                   >
-                    <button
-                      type="button"
+                    <a
+                      :href="buildExploreWordHref(item.name)"
                       class="specimen-podium-card ranked-row-btn"
                       :class="{
                         'is-matched': isHotWordMatched(item.cefr),
                         'is-dimmed': selectedRadarCefr !== null && !isHotWordMatched(item.cefr),
                       }"
                       :title="item.hint"
-                      @click="emit('lookup-word', item.name)"
+                      @click="onHotWordClick($event, item.name)"
                     >
                       <span class="specimen-podium-top">
                         <span class="specimen-rank-seal tabular-nums">
@@ -445,7 +445,7 @@
                           />
                         </span>
                       </span>
-                    </button>
+                    </a>
                   </li>
                 </ol>
 
@@ -460,15 +460,15 @@
                     :key="item.name"
                     class="specimen-register-slot"
                   >
-                    <button
-                      type="button"
+                    <a
+                      :href="buildExploreWordHref(item.name)"
                       class="specimen-register-row ranked-row-btn"
                       :class="{
                         'is-matched': isHotWordMatched(item.cefr),
                         'is-dimmed': selectedRadarCefr !== null && !isHotWordMatched(item.cefr),
                       }"
                       :title="item.hint"
-                      @click="emit('lookup-word', item.name)"
+                      @click="onHotWordClick($event, item.name)"
                     >
                       <span class="specimen-register-rank tabular-nums">
                         {{ String(idx + 4).padStart(2, '0') }}
@@ -485,7 +485,7 @@
                       <span class="specimen-register-count tabular-nums">
                         {{ formatInteger(item.count, locale) }}
                       </span>
-                    </button>
+                    </a>
                   </li>
                 </ol>
               </template>
@@ -705,6 +705,7 @@ import {Activity, ChartPie, Flame, Info, Table2} from '@lucide/vue';
 import {onClickOutside, useIntersectionObserver} from '@vueuse/core';
 import {computed, ref, watch} from 'vue';
 import {canonicalExamTag, examTagCodeSuffix} from '../composables/exam_tags';
+import {buildExploreWordHref, isPlainPrimaryClick} from '../composables/explore_link';
 import {
   computePercentChange,
   extractLocalHour,
@@ -756,6 +757,14 @@ const emit = defineEmits<{
   'lookup-word': [word: string];
   'explore-filter': [filter: {cefr?: string; tag?: string}];
 }>();
+
+function onHotWordClick(event: MouseEvent, word: string): void {
+  if (!isPlainPrimaryClick(event)) {
+    return;
+  }
+  event.preventDefault();
+  emit('lookup-word', word);
+}
 
 const ZONE_NAV_ITEMS: ReadonlyArray<{id: string; labelKey: MessageKey}> = [
   {id: 'stats-zone-usage', labelKey: 'stats.zone.telemetry'},

@@ -20,7 +20,7 @@ Open Daily English 是面向自托管场景的只读双语词典、每日刊期�
 
 ## 核心特性
 
-- **四视图双语单页应用**：包含 `Today`（今日词卡与月度日历）、`Explore`（多维抽样、模糊联想与精确查词）、`Stats`（调用统计与词库年鉴）和 `Docs`（内置接口文档）；支持按需懒加载与分包更新恢复、明暗主题、中英双语及 URL 深链，零外部字体 CDN 依赖。
+- **五视图双语单页应用**：包含 `Today`（今日词卡与月度日历）、`Explore`（多维抽样、模糊联想与精确查词）、`Quiz`（词汇自测、错题本、成绩历史与浏览器本地 JSON 备份，进度与数据仅存本地，服务端不存储作答或错题）、`Stats`（调用统计与词库年鉴）和 `Docs`（内置接口文档）；支持按需懒加载与分包更新恢复、明暗主题、中英双语及 URL 深链，零外部字体 CDN 依赖。
 - **8 种输出格式协商**：支持通过路径后缀（`.md` / `.svg` / `.yaml` 等）、`?format=` 或 `Accept` 头输出 `JSON`、`Plain Text`、`CSV`、`XML`、`YAML`、`Markdown`、`SVG`（明暗双色矢量卡片）与 `JavaScript`（纯 DOM 零 `innerHTML` 挂件）。
 - **无锁内存抽样与确定性每日一词**：通过 `atomic.Pointer` 持有紧凑词库索引，微秒级完成多维过滤与主键回表；每日刊期由 `HMAC-SHA256(salt, "daily:" + date)` 结合近 365 天去重策略确定性选出，写入 `daily_editions` 永久固化。
 - **双语名言、谚语与成语**：每日刊期从名言和谚语中抽选（仅当全库都是成语时才回退到全库）；随机接口可用 `/api/v1/quotes/random?category=idiom` 单独抽取成语。ETL 只选用已有的人工译文或释义。
@@ -145,9 +145,10 @@ docker compose run --rm --no-deps --entrypoint ode-etl api-server --mode increme
 | 视图 | 访问路径 / 深链参数 | 功能说明 |
 | :--- | :--- | :--- |
 | **Today（今日）** | `/` 或 `/?date=2026-12-01` | 当日或指定历史日期的双语词卡、英美音标朗读、词形变化、例句、名言、午夜倒计时与月度刊期日历。 |
-| **Explore（探索）** | `/?view=explore` | 按 CEFR `A1`–`C2`、词性、标签与音标偏好随机抽样（含后台预取与回退历史），支持 `≥ 3` 个 ASCII 字母（`≤ 64` 码点）实时联想与回车精确查词。 |
+| **Explore（探索）** | `/?view=explore` 或 `/?view=explore&word=<headword>` | 按 CEFR `A1`–`C2`、词性、标签与音标偏好随机抽样（含后台预取与回退历史），支持 `≥ 3` 个 ASCII 字母（`≤ 64` 码点）实时联想与回车精确查词。 |
+| **Quiz（测验）** | `/?view=quiz` 及 `&tab=start\|wrongbook\|history` | 支持难度（混合 / `A1`–`C2`）、考试词表（全部 / 中考 / 高考 / 四级 / 六级 / 考研 / IELTS / TOEFL / GRE）、题型（英→中 / 中→英 / 听音选义 / 混合；听音选义为主动开启且不混入「混合」，依赖浏览器语音合成并提供「显示单词」回退）、`10`/`20`/`30` 题配置及默认开启的本地「跳过已掌握错词」（仅在浏览器过滤，绝不向服务端发送词头）；揭晓后可展开每个选项的全部释义并跳转完整词条；内置错题本（含掌握进度）与错题专练、成绩历史及近 90 天趋势，以及纯浏览器内完成的 JSON 备份导出与覆盖导入（不含未完成测验）。服务端不存储作答、正确率、错题本或历史，测验请求不计入公开统计。 |
 | **Stats（统计）** | `/?view=stats&range=30d` 或 `/stats` | 12 个时间窗口的请求趋势、24 小时活跃热力图、格式/端点构成、热门词/筛选榜单与多维词库语料图谱（支持点击联动跳转 `Explore`）。 |
-| **Docs（文档）** | `/?view=docs` | 内置 9 个业务端点的参数说明、`cURL` / `Fetch` / `Python` 示例、限流说明与 RFC 9457 错误码速查。 |
+| **Docs（文档）** | `/?view=docs` | 内置 10 个业务端点的参数说明、`cURL` / `Fetch` / `Python` 示例、限流说明与 RFC 9457 错误码速查。 |
 
 快捷键：`/` 聚焦查词输入框，`←` / `→` 在 `Explore` 切换上/下一词，`Esc` 关闭往期弹层、搜索下拉框与统计浮层。
 
@@ -184,7 +185,7 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 
 ### API 端点速览
 
-完整参数约束、字段投影、缓存策略、统计口径与全部 31 个 RFC 9457 错误标题见 **[`docs/api.md`](docs/api.md)** 与 **[`api/openapi.yaml`](api/openapi.yaml)**。
+完整参数约束、字段投影、缓存策略、统计口径与全部 32 个 RFC 9457 错误标题见 **[`docs/api.md`](docs/api.md)** 与 **[`api/openapi.yaml`](api/openapi.yaml)**。
 
 | 路径 | 支持格式 | 说明 |
 | :--- | :--- | :--- |
@@ -192,6 +193,7 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 | `GET /api/v1/daily/history` | `json` `csv` `xml` `yaml` `markdown` | 获取截至 `before`（含）最近 `1–30` 期已落库完整刊期（按日期倒序）。 |
 | `GET /api/v1/daily/calendar` | `json` `csv` `yaml` | 指定 `month=YYYY-MM` 月度已落库刊期摘要及全库归档首末日期边界。 |
 | `GET /api/v1/words/random` | 全部 8 种 | 按词池（`core`/`all`）、CEFR、词性、标签、难度、词长及可选 `seed` 无放回抽样 `1–50` 词。 |
+| `GET /api/v1/quiz` | `json` | 从核心词池按难度与可选考试词表（`tag`）随机出四选一题并续页，或按原样词头复习；不缓存、不计入公开统计。 |
 | `GET /api/v1/quotes/random` | 全部 8 种 | 按类型（`quote` / `proverb` / `idiom`）、英文长度及可选 `seed` 无放回抽样 `1–20` 条。 |
 | `GET /api/v1/dictionary` | `json`（仅 `Accept`） | 词典模糊搜索（`q` 去除首尾空白后最多 64 个 Unicode 码点且至少含 3 个 ASCII 字母，`limit` `1–20`，默认 `8`，省略例句）。 |
 | `GET /api/v1/dictionary/{word}` | `json` `text` `markdown` `xml` `yaml` `svg` | 按词头精确查词（区分大小写优先，回退归一化 `sw`；查单词 `"random"` 须走此路径；旧别名 `/api/v1/words/{word}` 已弃用）。 |

@@ -22,6 +22,7 @@ import (
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/handler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/quiz"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/usagestats"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
@@ -45,6 +46,9 @@ type memStore struct {
 	lookupErr    error
 	words        map[uint32]lexicon.Word
 	quotes       map[uint32]lexicon.Quote
+	quizReadErr  error // Inject a version-check error, including quiz.ErrSnapshotMismatch.
+	// quizMissingIDs omits hydrated rows without removing their exact headword matches.
+	quizMissingIDs map[uint32]bool
 }
 
 func newMemStore() *memStore {
@@ -162,6 +166,49 @@ func (m *memStore) FetchWordsByIDs(_ context.Context, ids []uint32, includeExamp
 				w.Examples = nil
 			}
 			out = append(out, w)
+		}
+	}
+	return out, nil
+}
+
+func (m *memStore) WithQuizRead(ctx context.Context, snapshotVersion uint64, read func(quiz.Reader) error) error {
+	m.storeCalls.Add(1)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if m.quizReadErr != nil {
+		return m.quizReadErr
+	}
+	if snapshotVersion == 0 {
+		return quiz.ErrSnapshotMismatch
+	}
+	return read(memQuizReader{m})
+}
+
+type memQuizReader struct{ store *memStore }
+
+func (r memQuizReader) ResolveHeadwords(words []string) (map[string]uint32, error) {
+	if r.store.lookupErr != nil {
+		return nil, r.store.lookupErr
+	}
+	resolved := make(map[string]uint32, len(words))
+	for id, word := range r.store.words {
+		if slices.Contains(words, word.Word) {
+			resolved[word.Word] = id
+		}
+	}
+	return resolved, nil
+}
+
+func (r memQuizReader) FetchWords(ids []uint32) (map[uint32]lexicon.Word, error) {
+	if r.store.wordsErr != nil {
+		return nil, r.store.wordsErr
+	}
+	out := make(map[uint32]lexicon.Word, len(ids))
+	for _, id := range ids {
+		if word, ok := r.store.words[id]; ok && !r.store.quizMissingIDs[id] {
+			word.Examples = nil
+			out[id] = word
 		}
 	}
 	return out, nil

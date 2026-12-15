@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	gocmp "github.com/google/go-cmp/cmp"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/quiz"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/store"
 )
@@ -204,6 +206,40 @@ func TestMySQLFetchDatasetVersionLive(t *testing.T) {
 	}
 	if got, err := db.FetchDatasetVersion(t.Context()); err != nil || got != snap.Version {
 		t.Errorf("FetchDatasetVersion() = (%d, %v), want (%d, nil)", got, err, snap.Version)
+	}
+}
+
+func TestMySQLQuizReadLive(t *testing.T) {
+	db := openLiveStore(t)
+	snap := liveSnapshot(t, db)
+	err := db.WithQuizRead(t.Context(), snap.Version, func(r quiz.Reader) error {
+		resolved, err := r.ResolveHeadwords([]string{"serendipity", "SERENDIPITY", "serendipity ", "Se-ren-dipity"})
+		if err != nil {
+			return err
+		}
+		id, ok := resolved["serendipity"]
+		if !ok || len(resolved) != 1 {
+			t.Errorf("ResolveHeadwords = %v, want only the verbatim seed headword", resolved)
+		}
+		words, err := r.FetchWords([]uint32{id, id})
+		if err != nil {
+			return err
+		}
+		word := words[id]
+		if len(words) != 1 || word.Word != "serendipity" || len(word.Senses) == 0 || len(word.Examples) != 0 {
+			t.Errorf("FetchWords = %v, want one hydrated word with senses and no examples", words)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WithQuizRead: %v", err)
+	}
+	err = db.WithQuizRead(t.Context(), 0, func(quiz.Reader) error {
+		t.Error("callback ran with a mismatched snapshot version")
+		return nil
+	})
+	if !errors.Is(err, quiz.ErrSnapshotMismatch) {
+		t.Errorf("WithQuizRead with mismatched version = %v, want ErrSnapshotMismatch", err)
 	}
 }
 

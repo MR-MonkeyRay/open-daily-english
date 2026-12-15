@@ -125,4 +125,20 @@ describe('i18n composable', () => {
       expect(t(key as unknown as MessageKey)).toBe(key);
     }
   });
+
+  it('inserts replacement values containing $-patterns literally without interpretation', () => {
+    mockNavigatorLanguages(['zh-CN']);
+    initLocalePreference();
+    const {t} = useI18n();
+
+    expect(t('quiz.wrongBook.confirmDeletePrompt', {word: 'A$&B'})).toBe(
+      '确定从错题本删除「A$&B」？',
+    );
+    expect(t('explore.notFound', {query: '$1$$$`$\''})).toBe('未找到 “$1$$$`$\'”');
+
+    setLocale('en');
+    expect(t('quiz.wrongBook.confirmDeletePrompt', {word: 'A$&B'})).toBe(
+      'Remove "A$&B" from your wrong book?',
+    );
+  });
 });

@@ -500,6 +500,206 @@ paths:
         '503':
           $ref: '#/components/responses/DatasetNotReadyResponse'
 
+  /api/v1/quiz:
+    get:
+      operationId: getQuiz
+      summary: Stateless four-option vocabulary quiz assembled from the core pool
+      description: >
+        Builds multiple-choice questions from daily-eligible (core) words only;
+        it never falls back to the full dictionary. Each question has exactly
+        four options: the answer and three distractors from the prompt word's
+        difficulty tier. Every sense of every distractor is checked against the
+        answer's labeled sense, and distractors are checked against each other,
+        so a question has a single correct answer in both directions
+        (English→Chinese shows the prompt word and the option labels;
+        Chinese→English shows the answer's `label` and `label_pos` and the option
+        words). Questions whose distractors cannot be found unambiguously are
+        skipped, never padded. The server stores no user state: answers,
+        accuracy and wrong-answer notebooks stay on the client, and quiz
+        requests are excluded from the public `/api/v1/stats` usage counters.
+
+
+        Random mode (no `word`): core prompts are filtered by difficulty and
+        exam list before the deterministic shuffle. Keep `seed`, `diff`, `tag`
+        and `revision` fixed across pages. Nonmatches do not consume the scan
+        budget. With no matches, the response is 200 with `questions: []`,
+        `candidate_total: 0`, `skipped: 0` and `next_offset: null`. Each page
+        scans at most `count` candidates starting at `offset` and
+        `page.next_offset` advances by the number actually scanned, so pages of
+        one deck do not repeat a prompt word while the snapshot is unchanged.
+        `count` does not affect the permutation. A page may contain fewer
+        questions than scanned candidates (see `page.skipped`), including zero,
+        while `page.next_offset` is still non-null; only a null `next_offset`
+        means the deck is exhausted. An `offset` at or beyond `candidate_total`
+        returns an empty page with `skipped: 0` and `next_offset: null`. A
+        dataset republished under an unchanged version number can still be
+        served with 200, so clients should also de-duplicate prompt words
+        within a round.
+
+
+        Review mode (one or more `word`): resolves the given headwords exactly
+        (case-sensitive, no normalized fallback) and returns questions in input
+        order; headwords that cannot be quizzed are listed in `unavailable`. A
+        batch in which no headword can be quizzed still returns 200 with
+        `questions: []`. After 409, resend the same `word` batch without
+        `revision`.
+
+
+        Only JSON is supported (`.json` suffix, `?format=json`, or `Accept`).
+        Go responses are never cached (`no-store`, no ETag). Complete example
+        payloads live in the repository under `api/examples/quiz-random.json`
+        and `api/examples/quiz-review.json`.
+      parameters:
+        - name: seed
+          in: query
+          required: true
+          description: >
+            Client-generated random seed (128 bits as 32 lowercase hex digits).
+            Keep it fixed for a deck (random mode) or a review batch so retries
+            reproduce the same questions and option order.
+          schema:
+            type: string
+            pattern: '^[0-9a-f]{32}$'
+        - name: diff
+          in: query
+          description: >
+            Random mode only. Difficulty tier: 0 mixes all tiers; A1=1, A2=2,
+            B1=3, B2=4, C1/C2=5; words without a recognized CEFR level map by
+            Collins rating (≥4 to 2, 3 to 3, others to 4). Distractors always
+            come from the prompt word's own tier.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 5
+            default: 0
+        - name: tag
+          in: query
+          description: >
+            Random mode only. Supply one comma-separated list of exam codes:
+            `zk`, `gk`, `cet4`, `cet6`, `ky`, `kaoyan`, `ielts`, `toefl`, `gre`.
+            Codes are trimmed, lowercased and deduplicated; empty items (as in `cet4,`) are ignored. A prompt may match
+            any listed code; either `ky` or `kaoyan` matches both spellings.
+            Omit to allow all exam lists and untagged words. Distractors still
+            come from the entire core pool in the prompt's tier. An empty
+            list, unknown code, repeated parameter or combination with `word`
+            returns 400 Invalid Query Parameter.
+          schema:
+            type: string
+            example: cet4,cet6
+        - name: offset
+          in: query
+          description: >
+            Random mode only. Position in the deck's candidate permutation (a
+            scan position, not a count of returned questions). Requires
+            `revision` when greater than 0.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 2147483647
+            default: 0
+        - name: count
+          in: query
+          description: Random mode only. Maximum number of candidates to scan for this page.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10
+            default: 10
+        - name: revision
+          in: query
+          description: >
+            Opaque deck revision echoed from `meta.revision` (`q1.` followed by
+            an unsigned 64-bit decimal integer). Optional on the first random
+            page and in review mode; required when `offset` > 0. A revision that
+            no longer matches the snapshot captured by the request returns 409
+            Quiz Revision Changed.
+          schema:
+            type: string
+            pattern: '^q1\.[0-9]{1,20}$'
+        - name: word
+          in: query
+          description: >
+            Review mode. Repeat the parameter for each verbatim headword (1–5
+            distinct values, each 1–128 Unicode code points). Cannot be combined
+            with `diff`, `tag`, `offset` or `count`.
+          style: form
+          explode: true
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 5
+            uniqueItems: true
+            items:
+              type: string
+              minLength: 1
+              maxLength: 128
+        - name: format
+          in: query
+          description: Only json is accepted; other recognized formats return 400 Unsupported Format.
+          schema:
+            type: string
+            enum: [json]
+      responses:
+        '200':
+          description: Quiz questions (Cache-Control is no-store; no ETag)
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
+            Cache-Control:
+              description: Always no-store on Go responses.
+              schema:
+                type: string
+                const: no-store
+            Vary:
+              description: >
+                Go responses vary by Accept; the gateway may append
+                Accept-Encoding when it compresses the response.
+              schema:
+                type: string
+                example: Accept
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuizEnvelope'
+        '400':
+          $ref: '#/components/responses/ProblemResponse'
+          description: >
+            Invalid Query Parameter (unknown or repeated parameter, malformed
+            seed/tag/offset/revision/word, mixed random and review parameters, or
+            missing seed or revision), Invalid Diff Parameter, Invalid Count
+            Parameter, or Unsupported Format.
+        '405':
+          $ref: '#/components/responses/ProblemResponse'
+          description: Method Not Allowed
+        '406':
+          $ref: '#/components/responses/ProblemResponse'
+          description: Not Acceptable
+        '409':
+          $ref: '#/components/responses/ProblemResponse'
+          description: >
+            Quiz Revision Changed: the supplied `revision` does not match the
+            snapshot captured by the request. Random mode: start a new deck (new
+            seed, offset 0, no revision). Review mode: resend the same batch
+            without `revision`.
+        '429':
+          $ref: '#/components/responses/RateLimitedResponse'
+        '500':
+          $ref: '#/components/responses/ProblemResponse'
+          description: Word Query Error (no partial page is returned) or Response Encoding Error.
+        '503':
+          $ref: '#/components/responses/DatasetNotReadyResponse'
+          description: >
+            Dataset Not Ready: no usable snapshot, or the dataset version read
+            inside the request's database transaction is missing, zero or
+            different from the captured snapshot, or the corpus tables changed
+            during the read (for example while a new dataset is being
+            published). Retry the same request after a short backoff.
+
   /api/v1/quotes/random:
     get:
       operationId: getRandomQuotes
@@ -1069,6 +1269,10 @@ components:
           type: string
           format: date
           description: Original historical date when an earlier persisted edition was returned.
+        revision:
+          type: string
+          pattern: '^q1\.[0-9]{1,20}$'
+          description: Quiz deck revision; returned only by /api/v1/quiz. Echo it back unchanged.
         license_notice:
           type: string
 
@@ -1147,6 +1351,159 @@ components:
             $ref: '#/components/schemas/Word'
         meta:
           $ref: '#/components/schemas/ResponseMeta'
+
+    QuizEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          $ref: '#/components/schemas/QuizData'
+        meta:
+          allOf:
+            - $ref: '#/components/schemas/ResponseMeta'
+            - type: object
+              required: [revision]
+
+    QuizData:
+      description: >
+        Random mode returns `page` and never `unavailable`; review mode returns
+        `unavailable` (possibly empty) and never `page`.
+      oneOf:
+        - type: object
+          title: QuizRandomData
+          required: [questions, page]
+          additionalProperties: false
+          properties:
+            questions:
+              type: array
+              items:
+                $ref: '#/components/schemas/QuizQuestion'
+            page:
+              $ref: '#/components/schemas/QuizPage'
+        - type: object
+          title: QuizReviewData
+          required: [questions, unavailable]
+          additionalProperties: false
+          properties:
+            questions:
+              type: array
+              items:
+                $ref: '#/components/schemas/QuizQuestion'
+            unavailable:
+              type: array
+              items:
+                $ref: '#/components/schemas/QuizUnavailable'
+
+    QuizQuestion:
+      type: object
+      required: [prompt, options, answer_id]
+      properties:
+        prompt:
+          $ref: '#/components/schemas/QuizPrompt'
+        options:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/QuizOption'
+        answer_id:
+          type: integer
+          description: ID of the single correct option; equals prompt.id.
+
+    QuizPrompt:
+      type: object
+      required: [id, word, pos, diff]
+      properties:
+        id:
+          type: integer
+        word:
+          type: string
+          description: Verbatim headword (use it as the wrong-answer notebook key and in deep links).
+        pos:
+          type: string
+          description: Part of speech of the tested sense; equals the correct option's label_pos.
+        diff:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: Difficulty tier of the prompt word (same mapping as the diff parameter).
+        cefr:
+          type: string
+          enum: [A1, A2, B1, B2, C1, C2]
+        cefr_source:
+          type: string
+          enum: [cefrj, octanove, curated, inferred]
+        ipa:
+          $ref: '#/components/schemas/IPA'
+
+    QuizOption:
+      type: object
+      required: [id, word, label, label_pos, label_sense_index, diff, senses]
+      properties:
+        id:
+          type: integer
+        word:
+          type: string
+        label:
+          type: string
+          description: Chinese text shown as the choice; always equals senses[label_sense_index].zh exactly.
+        label_pos:
+          type: string
+          description: Part of speech of the labeled sense; equals senses[label_sense_index].pos.
+        label_sense_index:
+          type: integer
+          minimum: 0
+        diff:
+          type: integer
+          minimum: 1
+          maximum: 5
+        cefr:
+          type: string
+          enum: [A1, A2, B1, B2, C1, C2]
+        cefr_source:
+          type: string
+          enum: [cefrj, octanove, curated, inferred]
+        ipa:
+          $ref: '#/components/schemas/IPA'
+        senses:
+          type: array
+          minItems: 1
+          description: All senses of the option word, for revealing its real meanings after answering.
+          items:
+            $ref: '#/components/schemas/Sense'
+
+    QuizPage:
+      type: object
+      required: [offset, next_offset, candidate_total, skipped]
+      properties:
+        offset:
+          type: integer
+          minimum: 0
+        next_offset:
+          type: [integer, 'null']
+          minimum: 0
+          description: >
+            `offset` plus the number of candidates actually scanned; null when
+            the deck is exhausted (including when `offset` is at or beyond
+            `candidate_total`).
+        candidate_total:
+          type: integer
+          minimum: 0
+          description: Core candidates after difficulty and exam list filtering, before question assembly.
+        skipped:
+          type: integer
+          minimum: 0
+          description: Candidates scanned on this page that did not yield a question (0 if no candidates were scanned).
+
+    QuizUnavailable:
+      type: object
+      required: [word, reason]
+      properties:
+        word:
+          type: string
+        reason:
+          type: string
+          enum: [word_not_found, not_in_core, not_enough_options]
 
     SingleWordEnvelope:
       type: object

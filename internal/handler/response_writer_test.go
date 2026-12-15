@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -79,5 +81,40 @@ func TestRenderResponseEncodingError(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("renderResponse problem mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestWriteQuizJSONNoStore(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		req := httptest.NewRequest(method, quizPath, nil)
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Cache-Control", "public, max-age=60")
+		writeQuizJSON(rec, req, struct{}{})
+		if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("ETag") != "" {
+			t.Errorf("%s: status %d, headers %v", method, rec.Code, rec.Header())
+		}
+	}
+}
+
+func TestWriteQuizJSONEncodingError(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	const private = "private-quiz-input"
+	req := httptest.NewRequest(http.MethodGet, quizPath+"?word="+private, nil)
+	rec := httptest.NewRecorder()
+	writeQuizJSON(rec, req, json.Number(private)) // Invalid number diagnostics include the input.
+
+	var problem lexicon.ProblemDetails
+	if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil || rec.Code != 500 ||
+		problem.Title != "Response Encoding Error" || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("encoding error: status %d, headers %v, body %s", rec.Code, rec.Header(), rec.Body)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(logs.Bytes(), &record); err != nil || record["category"] != "other" ||
+		bytes.Contains(logs.Bytes(), []byte(private)) || bytes.Contains(rec.Body.Bytes(), []byte(private)) {
+		t.Errorf("expected sanitized encoding failure: logs %s, body %s", &logs, rec.Body)
 	}
 }

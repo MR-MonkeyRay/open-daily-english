@@ -19,6 +19,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/config"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/formatter"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/quiz"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/usagestats"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
@@ -51,6 +52,7 @@ var (
 		"/api/v1/daily/history":  true,
 		"/api/v1/daily/calendar": true,
 		"/api/v1/words/random":   true,
+		quizPath:                 true,
 		"/api/v1/quotes/random":  true,
 		"/api/v1/meta":           true,
 		"/api/v1/stats":          true,
@@ -76,6 +78,7 @@ type dataStore interface {
 	FetchEditionsSummary(ctx context.Context, today string) (*lexicon.EditionsSummary, error)
 	FetchDailyCalendar(ctx context.Context, fromDate, toDate, maxDate string) (lexicon.DailyCalendar, error)
 	FetchWordsByIDs(ctx context.Context, ids []uint32, includeExamples bool) ([]lexicon.Word, error)
+	WithQuizRead(ctx context.Context, snapshotVersion uint64, read func(quiz.Reader) error) error
 	FetchQuotesByIDs(ctx context.Context, ids []uint32) ([]lexicon.Quote, error)
 	FetchWordByHeadword(ctx context.Context, headword string, includeExamples bool) (*lexicon.Word, error)
 	SearchWords(ctx context.Context, query string, limit int) ([]lexicon.Word, error)
@@ -174,6 +177,7 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/daily/calendar", a.requireDataset(a.handleDailyCalendar))
 
 	mux.HandleFunc("GET /api/v1/words/random", a.requireDataset(a.handleRandomWords))
+	mux.HandleFunc("GET "+quizPath, a.requireDataset(a.handleQuiz))
 
 	mux.HandleFunc("GET /api/v1/quotes/random", a.requireDataset(a.handleRandomQuotes))
 
@@ -780,6 +784,11 @@ func (a *API) serveRequest(w http.ResponseWriter, r *http.Request, clientIP stri
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Server-Timezone", a.clk.TimezoneName())
 	w.Header().Set("X-Service-Version", version.Current().Version)
+	// Unclean paths can still have a suffix: withPathExtension only strips it
+	// from an exact endpoint match. Cover ServeMux redirects without rerouting.
+	if clean := path.Clean(r.URL.Path); strings.TrimSuffix(clean, path.Ext(clean)) == quizPath {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	if snap := a.mgr.Snapshot(); snap != nil {
 		w.Header().Set("X-Dataset-Version", strconv.FormatUint(snap.Version, 10))
 	}
