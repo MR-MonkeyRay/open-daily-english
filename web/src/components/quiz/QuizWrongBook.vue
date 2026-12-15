@@ -46,7 +46,7 @@
           >
             <button
               type="button"
-              class="cefr-pill quiz-filter-btn"
+              class="cefr-pill quiz-filter-btn tabular-nums"
               :class="{'is-active': filter === 'active'}"
               data-filter="active"
               :aria-pressed="filter === 'active'"
@@ -56,7 +56,7 @@
             </button>
             <button
               type="button"
-              class="cefr-pill quiz-filter-btn"
+              class="cefr-pill quiz-filter-btn tabular-nums"
               :class="{'is-active': filter === 'mastered'}"
               data-filter="mastered"
               :aria-pressed="filter === 'mastered'"
@@ -66,7 +66,7 @@
             </button>
             <button
               type="button"
-              class="cefr-pill quiz-filter-btn"
+              class="cefr-pill quiz-filter-btn tabular-nums"
               :class="{'is-active': filter === 'all'}"
               data-filter="all"
               :aria-pressed="filter === 'all'"

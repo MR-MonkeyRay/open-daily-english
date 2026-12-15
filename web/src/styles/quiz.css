@@ -1444,6 +1444,10 @@
     grid-template-columns: 20px auto minmax(0, 1fr);
   }
 
+  .quiz-header.is-in-round {
+    display: none;
+  }
+
   .quiz-arena-footer {
     flex-direction: column;
     align-items: stretch;
