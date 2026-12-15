@@ -32,6 +32,11 @@ var (
 //go:embed analects_align.json
 var analectsAlignment []byte
 
+// AnalectsAlignment returns a copy of the embedded alignment for fingerprinting.
+func AnalectsAlignment() []byte {
+	return bytes.Clone(analectsAlignment)
+}
+
 var analectsSpeakers = map[string]string{
 	"子": "Confucius", "孔子": "Confucius", "曾子": "Zengzi", "有子": "Youzi",
 	"子夏": "Zixia", "子贡": "Zigong", "子游": "Ziyou", "子张": "Zizhang", "子路": "Zilu",
@@ -47,10 +52,12 @@ var leggeSpeakers = map[string]string{
 // ParseAnalects pairs chinese-poetry's lunyu.json with James Legge's translation.
 // chapterPaths must contain all 20 Standard Ebooks XHTML files in book order.
 func ParseAnalects(lunyuPath string, chapterPaths []string) corpus.Quotes {
-	return parseAnalects(lunyuPath, chapterPaths, analectsAlignment)
+	return ParseAnalectsWithAlignment(lunyuPath, chapterPaths, analectsAlignment)
 }
 
-func parseAnalects(lunyuPath string, chapterPaths []string, alignment []byte) corpus.Quotes {
+// ParseAnalectsWithAlignment pairs exactly the books in the supplied JSON table.
+// Use ParseAnalects for the complete upstream edition.
+func ParseAnalectsWithAlignment(lunyuPath string, chapterPaths []string, alignment []byte) corpus.Quotes {
 	return func(yield func(corpus.Quote, error) bool) {
 		if err := readAnalects(lunyuPath, chapterPaths, alignment, yield); err != nil {
 			yield(corpus.Quote{}, fmt.Errorf("parse Analects: %w", err))

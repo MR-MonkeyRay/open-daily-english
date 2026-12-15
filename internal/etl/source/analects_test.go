@@ -14,16 +14,20 @@ import (
 
 const analectsDir = "../testdata/upstream/analects/"
 
-func analectsFixture() corpus.Quotes {
+func analectsFixture(t *testing.T) corpus.Quotes {
+	t.Helper()
 	// Deliberately reorder the first two matches and omit Chinese paragraph 1.2.
-	const table = `{"2":[[1,1],[2,2],[3,3]],"1":[[3,2],[1,1],[4,3],[5,4]]}`
-	return parseAnalects(analectsDir+"lunyu.json", []string{
+	table, err := os.ReadFile(analectsDir + "align.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ParseAnalectsWithAlignment(analectsDir+"lunyu.json", []string{
 		analectsDir + "chapter-1.xhtml", analectsDir + "chapter-2.xhtml",
-	}, []byte(table))
+	}, table)
 }
 
 func TestAnalectsStream(t *testing.T) {
-	stream := analectsFixture()
+	stream := analectsFixture(t)
 	first, err := firstResult(t, stream)
 	if err != nil || first.Author != "Zengzi" {
 		t.Fatalf("first quote = %+v, %v", first, err)
@@ -31,7 +35,7 @@ func TestAnalectsStream(t *testing.T) {
 	if rows := quoteRows(t, stream); len(rows) != 4 || rows[0]["zh"] != first.ZH {
 		t.Fatalf("second iteration = %v", rows)
 	}
-	// The exported parser must always use the complete embedded table.
+	// The production parser must always use the complete embedded table.
 	q, err := firstResult(t, ParseAnalects(analectsDir+"lunyu.json", []string{"a", "b"}))
 	if q != (corpus.Quote{}) || err == nil || !strings.Contains(err.Error(), "want 20") {
 		t.Fatalf("incomplete book list: %+v, %v", q, err)
@@ -129,7 +133,7 @@ func TestAnalectsErrors(t *testing.T) {
 	const table = `{"1":[[1,1]]}`
 	const book = `[{"paragraphs":["子曰：“静。”"]}]`
 	const chapter = `<section id="chapter-1-1"><p>The Master said, “Silence.”</p></section>`
-	if _, err := firstResult(t, parseAnalects(t.TempDir()+"/missing-lunyu.json", []string{"ignored"}, []byte(table))); !errors.Is(err, os.ErrNotExist) {
+	if _, err := firstResult(t, ParseAnalectsWithAlignment(t.TempDir()+"/missing-lunyu.json", []string{"ignored"}, []byte(table))); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing lunyu: %v", err)
 	}
 	for _, tc := range []struct{ name, zh, en, align, want string }{
@@ -148,14 +152,14 @@ func TestAnalectsErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeInput(t, "lunyu.json", tc.zh)
 			paths := []string{writeInput(t, "chapter-1.xhtml", tc.en)}
-			q, err := firstResult(t, parseAnalects(path, paths, []byte(tc.align)))
+			q, err := firstResult(t, ParseAnalectsWithAlignment(path, paths, []byte(tc.align)))
 			if q != (corpus.Quote{}) || err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %+v, %v; want error containing %q", q, err, tc.want)
 			}
 		})
 	}
 	paths := []string{analectsDir + "chapter-1.xhtml", t.TempDir() + "/missing.xhtml"}
-	stream := parseAnalects(analectsDir+"lunyu.json", paths, []byte(`{"1":[[1,1]],"2":[[1,1]]}`))
+	stream := ParseAnalectsWithAlignment(analectsDir+"lunyu.json", paths, []byte(`{"1":[[1,1]],"2":[[1,1]]}`))
 	results := 0
 	for q, err := range stream {
 		results++
@@ -175,7 +179,7 @@ func TestAnalectsInputLimits(t *testing.T) {
 
 	analectsFileLimit = 8
 	path := writeInput(t, "large-lunyu.json", "123456789")
-	if _, err := firstResult(t, parseAnalects(path, []string{"ignored"}, []byte(`{"1":[[1,1]]}`))); err == nil || !strings.Contains(err.Error(), path+": exceeds 8 bytes") {
+	if _, err := firstResult(t, ParseAnalectsWithAlignment(path, []string{"ignored"}, []byte(`{"1":[[1,1]]}`))); err == nil || !strings.Contains(err.Error(), path+": exceeds 8 bytes") {
 		t.Fatalf("lunyu limit: %v", err)
 	}
 	chapter := writeInput(t, "large-chapter.xhtml", "123456789")

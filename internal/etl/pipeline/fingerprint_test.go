@@ -47,10 +47,10 @@ func TestPipelineRevision(t *testing.T) {
 		"sql/migrations/001.sql": {Data: []byte("m1")},
 	}
 	info := version.Info{Version: "v1.2.3", GitCommit: "abc"}
-	const want = "01304bc4544bcb11475b859840061eafe83cda3aab794cc436b86b1b5f563fd2"
+	const want = "8d9511fa668748888399ead6b91ddfa7728e347b8c0ef05d9646cf950eef0d36"
 	get := func() string {
 		t.Helper()
-		got, err := revision(files, []byte("[]"), "1", info)
+		got, err := revision(files, []byte("[]"), []byte("{}"), "1", "2", info)
 		if err != nil {
 			t.Fatal(err)
 		}

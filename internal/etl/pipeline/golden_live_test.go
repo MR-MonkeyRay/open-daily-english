@@ -22,6 +22,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/config"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/publish"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/source"
@@ -49,7 +50,7 @@ func TestPipelineDatabaseGoldens(t *testing.T) {
 	for _, scenario := range []string{"S1", "S2", "S3", "S4", "S5"} {
 		t.Run(scenario, func(t *testing.T) {
 			goldenResetDatabase(t, cfg)
-			runner := goldenFixtureRunner(goldenFixtureDir)
+			runner := goldenFixtureRunner(t, goldenFixtureDir)
 			switch scenario {
 			case "S1":
 				goldenRun(t, runner, cfg, config.ModeSeed)
@@ -62,12 +63,12 @@ func TestPipelineDatabaseGoldens(t *testing.T) {
 				goldenRun(t, runner, cfg, config.ModeIncremental)
 				goldenInsertEdition(t, cfg)
 				fixtures := goldenVariantFixtures(t, true, false)
-				goldenRun(t, goldenFixtureRunner(fixtures), goldenFullConfig(cfg, fixtures), config.ModeFull)
+				goldenRun(t, goldenFixtureRunner(t, fixtures), goldenFullConfig(cfg, fixtures), config.ModeFull)
 			case "S5":
 				goldenRun(t, runner, cfg, config.ModeIncremental)
 				goldenStaleExampleMetadata(t, cfg)
 				fixtures := goldenVariantFixtures(t, false, true)
-				goldenRun(t, goldenFixtureRunner(fixtures), cfg, config.ModeIncremental)
+				goldenRun(t, goldenFixtureRunner(t, fixtures), cfg, config.ModeIncremental)
 			}
 			goldenCompareDatabase(t, cfg, scenario)
 		})
@@ -77,7 +78,7 @@ func TestPipelineDatabaseGoldens(t *testing.T) {
 func TestLivePendingOnlyImportsOnce(t *testing.T) {
 	cfg := goldenLiveConfig(t)
 	goldenResetDatabase(t, cfg)
-	runner := goldenFixtureRunner(goldenFixtureDir)
+	runner := goldenFixtureRunner(t, goldenFixtureDir)
 	if _, err := runner.Run(t.Context(), cfg, Options{Command: Bootstrap, Mode: config.ModeIncremental}); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func TestLivePendingOnlyImportsOnce(t *testing.T) {
 func TestLivePendingOnlyRetriesVerification(t *testing.T) {
 	cfg := goldenLiveConfig(t)
 	goldenResetDatabase(t, cfg)
-	runner := goldenFixtureRunner(goldenFixtureDir)
+	runner := goldenFixtureRunner(t, goldenFixtureDir)
 	opts := Options{Mode: config.ModeIncremental, PendingOnly: true}
 	if _, err := runner.Run(t.Context(), cfg, Options{Command: Bootstrap, Mode: opts.Mode}); err != nil {
 		t.Fatal(err)
@@ -144,18 +145,17 @@ func TestLivePendingOnlyRetriesVerification(t *testing.T) {
 func TestLivePendingOnlyRechecksAfterUnlockedPreparation(t *testing.T) {
 	cfg := goldenLiveConfig(t)
 	goldenResetDatabase(t, cfg)
-	runner := goldenFixtureRunner(goldenFixtureDir)
+	runner := goldenFixtureRunner(t, goldenFixtureDir)
 	if _, err := runner.Run(t.Context(), cfg, Options{Command: Bootstrap, Mode: config.ModeIncremental}); err != nil {
 		t.Fatal(err)
 	}
-	fetch := runner.Fetch
+	peer := runner
 	runner.Fetch = func(ctx context.Context, dir string, opts source.FetchOptions) ([]source.FetchResult, error) {
 		// The peer can acquire the writer lock while this attempt fetches.
-		peer := Runner{Fetch: fetch}
 		if _, err := peer.Run(ctx, cfg, Options{Mode: config.ModeIncremental}); err != nil {
 			return nil, err
 		}
-		return fetch(ctx, dir, opts)
+		return peer.Fetch(ctx, dir, opts)
 	}
 	got, err := runner.Run(t.Context(), cfg, Options{Mode: config.ModeIncremental, PendingOnly: true, Force: true})
 	if result, ok := got.(skippedResult); err != nil || !ok || result.DatasetVersion != 2 || !result.Skipped {
@@ -166,11 +166,12 @@ func TestLivePendingOnlyRechecksAfterUnlockedPreparation(t *testing.T) {
 func TestLivePendingOnlyVerifiesPeerPublication(t *testing.T) {
 	cfg := goldenLiveConfig(t)
 	goldenResetDatabase(t, cfg)
-	peer := goldenFixtureRunner(goldenFixtureDir)
+	peer := goldenFixtureRunner(t, goldenFixtureDir)
 	if _, err := peer.Run(t.Context(), cfg, Options{Command: Bootstrap, Mode: config.ModeFull}); err != nil {
 		t.Fatal(err)
 	}
-	runner := Runner{Fetch: func(ctx context.Context, dir string, opts source.FetchOptions) ([]source.FetchResult, error) {
+	runner := peer
+	runner.Fetch = func(ctx context.Context, dir string, opts source.FetchOptions) ([]source.FetchResult, error) {
 		goldenRun(t, peer, cfg, config.ModeFull)
 		_, conn := goldenDB(t, cfg)
 		if _, err := conn.ExecContext(ctx, "UPDATE daily_quotes SET license=''"); err != nil {
@@ -178,7 +179,7 @@ func TestLivePendingOnlyVerifiesPeerPublication(t *testing.T) {
 		}
 		goldenCommit(t, conn)
 		return peer.Fetch(ctx, dir, opts)
-	}}
+	}
 	got, err := runner.Run(t.Context(), cfg, Options{Mode: config.ModeFull, PendingOnly: true, Force: true})
 	var failure *publish.VerificationError
 	if got != nil || !errors.As(err, &failure) || !strings.Contains(err.Error(), "daily_quotes contains rows missing attribution/license") {
@@ -219,14 +220,32 @@ func goldenEnv(name, fallback string) string {
 	return fallback
 }
 
-func goldenFixtureRunner(dir string) Runner {
-	return Runner{Fetch: func(_ context.Context, _ string, _ source.FetchOptions) ([]source.FetchResult, error) {
+func goldenFixtureRunner(t *testing.T, dir string) Runner {
+	t.Helper()
+	alignment, err := os.ReadFile(filepath.Join(dir, "analects", "align.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := Runner{parseAnalects: func(lunyu string, chapters []string) corpus.Quotes {
+		return source.ParseAnalectsWithAlignment(lunyu, chapters[:2], alignment)
+	}}
+	runner.Fetch = func(_ context.Context, _ string, _ source.FetchOptions) ([]source.FetchResult, error) {
 		files := []struct{ name, file string }{
 			{"ecdict", "ecdict.csv"},
 			{"ecdict_lemma", "lemma.en.txt"},
 			{"cefrj", "cefrj.csv"},
 			{"octanove_c1c2", "octanove_c1c2.csv"},
 			{"manythings_cmn", "cmn-eng.zip"},
+			{"cc_cedict", "cedict.txt.gz"},
+			{"tatoeba_eng_tags", "tatoeba/eng_tags.tsv.bz2"},
+			{"tatoeba_eng_cmn_links", "tatoeba/eng-cmn_links.tsv.bz2"},
+			{"tatoeba_cmn_sentences", "tatoeba/cmn_sentences_detailed.tsv.bz2"},
+			{"tatoeba_eng_sentences", "tatoeba/eng_sentences_detailed.tsv.bz2"},
+			{"tatoeba_cmn_tags", "tatoeba/cmn_tags.tsv.bz2"},
+			{"kaikki_zh_proverb", "kaikki-zh-proverb.jsonl.gz"},
+			{"chinese_poetry_lunyu", "analects/lunyu.json"},
+			{"legge_analects_1", "analects/chapter-1.xhtml"},
+			{"legge_analects_2", "analects/chapter-2.xhtml"},
 		}
 		results := make([]source.FetchResult, 0, len(files))
 		for _, file := range files {
@@ -240,7 +259,8 @@ func goldenFixtureRunner(dir string) Runner {
 			results = append(results, source.FetchResult{Source: file.name, Path: path, SHA256: "fixture:" + file.file})
 		}
 		return results, nil
-	}}
+	}
+	return runner
 }
 
 func goldenFullConfig(cfg config.Config, fixtures string) config.Config {
@@ -345,24 +365,8 @@ func goldenCommit(t *testing.T, conn *sql.Conn) {
 func goldenVariantFixtures(t *testing.T, prune, s5 bool) string {
 	t.Helper()
 	destination := filepath.Join(t.TempDir(), "upstream")
-	if err := os.Mkdir(destination, 0o755); err != nil {
+	if err := os.CopyFS(destination, os.DirFS(goldenFixtureDir)); err != nil {
 		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(goldenFixtureDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(goldenFixtureDir, entry.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(destination, entry.Name()), data, 0o644); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if prune {
 		goldenFilterECDICT(t, filepath.Join(destination, "ecdict.csv"), goldenDropWord)

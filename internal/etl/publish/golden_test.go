@@ -19,6 +19,7 @@ import (
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/quotemerge"
 )
 
 const (
@@ -99,10 +100,34 @@ type goldenSeedInputs struct {
 }
 
 type goldenUpstreamInputs struct {
-	ECDICT   []goldenWord      `json:"ecdict"`
-	Kaikki   []goldenWord      `json:"kaikki_jsonl"`
-	Examples []goldenExample   `json:"manythings_zip"`
-	Lemmas   map[string]string `json:"lemma_lookup"`
+	ECDICT     []goldenWord      `json:"ecdict"`
+	Kaikki     []goldenWord      `json:"kaikki_jsonl"`
+	Examples   []goldenExample   `json:"manythings_zip"`
+	Lemmas     map[string]string `json:"lemma_lookup"`
+	Analects   goldenQuotes      `json:"analects"`
+	Tatoeba    goldenQuotes      `json:"tatoeba_proverbs"`
+	CEDICT     goldenQuotes      `json:"cedict_gz"`
+	Wiktionary goldenQuotes      `json:"wiktionary_proverbs"`
+}
+
+type goldenQuotes []struct {
+	corpus.Quote
+	ChineseKey bool `json:"key_zh"`
+}
+
+func (rows goldenQuotes) source(name string) quotemerge.Source {
+	quotes := make([]corpus.Quote, len(rows))
+	for i, row := range rows {
+		quotes[i] = row.Quote
+		quotes[i].KeyZH = row.ChineseKey
+	}
+	return quotemerge.Source{Name: name, Quotes: corpus.Slice(quotes)}
+}
+
+func (up goldenUpstreamInputs) mergedQuotes(seed corpus.Quotes) corpus.Quotes {
+	return quotemerge.Merge(quotemerge.Source{Name: "Seed", Quotes: seed},
+		up.Analects.source("Analects"), up.Tatoeba.source("Tatoeba"),
+		up.CEDICT.source("CC-CEDICT"), up.Wiktionary.source("Wiktionary"))
 }
 
 func readPublisherGolden[T any](t *testing.T, path string) T {
@@ -159,6 +184,25 @@ func goldenExamples(rows []goldenExample) corpus.Examples {
 	return corpus.Slice(records)
 }
 
+func TestPublisherGoldenQuotes(t *testing.T) {
+	seed := readPublisherGolden[goldenSeedInputs](t, "../seed/seed_corpus.json")
+	upstream := readPublisherGolden[goldenUpstreamInputs](t, goldenDBDir+"parsers.json")
+	var total, chineseKeys int
+	for q, err := range upstream.mergedQuotes(corpus.Slice(seed.Quotes)) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		total++
+		if q.KeyZH {
+			chineseKeys++
+		}
+	}
+	// Only seed and Tatoeba use English keys.
+	if total != 41 || chineseKeys != 27 {
+		t.Fatalf("golden quotes = %d (%d Chinese keys), want 41 (27 Chinese keys)", total, chineseKeys)
+	}
+}
+
 func TestPublishDatabaseGoldens(t *testing.T) {
 	if os.Getenv("ODE_UPDATE_GOLDEN") == "1" {
 		t.Skip("ODE_UPDATE_GOLDEN is set; only TestPipelineDatabaseGoldens updates database snapshots")
@@ -203,6 +247,7 @@ func TestPublishDatabaseGoldens(t *testing.T) {
 					}
 					in.Words = corpus.Concat(words, in.Words)
 					in.Examples = corpus.Concat(goldenExamples(upstream.Examples), in.Examples)
+					in.Quotes = upstream.mergedQuotes(in.Quotes)
 					in.LemmaLookup = upstream.Lemmas
 				}
 				if _, err := Publish(ctx, conn, in); err != nil {

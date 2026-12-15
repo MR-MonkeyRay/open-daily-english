@@ -16,6 +16,7 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/config"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/publish"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/quotemerge"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/seed"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/source"
 )
@@ -45,6 +46,9 @@ type Options struct {
 // tests can supply local paths and their digests without contacting upstream.
 type Runner struct {
 	Fetch func(context.Context, string, source.FetchOptions) ([]source.FetchResult, error)
+
+	// Tests use a two-book alignment; production always uses the full edition.
+	parseAnalects func(string, []string) corpus.Quotes
 }
 
 type datasetCounts struct {
@@ -305,12 +309,9 @@ func (r Runner) prepareImport(ctx context.Context, cfg config.JobSettings, mode,
 		if fetch == nil {
 			fetch = source.FetchAll
 		}
-		opts := source.FetchOptions{UserAgent: source.DefaultUserAgent}
+		opts := source.FetchOptions{UserAgent: source.DefaultUserAgent, RollingSHA256: cfg.UpstreamSHA256}
 		if cfg.HTTPUserAgent != nil && *cfg.HTTPUserAgent != "" {
 			opts.UserAgent = *cfg.HTTPUserAgent
-		}
-		if cfg.ManyThingsSHA256 != nil {
-			opts.ManyThingsSHA256 = *cfg.ManyThingsSHA256
 		}
 		slog.InfoContext(ctx, "Fetching upstream corpora into "+cfg.DataDir)
 		var err error
@@ -337,7 +338,7 @@ func (r Runner) prepareImport(ctx context.Context, cfg config.JobSettings, mode,
 	if err != nil {
 		return publish.Input{}, err
 	}
-	return corpusInput(ctx, cfg, mode, tag, fp, paths)
+	return r.corpusInput(ctx, cfg, mode, tag, fp, paths)
 }
 
 func importCorpus(ctx context.Context, conn *sql.Conn, in publish.Input, force bool) (any, error) {
@@ -359,7 +360,7 @@ func importCorpus(ctx context.Context, conn *sql.Conn, in publish.Input, force b
 	return imported(summary), nil
 }
 
-func corpusInput(ctx context.Context, cfg config.JobSettings, mode, tag, fp string, paths map[string]string) (publish.Input, error) {
+func (r Runner) corpusInput(ctx context.Context, cfg config.JobSettings, mode, tag, fp string, paths map[string]string) (publish.Input, error) {
 	in := publish.Input{
 		Mode: mode, SourceTag: tag, Fingerprint: &fp,
 		Words:    countRecords(ctx, "Seed", "words", seed.Words()),
@@ -393,9 +394,79 @@ func corpusInput(ctx context.Context, cfg config.JobSettings, mode, tag, fp stri
 		}
 		in.Words = corpus.Concat(append(words, in.Words)...)
 		in.Examples = corpus.Concat(countRecords(ctx, "ManyThings", "examples", examples), in.Examples)
+		quotes, err := r.mergedQuotes(ctx, paths, in.Quotes)
+		if err != nil {
+			return publish.Input{}, err
+		}
+		in.Quotes = countRecords(ctx, "Merged", "quotes", corpus.Slice(quotes))
 	}
 
 	return in, nil
+}
+
+func (r Runner) mergedQuotes(ctx context.Context, paths map[string]string, seedQuotes corpus.Quotes) ([]corpus.Quote, error) {
+	simp, err := source.LoadCEDICTSimplifier(paths["cc_cedict"])
+	if err != nil {
+		return nil, err
+	}
+	chapters := make([]string, 20)
+	for i := range chapters {
+		chapters[i] = paths[fmt.Sprintf("legge_analects_%d", i+1)]
+	}
+	parseAnalects := r.parseAnalects
+	if parseAnalects == nil {
+		parseAnalects = source.ParseAnalects
+	}
+	tatoeba := source.TatoebaPaths{
+		Tags:         paths["tatoeba_eng_tags"],
+		CmnTags:      paths["tatoeba_cmn_tags"],
+		Links:        paths["tatoeba_eng_cmn_links"],
+		CmnSentences: paths["tatoeba_cmn_sentences"],
+		EngSentences: paths["tatoeba_eng_sentences"],
+	}
+	return materializeQuotes(ctx, seedQuotes,
+		quotemerge.Source{Name: "Analects", Quotes: parseAnalects(paths["chinese_poetry_lunyu"], chapters)},
+		quotemerge.Source{Name: "Tatoeba", Quotes: source.ParseTatoebaProverbs(tatoeba, simp)},
+		quotemerge.Source{Name: "CC-CEDICT", Quotes: source.ParseCEDICTQuotes(paths["cc_cedict"], nil)},
+		quotemerge.Source{Name: "Wiktionary", Quotes: source.ParseWiktionaryProverbs(paths["kaikki_zh_proverb"], simp, nil)},
+	)
+}
+
+// Count before deduplication: an upstream may consist entirely of valid
+// duplicates. Probing it separately would scan the large Tatoeba exports twice.
+func materializeQuotes(ctx context.Context, seedQuotes corpus.Quotes, upstreams ...quotemerge.Source) ([]corpus.Quote, error) {
+	sources := []quotemerge.Source{{Name: "Seed", Quotes: seedQuotes}}
+	counts := make([]int, len(upstreams))
+	for i, src := range upstreams {
+		stream := src.Quotes
+		src.Quotes = func(yield func(corpus.Quote, error) bool) {
+			for q, err := range stream {
+				if err == nil {
+					counts[i]++
+				}
+				if !yield(q, err) || err != nil {
+					return
+				}
+			}
+		}
+		sources = append(sources, src)
+	}
+	var quotes []corpus.Quote
+	for q, err := range quotemerge.Merge(sources...) {
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		quotes = append(quotes, q)
+	}
+	for i, count := range counts {
+		if count == 0 {
+			return nil, fmt.Errorf("upstream %s yielded no usable quotes", upstreams[i].Name)
+		}
+	}
+	return quotes, nil
 }
 
 // The parsers only yield accepted records. Probe each upstream in isolation

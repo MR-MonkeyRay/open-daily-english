@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/config/dbcommon"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/source"
 )
 
 const (
@@ -53,15 +54,15 @@ type DatabaseSettings struct {
 
 // JobSettings holds the batch execution parameters. Nil pointers mean unset.
 type JobSettings struct {
-	Mode                string  `json:"mode"`
-	DataDir             string  `json:"data_dir"`
-	InitSchema          bool    `json:"init_schema"`
-	VerifyAfterImport   bool    `json:"verify_after_import"`
-	MaxUpstreamWords    *int    `json:"max_upstream_words"`
-	MaxUpstreamExamples *int    `json:"max_upstream_examples"`
-	KaikkiJSONLPath     *string `json:"kaikki_jsonl_path"`
-	HTTPUserAgent       *string `json:"http_user_agent"`
-	ManyThingsSHA256    *string `json:"manythings_sha256"`
+	Mode                string            `json:"mode"`
+	DataDir             string            `json:"data_dir"`
+	InitSchema          bool              `json:"init_schema"`
+	VerifyAfterImport   bool              `json:"verify_after_import"`
+	MaxUpstreamWords    *int              `json:"max_upstream_words"`
+	MaxUpstreamExamples *int              `json:"max_upstream_examples"`
+	KaikkiJSONLPath     *string           `json:"kaikki_jsonl_path"`
+	HTTPUserAgent       *string           `json:"http_user_agent"`
+	UpstreamSHA256      map[string]string `json:"upstream_sha256"`
 }
 
 // DefaultPath finds the default config without resolving relative paths.
@@ -142,11 +143,11 @@ var (
 	jobFields = map[string]string{
 		"mode": "str", "data_dir": "str", "init_schema": "bool", "verify_after_import": "bool",
 		"max_upstream_words": "int", "max_upstream_examples": "int", "kaikki_jsonl_path": "str",
-		"http_user_agent": "str", "manythings_sha256": "str",
+		"http_user_agent": "str", "manythings_sha256": "str", "upstream_sha256": "dict",
 	}
-	typeLabels       = map[string]string{"dict": "a mapping", "str": "a string", "int": "an integer", "bool": "a boolean"}
-	dbPortMax        = big.NewInt(65535)
-	manyThingsDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	typeLabels   = map[string]string{"dict": "a mapping", "str": "a string", "int": "an integer", "bool": "a boolean"}
+	dbPortMax    = big.NewInt(65535)
+	sha256Digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 func (m *mapping) validate(prefix string, fields map[string]string) error {
@@ -362,9 +363,19 @@ func loadJob(raw *mapping) (JobSettings, error) {
 	if err != nil {
 		return JobSettings{}, err
 	}
-	digest, hasDigest := raw.values["manythings_sha256"].(string)
-	if hasDigest && !manyThingsDigest.MatchString(digest) {
+	legacyDigest, hasLegacyDigest := raw.values["manythings_sha256"].(string)
+	if hasLegacyDigest && !sha256Digest.MatchString(legacyDigest) {
 		return JobSettings{}, errors.New("etl.manythings_sha256 must be 64 lowercase hexadecimal characters")
+	}
+	digests, err := loadUpstreamSHA256(raw.section("upstream_sha256"))
+	if err != nil {
+		return JobSettings{}, err
+	}
+	if hasLegacyDigest {
+		if current, present := digests["manythings_cmn"]; present && current != legacyDigest {
+			return JobSettings{}, errors.New("etl.manythings_sha256 and etl.upstream_sha256.manythings_cmn must match when both are set")
+		}
+		digests["manythings_cmn"] = legacyDigest
 	}
 
 	job := JobSettings{
@@ -374,6 +385,7 @@ func loadJob(raw *mapping) (JobSettings, error) {
 		VerifyAfterImport:   field(raw, "verify_after_import", true),
 		MaxUpstreamWords:    maxWords,
 		MaxUpstreamExamples: maxExamples,
+		UpstreamSHA256:      digests,
 	}
 	if path := field(raw, "kaikki_jsonl_path", ""); path != "" {
 		p := cleanPath(path)
@@ -383,10 +395,31 @@ func loadJob(raw *mapping) (JobSettings, error) {
 		value := strip(agent)
 		job.HTTPUserAgent = &value
 	}
-	if hasDigest {
-		job.ManyThingsSHA256 = &digest
-	}
 	return job, nil
+}
+
+func loadUpstreamSHA256(raw *mapping) (map[string]string, error) {
+	rolling := make(map[string]string)
+	for _, upstream := range source.Manifest {
+		if upstream.SHA256 == "" {
+			rolling[upstream.Name] = "str"
+		} else if _, present := raw.values[upstream.Name]; present {
+			return nil, fmt.Errorf("etl.upstream_sha256 source %s is pinned in the manifest", pythonRepr(upstream.Name))
+		}
+	}
+	if err := raw.validate("etl.upstream_sha256.", rolling); err != nil {
+		return nil, err
+	}
+	digests := make(map[string]string, len(raw.keys))
+	for _, key := range raw.keys {
+		name := key.(string)
+		value := field(raw, name, "")
+		if !sha256Digest.MatchString(value) {
+			return nil, fmt.Errorf("etl.upstream_sha256.%s must be 64 lowercase hexadecimal characters", name)
+		}
+		digests[name] = value
+	}
+	return digests, nil
 }
 
 func jobLimit(raw *mapping, name string) (*int, error) {
