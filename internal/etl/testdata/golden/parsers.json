@@ -2013,5 +2013,47 @@
       "source": "tatoeba_proverb",
       "zh": "风过桥留。"
     }
+  ],
+  "wiktionary_proverbs": [
+    {
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "A single hair feels the wind.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "wiktionary",
+      "zh": "一发知风"
+    },
+    {
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "Does the wind wake the dragon?",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "wiktionary",
+      "zh": "风起,  龙醒"
+    },
+    {
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "(At night) still waters hold the moon!",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "wiktionary",
+      "zh": "月照静水"
+    },
+    {
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "A poem grows on stone.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "wiktionary",
+      "zh": "石上生诗"
+    }
   ]
 }

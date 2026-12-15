@@ -58,6 +58,12 @@ func TestParserGoldens(t *testing.T) {
 					paths := tatoebaFixtures(suffix)
 					compareGolden(t, expected, quoteRows(t, ParseTatoebaProverbs(paths, simp)))
 				}
+			case "wiktionary_proverbs":
+				simp := tatoebaSimplifier(t)
+				for _, suffix := range []string{".jsonl", ".jsonl.gz"} {
+					path := fixture("kaikki-zh-proverb" + suffix)
+					compareGolden(t, expected, quoteRows(t, ParseWiktionaryProverbs(path, simp, nil)))
+				}
 			case "cefr_map", "cefrj_only", "octanove_only":
 				cefrj, octanove := fixture("cefrj.csv"), fixture("octanove_c1c2.csv")
 				switch key {
