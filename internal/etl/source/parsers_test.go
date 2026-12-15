@@ -43,6 +43,27 @@ func TestParserGoldens(t *testing.T) {
 	for key, expected := range cases {
 		t.Run(key, func(t *testing.T) {
 			switch key {
+			case "analects":
+				compareGolden(t, expected, quoteRows(t, analectsFixture(t)))
+			case "cedict_txt":
+				compareGolden(t, expected, quoteRows(t, ParseCEDICTQuotes(fixture("cedict.txt"), nil)))
+			case "cedict_gz":
+				compareGolden(t, expected, quoteRows(t, ParseCEDICTQuotes(fixture("cedict.txt.gz"), nil)))
+			case "cedict_limited":
+				params := unmarshalGolden[limited](t, expected)
+				compareGolden(t, params.Records, quoteRows(t, ParseCEDICTQuotes(fixture("cedict.txt.gz"), &params.MaxRows)))
+			case "tatoeba_proverbs":
+				simp := tatoebaSimplifier(t)
+				for _, suffix := range []string{".tsv", ".tsv.bz2"} {
+					paths := tatoebaFixtures(suffix)
+					compareGolden(t, expected, quoteRows(t, ParseTatoebaProverbs(paths, simp)))
+				}
+			case "wiktionary_proverbs":
+				simp := tatoebaSimplifier(t)
+				for _, suffix := range []string{".jsonl", ".jsonl.gz"} {
+					path := fixture("kaikki-zh-proverb" + suffix)
+					compareGolden(t, expected, quoteRows(t, ParseWiktionaryProverbs(path, simp, nil)))
+				}
 			case "cefr_map", "cefrj_only", "octanove_only":
 				cefrj, octanove := fixture("cefrj.csv"), fixture("octanove_c1c2.csv")
 				switch key {
@@ -179,6 +200,21 @@ func exampleRows(t *testing.T, stream corpus.Examples) []map[string]any {
 		rows = append(rows, map[string]any{
 			"source_key": e.SourceKey, "en": e.EN, "zh": e.ZH, "source": e.Source,
 			"ref_id": e.RefID, "attribution": e.Attribution, "license": e.License,
+		})
+	}
+	return rows
+}
+
+func quoteRows(t *testing.T, stream corpus.Quotes) []map[string]any {
+	t.Helper()
+	rows := make([]map[string]any, 0)
+	for q, err := range stream {
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, map[string]any{
+			"en": q.EN, "zh": q.ZH, "key_zh": q.KeyZH, "author": q.Author,
+			"category": q.Category, "source": q.Source, "attribution": q.Attribution, "license": q.License,
 		})
 	}
 	return rows

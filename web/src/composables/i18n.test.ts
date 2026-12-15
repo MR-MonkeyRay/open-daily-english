@@ -10,6 +10,7 @@ import {
   setLocale,
   toggleLocale,
   useI18n,
+  type MessageKey,
 } from './i18n';
 
 describe('i18n composable', () => {
@@ -92,6 +93,37 @@ describe('i18n composable', () => {
     setLocale('auto');
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBeNull();
     expect(locale.value).toBe('zh-CN');
+  });
+
+  it('defines only the three quote category labels in both languages', () => {
+    const {t} = useI18n();
+    const obsoleteKeys = [
+      'stats.quoteCat.wisdom',
+      'stats.quoteCat.learning',
+      'stats.quoteCat.perseverance',
+      'stats.quoteCat.literature',
+      'stats.quoteCat.curiosity',
+      'stats.quoteCat.life',
+      'stats.quoteCat.time',
+      'stats.quoteCat.courage',
+      'stats.quoteCat.science',
+    ];
+
+    setLocale('zh-CN');
+    expect(t('stats.quoteCat.quote')).toBe('名言');
+    expect(t('stats.quoteCat.proverb')).toBe('谚语');
+    expect(t('stats.quoteCat.idiom')).toBe('成语');
+    for (const key of obsoleteKeys) {
+      expect(t(key as unknown as MessageKey)).toBe(key);
+    }
+
+    setLocale('en');
+    expect(t('stats.quoteCat.quote')).toBe('Quote');
+    expect(t('stats.quoteCat.proverb')).toBe('Proverb');
+    expect(t('stats.quoteCat.idiom')).toBe('Idiom');
+    for (const key of obsoleteKeys) {
+      expect(t(key as unknown as MessageKey)).toBe(key);
+    }
   });
 
   it('inserts replacement values containing $-patterns literally without interpretation', () => {

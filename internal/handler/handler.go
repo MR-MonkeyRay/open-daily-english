@@ -37,7 +37,7 @@ func requestQuery(r *http.Request) url.Values {
 }
 
 // LicenseNotice summarizes upstream open-license corpus attributions in response metadata.
-const LicenseNotice = "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
+const LicenseNotice = "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
 
 var (
 	allFormatsSet  = stringSet(formatter.AllFormats)
@@ -280,6 +280,9 @@ func (a *API) handleMeta(w http.ResponseWriter, r *http.Request) {
 			"Octanove Vocabulary Profile C1/C2 v1.0 (CC BY-SA 4.0)",
 			"New General Service List 1.2 (CC BY-SA 4.0)",
 			"Tatoeba & ManyThings.org bilingual sentences (CC BY 2.0 FR)",
+			"CC-CEDICT, MDBG (CC BY-SA 4.0)",
+			"chinese-poetry/chinese-poetry Analects text (MIT License)",
+			"The Analects, tr. James Legge (public domain), Standard Ebooks edition (CC0 1.0)",
 			"English Wikiquote (CC BY-SA 4.0)",
 			"Open Daily English curated entries (CC0 1.0 / public domain where marked)",
 		},

@@ -21,15 +21,18 @@ import (
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/config"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/publish"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/quotemerge"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/seed"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/source"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/version"
 )
 
 var pipelineRevision = sync.OnceValues(func() (string, error) {
-	return revision(publish.SQLFiles(), seed.JSON(), normalize.RulesRevision, version.Current())
+	return revision(publish.SQLFiles(), seed.JSON(), source.AnalectsAlignment(),
+		normalize.RulesRevision, quotemerge.Revision, source.QuoteRulesRevision, version.Current())
 })
 
-func revision(files fs.FS, seedJSON []byte, rules string, info version.Info) (string, error) {
+func revision(files fs.FS, seedJSON, alignment []byte, rules, mergeRules, quoteRules string, info version.Info) (string, error) {
 	digest := sha256.New()
 	add := func(path string, data []byte) {
 		// Same framing as Python: big-endian path byte length, path, content.
@@ -54,7 +57,10 @@ func revision(files fs.FS, seedJSON []byte, rules string, info version.Info) (st
 		return "", fmt.Errorf("hash embedded SQL: %w", err)
 	}
 	add("seed/seed_corpus.json", seedJSON)
+	add("source/analects_align.json", alignment)
 	add("normalize.RulesRevision", []byte(rules))
+	add("quotemerge.Revision", []byte(mergeRules))
+	add("source.QuoteRulesRevision", []byte(quoteRules))
 	add("version.Version", []byte(info.Version))
 	add("version.GitCommit", []byte(info.GitCommit))
 	return hex.EncodeToString(digest.Sum(nil)), nil

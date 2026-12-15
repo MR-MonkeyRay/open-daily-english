@@ -2,7 +2,7 @@
 
 Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化开源语料，在 MySQL 8.0+ / MariaDB 10.6+ 的 `_staging` 暂存表中构建完整快照，再通过单条 `RENAME TABLE` 原子切换五张语料表并递增 `dataset_meta.version`。快速部署与日常同步命令见 [`README.md`](../README.md#快速开始docker-compose)。
 
-代码包职责：[`cmd/ode-etl`](../cmd/ode-etl/)（CLI 参数、日志与退出码）、[`internal/etl/config`](../internal/etl/config/)（`etl.yaml` 严格解码）、[`internal/etl/seed`](../internal/etl/seed/)（内嵌种子）、[`internal/etl/source`](../internal/etl/source/)（下载缓存与上游解析）、[`internal/etl/normalize`](../internal/etl/normalize/) 与 [`pystr`](../internal/etl/pystr/)（文本/词义归一化与评分）、[`internal/etl/publish`](../internal/etl/publish/)（迁移、暂存、换表与校验）、[`internal/etl/pipeline`](../internal/etl/pipeline/)（编排与指纹）、[`internal/bootstrap`](../internal/bootstrap/)（API 启动子进程监督）。
+代码包职责：[`cmd/ode-etl`](../cmd/ode-etl/)（CLI 参数、日志与退出码）、[`internal/etl/config`](../internal/etl/config/)（`etl.yaml` 严格解码）、[`internal/etl/seed`](../internal/etl/seed/)（内嵌种子）、[`internal/etl/source`](../internal/etl/source/)（下载缓存与上游解析）、[`internal/etl/quotemerge`](../internal/etl/quotemerge/)（名言合并去重）、[`internal/etl/normalize`](../internal/etl/normalize/) 与 [`pystr`](../internal/etl/pystr/)（文本/词义归一化与评分）、[`internal/etl/publish`](../internal/etl/publish/)（迁移、暂存、换表与校验）、[`internal/etl/pipeline`](../internal/etl/pipeline/)（编排与指纹）、[`internal/bootstrap`](../internal/bootstrap/)（API 启动子进程监督）。
 
 - [1. 输入、模式与输出表](#1-输入模式与输出表)
 - [2. CLI 与配置](#2-cli-与配置)
@@ -25,9 +25,9 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `incremental` | ECDICT → 内置种子 `words` | ManyThings → 内置种子 `examples` | 同 `seed`；仍会复制并替换整套五张语料表，并非仅写入差量。 |
 | `full` | ECDICT → Kaikki（配置路径时）→ 内置种子 `words` | ManyThings → 内置种子 `examples` | `word_senses` 从空表重建；裁剪本次未写入的词条、例句、名言与孤立关联，自动保留已发布刊期引用。 |
 
-- **名言来源**：三种模式均固定在词条与例句之后写入内置种子 `quotes`。
-- **连库前非空探读**：`incremental` 与 `full` 先拉取全部 5 个远端清单文件，构建 CEFR 与 lemma 映射，并在正式导入连库前探读 ECDICT、ManyThings 及（已配置的）Kaikki，任一上游产出 `0` 条有效记录即中止报错（若传 `--pending-only`，会先建短连接加锁预检 `dataset_meta`，无需同步时不请求上游）。
-- **逐列合并与候选重算**：正式发布阶段以惰性流按序消费各来源，不按来源整体去重（优先级由第 6.3 节逐列 `ON DUPLICATE KEY UPDATE` 决定，如非 `NULL` 新音标覆盖、柯林斯星级取最大值、词性掩码按位或）；每次实际发布都会全表重算 `words.is_daily_eligible`。
+- **名言、谚语与成语**：`seed` 离线读取 12 条内置记录；`incremental` 与 `full` 将种子和四个名言上游[合并去重](#46-名言谚语与成语)，在词条和例句之后写入 `daily_quotes`。
+- **连库前完整性检查**：上游导入先按清单拉取文件，构建 CEFR 与 lemma 映射，再探读 ECDICT、ManyThings 及启用的本地 Kaikki 英文词条。任一启用的词条、例句或名言上游产出 `0` 条有效记录，或任一名言上游下载失败、解析报错，都会中止整个导入（四个名言上游分别按跨源去重前的有效记录数检查）；词条、例句和名言均不发布，API 继续提供上一版数据。修复网络访问或等待上游恢复后重新运行。`--pending-only` 会先建短连接加锁预检 `dataset_meta`，无需同步时不请求上游。
+- **逐列合并与候选重算**：正式发布阶段按序流式读取词条和例句，冲突时按第 6.3 节逐列更新；名言直接使用已在内存中合并好的列表。每次实际发布都会全表重算 `words.is_daily_eligible`。
 
 ### 1.2 数据表与列
 
@@ -58,7 +58,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `--bootstrap` | 获取 ETL 锁、执行迁移/建表并恢复残留换表后，仅在 `dataset_meta.version == 0` 时发布内置种子（见第 8.1 节）。 |
 | `--pending-only` | 仅用于导入：持有写锁且恢复后，目标模式不是 `seed` 且来源仍为 `bootstrap:seed` 或 `recovery:unconfirmed` 才继续，否则跳过发布，按 `verify_after_import` 校验已发布的上游快照，成功后返回 `"skipped": true`。 |
 | `--force` | 普通导入时跳过输入指纹一致判定强制重发（不跳过下载校验、模式保护或数据库锁；其他子命令忽略）。 |
-| `--allow-shrink` | 允许 `full` 模式裁掉超过现有表行数 50% 的词条或例句（不跳过空源检查或整表清空保护）。 |
+| `--allow-shrink` | 允许 `full` 模式裁掉超过现有表行数 50% 的词条、例句或名言（不跳过空源检查或整表清空保护）。 |
 | `--lock-timeout SECONDS` | `GET_LOCK` 等待秒数（默认 `0` 立即返回；接受非负十进制整数及位间单下划线，负数或超 Go `int` 报用法错误）。 |
 | `-h`, `--help` / `--version` | 向 `stdout` 打印帮助或构建版本号后立即退出 `0`（不读取配置文件）。 |
 
@@ -91,7 +91,8 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `max_upstream_words` / `max_upstream_examples` | 整数 / 未设置 | 须为正整数（`<= 0` 报 `must be a positive integer`，超出 Go `int` 报 `etl.<name> exceeds the Go integer range`）；分别限制 ECDICT 原始数据行数与 ManyThings 过滤前原始行数。**最终模式为 `full` 时禁止设置**（报 `debug row limits would prune the corpus in full mode`）。 |
 | `kaikki_jsonl_path` | 字符串 / 未设置 | 非空时同样经 `cleanPath` 归一化（空串视为未设置）；仅 `full` 模式读取，连库前校验必须为现有普通文件（允许符号链接指向普通文件）。 |
 | `http_user_agent` | 字符串 / 未设置 | 去空白后非空则覆盖默认抓取 `User-Agent`，否则使用内置默认值。 |
-| `manythings_sha256` | 字符串 / 未设置 | 须精确匹配 64 位小写十六进制 `[0-9a-f]{64}`（不 trim）。 |
+| `upstream_sha256` | 映射 / 未设置 | 按第 3.2 节的滚动源清单键固定文件摘要，值须为 64 位小写十六进制字符串 `[0-9a-f]{64}`（不去空白）。未知键或清单已固定摘要的键均报错。 |
+| `manythings_sha256` | 字符串 / 未设置 | `upstream_sha256.manythings_cmn` 的兼容别名，格式相同；同时配置时值必须一致。 |
 
 ### 2.5 标准输出、日志与退出码
 
@@ -125,11 +126,11 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | :--- | :--- | :--- |
 | `words` | `36` 词头 / `38` 词义 | 含 `word`, `ipa_uk`, `ipa_us`, `cefr`, `cefr_source`（`"curated"`）, `ngsl_tier`, `collins`, `oxford_3000`, `tags`（直接作为 `tag_csv` 写入，不重排）, `exchange`（有序词形映射）, `senses`（`[pos, zh_def, en_def, source]` 数组，按下标生成 `sort_order`）；`sw` 与 `word_len` 在发布写入时计算。 |
 | `examples` | `23` 条双语例句 | 自然键 `tatoeba_cc0:001`–`023`（`source="curated_cc0"`, `license="CC0-1.0"`）；发布时动态计算 `word_count`、质量评分并与当前暂存词表做词形对齐。 |
-| `quotes` | `12` 条双语名言 | 含 `en`, `zh`, `author`, `category`, `source`, `attribution`, `license`；发布时以 `SHA1Hex(en)` 生成 40 位自然键 `quote_hash`。 |
+| `quotes` | `9` 条名言 / `3` 条谚语 | 含 `en`, `zh`, `author`, `category`, `source`, `attribution`, `license`；内置种子沿用英文键 `quote_hash = SHA1Hex(en)`，中文原文作键的规则见第 6.3 节。 |
 
 ### 3.2 上游固定清单
 
-`incremental` 与 `full` 按以下固定顺序拉取 `source.Manifest` 中的 5 个远端文件；**Kaikki 不在远端清单中**，不会联网请求，仅在 `full` 模式配置了本地 `etl.kaikki_jsonl_path` 时读取。
+`incremental` 与 `full` 按 [`source.Manifest`](../internal/etl/source/fetch.go) 顺序拉取 33 个文件，其中 5 个用于词条和例句，28 个用于名言、谚语和成语。Kaikki 的**中文谚语**自动下载；**英文词条**只在 `full` 模式配置了 `etl.kaikki_jsonl_path` 时从本地读取。
 
 | 清单键 | 缓存文件名 | 固定 URL / 版本来源 | SHA-256 摘要校验 |
 | :--- | :--- | :--- | :--- |
@@ -137,17 +138,26 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `ecdict_lemma` | `lemma.en.txt` | `https://raw.githubusercontent.com/skywind3000/ECDICT/39cfb9672c0906b63569e0453c2e6abfb9ab182a/lemma.en.txt` | `e255b097404e3e0052060e2ddf6e15a1414f577071d63d51d2ca0ce9dacee0fc` |
 | `cefrj` | `cefrj.csv` | `https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/d4e45b75b38f27b30dfc5c44d8c571aec7e7092f/cefrj-vocabulary-profile-1.5.csv` | `b0dd3c635f1c9a4fdf1490c7e5b7c48e8bbe55b652ad0c9860a95f98e10ae498` |
 | `octanove_c1c2` | `octanove_c1c2.csv` | `https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/d4e45b75b38f27b30dfc5c44d8c571aec7e7092f/octanove-vocabulary-profile-c1c2-1.0.csv` | `18c33a407f2f89f7b8de9671c6d45fe3ea0bce45e7d2d7dcaab48d73e0f7b380` |
-| `manythings_cmn` | `cmn-eng.zip` | `https://www.manythings.org/anki/cmn-eng.zip`（滚动更新） | 默认不固定；可通过 `etl.manythings_sha256` 指定固定值。 |
+| `manythings_cmn` | `cmn-eng.zip` | `https://www.manythings.org/anki/cmn-eng.zip` | 滚动更新 |
+| `cc_cedict` | `cedict_1_0_ts_utf-8_mdbg.txt.gz` | [MDBG 的 CC-CEDICT 导出](https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz) | 滚动更新 |
+| `tatoeba_eng_tags` | `eng_tags.tsv.bz2` | [Tatoeba 英文标签](https://downloads.tatoeba.org/exports/per_language/eng/eng_tags.tsv.bz2) | 滚动更新 |
+| `tatoeba_eng_cmn_links` | `eng-cmn_links.tsv.bz2` | [Tatoeba 英中句对](https://downloads.tatoeba.org/exports/per_language/eng/eng-cmn_links.tsv.bz2) | 滚动更新 |
+| `tatoeba_cmn_sentences` | `cmn_sentences_detailed.tsv.bz2` | [Tatoeba 中文句子明细](https://downloads.tatoeba.org/exports/per_language/cmn/cmn_sentences_detailed.tsv.bz2) | 滚动更新 |
+| `tatoeba_eng_sentences` | `eng_sentences_detailed.tsv.bz2` | [Tatoeba 英文句子明细](https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences_detailed.tsv.bz2) | 滚动更新 |
+| `tatoeba_cmn_tags` | `cmn_tags.tsv.bz2` | [Tatoeba 中文标签](https://downloads.tatoeba.org/exports/per_language/cmn/cmn_tags.tsv.bz2) | 滚动更新 |
+| `kaikki_zh_proverb` | `kaikki-zh-proverb.jsonl` | [Wiktionary 中文谚语（kaikki.org）](https://kaikki.org/dictionary/Chinese/pos-proverb/kaikki.org-dictionary-Chinese-by-pos-proverb.jsonl) | 滚动更新 |
+| `chinese_poetry_lunyu` | `lunyu.json` | [chinese-poetry/chinese-poetry 的《论语》](https://github.com/chinese-poetry/chinese-poetry/blob/b8594f81a89752241442f2ce267d6f66f96704ee/论语/lunyu.json) | 清单固定 |
+| `legge_analects_1` 至 `legge_analects_20` | `legge-analects-chapter-<编号>.xhtml` | [Standard Ebooks 的 James Legge 英译本（20 篇）](https://github.com/standardebooks/confucius_analects_james-legge/tree/236b8cad1d7688a3d67507a3dfa044a8b9f54fc3/src/epub/text) | 清单逐篇固定 |
 
 ### 3.3 缓存命中、条件协商与流式原子落盘
 
 1. **三分支缓存判定**：
-   - **固定源（前 4 项）**：本地文件存在且 SHA-256 匹配清单值时直接命中（`Cached <url>`），零 HTTP 请求；缺失或摘要不符则全量重下。
-   - **滚动源 + 已配 `manythings_sha256`**：即使本地文件摘要匹配固定值，仍发起请求；仅当摘要匹配且旁车 `cmn-eng.zip.etag.json` 中 `url` 与 `sha256` 均吻合时附带 `If-None-Match` / `If-Modified-Since`。摘要不符时不发条件头，直接重下校验。
+   - **清单固定源（前 4 项及《论语》中英文本）**：本地文件存在且 SHA-256 匹配清单值时直接命中（`Cached <url>`），零 HTTP 请求；缺失或摘要不符则全量重下。
+   - **滚动源 + 已配对应的 `upstream_sha256`**：即使本地文件摘要匹配固定值，仍发起请求；仅当摘要匹配且旁车 `<filename>.etag.json` 中 `url` 与 `sha256` 均吻合时附带 `If-None-Match` / `If-Modified-Since`。摘要不符时不发条件头，直接重下校验。
    - **滚动源 + 未配固定值**：仅当本地文件实际 SHA-256 与 `.etag.json` 记录的 `sha256` 及 `url` 完全一致时发送非空条件头；读取旁车失败或 JSON 损坏时静默忽略（但旁车中为真值的非字符串条件头字段会报错）。仅在确实发送了条件头且收到 `304` 时视为缓存命中（未发条件头收到 `304` 报错）。
 2. **HTTP 传输与 `.part` 原子替换**：
    - 默认单阶段超时 `120s`（建连、TLS 握手、响应头及正文无数据间隔），单文件总时限 `30m`；最多跟随 `20` 次重定向且禁止 HTTPS 降级至 HTTP；默认 `User-Agent` 为 `OpenDailyEnglish-ETL (+https://github.com/MR-MonkeyRay/open-daily-english)`；代理遵循 `HTTP_PROXY` / `HTTPS_PROXY` 优先于 `ALL_PROXY` 及 `NO_PROXY` 规则（报错仅提示变量名，不泄露代理凭据）；非 `304` 时仅接受 `200`，不自动重试或回退旧缓存。
-   - 每次抓取前先清理同源超过 `24h` 的陈旧 `.part` 文件；响应体以 `128 KiB` 缓冲流式写入同目录 `<filename>.<rand>.part`（单文件下载上限 `2 GiB`），同时累加 SHA-256；写完设为 `0644` 权限、`fsync` 并关闭，校验摘要（`.zip` 目标额外验证可作为合法 ZIP 打开），通过后原子改名替换目标文件，再以 `0644` 原子写入 `.etag.json`（2 空格缩进，含 `url`, `sha256`, `etag`, `last_modified`）。任何失败或取消均保留原缓存文件不变并删除本次 `.part`。
+   - 每次抓取前先清理同源超过 `24h` 的陈旧 `.part` 文件；响应体以 `128 KiB` 缓冲流式写入同目录 `<filename>.<rand>.part`（单文件下载上限 `2 GiB`），同时累加 SHA-256；写完设为 `0644` 权限、`fsync` 并关闭，校验摘要（`.zip` 目标额外验证可作为合法 ZIP 打开），通过后原子改名替换目标文件，滚动源再以 `0644` 原子写入 `.etag.json`（2 空格缩进，含 `url`, `sha256`, `etag`, `last_modified`）。改名前失败或取消会保留原缓存文件并删除本次 `.part`。
 
 ## 4. 上游解析器
 
@@ -160,18 +170,39 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
   2. `phonetic` 经 `NormalizeSingleLine`（`NormalizeText` 后将换行转为空格）处理，若非空则剥除首尾所有 `/` 再包裹为 `/.../` 写入 `ipa_uk`（`ipa_us` 恒为 `NULL`）。
   3. `collins`、`bnc`、`frq` 不去空白：非全 Unicode 数字字符（`!IsDigit`）取 `0`；通过 `IsDigit` 但含 `²` 等非 `Nd` 十进制字符或超过 `4,300` 位数字报错；`collins` 超出 Go `int` 报错，而超范围的 `bnc`/`frq` 钳制为 `math.MaxInt`。`oxford` 去空白等于 `"1"` 时 `oxford_3000 = 1`。
   4. 以 `Lower(word)` 查 `cefr_map`；未命中时调 `InferCEFRLevel`（命中则 `cefr_source = "inferred"`，否则双列 `NULL`）。标签经 `NormalizeTags` 归一，`exchange` 经 `ParseECDICTExchange` 解析，`pos_mask` 取各词义位掩码并集。
-- **4.4 Kaikki JSONL / `.gz`**：仅路径后缀恰好为 `.gz` 时启用 gzip 流式解压（兼容空 gzip 与多成员间零字节填充），单物理行上限 `64 MiB`（超限报错），管线无行数截断（`maxRows = nil`）。非 ASCII 空白物理行先完整校验严格 UTF-8、UTF-16 代理项转义与顶层 JSON 对象语法（重复键后值整替，坏行直接报错，且仅解码词条所需字段），再过滤 `lang_code == "en"`、非空 `sw` 及 `word <= 96` 码点：
+- **4.4 Kaikki 英文词条 JSONL / `.gz`**：仅路径后缀恰好为 `.gz` 时启用 gzip 流式解压（兼容空 gzip 与多成员间零字节填充），单物理行上限 `64 MiB`（超限报错），管线无行数截断（`maxRows = nil`）。非 ASCII 空白物理行先完整校验严格 UTF-8、UTF-16 代理项转义与顶层 JSON 对象语法（重复键后值整替，坏行直接报错，且仅解码词条所需字段），再过滤 `lang_code == "en"`、非空 `sw` 及 `word <= 96` 码点：
   - **音标填槽**：按 `sounds` 原顺序扫描非空 `ipa`（调用 `StripControls` 移除控制字符，不做其他归一化或 `/` 增删）；`tags` 含 `received-pronunciation`/`uk` 仅填 `ipa_uk`，否则含 `general-american`/`us` 仅填 `ipa_us`，无上述标签则同时填入仍为空的 `ipa_uk`/`ipa_us`（先到先得，不覆盖已有值）。
   - **双语词义**：`translations` 中取 `code` 为 `zh`/`cmn` 的 `word` 归一化去重后取前 `5` 条以 `；` 连接；`senses` 中每条取 `glosses` 内首个归一化非空且未收录的释义，最多取 `3` 条以 `; ` 连接；中英皆空则跳过，否则产出单条 `(CanonicalizePOS(pos||'n'), zh, en, "kaikki")` 词义（其余分级/星级/标签/变形字段均为空或 `0`）。
 - **4.5 ManyThings `.zip` / TSV**：后缀恰好为 `.zip` 时在归档内（最多 `10,000` 项，支持 stored/deflate/bzip2）按序选取首个以小写 `.txt` 结尾且小写名不含 `about` 的成员（同名成员重复时取最后一项，解压上限 `128 MiB`，超限报错），否则按普通 TSV 读取。`max_upstream_examples` 在过滤前按原始物理行截断；按 `\t` 取前两列经 `NormalizeText` 处理、可选第三列署名经 `NormalizeSingleLine` 处理，`ScoreExampleSentence == 0` 或同次运行英文句子的 20 字节 SHA-1 摘要已出现则跳过。设 `sha1_hex = SHA1Hex(en)`，产出 `source_key = "manythings:" + sha1_hex[:24]`、`ref_id = sha1_hex[:12]`、`source = "manythings"`、`license = "CC-BY-2.0-FR"`、`attribution`（缺省 `"Tatoeba / ManyThings.org Bilingual Corpus · CC BY 2.0 FR"`，按 `255` 码点截断）。
 
+### 4.6 名言、谚语与成语
+
+只选用上游已有的人工译文或释义，不做机器翻译。下表按合并优先级排列，示例为一组上游文件的解析结果（合并去重前），滚动源的数量会随版本变化。
+
+| 来源（`source`） | 类型（`category`） | 记录许可（`license`） | 示例条数 | 筛选规则 |
+| :--- | :--- | :--- | ---: | :--- |
+| 内置种子（`wikiquote`、`public_domain`、`curated`） | `quote`、`proverb` | `CC-BY-SA-4.0` 或 `CC0-1.0` | 12 | 沿用种子中的双语文本与逐条署名。 |
+| [《论语》](../internal/etl/source/analects.go)（`classics`） | `quote` | `MIT` | 215 | 按[对齐表](../internal/etl/source/analects_align.json)配对 chinese-poetry 中文原文（MIT）与 James Legge 英译（公有领域，Standard Ebooks 版本贡献为 CC0）。只取中英说话人一致的单人语录，去掉引语前缀与外层引号。 |
+| [Tatoeba](../internal/etl/source/tatoeba.go)（`tatoeba_proverb`） | `proverb` | `CC-BY-2.0-FR` | 184 | 用 5 份分语言导出文件关联带谚语或俗语标签的英文句子及中文译文。排除影响句对的维护标签和仅讨论谚语的句子，优先选无需繁转简的译文。选定后规范汉字后的半角标点（包括引号前的句点和连用的「?!」），将两个以上连续的「─」改为「——」，保留小数点和英文缩写。 |
+| [CC-CEDICT](../internal/etl/source/cedict.go)（`cc_cedict`） | `idiom`、`proverb` | `CC-BY-SA-4.0` | 5,994 | 带 `proverb` 或 `saying` 标签的词条归入谚语。仅标为 `idiom` 时，简体词头超过 4 个汉字（不计标点）也归入谚语，如「一山不容二虎」；其余归入成语。无上述标签但含全角逗号且长度至少 7 个码点的词头也算谚语。英文优先用引申义，跳过交叉引用和用法说明。 |
+| [Wiktionary](../internal/etl/source/wiktionary.go)（`wiktionary`） | `proverb` | `CC-BY-SA-4.0` | 573 | 限 `lang_code=zh`、`pos=proverb` 且词条或义项属于 `Mandarin proverbs`。优先取规范简体形式，英文排除异体引用、冒犯性义项、用法说明和含括号省略补文的片段。括号和引号之外以 ` / ` 分隔的译法只取第一种。拼接两段译文时，若第二段以大写字母接小写字母或以单独的 `A`、`I` 开头，则另起一句；若第一段已以句末标点结束而第二段小写开头，只取第一段；否则用分号连接。 |
+
+- **繁转简**：Tatoeba 译文和缺少可用简体形式的 Wiktionary 词头，只有检测到繁体标记才逐字转换。映射表来自 CC-CEDICT 等长繁简词头对；最常见对应字占比低于 95% 的字视为歧义字，转换时遇到就跳过该候选。
+- **粗俗用语过滤**：[中英文词表](../internal/etl/source/quote.go)用于 Tatoeba、CC-CEDICT 和 Wiktionary，涵盖脏话、排泄物及性相关粗俗用语。中文命中即跳过整条；英文按完整单词或短语匹配，命中时 Tatoeba 跳过整对句子，两个词典仅剔除相应译文片段。单独的 `sex` 和 `lustrous` 不命中。
+- **合并顺序与屏蔽名单**：[`quotemerge`](../internal/etl/quotemerge/merge.go) 按 **种子 →《论语》→ Tatoeba → CC-CEDICT → Wiktionary** 的顺序保留首条及其署名。去重前，所有来源先按 `QuoteZHKey` 匹配内置中文屏蔽名单，命中的记录计入 `blocked`。
+- **中文去重**：所有记录都按 `QuoteZHKey` 去重。归一化英文相同且汉字集合 Jaccard 相似度 ≥ 0.5 的视为异体写法（如「温故知新」与「温故而知新」）。若双方都不是成语，且各有至少 4 个不同汉字，则相似度 ≥ 0.8 时即使英译不同也只保留首条（如「三人行，则必有我师」与「三人行，必有我师」）。
+- **英文去重**：种子和 Tatoeba 跳过英文比较键 `ENKey` 为空的记录，另按英文入库键 `QuoteENKey`、`ENKey` 及近似度去重。近似匹配要求双方各有至少 3 个不同实词、实词集合 Jaccard 相似度 ≥ 0.8，且否定词个数奇偶相同。否定词只用于判断肯定或否定，不计入实词集合。
+- **入库自然键**：《论语》、CC-CEDICT 和 Wiktionary 以归一化中文为键，允许不同成语共用同一英译。种子和 Tatoeba 沿用英文键，更新同键记录时保留原行及 ID（见第 6.3 节）。
+
+本例合并后共 **6,361 条**：名言（`quote`）222 条、谚语（`proverb`）1,278 条、成语（`idiom`）4,861 条。每日刊期抽取名言或谚语，仅当全库都是成语时才回退到全库；随机接口可用 `/api/v1/quotes/random?category=idiom` 单独抽取成语。
+
 ## 5. 归一化与评分规则
 
-为保证跨语言迁移后自然键、词义切分与词例对齐 100% 确定性一致，`internal/etl/pystr` 与 `normalize`（当前 `RulesRevision = "2"`）遵循以下四项 Unicode 基线：
+为保证跨语言迁移后自然键、词义切分与词例对齐 100% 确定性一致，`internal/etl/pystr` 与 `normalize`（当前 `RulesRevision = "3"`）遵循以下四项 Unicode 基线：
 - **空白与分行**：去空白/切词识别完整 Unicode 空白及 ASCII 分隔符 `U+001C–U+001F`、`U+0085`、`U+2028`、`U+2029`；分行识别 `\r`、`\n`、`\r\n`、`\v`、`\f`、`U+001C–U+001E`、`U+0085`、`U+2028`、`U+2029`（**不含 `U+001F`**）。
 - **大小写与字符类**：`Lower`/`Upper` 执行完整 Unicode 映射（如 `İ → i\u0307`、希腊词尾 `ς`），而显式正则字符类 `[A-Za-z0-9]` 严格限定于 ASCII。
 - **码点计数与截断**：所有长度限制（`96`、`128`、`255`、`word_len`、`char_len`）均按 Unicode 码点（rune）计数，而非 UTF-8 字节数。
-- **NFKC 范围**：仅 `NormalizeText` 执行基于 Unicode 17.0 的 NFKC 归一化，且禁用 `x/text` 在长组合字符序列中自动插入 `U+034F` 的流安全截断行为。
+- **NFKC 范围**：`NormalizeText` 与 `QuoteZHKey` 均执行基于 Unicode 17.0 的 NFKC 归一化，且禁用 `x/text` 在长组合字符序列中自动插入 `U+034F` 的流安全截断行为。
 
 ### 5.1 词性（POS）位掩码与别名归一
 
@@ -194,7 +225,8 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 - **控制字符清理**：词头、标签、词形、Kaikki `ipa` 及内置种子的所有单行元数据（含种子音标与署名）调用 `StripControls`，直接移除全部 C0（含 `\t`/`\n`/`\r`）、DEL 与 C1（种子可选列清空后转为 `NULL`）。内置种子的多行释义、例句与名言调用 `StripMultilineControls`（保留 `\n` 与 `\t`，其余 C0/C1 分行控制符转 `\n`、`U+001F` 转空格并移除其余控制符）；上游多行释义与例句经 `NormalizeText` 将 `\t` 与连续空白折叠为空格，ECDICT `phonetic` 与 ManyThings `attribution` 再经 `NormalizeSingleLine` 将 `\n` 转为空格。该清理仅作用于当次读取的输入字段，未重写或因刊期保护保留的历史记录维持原样。
 - **`NormalizeTags`**：将 `tag_raw` 去空白转小写后按空白、`,`、`|` 切分去重，并入小写 `ngsl_tier`（若有），按码点升序排序后以 `,` 拼接并截断至 `128` 码点（空集返回 `NULL`）。
 - **`ParseECDICTExchange`**：按 `/` 切段，取首个 `:` 分割键值并去空白；忽略空键/空值，重复键原地更新值并保留首次插入顺序。
-- **`SHA1Hex`**：计算 `SHA-1(UTF-8(Lower(Strip(text))))`，输出 40 位小写十六进制（用于 `quote_hash`）；`SHA1Digest` 返回同一摘要的 20 字节原始表示，用于 ManyThings 例句去重。
+- **`QuoteZHKey`**：先执行 NFKC，再移除所有空白、Unicode 标点（`P*`）、符号（`S*`）与不可见格式字符（`Cf`，如零宽空格、BOM），并把拉丁字母转为小写（与 `SHA1Hex` 一致），保留汉字、字母和数字等。仅用于生成中文键，不改写展示文本（如 `「数不胜数！」` 与 `数不胜数` 的键相同，`AA制` 与 `aa制` 的键相同）。
+- **`SHA1Hex`**：计算 `SHA-1(UTF-8(Lower(Strip(text))))`，输出 40 位小写十六进制。名言的 `quote_hash` 默认为 `SHA1Hex(en)`，指定 `KeyZH` 时为 `SHA1Hex("zh\x00" + QuoteZHKey(zh))`，用 `zh` 和一个 NUL 字节作为前缀区分两类键。`SHA1Digest` 返回同一摘要的 20 字节原始表示，用于 ManyThings 例句去重。
 
 ### 5.3 双语词义拆分（`SplitBilingualSenses`）
 
@@ -244,12 +276,14 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 1. **前次恢复与复制暂存（`RecoverSwap` → `createStaging`）**：先恢复残留 `_old` 表（见第 7.1 节）；随后单条 `DROP TABLE IF EXISTS` 清理全部 10 张 `_staging`/`_old` 表，按序对五张表执行 `CREATE TABLE <staging> LIKE <live>` 并 `INSERT INTO <staging> SELECT * FROM <live>`（**`full` 模式下 `word_senses_staging` 保持空表不复制**）。每张表复制后立即在不可取消上下文中 `COMMIT`（防止取消时大事务回滚卡死会话），并通过 `SHOW CREATE TABLE` 匹配 `\bAUTO_INCREMENT=([0-9]+)` 同步自增高水位，避免复用已删 ID。
 2. **词条与释义（`upsertWords`，每 `1,000` 条一事务）**：`word_len = min(码点数, 255)`；`cefr` 为 `NULL` 时强制清空 `cefr_source`；非空 `exchange` 按首次插入键序序列化为 `: ` / `, ` 分隔且直出非 ASCII 字符的 JSON（空则写 `NULL`）。`words` 冲突时 `ipa_uk`/`ipa_us`/`cefr`/`ngsl_tier`/`tag_csv`/`exchange_json` 以非 `NULL` 新值优先（`COALESCE(VALUES(col), col)`），`cefr_source` 在新 `cefr` 非 `NULL` 时同步更新，`collins` 与 `oxford_3000` 取 `GREATEST`，`pos_mask` 按位或；反查本批 `word_id` 后写入 `word_senses_staging`，`(word_id, pos, sort_order)` 冲突时非 `NULL` 释义覆盖且 `source` 恒更新为新值。
 3. **例句与词例对齐（`upsertExamples`，每 `1,000` 条一事务）**：首条合格例句触发扫描 `words_staging` 构建内存对齐表（`full` 仅索引本次写入或已有刊期引用的词条）——精确全小写词头优先绑定 ID，无全小写词头时仅唯一大小写变体可绑定 ID（2 个及以上变体置空防误配）；`exchange_json`（非法 JSON 忽略，但数组/`null` 等合法非对象 JSON 直接报错中止）中键属于 `{'p','d','i','3','r','t','s'}` 的字符串词形覆盖上游 `lemma_lookup`（同词形多词头声称时大 ID 胜出）。`examples` 按 `source_key` 冲突时全量覆盖非键列（缺失的 `source_ref_id`/`audio_url` 清为 `NULL`），随后先删除本批 `example_id` 的全部旧 `word_example_map_staging` 行，再批量写入新 `(word_id, example_id, rank_score)`。
-4. **名言（`upsertQuotes`，单事务一次提交）**：去空白后中英任一为空则跳过，`author` 缺省 `Anonymous`，`category` 缺省 `wisdom`，`char_len = min(英文码点数, 65535)`；`quote_hash` 冲突时更新 `zh_quote`, `author`, `category`, `attribution`, `license`，保留原 `en_quote`, `char_len`, `source`。
+4. **名言（`upsertQuotes`，单事务一次提交）**：去首尾空白后中英任一为空则跳过，`author` 缺省 `Anonymous`，`category` 缺省 `quote`，`char_len = min(英文码点数, 65535)`。
+   - 默认沿用英文键 `quote_hash = SHA1Hex(en)`。中文原文为准的名言指定 `KeyZH = true`，改用 `quote_hash = SHA1Hex("zh\x00" + QuoteZHKey(zh))`；若 `QuoteZHKey(zh)` 为空则跳过。同一英译可对应多条不同的中文成语。
+   - `quote_hash` 冲突时保留原 `id`，更新 `en_quote`, `zh_quote`, `author`, `category`, `char_len`, `source`, `attribution`, `license`。
 
 ### 6.4 `full` 模式缩减保护与裁剪
 
 仅在 `mode == "full"` 时按以下严格顺序执行：
-1. **50% 缩减阈值保护（`guardShrink`，未传 `--allow-shrink` 时先执行）**：若本轮写入的词条、例句、名言任一计数为 `0`，直接短路交由下一步报空输入错误；否则分别计算 `words_staging` 与 `examples_staging` 的预定删除数 `deleted = staging总数 - 本轮写入数`（词条扣减未写入但受 `daily_editions` 引用的保护词数）。若原 live 表非空且 `deleted > copied / 2`，拒绝发布并报错：`full import would prune <deleted> of <copied> live <words|examples> (over 50%); use --allow-shrink to proceed`。
+1. **50% 缩减阈值保护（`guardShrink`，未传 `--allow-shrink` 时先执行）**：若本轮写入的词条或名言为 `0`，或 live 表原有例句而本轮未写入例句，直接短路交由下一步报空输入错误（live 表与本轮都没有例句时照常检查词条和名言）；否则分别计算 `words_staging`、`examples_staging` 与 `daily_quotes_staging` 的预定删除数 `deleted = staging总数 - 本轮写入数`（词条和名言扣减未写入但受 `daily_editions` 引用、因而保留的行数）。若原 live 表非空且 `deleted > copied / 2`，拒绝发布并报错：`full import would prune <deleted> of <copied> live <words|examples|quotes> (over 50%); use --allow-shrink to proceed`。
 2. **分页裁剪与非空底线（`pruneFull`）**：
    - 本轮写入词条或名言数为 `0` 时立即报 `a full import must write at least one word and one quote`。
    - 按 `id > after ORDER BY id LIMIT 10000` 分页删除未写入行：`words` 与 `daily_quotes` 自动豁免被 `daily_editions` 引用的 ID；`examples` 无刊期豁免，但若存在待删行且本轮未写入任何例句，报 `a full import cannot remove every example`。
@@ -299,9 +333,9 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 ### 8.2 管线指纹、跳过条件与升级重发
 
-- **管线版本（`pipelineRevision`）**：按大端长度前缀帧对所有内嵌 SQL（按相对 POSIX 路径排序）、`seed_corpus.json`、`normalize.RulesRevision` 以及构建 `Version` 与 `GitCommit` 计算 SHA-256。修改任何归一化规则或底层 Unicode 行为时须递增 `RulesRevision`。
-- **输入指纹（`etl_fingerprint`）**：对按字典序排列键的紧凑 ASCII JSON `{kaikki, max_upstream_examples, max_upstream_words, mode, pipeline_revision, source_tag, upstream_sha256}` 计算 SHA-256（其中 `kaikki` 仅在 `full` 且配置路径时记录解析符号链接后的 `{mtime_ns, path, size}`，不哈希大文件内容）。
-- **跳过与升级行为**：在完成上游下载探读、加锁、迁移与 `RecoverSwap` 后，若未传 `--force`、`dataset_meta.version >= 1`、`etl_fingerprint` 精确匹配且库内无任何五张语料表的 `_staging` / `_old` 残留，则跳过解析与换表（返回 `"skipped": true`）。升级服务版本、内嵌 SQL 或归一化规则会改变 `pipeline_revision`，使升级后的**首次上游导入自动重发一次**，随后恢复指纹跳过；已有词库在容器启动引导时只执行增量迁移与换表恢复，不会因指纹差异自动重导。
+- **管线版本（`pipelineRevision`）**：按大端长度前缀帧对所有内嵌 SQL（按相对 POSIX 路径排序）、`seed_corpus.json`、`analects_align.json`、`normalize.RulesRevision`、`quotemerge.Revision`、`source.QuoteRulesRevision` 以及构建 `Version` 与 `GitCommit` 计算 SHA-256。修改归一化规则、合并规则或名言解析器的筛选与选取规则时须递增相应版本号。
+- **输入指纹（`etl_fingerprint`）**：对按字典序排列键的紧凑 ASCII JSON `{kaikki, max_upstream_examples, max_upstream_words, mode, pipeline_revision, source_tag, upstream_sha256}` 计算 SHA-256（其中 `upstream_sha256` 记录各清单文件的实际摘要；`kaikki` 仅在 `full` 且配置路径时记录解析符号链接后的 `{mtime_ns, path, size}`，不哈希大文件内容）。
+- **跳过与升级行为**：在完成上游下载、词条与例句探读、名言合并、加锁、迁移与 `RecoverSwap` 后，若未传 `--force`、`dataset_meta.version >= 1`、`etl_fingerprint` 精确匹配且库内无任何五张语料表的 `_staging` / `_old` 残留，则跳过暂存与换表（返回 `"skipped": true`）。管线版本变化会使下次导入重新发布，但不会在服务重启时自动触发导入。升级所有 API 实例后，在仓库根目录执行一次 `ETL_MODE=incremental make compose-etl` 即可导入新名言库并更新种子分类。
 - **重建例句关联**：升级后可执行一次 `full` 导入，按留存词条与历史刊期保护词重新对齐 `word_example_map`（自行构建且版本与提交未变时可加 `--force`）。
 
 ### 8.3 并发与运行资源基线

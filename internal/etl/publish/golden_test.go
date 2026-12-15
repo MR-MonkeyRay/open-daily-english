@@ -19,6 +19,7 @@ import (
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/quotemerge"
 )
 
 const (
@@ -26,6 +27,9 @@ const (
 	goldenEditionDay = "2035-01-01"
 	goldenPrunedWord = "lanternfish"
 	goldenPrunedLine = "The lanternfish glows quietly under dark ocean waves."
+
+	// Pin S4 to the legacy seed quote that sorted first before upstream quotes.
+	goldenEditionQuote = "Fortune favors the prepared mind."
 )
 
 // These are the JSON shapes from the Python fixture generators, kept local
@@ -96,10 +100,34 @@ type goldenSeedInputs struct {
 }
 
 type goldenUpstreamInputs struct {
-	ECDICT   []goldenWord      `json:"ecdict"`
-	Kaikki   []goldenWord      `json:"kaikki_jsonl"`
-	Examples []goldenExample   `json:"manythings_zip"`
-	Lemmas   map[string]string `json:"lemma_lookup"`
+	ECDICT     []goldenWord      `json:"ecdict"`
+	Kaikki     []goldenWord      `json:"kaikki_jsonl"`
+	Examples   []goldenExample   `json:"manythings_zip"`
+	Lemmas     map[string]string `json:"lemma_lookup"`
+	Analects   goldenQuotes      `json:"analects"`
+	Tatoeba    goldenQuotes      `json:"tatoeba_proverbs"`
+	CEDICT     goldenQuotes      `json:"cedict_gz"`
+	Wiktionary goldenQuotes      `json:"wiktionary_proverbs"`
+}
+
+type goldenQuotes []struct {
+	corpus.Quote
+	ChineseKey bool `json:"key_zh"`
+}
+
+func (rows goldenQuotes) source(name string) quotemerge.Source {
+	quotes := make([]corpus.Quote, len(rows))
+	for i, row := range rows {
+		quotes[i] = row.Quote
+		quotes[i].KeyZH = row.ChineseKey
+	}
+	return quotemerge.Source{Name: name, Quotes: corpus.Slice(quotes)}
+}
+
+func (up goldenUpstreamInputs) mergedQuotes(seed corpus.Quotes) corpus.Quotes {
+	return quotemerge.Merge(quotemerge.Source{Name: "Seed", Quotes: seed},
+		up.Analects.source("Analects"), up.Tatoeba.source("Tatoeba"),
+		up.CEDICT.source("CC-CEDICT"), up.Wiktionary.source("Wiktionary"))
 }
 
 func readPublisherGolden[T any](t *testing.T, path string) T {
@@ -156,7 +184,41 @@ func goldenExamples(rows []goldenExample) corpus.Examples {
 	return corpus.Slice(records)
 }
 
+func TestPublisherGoldenQuotes(t *testing.T) {
+	seed := readPublisherGolden[goldenSeedInputs](t, "../seed/seed_corpus.json")
+	upstream := readPublisherGolden[goldenUpstreamInputs](t, goldenDBDir+"parsers.json")
+	snapshot := readPublisherGolden[struct {
+		Quotes []struct {
+			EN   string `json:"en_quote"`
+			Hash string `json:"quote_hash"`
+		} `json:"daily_quotes"`
+	}](t, goldenDBDir+"db_S2.json")
+	byHash := make(map[string]string)
+	for _, row := range snapshot.Quotes {
+		byHash[row.Hash] = row.EN
+	}
+	var total, chineseKeys int
+	for q, err := range upstream.mergedQuotes(corpus.Slice(seed.Quotes)) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		total++
+		if q.KeyZH {
+			chineseKeys++
+		} else if hash := normalize.SHA1Hex(normalize.QuoteENKey(q.EN)); byHash[hash] != q.EN {
+			t.Errorf("golden quote_hash %s: got English %q, want %q", hash, q.EN, byHash[hash])
+		}
+	}
+	// Only seed and Tatoeba use English keys.
+	if total != 41 || chineseKeys != 27 {
+		t.Fatalf("golden quotes = %d (%d Chinese keys), want 41 (27 Chinese keys)", total, chineseKeys)
+	}
+}
+
 func TestPublishDatabaseGoldens(t *testing.T) {
+	if os.Getenv("ODE_UPDATE_GOLDEN") == "1" {
+		t.Skip("ODE_UPDATE_GOLDEN is set; only TestPipelineDatabaseGoldens updates database snapshots")
+	}
 	for _, scenario := range []struct {
 		name, mode  string
 		base, prune bool
@@ -197,6 +259,7 @@ func TestPublishDatabaseGoldens(t *testing.T) {
 					}
 					in.Words = corpus.Concat(words, in.Words)
 					in.Examples = corpus.Concat(goldenExamples(upstream.Examples), in.Examples)
+					in.Quotes = upstream.mergedQuotes(in.Quotes)
 					in.LemmaLookup = upstream.Lemmas
 				}
 				if _, err := Publish(ctx, conn, in); err != nil {
@@ -220,7 +283,7 @@ func TestPublishDatabaseGoldens(t *testing.T) {
 			for _, table := range goldenDumpQueries {
 				got := dumpGoldenTable(t, ctx, conn, table.name, table.query)
 				if diff := cmp.Diff(want[table.name], got); diff != "" {
-					t.Errorf("%s (-Python +Go):\n%s", table.name, diff)
+					t.Errorf("%s (-want +got):\n%s", table.name, diff)
 				}
 			}
 			if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
@@ -236,7 +299,8 @@ func insertGoldenEdition(t *testing.T, ctx context.Context, conn *sql.Conn) {
 	if err := conn.QueryRowContext(ctx, "SELECT id FROM words WHERE word = ?", goldenPrunedWord).Scan(&wordID); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.QueryRowContext(ctx, "SELECT id FROM daily_quotes ORDER BY quote_hash LIMIT 1").Scan(&quoteID); err != nil {
+	if err := conn.QueryRowContext(ctx, "SELECT id FROM daily_quotes WHERE quote_hash = ?",
+		normalize.SHA1Hex(goldenEditionQuote)).Scan(&quoteID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := conn.ExecContext(ctx,

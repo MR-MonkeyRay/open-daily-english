@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Open Daily English Public API
-  version: 0.2.1
+  version: 0.2.2
   description: |
     Unauthenticated bilingual (EN/ZH) dictionary and daily English API.
     The Go API accepts GET and HEAD, returns 204 for OPTIONS (CORS preflight),
@@ -211,6 +211,10 @@ paths:
     get:
       operationId: getDailyEdition
       summary: Authoritative daily bilingual word and quote (rolls over at server local midnight)
+      description: >-
+        The daily draw selects a quote or proverb. It excludes idioms unless
+        the dataset contains only idioms. Use /api/v1/quotes/random?category=idiom
+        to request an idiom directly.
       parameters:
         - name: date
           in: query
@@ -699,7 +703,12 @@ paths:
   /api/v1/quotes/random:
     get:
       operationId: getRandomQuotes
-      summary: Random attributed bilingual proverbs and quotes
+      summary: Random attributed bilingual quotes, proverbs and idioms
+      description: >-
+        Breaking change: category now identifies the type of text, not its theme.
+        Replace filters such as category=wisdom or category=learning with
+        category=quote, category=proverb or category=idiom. If no records match,
+        the JSON response is 200 with an empty data array.
       parameters:
         - name: count
           in: query
@@ -716,9 +725,13 @@ paths:
             type: string
         - name: category
           in: query
-          description: Comma-separated categories listed by /api/v1/meta
+          description: >-
+            Comma-separated types (quote, proverb, idiom), matched case-insensitively
+            against any listed value. Omit to include all types. See data.quote_categories
+            in /api/v1/meta for available types and counts.
           schema:
             type: string
+            examples: [idiom, "quote,proverb"]
         - name: min_len
           in: query
           description: Minimum English quote length in characters; 0 disables the bound
@@ -743,7 +756,7 @@ paths:
         - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
-          description: Sampled bilingual quotes
+          description: Sampled bilingual quotes, proverbs and idioms
           headers: *randomHeaders
           content:
             application/json: &quotesRepresentation
@@ -1203,6 +1216,10 @@ components:
           type: string
         category:
           type: string
+          description: >-
+            Text type in the current corpus (quote, proverb or idiom).
+            Datasets not yet reimported may still return legacy theme names.
+          examples: [quote, proverb, idiom]
         source:
           type: string
         attribution:

@@ -814,16 +814,9 @@ const TAG_FULL_LABEL_KEYS: Readonly<Record<string, MessageKey>> = {
 };
 
 const QUOTE_CAT_KEYS: Readonly<Record<string, MessageKey>> = {
-  wisdom: 'stats.quoteCat.wisdom',
-  learning: 'stats.quoteCat.learning',
-  perseverance: 'stats.quoteCat.perseverance',
-  literature: 'stats.quoteCat.literature',
-  curiosity: 'stats.quoteCat.curiosity',
-  life: 'stats.quoteCat.life',
-  time: 'stats.quoteCat.time',
-  courage: 'stats.quoteCat.courage',
+  quote: 'stats.quoteCat.quote',
   proverb: 'stats.quoteCat.proverb',
-  science: 'stats.quoteCat.science',
+  idiom: 'stats.quoteCat.idiom',
 };
 
 const {locale, t} = useI18n();

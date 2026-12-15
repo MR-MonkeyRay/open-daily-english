@@ -42,6 +42,10 @@ type wordIndexEntry struct {
 	diff     uint8
 }
 
+// idiomQuoteCategory marks Chinese idioms. They stay available to random
+// sampling but are kept out of the daily edition's quote pool.
+const idiomQuoteCategory = "idiom"
+
 // QuoteEntry stores compact quote filter attributes in memory.
 type QuoteEntry struct {
 	ID       uint32
@@ -98,14 +102,17 @@ type Snapshot struct {
 	quizBuckets       [6][]uint32 // Strict core indexes into words, ordered by word ID.
 	Quotes            []QuoteEntry
 	AllQuoteIDs       []uint32
-	CEFRStats         []lexicon.TagStat
-	CEFRStatsByCount  []lexicon.TagStat
-	POSStats          []lexicon.TagStat
-	TagStats          []lexicon.TagStat
-	QuoteCatStats     []lexicon.TagStat
-	NGSLTierStats     []lexicon.TagStat
-	CollinsStarStats  []lexicon.TagStat
-	WordLengthStats   []lexicon.TagStat
+	// DailyQuoteIDs holds the quotes eligible for daily editions: every quote
+	// except idioms, or all quotes when nothing else is available.
+	DailyQuoteIDs    []uint32
+	CEFRStats        []lexicon.TagStat
+	CEFRStatsByCount []lexicon.TagStat
+	POSStats         []lexicon.TagStat
+	TagStats         []lexicon.TagStat
+	QuoteCatStats    []lexicon.TagStat
+	NGSLTierStats    []lexicon.TagStat
+	CollinsStarStats []lexicon.TagStat
+	WordLengthStats  []lexicon.TagStat
 }
 
 // NewSnapshot constructs an immutable Snapshot and precomputes statistics and ID pools.
@@ -262,15 +269,23 @@ func (b *WordIndexBuilder) Snapshot(
 	catCounts := map[string]int{}
 
 	allQuoteIDs := make([]uint32, len(quotes))
+	var dailyQuoteIDs []uint32
 	for i, q := range quotes {
 		allQuoteIDs[i] = q.ID
 		if q.Category != "" {
 			catCounts[q.Category]++
 		}
+		if !strings.EqualFold(q.Category, idiomQuoteCategory) {
+			dailyQuoteIDs = append(dailyQuoteIDs, q.ID)
+		}
+	}
+	if len(dailyQuoteIDs) == 0 || len(dailyQuoteIDs) == len(allQuoteIDs) {
+		dailyQuoteIDs = allQuoteIDs
 	}
 
 	s.Quotes = quotes
 	s.AllQuoteIDs = allQuoteIDs
+	s.DailyQuoteIDs = dailyQuoteIDs
 	s.QuoteCatStats = sortedTagStats(catCounts, false)
 	return s
 }
@@ -404,7 +419,8 @@ func (s *Snapshot) SampleQuotes(f QuoteFilter) []uint32 {
 	return pickUniform(candidates, f.Count, f.Seed)
 }
 
-// PickDaily deterministically selects one eligible word ID and one quote ID from HMAC(salt, dateStr),
+// PickDaily deterministically selects one eligible word ID and one daily-eligible quote ID
+// (see DailyQuoteIDs) from HMAC(salt, dateStr),
 // preferring IDs absent from the recent history, then IDs with the oldest last-seen date.
 // Recent appearances are YYYY-MM-DD dates, keyed by ID.
 func (s *Snapshot) PickDaily(
@@ -420,7 +436,7 @@ func (s *Snapshot) PickDaily(
 	wHash := binary.BigEndian.Uint64(sum[0:8])
 	qHash := binary.BigEndian.Uint64(sum[8:16])
 
-	return pickLeastRecent(s.DailyWordIDs, recentWords, wHash), pickLeastRecent(s.AllQuoteIDs, recentQuotes, qHash)
+	return pickLeastRecent(s.DailyWordIDs, recentWords, wHash), pickLeastRecent(s.DailyQuoteIDs, recentQuotes, qHash)
 }
 
 func pickLeastRecent(ids []uint32, lastSeen map[uint32]string, hash uint64) uint32 {

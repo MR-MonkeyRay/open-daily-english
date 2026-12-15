@@ -34,6 +34,10 @@ const normalizedEn = computed<string>(() =>
 );
 
 const fullAttribution = computed<string>(() => {
+  const attribution = props.quote.attribution?.trim();
+  if (attribution) {
+    return attribution;
+  }
   const parts = [props.quote.source, props.quote.license].filter(Boolean);
   return parts.join(' · ');
 });
