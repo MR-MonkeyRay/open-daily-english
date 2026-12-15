@@ -188,10 +188,10 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | [Wiktionary](../internal/etl/source/wiktionary.go)（`wiktionary`） | `proverb` | `CC-BY-SA-4.0` | 575 | 限 `lang_code=zh`、`pos=proverb` 且词条或义项属于 `Mandarin proverbs`。优先取规范简体形式，英文排除异体引用、冒犯性义项与用法说明。 |
 
 - **繁转简**：Tatoeba 译文和缺少可用简体形式的 Wiktionary 词头，只有检测到繁体标记才逐字转换。映射表来自 CC-CEDICT 等长繁简词头对；最常见对应字占比低于 95% 的字视为歧义字，转换时遇到就跳过该候选。
-- **合并去重**：[`quotemerge`](../internal/etl/quotemerge/) 按 **种子 →《论语》→ Tatoeba → CC-CEDICT → Wiktionary** 的顺序保留首条及其署名。所有记录都按 `QuoteZHKey` 去重；种子和 Tatoeba 另按归一化英文及近似度去重（双方各至少 3 个不同实词、否定词个数奇偶相同、实词集合 Jaccard 相似度 ≥ 0.8）。
+- **合并去重**：[`quotemerge`](../internal/etl/quotemerge/) 按 **种子 →《论语》→ Tatoeba → CC-CEDICT → Wiktionary** 的顺序保留首条及其署名。所有记录都按 `QuoteZHKey` 去重；归一化英文相同且中文汉字集合 Jaccard 相似度 ≥ 0.5 的视为同一成语或谚语的异体写法（如「温故知新」与「温故而知新」），只保留先到的一条；种子和 Tatoeba 另按归一化英文及近似度去重（双方各至少 3 个不同实词、否定词个数奇偶相同、实词集合 Jaccard 相似度 ≥ 0.8）。
 - **入库自然键**：《论语》、CC-CEDICT 和 Wiktionary 以归一化中文为键，允许不同成语共用同一英译。种子和 Tatoeba 沿用英文键，更新同键记录时保留原行及 ID（见第 6.3 节）。
 
-本例合并后共 **6,707 条**：名言（`quote`）223 条、谚语（`proverb`）947 条、成语（`idiom`）5,537 条。每日刊期抽取名言或谚语，仅当全库都是成语时才回退到全库；随机接口可用 `/api/v1/quotes/random?category=idiom` 单独抽取成语。
+本例合并后共 **6,422 条**：名言（`quote`）223 条、谚语（`proverb`）901 条、成语（`idiom`）5,298 条。每日刊期抽取名言或谚语，仅当全库都是成语时才回退到全库；随机接口可用 `/api/v1/quotes/random?category=idiom` 单独抽取成语。
 
 ## 5. 归一化与评分规则
 

@@ -381,7 +381,7 @@ GET /api/v1/quotes/random?category=quote,proverb&count=3
       "updated_at": "2026-12-04T09:00:00Z",
       "word_count": 770609,
       "example_count": 27616,
-      "quote_count": 6707,
+      "quote_count": 6422,
       "daily_pool_word_count": 8056,
       "cefr_levels": [
         { "name": "C2", "count": 18400 },
@@ -396,8 +396,8 @@ GET /api/v1/quotes/random?category=quote,proverb&count=3
         { "name": "toefl", "count": 6980 }
       ],
       "quote_categories": [
-        { "name": "idiom", "count": 5537 },
-        { "name": "proverb", "count": 947 },
+        { "name": "idiom", "count": 5298 },
+        { "name": "proverb", "count": 901 },
         { "name": "quote", "count": 223 }
       ],
       "ngsl_tiers": [

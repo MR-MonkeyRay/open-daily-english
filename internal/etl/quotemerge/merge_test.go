@@ -148,8 +148,8 @@ func TestMergeOrderAndSummary(t *testing.T) {
 		source("last", fifth),
 	)
 	checkQuotes(t, stream, first, second, third, fourth, fifth)
-	const want = "seed: kept=2 dropped(empty=0 zh=0 en=0 near=0); empty: kept=0 dropped(empty=0 zh=0 en=0 near=0); " +
-		"upstream: kept=2 dropped(empty=0 zh=1 en=1 near=1); last: kept=1 dropped(empty=0 zh=0 en=0 near=0)"
+	const want = "seed: kept=2 dropped(empty=0 zh=0 variant=0 en=0 near=0); empty: kept=0 dropped(empty=0 zh=0 variant=0 en=0 near=0); " +
+		"upstream: kept=2 dropped(empty=0 zh=1 variant=0 en=1 near=1); last: kept=1 dropped(empty=0 zh=0 variant=0 en=0 near=0)"
 	if strings.Count(logs.String(), "\n") != 1 || !strings.Contains(logs.String(), want) {
 		t.Errorf("expected one summary containing %q, got %q", want, logs.String())
 	}
@@ -217,4 +217,30 @@ func TestMergeSkipsUnpublishableRecords(t *testing.T) {
 		source("upstream", complete, corpus.Quote{EN: "Another.", ZH: "！？", KeyZH: true}),
 	)
 	checkQuotes(t, stream, complete)
+}
+
+func TestMergeVariants(t *testing.T) {
+	idiom := func(zh, en string) corpus.Quote {
+		return corpus.Quote{ZH: zh, EN: en, KeyZH: true, Category: corpus.CategoryIdiom}
+	}
+	first := idiom("温故知新", "to review the old and know the new")
+	arrogant := idiom("目空一切", "arrogant")
+	// Same gloss, different characters: a different idiom.
+	other := idiom("趾高气扬", "arrogant")
+	// Similar characters, different gloss: kept.
+	friends := idiom("温故知旧", "to cherish old friends")
+	// Below half: 2 shared of 7 combined characters.
+	distant := idiom("温和新篇章", "to review the old and know the new")
+	checkQuotes(t, quotemerge.Merge(
+		source("first", first, arrogant),
+		source("second",
+			// Half or more of the combined characters are shared: variants,
+			// even when the gloss differs in case and punctuation.
+			idiom("温故而知新", "To review the old and know the new."),
+			idiom("新故知温", "to review the old and know the new"),
+			other, friends,
+			// An English-keyed proverb is checked the same way.
+			corpus.Quote{ZH: "目空一切。", EN: "Arrogant!", Category: corpus.CategoryProverb},
+			distant),
+	), first, arrogant, other, friends, distant)
 }

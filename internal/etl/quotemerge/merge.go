@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"unicode"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/normalize"
@@ -17,7 +18,7 @@ import (
 
 // Revision identifies the merge rules in the import fingerprint.
 // Bump it whenever the rules change, including spelling and stopword lists.
-const Revision = "1"
+const Revision = "2"
 
 // Source names a quote stream for diagnostics.
 type Source struct {
@@ -35,9 +36,10 @@ func Merge(sources ...Source) corpus.Quotes {
 		seenZH := make(map[string]bool)
 		seenEN := make(map[string]bool)
 		near := nearIndex{postings: make(map[string][]int)}
+		variants := make(map[string][]map[rune]bool)
 		summary := make([]string, 0, len(sources))
 		for _, source := range sources {
-			var kept, dropEmpty, dropZH, dropEN, dropNear int
+			var kept, dropEmpty, dropZH, dropVariant, dropEN, dropNear int
 			quotes := source.Quotes
 			if quotes == nil {
 				quotes = corpus.Slice[corpus.Quote](nil)
@@ -56,9 +58,16 @@ func Merge(sources ...Source) corpus.Quotes {
 					dropZH++
 					continue
 				}
+				// Variant spellings of one idiom or proverb (温故知新 and
+				// 温故而知新) share a gloss and most of their characters.
+				en := ENKey(q.EN)
+				han := hanSet(q.ZH)
+				if en != "" && len(han) > 0 && variant(variants[en], han) {
+					dropVariant++
+					continue
+				}
 				// Chinese-origin quotes can legitimately share an English gloss.
 				if !q.KeyZH {
-					en := ENKey(q.EN)
 					if en != "" && seenEN[en] {
 						dropEN++
 						continue
@@ -74,16 +83,46 @@ func Merge(sources ...Source) corpus.Quotes {
 				if zh != "" {
 					seenZH[zh] = true
 				}
+				if en != "" && len(han) > 0 {
+					variants[en] = append(variants[en], han)
+				}
 				kept++
 				if !yield(q, nil) {
 					return
 				}
 			}
-			summary = append(summary, fmt.Sprintf("%s: kept=%d dropped(empty=%d zh=%d en=%d near=%d)",
-				source.Name, kept, dropEmpty, dropZH, dropEN, dropNear))
+			summary = append(summary, fmt.Sprintf("%s: kept=%d dropped(empty=%d zh=%d variant=%d en=%d near=%d)",
+				source.Name, kept, dropEmpty, dropZH, dropVariant, dropEN, dropNear))
 		}
 		slog.Info("Quote merge: " + strings.Join(summary, "; "))
 	}
+}
+
+func hanSet(s string) map[rune]bool {
+	set := make(map[rune]bool)
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) {
+			set[r] = true
+		}
+	}
+	return set
+}
+
+// variant reports whether han shares at least half of the combined Han
+// characters with a kept quote of the same English key.
+func variant(kept []map[rune]bool, han map[rune]bool) bool {
+	for _, other := range kept {
+		shared := 0
+		for r := range han {
+			if other[r] {
+				shared++
+			}
+		}
+		if 2*shared >= len(han)+len(other)-shared {
+			return true
+		}
+	}
+	return false
 }
 
 // Each indexed quote contributes one posting per distinct content word.
