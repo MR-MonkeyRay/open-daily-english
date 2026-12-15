@@ -738,6 +738,7 @@ html[data-theme='dark'] {
   min-width: 0;
   padding: 12px 14px;
   text-align: left;
+  text-decoration: none;
   transition: background-color var(--dur-instant) var(--ease-out),
     border-color var(--dur-instant) var(--ease-out),
     transform var(--dur-instant) var(--ease-out);
@@ -832,6 +833,7 @@ html[data-theme='dark'] {
   gap: 8px;
   padding: 6px 8px;
   text-align: left;
+  text-decoration: none;
   transition: background-color var(--dur-instant) var(--ease-out),
     border-color var(--dur-instant) var(--ease-out);
   width: 100%;
@@ -899,6 +901,7 @@ html[data-theme='dark'] {
 .ranked-row-btn {
   appearance: none;
   cursor: pointer;
+  text-decoration: none;
   transition: background-color var(--dur-instant) var(--ease-out),
     border-color var(--dur-instant) var(--ease-out);
 }

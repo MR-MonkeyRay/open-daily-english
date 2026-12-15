@@ -40,6 +40,7 @@ import {
   Clock,
   Compass,
   FileCode2,
+  GraduationCap,
   Moon,
   RefreshCw,
   Scale,
@@ -70,6 +71,7 @@ export type IconName =
   | 'book-open'
   | 'compass'
   | 'file-code'
+  | 'graduation-cap'
   | 'scale'
   | 'chart-column';
 
@@ -92,6 +94,7 @@ const ICON_MAP: Record<Exclude<IconName, 'github'>, Component> = {
   'book-open': BookOpen,
   compass: Compass,
   'file-code': FileCode2,
+  'graduation-cap': GraduationCap,
   scale: Scale,
   'chart-column': ChartColumn,
 };

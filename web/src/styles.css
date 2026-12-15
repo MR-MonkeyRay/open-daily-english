@@ -704,6 +704,18 @@ a {
   margin-bottom: 18px;
 }
 
+.quiz-return-banner {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+  margin: 0 0 16px;
+}
+
+.quiz-return-btn {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
 .notice-banner {
   background: var(--bg-subtle);
   border: 1px solid var(--border-hairline);
@@ -1523,6 +1535,43 @@ html[data-theme='dark'] .filter-count-dot {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.quiz-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  margin: 0 auto;
+  max-width: 1112px;
+  width: 100%;
+}
+
+.quiz-skeleton-header {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  justify-content: space-between;
+}
+
+.quiz-skeleton-heading {
+  height: 24px;
+  width: 140px;
+}
+
+.quiz-skeleton-tab {
+  height: 32px;
+  width: 82px;
+}
+
+.quiz-skeleton-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px;
 }
 
 @keyframes ode-shimmer {
@@ -3779,16 +3828,19 @@ html[data-theme='dark'] .sample-switch-btn-response.is-active {
   }
   .primary-nav {
     border-top: 1px solid var(--border-hairline);
+    gap: 2px;
     order: 3;
     padding: 3px;
     width: 100%;
   }
   .nav-link {
-    flex: 1;
+    flex: 1 1 auto;
+    font-size: 0.8rem;
     /* Same 40px touch target as the topbar icon buttons. */
     height: 40px;
     justify-content: center;
-    padding: 0 8px;
+    min-width: 0;
+    padding: 0 6px;
   }
   .nav-link-icon {
     display: none;

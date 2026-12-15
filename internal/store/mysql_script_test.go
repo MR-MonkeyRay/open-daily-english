@@ -24,6 +24,14 @@ type scriptedConn struct {
 	steps    []sqlStep
 	pingErr  error
 	closeErr error
+
+	checkTransaction bool // Opt in to scripting the corpus pin and checking the transaction lifecycle.
+	inTransaction    bool
+	begins           int
+	commits          int
+	rollbacks        int
+	beginErr         error
+	commitErr        error
 }
 
 type scriptedConnector struct{ conn *scriptedConn }
@@ -34,7 +42,12 @@ func (c scriptedConnector) Open(string) (driver.Conn, error)             { retur
 
 func scriptedMySQL(t *testing.T, steps ...sqlStep) *MySQL {
 	t.Helper()
-	conn := &scriptedConn{t: t, steps: steps}
+	return newScriptedMySQL(t, &scriptedConn{steps: steps})
+}
+
+func newScriptedMySQL(t *testing.T, conn *scriptedConn) *MySQL {
+	t.Helper()
+	conn.t = t
 	s := &MySQL{db: sql.OpenDB(scriptedConnector{conn})}
 	t.Cleanup(func() {
 		if err := s.Close(); err != nil {
@@ -45,6 +58,37 @@ func scriptedMySQL(t *testing.T, steps ...sqlStep) *MySQL {
 		}
 	})
 	return s
+}
+
+func (c *scriptedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	tx, err := c.editionErrorConn.BeginTx(ctx, opts)
+	if err == nil && c.beginErr != nil {
+		// Inject only after the options check, so it cannot mask a bad TxOptions.
+		return nil, c.beginErr
+	}
+	if err != nil || !c.checkTransaction {
+		return tx, err
+	}
+	if c.inTransaction {
+		c.t.Error("started nested SQL transaction")
+	}
+	c.inTransaction = true
+	c.begins++
+	return scriptedTx{c}, nil
+}
+
+type scriptedTx struct{ conn *scriptedConn }
+
+func (t scriptedTx) Commit() error {
+	t.conn.inTransaction = false
+	t.conn.commits++
+	return t.conn.commitErr
+}
+
+func (t scriptedTx) Rollback() error {
+	t.conn.inTransaction = false
+	t.conn.rollbacks++
+	return nil
 }
 
 func (c *scriptedConn) next(query string, named []driver.NamedValue) (sqlStep, bool) {
@@ -71,7 +115,10 @@ func (c *scriptedConn) QueryContext(ctx context.Context, query string, named []d
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if query == "SELECT EXISTS(SELECT 1 FROM daily_quotes)" {
+	if c.checkTransaction && !c.inTransaction {
+		c.t.Errorf("SQL query ran outside the transaction: %s", query)
+	}
+	if !c.checkTransaction && query == "SELECT EXISTS(SELECT 1 FROM daily_quotes)" {
 		return editionRows([]string{"exists"}, []driver.Value{int64(1)}), nil
 	}
 	step, ok := c.next(query, named)

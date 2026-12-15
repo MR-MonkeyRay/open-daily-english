@@ -79,6 +79,20 @@
           {{ t('asyncView.reload') }}
         </button>
       </div>
+      <div
+        v-if="activeView === 'explore' && quizReturn"
+        class="notice-banner notice-banner-inline quiz-return-banner"
+        role="region"
+        :aria-label="t('quiz.returnBannerAria')"
+      >
+        <button
+          type="button"
+          class="btn-link quiz-return-btn"
+          @click="returnToQuiz"
+        >
+          {{ quizReturnBannerText }}
+        </button>
+      </div>
       <Transition name="view-fade" mode="out-in" @after-leave="onViewAfterLeave">
         <!-- View 1: Today -->
         <TodayView
@@ -97,7 +111,17 @@
           :available-tags="availableTags"
         />
 
-        <!-- View 3: Public Statistics -->
+        <!-- View 3: Vocabulary Quiz -->
+        <QuizView
+          v-else-if="activeView === 'quiz'"
+          :key="asyncViews.viewKey('quiz')"
+          :tab="quizTab"
+          :dataset-version="serviceMeta?.dataset_version ?? null"
+          @tab-change="onQuizTabChange"
+          @open-word="onQuizOpenWord"
+        />
+
+        <!-- View 4: Public Statistics -->
         <StatsView
           v-else-if="activeView === 'stats'"
           :key="asyncViews.viewKey('stats')"
@@ -107,7 +131,7 @@
           @explore-filter="onStatsExploreFilter"
         />
 
-        <!-- View 4: API Documentation -->
+        <!-- View 5: API Documentation -->
         <DocsView v-else :key="asyncViews.viewKey('docs')" />
       </Transition>
     </main>
@@ -161,6 +185,7 @@ import AppIcon, {type IconName} from './components/AppIcon.vue';
 import AsyncViewError from './components/AsyncViewError.vue';
 import DocsSkeleton from './components/DocsSkeleton.vue';
 import ExploreView from './components/ExploreView.vue';
+import QuizSkeleton from './components/QuizSkeleton.vue';
 import StatsSkeleton from './components/stats/StatsSkeleton.vue';
 import TodayView from './components/TodayView.vue';
 import {
@@ -174,19 +199,22 @@ import {translateThemeLabel, useI18n, type MessageKey} from './composables/i18n'
 import {useTheme} from './composables/theme';
 import {isValidIsoDate, useTodayEdition} from './composables/today_edition';
 import {
+  DEFAULT_QUIZ_TAB,
   DEFAULT_STATS_RANGE,
   STATS_RANGES,
   type ApiEnvelope,
+  type QuizTab,
   type ServiceMeta,
   type StatsRange,
   type TagStat,
 } from './types';
 
-type ActiveView = 'today' | 'explore' | 'stats' | 'docs';
+type ActiveView = 'today' | 'explore' | 'quiz' | 'stats' | 'docs';
 
 const NAV_TABS: readonly {id: ActiveView; labelKey: MessageKey; icon: IconName}[] = [
   {id: 'today', labelKey: 'nav.today', icon: 'book-open'},
   {id: 'explore', labelKey: 'nav.explore', icon: 'compass'},
+  {id: 'quiz', labelKey: 'nav.quiz', icon: 'graduation-cap'},
   {id: 'stats', labelKey: 'nav.stats', icon: 'chart-column'},
   {id: 'docs', labelKey: 'nav.docs', icon: 'file-code'},
 ];
@@ -198,6 +226,10 @@ function isValidStatsRange(raw: string): raw is StatsRange {
   return VALID_STATS_RANGES.has(raw);
 }
 
+function isUrlQuizTab(raw: string): raw is Exclude<QuizTab, 'start'> {
+  return raw === 'wrongbook' || raw === 'history';
+}
+
 function isStatsPathname(pathname: string): boolean {
   return pathname === '/stats' || pathname === '/stats/';
 }
@@ -207,6 +239,12 @@ interface InitialRouteState {
   statsRange: StatsRange;
   hadInvalidRange: boolean;
   fromStatsPathname: boolean;
+  exploreWord: string;
+  hasWordParam: boolean;
+  hadUntrimmedWord: boolean;
+  quizTab: QuizTab;
+  hasTabParam: boolean;
+  hadUntrimmedTab: boolean;
 }
 
 function readInitialRouteFromUrl(): InitialRouteState {
@@ -216,6 +254,12 @@ function readInitialRouteFromUrl(): InitialRouteState {
       statsRange: DEFAULT_STATS_RANGE,
       hadInvalidRange: false,
       fromStatsPathname: false,
+      exploreWord: '',
+      hasWordParam: false,
+      hadUntrimmedWord: false,
+      quizTab: DEFAULT_QUIZ_TAB,
+      hasTabParam: false,
+      hadUntrimmedTab: false,
     };
   }
   const params = new URLSearchParams(window.location.search);
@@ -226,6 +270,7 @@ function readInitialRouteFromUrl(): InitialRouteState {
     view = 'stats';
   } else if (
     rawView === 'explore' ||
+    rawView === 'quiz' ||
     rawView === 'stats' ||
     rawView === 'docs' ||
     rawView === 'today'
@@ -233,29 +278,44 @@ function readInitialRouteFromUrl(): InitialRouteState {
     view = rawView;
   }
 
+  const rawWord = params.get('word');
+  const hasWordParam = rawWord !== null;
+  const trimmedWord = rawWord?.trim() ?? '';
+  const exploreWord = view === 'explore' ? trimmedWord : '';
+  const hadUntrimmedWord =
+    view === 'explore' && trimmedWord.length > 0 && rawWord !== trimmedWord;
+
+  const rawTab = params.get('tab');
+  const hasTabParam = rawTab !== null;
+  const trimmedTab = rawTab?.trim() ?? '';
+  const quizTab: QuizTab =
+    view === 'quiz' && isUrlQuizTab(trimmedTab) ? trimmedTab : DEFAULT_QUIZ_TAB;
+  const hadUntrimmedTab =
+    view === 'quiz' && isUrlQuizTab(trimmedTab) && rawTab !== trimmedTab;
+
+  let statsRange: StatsRange = DEFAULT_STATS_RANGE;
+  let hadInvalidRange = false;
   const rawRange = params.get('range');
-  if (rawRange === null) {
-    return {
-      view,
-      statsRange: DEFAULT_STATS_RANGE,
-      hadInvalidRange: false,
-      fromStatsPathname,
-    };
+  if (rawRange !== null) {
+    const trimmed = rawRange.trim();
+    if (isValidStatsRange(trimmed)) {
+      statsRange = trimmed;
+    } else {
+      hadInvalidRange = true;
+    }
   }
-  const trimmed = rawRange.trim();
-  if (isValidStatsRange(trimmed)) {
-    return {
-      view,
-      statsRange: trimmed,
-      hadInvalidRange: false,
-      fromStatsPathname,
-    };
-  }
+
   return {
     view,
-    statsRange: DEFAULT_STATS_RANGE,
-    hadInvalidRange: true,
+    statsRange,
+    hadInvalidRange,
     fromStatsPathname,
+    exploreWord,
+    hasWordParam,
+    hadUntrimmedWord,
+    quizTab,
+    hasTabParam,
+    hadUntrimmedTab,
   };
 }
 
@@ -288,8 +348,30 @@ const theme = useTheme();
 // never renders (and then animates away) the Today view first.
 const initialDate = readInitialDateFromUrl();
 const initialRoute = readInitialRouteFromUrl();
+interface QuizReturnState {
+  tab: QuizTab;
+  index?: number;
+  total?: number;
+}
+
 const activeView = ref<ActiveView>(initialRoute.view);
 const statsRange = ref<StatsRange>(initialRoute.statsRange);
+const quizTab = ref<QuizTab>(initialRoute.quizTab);
+const quizReturn = ref<QuizReturnState | null>(null);
+
+const quizReturnBannerText = computed<string>(() => {
+  const ret = quizReturn.value;
+  if (!ret) {
+    return '';
+  }
+  if (ret.index !== undefined && ret.total !== undefined) {
+    return t('quiz.returnBanner', {index: ret.index, total: ret.total});
+  }
+  if (ret.tab === 'wrongbook') {
+    return t('quiz.returnBannerWrongBook');
+  }
+  return t('quiz.returnBannerQuiz');
+});
 
 const asyncViews = useAsyncViewRecovery();
 
@@ -322,7 +404,12 @@ function createAsyncView(
   });
 }
 
-// Heavy tabs are lazily loaded so highlight.js and chart.js stay out of the main bundle.
+// Heavy tabs are lazily loaded so quiz, highlight.js, and chart.js stay out of the main bundle.
+const QuizView = createAsyncView(
+  'quiz',
+  () => asyncViewRuntime.loadQuizView(),
+  QuizSkeleton,
+);
 const StatsView = createAsyncView(
   'stats',
   () => asyncViewRuntime.loadStatsView(),
@@ -337,7 +424,7 @@ const DocsView = createAsyncView(
 const showPreloadErrorBanner = asyncViews.standalonePreloadError;
 
 watch(activeView, (next, prev) => {
-  if (prev !== next && (prev === 'stats' || prev === 'docs')) {
+  if (prev !== next && (prev === 'quiz' || prev === 'stats' || prev === 'docs')) {
     asyncViews.clearViewError(prev);
   }
 });
@@ -394,13 +481,36 @@ function syncStatsRangeQueryParam(range: StatsRange | null): void {
   );
 }
 
+function syncQuizTabQueryParam(tab: QuizTab): void {
+  if (activeView.value !== 'quiz') {
+    return;
+  }
+  updateHistoryParams(
+    {tab: tab !== DEFAULT_QUIZ_TAB ? tab : null},
+    'replace',
+  );
+}
+
+function syncWordQueryParam(
+  word: string | null,
+  mode: 'push' | 'replace' = 'replace',
+): void {
+  if (activeView.value !== 'explore') {
+    return;
+  }
+  updateHistoryParams({word: word || null}, mode);
+}
+
 const today = useTodayEdition({
   initialSelectedDate: initialRoute.view === 'today' ? initialDate.date : '',
   serviceMeta,
   syncDateQueryParam,
 });
 
-const explore = useExploreDeck();
+const explore = useExploreDeck({
+  initialWord: initialRoute.view === 'explore' ? initialRoute.exploreWord : '',
+  syncWordQueryParam,
+});
 
 const nextThemeLabel = computed<string>(() =>
   translateThemeLabel(theme.effectiveTheme.value === 'dark' ? 'light' : 'dark'),
@@ -425,6 +535,8 @@ const availableTags = computed<TagStat[]>(
 
 function normalizeRouteUrl(route: InitialRouteState, dateInfo: InitialDateState): void {
   const stripDate = dateInfo.hadInvalid || (route.view !== 'today' && dateInfo.hasDateParam);
+  const stripWord = route.hasWordParam && !route.exploreWord;
+  const stripTab = route.hasTabParam && route.quizTab === DEFAULT_QUIZ_TAB;
   if (route.fromStatsPathname) {
     if (typeof window === 'undefined' || !window.history?.replaceState) {
       return;
@@ -437,7 +549,9 @@ function normalizeRouteUrl(route: InitialRouteState, dateInfo: InitialDateState)
       if (
         key === 'view' ||
         (key === 'date' && stripDate) ||
-        (key === 'range' && route.hadInvalidRange)
+        (key === 'range' && route.hadInvalidRange) ||
+        (key === 'word' && stripWord) ||
+        (key === 'tab' && stripTab)
       ) {
         continue;
       }
@@ -458,6 +572,16 @@ function normalizeRouteUrl(route: InitialRouteState, dateInfo: InitialDateState)
   if (route.hadInvalidRange) {
     updates.range = null;
   }
+  if (stripWord) {
+    updates.word = null;
+  } else if (route.hadUntrimmedWord) {
+    updates.word = route.exploreWord;
+  }
+  if (stripTab) {
+    updates.tab = null;
+  } else if (route.hadUntrimmedTab) {
+    updates.tab = route.quizTab;
+  }
   if (Object.keys(updates).length > 0) {
     updateHistoryParams(updates, 'replace');
   }
@@ -474,24 +598,35 @@ interface SetViewOptions {
   historyMode?: 'push' | 'replace' | 'none';
   skipTodayEdition?: boolean;
   skipExploreWords?: boolean;
+  word?: string | null;
 }
 
 function setView(view: ActiveView, options: SetViewOptions = {}): void {
   todayViewRef.value?.closeDateMenu();
   if (view !== 'explore') {
     explore.onLeaveView();
+    quizReturn.value = null;
   }
   activeView.value = view;
 
   const historyMode = options.historyMode ?? 'push';
   if (historyMode !== 'none') {
+    const wordParam =
+      view === 'explore'
+        ? (options.word !== undefined ? options.word : explore.getUrlWordParam())
+        : null;
     const updates: Record<string, string | null> = {
       view: view === 'today' ? null : view,
+      tab:
+        view === 'quiz' && quizTab.value !== DEFAULT_QUIZ_TAB
+          ? quizTab.value
+          : null,
       range:
         view === 'stats' && statsRange.value !== DEFAULT_STATS_RANGE
           ? statsRange.value
           : null,
       date: view === 'today' ? today.getUrlDateParam() : null,
+      word: wordParam,
     };
     updateHistoryParams(updates, historyMode);
   }
@@ -510,6 +645,9 @@ function handlePopState(): void {
   normalizeRouteUrl(route, dateInfo);
 
   statsRange.value = route.statsRange;
+  if (route.view === 'quiz') {
+    quizTab.value = route.quizTab;
+  }
 
   if (route.view === 'today') {
     today.handlePopState(dateInfo.date, (skipTodayEdition) => {
@@ -518,7 +656,46 @@ function handlePopState(): void {
     return;
   }
 
+  if (route.view === 'explore') {
+    explore.handlePopState(route.exploreWord, (skipExploreWords) => {
+      setView('explore', {historyMode: 'none', skipExploreWords});
+    });
+    return;
+  }
+
   setView(route.view, {historyMode: 'none'});
+}
+
+function onQuizTabChange(nextTab: QuizTab): void {
+  quizTab.value = nextTab;
+  syncQuizTabQueryParam(nextTab);
+}
+
+function onQuizOpenWord(payload: {
+  word: string;
+  tab?: QuizTab;
+  index?: number;
+  total?: number;
+}): void {
+  const trimmed = payload.word.trim();
+  if (!trimmed) {
+    return;
+  }
+  const targetTab: QuizTab = payload.tab ?? quizTab.value;
+  quizReturn.value =
+    payload.index !== undefined && payload.total !== undefined
+      ? {tab: targetTab, index: payload.index, total: payload.total}
+      : {tab: targetTab};
+  explore.openFromStatsWord(trimmed, (targetWord) =>
+    setView('explore', {skipExploreWords: true, word: targetWord}),
+  );
+}
+
+function returnToQuiz(): void {
+  const targetTab = quizReturn.value?.tab ?? DEFAULT_QUIZ_TAB;
+  quizReturn.value = null;
+  quizTab.value = targetTab;
+  setView('quiz');
 }
 
 function onStatsRangeChange(nextRange: StatsRange): void {
@@ -529,11 +706,15 @@ function onStatsRangeChange(nextRange: StatsRange): void {
 }
 
 function onStatsLookupWord(word: string): void {
-  explore.openFromStatsWord(word, () => setView('explore'));
+  explore.openFromStatsWord(word, (targetWord) =>
+    setView('explore', {skipExploreWords: true, word: targetWord}),
+  );
 }
 
 function onStatsExploreFilter(filter: {cefr?: string; tag?: string}): void {
-  explore.openFromStatsFilter(filter, () => setView('explore', {skipExploreWords: true}));
+  explore.openFromStatsFilter(filter, () =>
+    setView('explore', {skipExploreWords: true, word: null}),
+  );
 }
 
 function focusQuickSearch(): void {
@@ -596,7 +777,7 @@ onMounted(() => {
       fromInitialUrl: initialDate.date.length > 0,
     });
   } else if (activeView.value === 'explore') {
-    explore.ensureLoaded();
+    explore.ensureLoaded({word: initialRoute.exploreWord});
   }
 
   today.startClock();
