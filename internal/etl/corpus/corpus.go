@@ -53,7 +53,7 @@ type Example struct {
 // if either is empty. The default key is normalize.SHA1Hex(EN). With KeyZH,
 // the publisher skips empty QuoteZHKey results and uses
 // normalize.SHA1Hex("zh\x00" + normalize.QuoteZHKey(ZH)) instead. Author defaults
-// to "Anonymous" and Category to "wisdom". Updates preserve the quote's ID.
+// to "Anonymous" and Category to CategoryQuote. Updates preserve the quote's ID.
 type Quote struct {
 	EN          string
 	ZH          string
@@ -63,6 +63,35 @@ type Quote struct {
 	Source      string
 	Attribution string
 	License     string
+}
+
+// Quote categories describe the kind of text, not its theme, so every source
+// can assign one without classifying content.
+const (
+	CategoryQuote   = "quote"   // An attributed saying or a passage from a classic.
+	CategoryProverb = "proverb" // A traditional proverb or saying.
+	CategoryIdiom   = "idiom"   // A Chinese idiom (chengyu).
+)
+
+// Quote licenses as stored in daily_quotes.license.
+const (
+	LicenseCCBYSA40     = "CC-BY-SA-4.0"
+	LicenseCCBY20FR     = "CC-BY-2.0-FR"
+	LicenseCC0          = "CC0-1.0"
+	LicensePublicDomain = "Public-Domain"
+)
+
+// QuoteSourceLicenses lists each quote source and the licenses its records may
+// carry. Curated and public-domain records use CC0 when the project supplied a
+// translation.
+var QuoteSourceLicenses = map[string][]string{
+	"curated":         {LicenseCC0},
+	"public_domain":   {LicenseCC0, LicensePublicDomain},
+	"wikiquote":       {LicenseCCBYSA40},
+	"classics":        {LicensePublicDomain},
+	"tatoeba_proverb": {LicenseCCBY20FR},
+	"cc_cedict":       {LicenseCCBYSA40},
+	"wiktionary":      {LicenseCCBYSA40},
 }
 
 // Words is a stream of headword records.

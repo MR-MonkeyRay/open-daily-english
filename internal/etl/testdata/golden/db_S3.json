@@ -2,9 +2,9 @@
   "daily_editions": [],
   "daily_quotes": [
     {
-      "attribution": "Wikiquote (Louis Pasteur) · CC BY-SA 4.0",
+      "attribution": "Variant of Louis Pasteur, lecture at the University of Lille (1854) / Wikiquote · CC BY-SA 4.0",
       "author": "Louis Pasteur",
-      "category": "wisdom",
+      "category": "quote",
       "char_len": 33,
       "en_quote": "Fortune favors the prepared mind.",
       "id": 1,
@@ -14,9 +14,9 @@
       "zh_quote": "机遇偏爱有准备的头脑。"
     },
     {
-      "attribution": "Don Juan (1821, Public Domain) · CC0 1.0",
+      "attribution": "Paraphrase of Don Juan, Canto III (1821, Public Domain) · zh: Open Daily English · CC0 1.0",
       "author": "Lord Byron",
-      "category": "literature",
+      "category": "quote",
       "char_len": 39,
       "en_quote": "A drop of ink may make a million think.",
       "id": 5,
@@ -26,9 +26,9 @@
       "zh_quote": "一滴墨水，可启迪百万人深思。"
     },
     {
-      "attribution": "Poor Richard's Almanack (1750, Public Domain) · CC0 1.0",
+      "attribution": "Poor Richard's Almanack (1750, Public Domain) · zh: Open Daily English · CC0 1.0",
       "author": "Benjamin Franklin",
-      "category": "proverb",
+      "category": "quote",
       "char_len": 31,
       "en_quote": "Little strokes fell great oaks.",
       "id": 8,
@@ -38,9 +38,9 @@
       "zh_quote": "水滴石穿，绳锯木断。"
     },
     {
-      "attribution": "Wikiquote (EWD498) · CC BY-SA 4.0",
+      "attribution": "How do we tell truths that might hurt? (EWD498, 1975) / Wikiquote · CC BY-SA 4.0",
       "author": "Edsger W. Dijkstra",
-      "category": "science",
+      "category": "quote",
       "char_len": 43,
       "en_quote": "Simplicity is prerequisite for reliability.",
       "id": 3,
@@ -50,9 +50,9 @@
       "zh_quote": "简洁是可靠的先决条件。"
     },
     {
-      "attribution": "The Story of Philosophy / Wikiquote · CC BY-SA 4.0",
+      "attribution": "The Story of Philosophy (1926), paraphrasing Aristotle / Wikiquote · CC BY-SA 4.0",
       "author": "Will Durant",
-      "category": "wisdom",
+      "category": "quote",
       "char_len": 75,
       "en_quote": "We are what we repeatedly do. Excellence, then, is not an act, but a habit.",
       "id": 12,
@@ -62,9 +62,9 @@
       "zh_quote": "我们重复做的事造就了我们。因此，卓越不是一次行为，而是一种习惯。"
     },
     {
-      "attribution": "Tractatus Logico-Philosophicus / Wikiquote · CC BY-SA 4.0",
+      "attribution": "Tractatus Logico-Philosophicus 5.6 (1922) / Wikiquote · CC BY-SA 4.0",
       "author": "Ludwig Wittgenstein",
-      "category": "learning",
+      "category": "quote",
       "char_len": 54,
       "en_quote": "The limits of my language mean the limits of my world.",
       "id": 2,
@@ -74,9 +74,9 @@
       "zh_quote": "我语言的界限，意味着我世界的界限。"
     },
     {
-      "attribution": "Wikiquote (Caltech Blackboard, 1988) · CC BY-SA 4.0",
+      "attribution": "Caltech blackboard at his death (1988) / Wikiquote · CC BY-SA 4.0",
       "author": "Richard P. Feynman",
-      "category": "science",
+      "category": "quote",
       "char_len": 42,
       "en_quote": "What I cannot create, I do not understand.",
       "id": 9,
@@ -86,43 +86,43 @@
       "zh_quote": "凡我不能亲手创造之物，我便尚未真正理解。"
     },
     {
-      "attribution": "Wikiquote · CC BY-SA 4.0",
-      "author": "Charlemagne",
-      "category": "learning",
+      "attribution": "Traditionally attributed to Charlemagne; no primary source · zh: Open Daily English · CC0 1.0",
+      "author": "Anonymous",
+      "category": "quote",
       "char_len": 53,
       "en_quote": "To have another language is to possess a second soul.",
       "id": 10,
-      "license": "CC-BY-SA-4.0",
+      "license": "CC0-1.0",
       "quote_hash": "b3e84e086f3b62573146db53d7eb62ba53a4720d",
-      "source": "wikiquote",
+      "source": "curated",
       "zh_quote": "掌握另一门语言，就如同拥有第二个灵魂。"
     },
     {
-      "attribution": "Tatoeba Proverb Subset · CC0 1.0",
-      "author": "Aristotle",
+      "attribution": "Ancient Greek proverb, cited by Aristotle in Politics V (Public Domain) · zh: Open Daily English · CC0 1.0",
+      "author": "Proverb",
       "category": "proverb",
       "char_len": 24,
       "en_quote": "Well begun is half done.",
       "id": 4,
       "license": "CC0-1.0",
       "quote_hash": "ea015e9baf45ce8c26525a9ad85eeb122072081a",
-      "source": "tatoeba_proverb",
+      "source": "public_domain",
       "zh_quote": "良好的开端是成功的一半。"
     },
     {
-      "attribution": "Wikiquote · CC BY-SA 4.0",
-      "author": "Jimi Hendrix",
-      "category": "wisdom",
+      "attribution": "Unsourced saying, often misattributed to Jimi Hendrix · zh: Open Daily English · CC0 1.0",
+      "author": "Anonymous",
+      "category": "quote",
       "char_len": 37,
       "en_quote": "Knowledge speaks, but wisdom listens.",
       "id": 7,
-      "license": "CC-BY-SA-4.0",
+      "license": "CC0-1.0",
       "quote_hash": "ee214cbf5c88d7d31f3efa657ee154f6723e2110",
-      "source": "wikiquote",
+      "source": "curated",
       "zh_quote": "知识善于言辞，而智慧懂得倾听。"
     },
     {
-      "attribution": "Tatoeba Proverb Subset · CC0 1.0",
+      "attribution": "Traditional English proverb (Public Domain) · zh: Open Daily English · CC0 1.0",
       "author": "English Proverb",
       "category": "proverb",
       "char_len": 22,
@@ -130,11 +130,11 @@
       "id": 6,
       "license": "CC0-1.0",
       "quote_hash": "f5de0ee88135edbc3c665ed774c3895ede23abb7",
-      "source": "tatoeba_proverb",
+      "source": "public_domain",
       "zh_quote": "静水流深。"
     },
     {
-      "attribution": "Tatoeba Proverb Subset · CC0 1.0",
+      "attribution": "Traditional proverb of uncertain origin · zh: Open Daily English · CC0 1.0",
       "author": "Proverb",
       "category": "proverb",
       "char_len": 41,
@@ -142,7 +142,7 @@
       "id": 11,
       "license": "CC0-1.0",
       "quote_hash": "f9ea143d83f4b129b047e192b0cd9b3341b7c52a",
-      "source": "tatoeba_proverb",
+      "source": "curated",
       "zh_quote": "平静的海面练不出娴熟的水手。"
     }
   ],

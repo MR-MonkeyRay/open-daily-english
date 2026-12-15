@@ -41,7 +41,7 @@ func upsertQuotes(ctx context.Context, conn *sql.Conn, quotes corpus.Quotes, wri
 			author = "Anonymous"
 		}
 		if category == "" {
-			category = "wisdom"
+			category = corpus.CategoryQuote
 		}
 		hash := normalize.SHA1Hex(key)
 		params = append(params, []any{hash, en, zh, author, category, min(pystr.Len(en), 65535),
