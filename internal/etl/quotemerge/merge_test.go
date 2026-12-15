@@ -1,0 +1,196 @@
+// Copyright 2026 Open Daily English Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+package quotemerge_test
+
+import (
+	"bytes"
+	"errors"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/corpus"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/quotemerge"
+)
+
+func TestENKey(t *testing.T) {
+	for _, tc := range []struct{ en, want string }{
+		{"", ""},
+		{" \t—☆！ • + $ ", ""},
+		{"  ＴＨＥ\tﬁrst\nＣＡＦＥ\u0301　", "the first café"},
+		{"“Don’t” ‘stop’—now!", "dont stop now"},
+		{"\"Don't\" 'stop'-now!", "dont stop now"},
+		{"Donʼt stop – now!", "dont stop now"},
+		{"Excellence, then,\u2060—is a habit/custom", "excellence then is a habit custom"},
+		{"well-known", "well known"},
+		{"Where there's a will, there's a way.", "where theres a will theres a way"},
+		{"Where there is a will there's a way", "where there is a will theres a way"},
+		{"Favour COLOUR Honour labour neighbour behaviour", "favor color honor labor neighbor behavior"},
+		{"humour rumour harbour valour vigour armour endeavour savour", "humor rumor harbor valor vigor armor endeavor savor"},
+		{"centre theatre metre grey travelled travelling", "center theater meter gray traveled traveling"},
+		{"realise recognise organise apologise criticise", "realize recognize organize apologize criticize"},
+		{"favoured colours honoured neighbours centred theatres metres", "favored colors honored neighbors centered theaters meters"},
+		{"realised recognises organised apologised criticises", "realized recognizes organized apologized criticizes"},
+		{"devour colourful disorganised", "devour colourful disorganised"},
+	} {
+		if got := quotemerge.ENKey(tc.en); got != tc.want {
+			t.Errorf("ENKey(%q) = %q, want %q", tc.en, got, tc.want)
+		}
+	}
+}
+
+func source(name string, quotes ...corpus.Quote) quotemerge.Source {
+	return quotemerge.Source{Name: name, Quotes: corpus.Slice(quotes)}
+}
+
+func checkQuotes(t *testing.T, stream corpus.Quotes, want ...corpus.Quote) {
+	t.Helper()
+	var got []corpus.Quote
+	for q, err := range stream {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, q)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestMergePrecedence(t *testing.T) {
+	idiom := corpus.Quote{EN: "Good things take time.", ZH: "　Ａ，大器晚成。", KeyZH: true}
+	other := corpus.Quote{EN: "Rome was not built in a day.", ZH: "A大器晚成"}
+	for _, tc := range []struct {
+		name          string
+		first, second corpus.Quote
+		drop          bool
+	}{
+		{"zh", corpus.Quote{EN: "Be brave.", ZH: "勇敢。"}, corpus.Quote{EN: "Have courage.", ZH: "勇 敢!"}, true},
+		{"en", corpus.Quote{EN: "Honour isn’t cheap.", ZH: "甲"}, corpus.Quote{EN: "HONOR isn't cheap", ZH: "乙"}, true},
+		{"near", corpus.Quote{EN: "The early bird catches the worm.", ZH: "甲"}, corpus.Quote{EN: "An early bird catches a worm.", ZH: "乙"}, true},
+		{"shared gloss", idiom, corpus.Quote{EN: idiom.EN, ZH: "欲速则不达", KeyZH: true}, false},
+		{"gloss before English", idiom, corpus.Quote{EN: idiom.EN, ZH: "乙"}, false},
+		{"gloss after English", corpus.Quote{EN: idiom.EN, ZH: "乙"}, idiom, false},
+		{"idiom first zh collision", idiom, other, true},
+		{"English first zh collision", other, idiom, true},
+		{"empty keys", corpus.Quote{EN: "!", ZH: "。"}, corpus.Quote{EN: "?", ZH: "！"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.first.Source = "seed"
+			tc.first.Attribution = "original attribution"
+			stream := quotemerge.Merge(source("seed", tc.first), source("upstream", tc.second))
+			want := []corpus.Quote{tc.first}
+			if !tc.drop {
+				want = append(want, tc.second)
+			}
+			checkQuotes(t, stream, want...)
+		})
+	}
+}
+
+func TestNearMatches(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second string
+		drop                bool
+	}{
+		{"below 4/5", "red blue green gold black pink white", "red blue green gold black pink white gray brown", false},
+		{"exactly 4/5", "red blue green gold", "gold green blue red white", true},
+		{"both have extra words", "red blue green gold black pink white gray brown", "red blue green gold black pink white gray purple", true},
+		{"three of four", "red blue green", "green gold red blue", false},
+		{"three after stopwords", "red blue green", "the green is in your red blue", true},
+		{"two distinct", "red blue red", "blue red blue", false},
+		{"stopwords below minimum", "a red in the blue", "blue is red", false},
+		{"repetitions count once", "red blue green", "red red red blue yellow", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := corpus.Quote{EN: tc.first, ZH: "甲"}
+			second := corpus.Quote{EN: tc.second, ZH: "乙"}
+			want := []corpus.Quote{first}
+			if !tc.drop {
+				want = append(want, second)
+			}
+			checkQuotes(t, quotemerge.Merge(source("one", first, second)), want...)
+		})
+	}
+}
+
+func TestMergeOrderAndSummary(t *testing.T) {
+	var logs bytes.Buffer
+	prior := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prior) })
+
+	first := corpus.Quote{EN: "Red blue green gold", ZH: "甲"}
+	second := corpus.Quote{EN: "Honour", ZH: "乙"}
+	third := corpus.Quote{EN: "Patience", ZH: "丙"}
+	fourth := corpus.Quote{EN: "Courage", ZH: "丁"}
+	// Dropped records must not reserve the keys of third and fourth, or
+	// cause a transitive near match with fifth (4/6 shared with first).
+	fifth := corpus.Quote{EN: "Red blue green gold black white", ZH: "戊"}
+	stream := quotemerge.Merge(
+		source("seed", first, second),
+		source("empty"),
+		source("upstream",
+			corpus.Quote{EN: third.EN, ZH: first.ZH}, third,
+			corpus.Quote{EN: second.EN, ZH: fourth.ZH}, fourth,
+			corpus.Quote{EN: "Red blue green gold black", ZH: fifth.ZH}),
+		source("last", fifth),
+	)
+	checkQuotes(t, stream, first, second, third, fourth, fifth)
+	const want = "seed: kept=2 dropped(zh=0 en=0 near=0); empty: kept=0 dropped(zh=0 en=0 near=0); " +
+		"upstream: kept=2 dropped(zh=1 en=1 near=1); last: kept=1 dropped(zh=0 en=0 near=0)"
+	if strings.Count(logs.String(), "\n") != 1 || !strings.Contains(logs.String(), want) {
+		t.Errorf("expected one summary containing %q, got %q", want, logs.String())
+	}
+}
+
+func TestMergeStopsOnError(t *testing.T) {
+	boom := errors.New("bad input")
+	first := corpus.Quote{EN: "One", ZH: "一"}
+	middle := quotemerge.Source{Name: "classics", Quotes: func(yield func(corpus.Quote, error) bool) {
+		yield(corpus.Quote{}, boom)
+	}}
+	last := quotemerge.Source{Name: "last", Quotes: func(func(corpus.Quote, error) bool) {
+		t.Fatal("read past the failing source")
+	}}
+	var got []corpus.Quote
+	var failure error
+	for q, err := range quotemerge.Merge(source("seed", first), middle, last) {
+		if err != nil {
+			if q != (corpus.Quote{}) || failure != nil {
+				t.Fatalf("unexpected error record: %+v, %v", q, err)
+			}
+			failure = err
+			continue
+		}
+		got = append(got, q)
+	}
+	if !slices.Equal(got, []corpus.Quote{first}) || !errors.Is(failure, boom) || !strings.Contains(failure.Error(), middle.Name) {
+		t.Errorf("expected first quote then named error wrapping boom, got %+v, %v", got, failure)
+	}
+}
+
+func TestMergeConsumerStops(t *testing.T) {
+	first := corpus.Quote{EN: "One", ZH: "一"}
+	seed := quotemerge.Source{Name: "seed", Quotes: func(yield func(corpus.Quote, error) bool) {
+		if yield(first, nil) {
+			t.Fatal("read past consumer break")
+		}
+	}}
+	last := quotemerge.Source{Name: "last", Quotes: func(func(corpus.Quote, error) bool) {
+		t.Fatal("started another source after break")
+	}}
+	var got corpus.Quote
+	for q, err := range quotemerge.Merge(seed, last) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = q
+		break
+	}
+	if got != first {
+		t.Errorf("got %+v, want first quote", got)
+	}
+}
