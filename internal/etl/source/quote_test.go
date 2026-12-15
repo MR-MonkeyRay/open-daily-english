@@ -59,23 +59,30 @@ func TestQuoteSummaries(t *testing.T) {
 }
 
 func TestQuoteProfanity(t *testing.T) {
-	for _, s := range []string{"Don't shit where you eat.", "to bitch endlessly", "FUCKING hell", "piss off", "a whore"} {
+	for _, s := range []string{
+		"Don't shit where you eat.", "to bitch endlessly", "FUCKING hell", "piss off", "a whore",
+		"sexual", "sexually", "actual sex", "Sex-crazy!", "prostitute", "prostitution", "brothel", "brothels",
+		"obscene", "lust", "lusts", "lustful", "lusting",
+	} {
 		if !quoteProfaneEN.MatchString(s) {
 			t.Errorf("%q was not flagged", s)
 		}
 	}
-	for _, s := range []string{"Every cock crows on its own dunghill.", "An ass in a lion's skin.", "Dickens", "bastion", "passing"} {
+	for _, s := range []string{
+		"Every cock crows on its own dunghill.", "An ass in a lion's skin.", "Dickens", "bastion", "passing",
+		"the fairer sex", "lustrous", "licentious",
+	} {
 		if quoteProfaneEN.MatchString(s) {
 			t.Errorf("%q was flagged", s)
 		}
 	}
-	for _, s := range []string{"嘴馋屄浪，早晚上当", "他妈的"} {
+	for _, s := range []string{"嘴馋屄浪，早晚上当", "他妈的", "狗改不了吃屎", "尿", "屁", "婊", "嫖", "娼", "茅坑", "茅房"} {
 		if !quoteProfaneZH.MatchString(s) {
 			t.Errorf("%q was not flagged", s)
 		}
 	}
-	if quoteProfaneZH.MatchString("狗改不了吃屎") {
-		t.Error("mild Chinese was flagged")
+	if quoteProfaneZH.MatchString("乐而不淫") {
+		t.Error("乐而不淫 was flagged")
 	}
 
 	// A profane clause loses to a clean one; a profane-only entry has no gloss.
@@ -85,9 +92,12 @@ func TestQuoteProfanity(t *testing.T) {
 	if got := cedictEnglish("(idiom) to bitch endlessly", corpus.CategoryIdiom); got != "" {
 		t.Errorf("CC-CEDICT profane-only = %q", got)
 	}
+	if got := cedictEnglish("(idiom) lustful; keep this", corpus.CategoryIdiom); got != "keep this" {
+		t.Errorf("CC-CEDICT clean clause = %q", got)
+	}
 	const entry = `{"pos":"proverb","lang_code":"zh","word":"甲乙","categories":["Mandarin proverbs"],"senses":[` +
 		`{"tags":["vulgar"],"glosses":["a vulgar sense"]},{"tags":["derogatory"],"glosses":["a derogatory sense"]},` +
-		`{"glosses":["Don't shit where you eat."]},{"glosses":["keep this"]}]}`
+		`{"glosses":["Don't shit where you eat.","a brothel"]},{"glosses":["keep this"]}]}`
 	e, err := decodeWiktionaryProverb([]byte(entry))
 	if err != nil || e == nil {
 		t.Fatalf("decode: %v", err)

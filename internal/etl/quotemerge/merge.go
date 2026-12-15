@@ -18,7 +18,13 @@ import (
 
 // Revision identifies the merge rules in the import fingerprint.
 // Bump it whenever the rules change, including spelling and stopword lists.
-const Revision = "3"
+const Revision = "4"
+
+// Bump Revision whenever the blocklist changes.
+var blockedZH = map[string]bool{
+	normalize.QuoteZHKey("国有难，回必乱"):     true, // Ethnic hate.
+	normalize.QuoteZHKey("牡丹花下死，做鬼也风流"): true, // Sexual innuendo.
+}
 
 // Source names a quote stream for diagnostics.
 type Source struct {
@@ -38,9 +44,10 @@ func Merge(sources ...Source) corpus.Quotes {
 		seenPublisherEN := make(map[string]bool)
 		near := nearIndex{postings: make(map[string][]int)}
 		variants := make(map[string][]keptVariant)
+		var nonIdioms []keptVariant
 		summary := make([]string, 0, len(sources))
 		for _, source := range sources {
-			var kept, dropEmpty, dropZH, dropVariant, dropEN, dropNear int
+			var kept, dropEmpty, dropBlocked, dropZH, dropVariant, dropEN, dropNear int
 			quotes := source.Quotes
 			if quotes == nil {
 				quotes = corpus.Slice[corpus.Quote](nil)
@@ -51,6 +58,10 @@ func Merge(sources ...Source) corpus.Quotes {
 					return
 				}
 				zh := normalize.QuoteZHKey(q.ZH)
+				if blockedZH[zh] {
+					dropBlocked++
+					continue
+				}
 				en := ENKey(q.EN)
 				if pystr.Strip(q.EN) == "" || pystr.Strip(q.ZH) == "" || (q.KeyZH && zh == "") || (!q.KeyZH && en == "") {
 					dropEmpty++
@@ -63,7 +74,13 @@ func Merge(sources ...Source) corpus.Quotes {
 				// Variant spellings of one idiom or proverb (温故知新 and
 				// 温故而知新) share a gloss and most of their characters.
 				han := hanSet(q.ZH)
-				if keptZH := variantMatch(variants[en], han); keptZH != "" {
+				keptZH := variantMatch(variants[en], han, 50)
+				// Longer sayings can have entirely different translations.
+				compareZH := q.Category != corpus.CategoryIdiom && len(han) >= 4
+				if keptZH == "" && compareZH {
+					keptZH = variantMatch(nonIdioms, han, 80)
+				}
+				if keptZH != "" {
 					slog.Debug("Dropped quote variant", "dropped_zh", q.ZH, "kept_zh", keptZH, "en_key", en)
 					dropVariant++
 					continue
@@ -85,16 +102,20 @@ func Merge(sources ...Source) corpus.Quotes {
 				if zh != "" {
 					seenZH[zh] = true
 				}
+				v := keptVariant{zh: q.ZH, han: han}
 				if en != "" && len(han) > 0 {
-					variants[en] = append(variants[en], keptVariant{zh: q.ZH, han: han})
+					variants[en] = append(variants[en], v)
+				}
+				if compareZH {
+					nonIdioms = append(nonIdioms, v)
 				}
 				kept++
 				if !yield(q, nil) {
 					return
 				}
 			}
-			summary = append(summary, fmt.Sprintf("%s: kept=%d dropped(empty=%d zh=%d variant=%d en=%d near=%d)",
-				source.Name, kept, dropEmpty, dropZH, dropVariant, dropEN, dropNear))
+			summary = append(summary, fmt.Sprintf("%s: kept=%d dropped(empty=%d blocked=%d zh=%d variant=%d en=%d near=%d)",
+				source.Name, kept, dropEmpty, dropBlocked, dropZH, dropVariant, dropEN, dropNear))
 		}
 		slog.Info("Quote merge: " + strings.Join(summary, "; "))
 	}
@@ -115,17 +136,21 @@ type keptVariant struct {
 	han map[rune]bool
 }
 
-// variantMatch returns the first kept text sharing at least half of the
-// combined Han characters with this quote, or "" if none matches.
-func variantMatch(kept []keptVariant, han map[rune]bool) string {
+// variantMatch returns the first kept text whose Han-set Jaccard similarity
+// reaches minPercent, or "" if none matches.
+func variantMatch(kept []keptVariant, han map[rune]bool, minPercent int) string {
 	for _, other := range kept {
+		// Even a subset cannot match if the set sizes are too far apart.
+		if 100*min(len(han), len(other.han)) < minPercent*max(len(han), len(other.han)) {
+			continue
+		}
 		shared := 0
 		for r := range han {
 			if other.han[r] {
 				shared++
 			}
 		}
-		if 2*shared >= len(han)+len(other.han)-shared {
+		if 100*shared >= minPercent*(len(han)+len(other.han)-shared) {
 			return other.zh
 		}
 	}
@@ -148,6 +173,7 @@ func (idx *nearIndex) duplicateOrAdd(en string) bool {
 	for word := range strings.FieldsSeq(en) {
 		if negation(word) {
 			negated = !negated
+			continue
 		}
 		if !stopword(word) {
 			words[word] = true

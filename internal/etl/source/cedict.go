@@ -147,8 +147,18 @@ func (e cedictEntry) kind() string {
 		}
 		kind = corpus.CategoryIdiom
 	}
-	// Chengyu are single phrases; a tagged idiom with two clauses is a saying.
-	if strings.Contains(e.simp, "，") && (kind == corpus.CategoryIdiom || pystr.Len(e.simp) >= 7) {
+	if kind == corpus.CategoryIdiom {
+		han := 0
+		for _, r := range e.simp {
+			if unicode.Is(unicode.Han, r) {
+				han++
+			}
+		}
+		if han > 4 {
+			return corpus.CategoryProverb
+		}
+	} else if strings.Contains(e.simp, "，") && pystr.Len(e.simp) >= 7 {
+		// Long, two-clause sayings can lack a tag altogether.
 		return corpus.CategoryProverb
 	}
 	return kind

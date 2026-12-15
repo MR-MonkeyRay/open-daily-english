@@ -183,15 +183,18 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | :--- | :--- | :--- | ---: | :--- |
 | 内置种子（`wikiquote`、`public_domain`、`curated`） | `quote`、`proverb` | `CC-BY-SA-4.0` 或 `CC0-1.0` | 12 | 沿用种子中的双语文本与逐条署名。 |
 | [《论语》](../internal/etl/source/analects.go)（`classics`） | `quote` | `MIT` | 215 | 按[对齐表](../internal/etl/source/analects_align.json)配对 chinese-poetry 中文原文（MIT）与 James Legge 英译（公有领域，Standard Ebooks 版本贡献为 CC0）。只取中英说话人一致的单人语录，去掉引语前缀与外层引号。 |
-| [Tatoeba](../internal/etl/source/tatoeba.go)（`tatoeba_proverb`） | `proverb` | `CC-BY-2.0-FR` | 184 | 用 5 份分语言导出文件关联带谚语或俗语标签的英文句子及中文译文。排除影响句对的维护标签和仅讨论谚语的句子，优先选无需繁转简的译文。 |
-| [CC-CEDICT](../internal/etl/source/cedict.go)（`cc_cedict`） | `idiom`、`proverb` | `CC-BY-SA-4.0` | 6,016 | 选带 `idiom`、`proverb`、`saying` 标签的词条；含全角逗号的词头若标为成语或长度至少 7 个码点，即使无谚语标签也归入谚语。取简体词头，英文优先用引申义，跳过交叉引用和用法说明。 |
-| [Wiktionary](../internal/etl/source/wiktionary.go)（`wiktionary`） | `proverb` | `CC-BY-SA-4.0` | 575 | 限 `lang_code=zh`、`pos=proverb` 且词条或义项属于 `Mandarin proverbs`。优先取规范简体形式，英文排除异体引用、冒犯性义项与用法说明。 |
+| [Tatoeba](../internal/etl/source/tatoeba.go)（`tatoeba_proverb`） | `proverb` | `CC-BY-2.0-FR` | 184 | 用 5 份分语言导出文件关联带谚语或俗语标签的英文句子及中文译文。排除影响句对的维护标签和仅讨论谚语的句子，优先选无需繁转简的译文。选定后规范汉字后的半角标点，将「──」改为「——」，保留小数点和英文缩写。 |
+| [CC-CEDICT](../internal/etl/source/cedict.go)（`cc_cedict`） | `idiom`、`proverb` | `CC-BY-SA-4.0` | 5,994 | 带 `proverb` 或 `saying` 标签的词条归入谚语。仅标为 `idiom` 时，简体词头超过 4 个汉字（不计标点）也归入谚语，如「一山不容二虎」；其余归入成语。无上述标签但含全角逗号且长度至少 7 个码点的词头也算谚语。英文优先用引申义，跳过交叉引用和用法说明。 |
+| [Wiktionary](../internal/etl/source/wiktionary.go)（`wiktionary`） | `proverb` | `CC-BY-SA-4.0` | 573 | 限 `lang_code=zh`、`pos=proverb` 且词条或义项属于 `Mandarin proverbs`。优先取规范简体形式，英文排除异体引用、冒犯性义项、用法说明和含括号省略补文的片段。以 ` / ` 分隔的译法只取第一种。拼接两段译文时，若第二段以英文大写字母接小写字母开头，则另起一句，否则用分号连接。 |
 
 - **繁转简**：Tatoeba 译文和缺少可用简体形式的 Wiktionary 词头，只有检测到繁体标记才逐字转换。映射表来自 CC-CEDICT 等长繁简词头对；最常见对应字占比低于 95% 的字视为歧义字，转换时遇到就跳过该候选。
-- **合并去重**：[`quotemerge`](../internal/etl/quotemerge/) 按 **种子 →《论语》→ Tatoeba → CC-CEDICT → Wiktionary** 的顺序保留首条及其署名。所有记录都按 `QuoteZHKey` 去重；归一化英文相同且中文汉字集合 Jaccard 相似度 ≥ 0.5 的视为同一成语或谚语的异体写法（如「温故知新」与「温故而知新」），只保留先到的一条。种子和 Tatoeba 跳过英文比较键 `ENKey` 为空的记录，另按英文入库键 `QuoteENKey`、`ENKey` 及近似度去重（双方各至少 3 个不同实词、否定词个数奇偶相同、实词集合 Jaccard 相似度 ≥ 0.8）。
+- **粗俗用语过滤**：[中英文词表](../internal/etl/source/quote.go)用于 Tatoeba、CC-CEDICT 和 Wiktionary，涵盖脏话、排泄物及性相关粗俗用语。中文命中即跳过整条；英文按完整单词或短语匹配，命中时 Tatoeba 跳过整对句子，两个词典仅剔除相应译文片段。单独的 `sex` 和 `lustrous` 不命中。
+- **合并顺序与屏蔽名单**：[`quotemerge`](../internal/etl/quotemerge/merge.go) 按 **种子 →《论语》→ Tatoeba → CC-CEDICT → Wiktionary** 的顺序保留首条及其署名。去重前，所有来源先按 `QuoteZHKey` 匹配内置中文屏蔽名单，命中的记录计入 `blocked`。
+- **中文去重**：所有记录都按 `QuoteZHKey` 去重。归一化英文相同且汉字集合 Jaccard 相似度 ≥ 0.5 的视为异体写法（如「温故知新」与「温故而知新」）。若双方都不是成语，且各有至少 4 个不同汉字，则相似度 ≥ 0.8 时即使英译不同也只保留首条（如「三人行，则必有我师」与「三人行，必有我师」）。
+- **英文去重**：种子和 Tatoeba 跳过英文比较键 `ENKey` 为空的记录，另按英文入库键 `QuoteENKey`、`ENKey` 及近似度去重。近似匹配要求双方各有至少 3 个不同实词、实词集合 Jaccard 相似度 ≥ 0.8，且否定词个数奇偶相同。否定词只用于判断肯定或否定，不计入实词集合。
 - **入库自然键**：《论语》、CC-CEDICT 和 Wiktionary 以归一化中文为键，允许不同成语共用同一英译。种子和 Tatoeba 沿用英文键，更新同键记录时保留原行及 ID（见第 6.3 节）。
 
-本例合并后共 **6,422 条**：名言（`quote`）223 条、谚语（`proverb`）901 条、成语（`idiom`）5,298 条。每日刊期抽取名言或谚语，仅当全库都是成语时才回退到全库；随机接口可用 `/api/v1/quotes/random?category=idiom` 单独抽取成语。
+本例合并后共 **6,361 条**：名言（`quote`）222 条、谚语（`proverb`）1,278 条、成语（`idiom`）4,861 条。每日刊期抽取名言或谚语，仅当全库都是成语时才回退到全库；随机接口可用 `/api/v1/quotes/random?category=idiom` 单独抽取成语。
 
 ## 5. 归一化与评分规则
 

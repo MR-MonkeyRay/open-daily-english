@@ -67,7 +67,7 @@ func TestCEDICTExamples(t *testing.T) {
 		},
 		{
 			"懶驢上磨屎尿多 懒驴上磨屎尿多 [lan3 lu:2 shang4 mo4 shi3 niao4 duo1] /(proverb) A lazy person will find many excuses to delay working/lit. When a lazy donkey is turning a grindstone, it takes a lot of time off for peeing and pooing/",
-			"懒驴上磨屎尿多", "A lazy person will find many excuses to delay working.", corpus.CategoryProverb,
+			"懒驴上磨屎尿多", "", "",
 		},
 		{
 			"咬牙切齒 咬牙切齿 [yao3 ya2 qie4 chi3] /(idiom) to gnash one's teeth; to fume with rage/",
@@ -101,7 +101,7 @@ func TestCEDICTExamples(t *testing.T) {
 			"不在其位，不謀其政 不在其位，不谋其政 [bu4 zai4 qi2 wei4 , bu4 mou2 qi2 zheng4] /don't meddle in affairs that are not part of your position (Confucius)/",
 			"不在其位，不谋其政", "Don't meddle in affairs that are not part of your position (Confucius).", corpus.CategoryProverb,
 		},
-		// A tagged idiom with two clauses is a saying, so it becomes a proverb.
+		// Long idioms use the same formatting and attribution as proverbs.
 		{
 			"養兵千日，用在一朝 养兵千日，用在一朝 [yang3 bing1 qian1 ri4 , yong4 zai4 yi1 zhao1] /lit. train an army for a thousand days to use it for one morning (idiom)/fig. extensive preparation eventually pays off/",
 			"养兵千日，用在一朝", "Extensive preparation eventually pays off.", corpus.CategoryProverb,
@@ -126,7 +126,7 @@ func TestCEDICTExamples(t *testing.T) {
 			got := cedictQuotes(t, ParseCEDICTQuotes(path, nil))
 			if tc.kind == "" {
 				if len(got) != 0 {
-					t.Fatalf("cross-reference yielded %+v", got)
+					t.Fatalf("filtered entry yielded %+v", got)
 				}
 				return
 			}
@@ -152,8 +152,15 @@ func TestCEDICTKinds(t *testing.T) {
 		{"甲乙丙,丁戊己", "ASCII comma", ""},
 		{"甲乙丙丁戊己庚", "no comma", ""},
 		{"甲乙丙，丁戊己", "(idiom) tagged", corpus.CategoryProverb},
-		{"甲乙，丙丁", "(idiom) tagged two clauses", corpus.CategoryProverb},
-		{"甲乙丙丁戊己庚", "(idiom) tagged, no comma", corpus.CategoryIdiom},
+		{"甲乙，丙丁", "(idiom) four Han characters", corpus.CategoryIdiom},
+		{"甲乙甲乙甲", "(idiom) five Han characters, two distinct", corpus.CategoryProverb},
+		{"甲乙丙丁戊己庚", "(idiom) tagged, no comma", corpus.CategoryProverb},
+		{"一山不容二虎", "(idiom) tagged", corpus.CategoryProverb},
+		{"一年之计在于春", "(idiom) tagged", corpus.CategoryProverb},
+		{"墙倒众人推", "(idiom) tagged", corpus.CategoryProverb},
+		{"一刀切", "(idiom) tagged", corpus.CategoryIdiom},
+		{"唱高调", "(idiom) tagged", corpus.CategoryIdiom},
+		{"甲乙", "(idiom) tagged", corpus.CategoryIdiom},
 		{"甲", "(idiom) tagged/also tagged (saying, local)", corpus.CategoryProverb},
 		{"甲", "(proverb) tagged/(idiom) second", corpus.CategoryProverb},
 		{"甲", "(idiom from Mencius) tagged", corpus.CategoryIdiom},
@@ -219,7 +226,8 @@ func TestCEDICTEnglish(t *testing.T) {
 }
 
 func TestCEDICTRuneLimits(t *testing.T) {
-	zh := strings.Repeat("甲", 40)
+	// At the 40-rune limit, keep the idiom cases below five Han characters.
+	zh := "甲乙丙丁" + strings.Repeat("！", 36)
 	en := strings.Repeat("é", 200)
 	for _, tc := range []struct{ simp, senses, want string }{
 		{zh, "(idiom) " + en, en},

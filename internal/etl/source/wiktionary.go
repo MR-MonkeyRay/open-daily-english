@@ -234,8 +234,10 @@ func wiktionaryDialect(tag string) bool {
 }
 
 var (
-	wiktionaryReference = regexp.MustCompile(`(?i)^(short for|alternative form of|abbreviation of|see\s+(also|above|below)\b)`)
-	wiktionaryLiteral   = regexp.MustCompile(`(?i)^(lit\.|literally\b)\s*`)
+	wiktionaryReference  = regexp.MustCompile(`(?i)^(short for|alternative form of|abbreviation of|see\s+(also|above|below)\b)`)
+	wiktionaryLiteral    = regexp.MustCompile(`(?i)^(lit\.|literally\b)\s*`)
+	wiktionarySentence   = regexp.MustCompile(`^[A-Z][a-z]`)
+	wiktionaryCompletion = regexp.MustCompile(`\((\.\.\.|…)|(\.\.\.|…)\)`)
 )
 
 func (e *wiktionaryEntry) english(chinese string) string {
@@ -254,15 +256,24 @@ func (e *wiktionaryEntry) english(chinese string) string {
 			if len(segments) == 0 {
 				continue
 			}
-			if wiktionaryChineseClauses(chinese) >= 2 && len(segments) == 2 {
-				gloss = strings.Join(segments, "; ")
-			} else {
-				gloss = segments[0]
+			gloss = segments[0]
+			if len(segments) == 2 && wiktionaryChineseClauses(chinese) >= 2 {
+				gloss = joinWiktionarySegments(gloss, segments[1])
 			}
 			return formatCEDICT(gloss, corpus.CategoryProverb)
 		}
 	}
 	return ""
+}
+
+func joinWiktionarySegments(first, second string) string {
+	if !wiktionarySentence.MatchString(second) {
+		return first + "; " + second
+	}
+	if !strings.HasSuffix(first, ".") && !strings.HasSuffix(first, "!") && !strings.HasSuffix(first, "?") {
+		first += "."
+	}
+	return first + " " + second
 }
 
 // Senses marked like this are not fit for a daily quote.
@@ -296,10 +307,12 @@ func wiktionaryGlossSegments(gloss string) []string {
 	var plain []string
 	var literal string
 	for _, part := range parts {
+		part, _, _ = strings.Cut(part, " / ")
 		part = strings.TrimSpace(part)
 		label := wiktionaryLiteral.FindString(part)
 		part = strings.TrimSpace(strings.TrimPrefix(part, label))
-		if part == "" || quoteUsage.MatchString(part) || cedictNonEnglish.MatchString(part) || wiktionaryReference.MatchString(part) ||
+		if part == "" || wiktionaryCompletion.MatchString(part) || quoteUsage.MatchString(part) ||
+			cedictNonEnglish.MatchString(part) || wiktionaryReference.MatchString(part) ||
 			quoteProfaneEN.MatchString(part) {
 			continue
 		}

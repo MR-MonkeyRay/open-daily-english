@@ -152,6 +152,21 @@ func TestTatoebaStream(t *testing.T) {
 	}
 }
 
+func TestTatoebaProfanity(t *testing.T) {
+	paths := TatoebaPaths{
+		Tags:         writeInput(t, "tags.tsv", "1\tproverb\n2\tproverb\n"),
+		CmnTags:      writeInput(t, "cmn-tags.tsv", ""),
+		Links:        writeInput(t, "links.tsv", "1\t3\n2\t4\n"),
+		CmnSentences: writeInput(t, "cmn.tsv", "3\tcmn\t甲\tA\tx\ty\n4\tcmn\t茅房\tB\tx\ty\n"),
+		EngSentences: writeInput(t, "eng.tsv", "1\teng\tObscene.\tC\tx\ty\n2\teng\tClean.\tD\tx\ty\n"),
+	}
+	var counts tatoebaCounts
+	err := readTatoebaProverbs(paths, tatoebaSimplifier(t), &counts, func(corpus.Quote, error) bool { return true })
+	if err != nil || counts != (tatoebaCounts{vulgar: 2}) {
+		t.Fatalf("counts = %+v, error = %v", counts, err)
+	}
+}
+
 func TestTatoebaRuneLimits(t *testing.T) {
 	en, zh := strings.Repeat("é", 200), strings.Repeat("星", 100)
 	paths := TatoebaPaths{
@@ -275,15 +290,21 @@ func TestTatoebaErrors(t *testing.T) {
 }
 
 func TestTidyChinese(t *testing.T) {
-	for in, want := range map[string]string{
-		"莠草易长， 恶习易染。":        "莠草易长，恶习易染。",
-		"没有肮脏的爱情, 也没有美丽的监狱。": "没有肮脏的爱情，也没有美丽的监狱。",
-		"甲,乙,丙,丁":            "甲，乙，丙，丁",
-		"我叫 Tom , 你呢 ？":      "我叫 Tom , 你呢？",
-		"1,000 元":            "1,000 元",
+	for _, tc := range []struct{ in, want string }{
+		{"男人老不老，自己心中有数;女人老不老，别人一目了然.", "男人老不老，自己心中有数；女人老不老，别人一目了然。"},
+		{"爱情就像麻疹──一生总要经历一次。", "爱情就像麻疹——一生总要经历一次。"},
+		{"甲:乙?丙!丁,戊;", "甲：乙？丙！丁，戊；"},
+		{"甲.乙. 丙.", "甲。乙。丙。"},
+		{"甲.3.5 元.A.I. Tom! 1,000; A:B?", "甲.3.5 元.A.I. Tom! 1,000; A:B?"},
+		{"甲 ;乙 .丙...丁─戊", "甲 ;乙 .丙...丁─戊"},
+		{"莠草易长， 恶习易染。", "莠草易长，恶习易染。"},
+		{"没有肮脏的爱情, 也没有美丽的监狱。", "没有肮脏的爱情，也没有美丽的监狱。"},
+		{"甲,乙,丙,丁", "甲，乙，丙，丁"},
+		{"我叫 Tom , 你呢 ？", "我叫 Tom , 你呢？"},
+		{"1,000 元", "1,000 元"},
 	} {
-		if got := tidyChinese(in); got != want {
-			t.Errorf("tidyChinese(%q) = %q, want %q", in, got, want)
+		if got := tidyChinese(tc.in); got != tc.want {
+			t.Errorf("tidyChinese(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }

@@ -32,7 +32,7 @@ type TatoebaPaths struct {
 
 // ParseTatoebaProverbs yields human-translated proverbs in English ID order.
 // Sentence cleanup strips controls, simplifies Traditional Chinese only when
-// detected, and tidies Chinese punctuation spacing.
+// detected, and tidies Chinese punctuation and spacing.
 func ParseTatoebaProverbs(paths TatoebaPaths, simp *Simplifier) corpus.Quotes {
 	return func(yield func(corpus.Quote, error) bool) {
 		var counts tatoebaCounts
@@ -52,9 +52,10 @@ var (
 	tatoebaPunctSpace = regexp.MustCompile(`\s*([，。！？；：、])\s*`)
 )
 
-// tidyChinese only touches punctuation and spacing: some contributors type an
-// ASCII comma between Han characters or a space after full-width punctuation.
+// Also handle spaces before a comma between Han characters and around
+// full-width punctuation.
 func tidyChinese(s string) string {
+	s = chinesePunctuation(s)
 	for {
 		next := tatoebaHanComma.ReplaceAllString(s, "$1，$2")
 		if next == s {

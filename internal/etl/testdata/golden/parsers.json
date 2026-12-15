@@ -201,6 +201,16 @@
       "license": "CC-BY-SA-4.0",
       "source": "cc_cedict",
       "zh": "修辞收尾"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "The bridge stands after the wind has passed.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "风过而桥留"
     }
   ],
   "cedict_limited": {
@@ -398,6 +408,16 @@
       "license": "CC-BY-SA-4.0",
       "source": "cc_cedict",
       "zh": "修辞收尾"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "en": "The bridge stands after the wind has passed.",
+      "key_zh": true,
+      "license": "CC-BY-SA-4.0",
+      "source": "cc_cedict",
+      "zh": "风过而桥留"
     }
   ],
   "cefr_map": {

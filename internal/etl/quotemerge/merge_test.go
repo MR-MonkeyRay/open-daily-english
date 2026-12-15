@@ -110,6 +110,11 @@ func TestNearMatches(t *testing.T) {
 		{"three of four", "red blue green", "green gold red blue", false},
 		{"three after stopwords", "red blue green", "the green is in your red blue", true},
 		{"two distinct", "red blue red", "blue red blue", false},
+		{"equivalent negations", "Never look a gift horse in the mouth.", "Don't look a gift horse in the mouth.", true},
+		{"negation below minimum", "never look back", "look back never", false},
+		{"negation excluded from Jaccard", "never red blue green", "never red blue green gold", false},
+		{"opposite polarity", "never red blue green", "red blue green", false},
+		{"two negations", "never red blue green never", "red blue green", true},
 		{"stopwords below minimum", "a red in the blue", "blue is red", false},
 		{"repetitions count once", "red blue green", "red red red blue yellow", false},
 	} {
@@ -134,6 +139,22 @@ func mergeLogs(t *testing.T, level slog.Level) *bytes.Buffer {
 	return &logs
 }
 
+func TestMergeBlocklist(t *testing.T) {
+	logs := mergeLogs(t, slog.LevelInfo)
+	first := corpus.Quote{EN: "First.", ZH: "甲"}
+	last := corpus.Quote{EN: "Last.", ZH: "乙"}
+	checkQuotes(t, quotemerge.Merge(
+		source("seed", first, corpus.Quote{EN: last.EN, ZH: " 国有难，回必乱。 "}),
+		source("upstream", corpus.Quote{EN: first.EN, ZH: "国有难回必乱"},
+			corpus.Quote{EN: "Another.", ZH: "牡丹花下死, 做鬼也风流！", KeyZH: true, Category: corpus.CategoryIdiom}, last),
+	), first, last)
+	const want = "seed: kept=1 dropped(empty=0 blocked=1 zh=0 variant=0 en=0 near=0); " +
+		"upstream: kept=1 dropped(empty=0 blocked=2 zh=0 variant=0 en=0 near=0)"
+	if !strings.Contains(logs.String(), want) {
+		t.Errorf("expected %q in %q", want, logs.String())
+	}
+}
+
 func TestMergePublisherEnglishKeys(t *testing.T) {
 	logs := mergeLogs(t, slog.LevelInfo)
 	// ENKey uses simple lowercase, but the publisher expands İ to i + U+0307.
@@ -144,7 +165,7 @@ func TestMergePublisherEnglishKeys(t *testing.T) {
 		corpus.Quote{EN: "!!!", ZH: first.ZH},
 		corpus.Quote{EN: "!!!", ZH: other.ZH},
 		first, other), source("idioms", gloss)), first, gloss)
-	const want = "Tatoeba: kept=1 dropped(empty=2 zh=0 variant=0 en=1 near=0)"
+	const want = "Tatoeba: kept=1 dropped(empty=2 blocked=0 zh=0 variant=0 en=1 near=0)"
 	if !strings.Contains(logs.String(), want) {
 		t.Errorf("expected %q in %q", want, logs.String())
 	}
@@ -169,8 +190,8 @@ func TestMergeOrderAndSummary(t *testing.T) {
 		source("last", fifth),
 	)
 	checkQuotes(t, stream, first, second, third, fourth, fifth)
-	const want = "seed: kept=2 dropped(empty=0 zh=0 variant=0 en=0 near=0); empty: kept=0 dropped(empty=0 zh=0 variant=0 en=0 near=0); " +
-		"upstream: kept=2 dropped(empty=0 zh=1 variant=0 en=1 near=1); last: kept=1 dropped(empty=0 zh=0 variant=0 en=0 near=0)"
+	const want = "seed: kept=2 dropped(empty=0 blocked=0 zh=0 variant=0 en=0 near=0); empty: kept=0 dropped(empty=0 blocked=0 zh=0 variant=0 en=0 near=0); " +
+		"upstream: kept=2 dropped(empty=0 blocked=0 zh=1 variant=0 en=1 near=1); last: kept=1 dropped(empty=0 blocked=0 zh=0 variant=0 en=0 near=0)"
 	if strings.Count(logs.String(), "\n") != 1 || !strings.Contains(logs.String(), want) {
 		t.Errorf("expected one summary containing %q, got %q", want, logs.String())
 	}
@@ -238,6 +259,39 @@ func TestMergeSkipsUnpublishableRecords(t *testing.T) {
 		source("upstream", complete, corpus.Quote{EN: "Another.", ZH: "！？", KeyZH: true}),
 	)
 	checkQuotes(t, stream, complete)
+}
+
+func TestMergeChineseVariants(t *testing.T) {
+	logs := mergeLogs(t, slog.LevelDebug)
+	for _, tc := range []struct {
+		first, second                 string
+		firstKind, secondKind         string
+		firstKeyZH, secondKeyZH, drop bool
+	}{
+		{"三人行，则必有我师", "三人行，必有我师", corpus.CategoryQuote, corpus.CategoryProverb, true, true, true},
+		{"知己知彼，百战不殆", "知彼知己，百战不殆", corpus.CategoryProverb, corpus.CategoryQuote, false, false, true},
+		{"说曹操，曹操就到。", "说曹操，曹操到", corpus.CategoryProverb, corpus.CategoryProverb, false, true, true},
+		{"心有余而力不足。", "心有余，力不足", corpus.CategoryQuote, corpus.CategoryProverb, true, false, true},
+		{"一口吃个胖子", "一口吃不成胖子", corpus.CategoryProverb, corpus.CategoryProverb, true, true, false},
+		{"甲乙丙甲", "丙乙甲丙", corpus.CategoryQuote, corpus.CategoryQuote, true, true, false},
+		{"甲乙丙丁", "丁丙乙甲", corpus.CategoryIdiom, corpus.CategoryIdiom, true, true, false},
+		{"甲乙丙丁", "丁丙乙甲", corpus.CategoryIdiom, corpus.CategoryQuote, true, false, false},
+		{"甲乙丙丁", "丁丙乙甲", corpus.CategoryQuote, corpus.CategoryIdiom, false, true, false},
+	} {
+		logs.Reset()
+		first := corpus.Quote{ZH: tc.first, EN: "Original.", Category: tc.firstKind, KeyZH: tc.firstKeyZH}
+		second := corpus.Quote{ZH: tc.second, EN: "Another translation.", Category: tc.secondKind, KeyZH: tc.secondKeyZH}
+		stream := quotemerge.Merge(source("one", first), source("two", second))
+		if !tc.drop {
+			checkQuotes(t, stream, first, second)
+			continue
+		}
+		checkQuotes(t, stream, first)
+		if !strings.Contains(logs.String(), "level=DEBUG") || !strings.Contains(logs.String(), "dropped_zh="+tc.second+" kept_zh="+tc.first) ||
+			!strings.Contains(logs.String(), "variant=1") {
+			t.Errorf("missing variant log: %s", logs.String())
+		}
+	}
 }
 
 func TestMergeVariants(t *testing.T) {

@@ -79,8 +79,8 @@ func negation(word string) bool {
 	return false
 }
 
-// Ignore common function words only for near matches. Negations stay content
-// words, and near matches also compare their polarity (see negation).
+// Ignore common function words only for near matches. Negations determine
+// polarity separately and do not count as content words.
 func stopword(word string) bool {
 	switch word {
 	case "a", "an", "the",

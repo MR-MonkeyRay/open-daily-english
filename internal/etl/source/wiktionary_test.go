@@ -51,6 +51,7 @@ func TestWiktionaryEntries(t *testing.T) {
 {"pos":"proverb","lang_code":"en","word":"乙","categories":["Mandarin proverbs"],"senses":[{"glosses":["wrong language"]}]}
 {"pos":"proverb","lang_code":"zh","word":"丙","senses":[{"categories":["Old Mandarin proverbs"],"glosses":["wrong category"]}]}
 {"pos":"proverb","lang_code":"zh","word":"丁","senses":[{"glosses":["no category"]}]}
+{"pos":"proverb","lang_code":"zh","word":"茅坑","categories":["Mandarin proverbs"],"senses":[{"glosses":["filtered headword"]}]}
 {"pos":"proverb","lang_code":"zh","word":"龍","categories":["Chinese proverbs"],"forms":[{"form":"替","tags":["alternative"]},{"form":"異","tags":["Cantonese","Simplified-Chinese"]},{"form":"另","tags":["Simplified-Chinese","Hakka"]},{"form":"小龙","tags":["Simplified-Chinese"]}],"senses":[{"categories":["Cantonese proverbs",{"name":"Cantonese proverbs","name":"Mandarin proverbs"}],"glosses":["a little dragon"]}]}`
 	rows := quoteRows(t, ParseWiktionaryProverbs(writeInput(t, "entries.jsonl", input), tatoebaSimplifier(t), nil))
 	if len(rows) != 1 || rows[0]["zh"] != "小龙" {
@@ -115,6 +116,20 @@ func TestWiktionarySemicolonsAndLiterals(t *testing.T) {
 		t.Fatalf("decode: %+v, %v", entry, err)
 	}
 	for _, tc := range []struct{ zh, gloss, want string }{
+		{"国有国法，家有家规", "A country has its laws and a family its rules; One must do things according to rules and established practice.",
+			"A country has its laws and a family its rules. One must do things according to rules and established practice."},
+		{"甲，乙", "listen!; Then act", "Listen! Then act."},
+		{"甲，乙", "ready?; Take care", "Ready? Take care."},
+		{"甲，乙", "go now.; Be quick", "Go now. Be quick."},
+		{"甲，乙", "first; USA", "First; USA."},
+		{"甲，乙", "first; A second", "First; A second."},
+		{"甲", "Every cloud has a silver lining. / A setback may turn out to be a blessing in disguise.", "Every cloud has a silver lining."},
+		{"甲，乙", "first / other / more; second / another", "First; second."},
+		{"甲", "either/or", "Either/or."},
+		{"甲", "Even though a husband and wife were originally birds from the same forest (...when adversity strikes, they fly in separate directions)", ""},
+		{"甲，乙", "first; (opening...) second", "First."},
+		{"甲，乙", "first (…completion); second", "Second."},
+		{"甲，乙", "first (opening…); second", "Second."},
 		{"生于忧患，死于安乐", "Life springs from sorrow and calamity; death comes from ease and pleasure.", "Life springs from sorrow and calamity; death comes from ease and pleasure."},
 		{"一石二鸟", "kill two birds with one stone; accomplish two things at once", "Kill two birds with one stone."},
 		{"甲，乙", "first rendering; second rendering; third rendering", "First rendering."},
