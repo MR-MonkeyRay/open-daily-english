@@ -14,10 +14,17 @@
           <span class="brand-wordmark">Open Daily English</span>
         </a>
 
-        <nav class="primary-nav" :aria-label="t('nav.aria')">
+        <nav
+          id="desktop-primary-nav"
+          ref="primaryNavRef"
+          class="primary-nav"
+          :aria-label="t('nav.aria')"
+        >
+          <span ref="primaryGliderRef" class="fx-glider" aria-hidden="true" />
           <button
             v-for="tab in NAV_TABS"
             :key="tab.id"
+            :ref="(el) => setNavBtnRef(tab.id, el)"
             type="button"
             class="nav-link"
             :class="{'nav-link-active': activeView === tab.id}"
@@ -26,29 +33,53 @@
           >
             <AppIcon :name="tab.icon" :size="15" class="nav-link-icon" />
             <span>{{ t(tab.labelKey) }}</span>
+            <span
+              v-if="tab.id === 'quiz' && dueWrongCount > 0"
+              class="nav-badge-count tabular-nums"
+            >
+              {{ dueWrongCount }}
+            </span>
           </button>
         </nav>
 
         <div class="topbar-actions">
           <button
+            id="top-calendar-btn"
+            ref="calendarTriggerRef"
+            type="button"
+            class="icon-btn cal-dock-btn"
+            :class="{'is-history-date': today.isViewingHistoryDate.value}"
+            :aria-label="t('topbar.calendarAria')"
+            :aria-expanded="calendarModalOpen"
+            aria-haspopup="dialog"
+            :title="t('topbar.calendarTitle')"
+            @click="toggleCalendarModal"
+          >
+            <AppIcon name="calendar" :size="16" />
+            <span
+              v-if="today.isViewingHistoryDate.value"
+              class="cal-dock-dot"
+              aria-hidden="true"
+            />
+          </button>
+          <button
+            ref="localeBtnRef"
             type="button"
             class="icon-btn locale-toggle-btn"
             :aria-label="t('topbar.localeSwitchAria')"
             :title="t('topbar.localeSwitchTitle')"
-            @click="i18n.toggleLocale"
+            @click="onToggleLocale"
           >
-            <Transition name="icon-swap" mode="out-in">
-              <span :key="i18n.locale.value" class="locale-toggle-text">
-                {{ t('topbar.localeToggleLabel') }}
-              </span>
-            </Transition>
+            <span class="locale-toggle-text">
+              {{ t('topbar.localeToggleLabel') }}
+            </span>
           </button>
           <button
             type="button"
             class="icon-btn theme-toggle-btn"
             :aria-label="t('topbar.themeAria', {label: nextThemeLabel})"
             :title="t('topbar.themeTitle', {label: nextThemeLabel})"
-            @click="theme.toggleTheme"
+            @click="theme.toggleTheme($event)"
           >
             <Transition name="icon-swap" mode="out-in">
               <AppIcon
@@ -62,7 +93,7 @@
       </div>
     </header>
 
-    <main class="page-container">
+    <main ref="mainStageRef" class="page-container">
       <h1 class="sr-only">{{ pageHeading }}</h1>
       <div
         v-if="showPreloadErrorBanner"
@@ -97,9 +128,10 @@
         <!-- View 1: Today -->
         <TodayView
           v-if="activeView === 'today'"
-          ref="todayViewRef"
           key="today"
           :today="today"
+          :dataset-version="serviceMeta?.dataset_version ?? null"
+          @start-quiz="setView('quiz')"
         />
 
         <!-- View 2: Explore -->
@@ -109,6 +141,8 @@
           key="explore"
           :explore="explore"
           :available-tags="availableTags"
+          :dataset-version="serviceMeta?.dataset_version ?? null"
+          @start-quiz="setView('quiz')"
         />
 
         <!-- View 3: Vocabulary Quiz -->
@@ -135,6 +169,30 @@
         <DocsView v-else :key="asyncViews.viewKey('docs')" />
       </Transition>
     </main>
+
+    <!-- Floating Jewel Stamp Calendar Modal anchored to Top Capsule Dock -->
+    <Transition name="cal-modal-fade">
+      <div
+        v-if="calendarModalOpen"
+        class="cal-modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('calendar.eyebrow')"
+        @click.self="closeCalendarModal(true)"
+      >
+        <div class="cal-modal-sheet">
+          <EditionCalendar
+            ref="calendarModalRef"
+            :server-date="today.maxSelectableDate.value"
+            :selected-date="today.activeEditionDate.value"
+            :closable="true"
+            @select="onCalendarSelect"
+            @open-edition="onCalendarOpenEdition"
+            @close="closeCalendarModal(true)"
+          />
+        </div>
+      </div>
+    </Transition>
 
     <footer class="site-footer">
       <div class="footer-inner">
@@ -173,17 +231,20 @@ import {
   computed,
   defineAsyncComponent,
   h,
+  nextTick,
   onErrorCaptured,
   onMounted,
   onUnmounted,
   ref,
   watch,
   type Component,
+  type ComponentPublicInstance,
   type FunctionalComponent,
 } from 'vue';
 import AppIcon, {type IconName} from './components/AppIcon.vue';
 import AsyncViewError from './components/AsyncViewError.vue';
 import DocsSkeleton from './components/DocsSkeleton.vue';
+import EditionCalendar from './components/EditionCalendar.vue';
 import ExploreView from './components/ExploreView.vue';
 import QuizSkeleton from './components/QuizSkeleton.vue';
 import StatsSkeleton from './components/stats/StatsSkeleton.vue';
@@ -196,6 +257,8 @@ import {
 } from './composables/async_view';
 import {useExploreDeck} from './composables/explore_deck';
 import {translateThemeLabel, useI18n, type MessageKey} from './composables/i18n';
+import {playWAAPI, pulseVerbIcon, syncGliderTrack} from './composables/motion';
+import {useQuizStorage} from './composables/quiz_storage';
 import {useTheme} from './composables/theme';
 import {isValidIsoDate, useTodayEdition} from './composables/today_edition';
 import {
@@ -218,6 +281,14 @@ const NAV_TABS: readonly {id: ActiveView; labelKey: MessageKey; icon: IconName}[
   {id: 'stats', labelKey: 'nav.stats', icon: 'chart-column'},
   {id: 'docs', labelKey: 'nav.docs', icon: 'file-code'},
 ];
+
+const VIEW_INDEX: Record<ActiveView, number> = {
+  today: 0,
+  explore: 1,
+  quiz: 2,
+  stats: 3,
+  docs: 4,
+};
 
 const VALID_STATS_RANGES: ReadonlySet<string> = new Set<string>(STATS_RANGES);
 const JSON_HEADERS = {Accept: 'application/json'} as const;
@@ -343,9 +414,8 @@ function readInitialDateFromUrl(): InitialDateState {
 const i18n = useI18n();
 const {t} = i18n;
 const theme = useTheme();
+const quizStorage = useQuizStorage();
 
-// Read deep-link state before the first render so a `?view=` or `/stats` link
-// never renders (and then animates away) the Today view first.
 const initialDate = readInitialDateFromUrl();
 const initialRoute = readInitialRouteFromUrl();
 interface QuizReturnState {
@@ -358,6 +428,38 @@ const activeView = ref<ActiveView>(initialRoute.view);
 const statsRange = ref<StatsRange>(initialRoute.statsRange);
 const quizTab = ref<QuizTab>(initialRoute.quizTab);
 const quizReturn = ref<QuizReturnState | null>(null);
+const calendarModalOpen = ref<boolean>(false);
+
+const primaryNavRef = ref<HTMLElement | null>(null);
+const primaryGliderRef = ref<HTMLElement | null>(null);
+const mainStageRef = ref<HTMLElement | null>(null);
+const calendarTriggerRef = ref<HTMLButtonElement | null>(null);
+const localeBtnRef = ref<HTMLButtonElement | null>(null);
+const calendarModalRef = ref<InstanceType<typeof EditionCalendar> | null>(null);
+const navBtnMap = new Map<ActiveView, HTMLButtonElement>();
+let navResizeObserver: ResizeObserver | null = null;
+
+function setNavBtnRef(id: ActiveView, el: Element | ComponentPublicInstance | null): void {
+  if (el instanceof HTMLButtonElement) {
+    navBtnMap.set(id, el);
+  } else {
+    navBtnMap.delete(id);
+  }
+}
+
+/**
+ * Updates the Top Capsule Dock glider position. Strictly gated so sub-tab switches
+ * inside Explore/Quiz/Stats/Docs never trigger top-nav glider animation.
+ */
+function syncPrimaryNavGlider(animate: boolean): void {
+  const activeBtn = navBtnMap.get(activeView.value) ?? null;
+  syncGliderTrack(primaryNavRef.value, primaryGliderRef.value, activeBtn, 'x', {animate});
+}
+
+const dueWrongCount = computed<number>(() => {
+  const entries = Object.values(quizStorage.wrongBook.value.entries);
+  return entries.filter((entry) => entry.status === 'active').length;
+});
 
 const quizReturnBannerText = computed<string>(() => {
   const ret = quizReturn.value;
@@ -424,10 +526,30 @@ const DocsView = createAsyncView(
 const showPreloadErrorBanner = asyncViews.standalonePreloadError;
 
 watch(activeView, (next, prev) => {
-  if (prev !== next && (prev === 'quiz' || prev === 'stats' || prev === 'docs')) {
-    asyncViews.clearViewError(prev);
+  if (prev !== next) {
+    if (prev === 'quiz' || prev === 'stats' || prev === 'docs') {
+      asyncViews.clearViewError(prev);
+    }
+    void nextTick(() => syncPrimaryNavGlider(true));
+    const dir = VIEW_INDEX[next] >= VIEW_INDEX[prev] ? 1 : -1;
+    playWAAPI(
+      mainStageRef.value,
+      [
+        {transform: `translate3d(${dir * 12}px, 0, 0)`, opacity: 0.76},
+        {transform: 'translate3d(0, 0, 0)', opacity: 1},
+      ],
+      {duration: 195, easing: 'cubic-bezier(0.23, 1, 0.32, 1)'},
+    );
   }
 });
+
+watch(
+  [() => i18n.locale.value, dueWrongCount],
+  () => {
+    // Reposition silently without gliding when label text or badge count changes width.
+    void nextTick(() => syncPrimaryNavGlider(false));
+  },
+);
 
 onErrorCaptured((err) => {
   if (asyncViews.isManagedError(err)) {
@@ -437,7 +559,6 @@ onErrorCaptured((err) => {
 });
 
 const serviceMeta = ref<ServiceMeta | null>(null);
-const todayViewRef = ref<InstanceType<typeof TodayView> | null>(null);
 const exploreViewRef = ref<InstanceType<typeof ExploreView> | null>(null);
 
 function updateHistoryParams(
@@ -533,6 +654,49 @@ const availableTags = computed<TagStat[]>(
   () => serviceMeta.value?.tags ?? [],
 );
 
+function onToggleLocale(): void {
+  i18n.toggleLocale();
+  void nextTick(() => pulseVerbIcon(localeBtnRef.value, 'slot'));
+}
+
+function toggleCalendarModal(): void {
+  if (calendarModalOpen.value) {
+    closeCalendarModal(true);
+  } else {
+    today.ensureLoaded();
+    calendarModalOpen.value = true;
+    void nextTick(() => calendarModalRef.value?.reveal());
+  }
+}
+
+function closeCalendarModal(restoreFocus = false): void {
+  if (!calendarModalOpen.value) {
+    return;
+  }
+  calendarModalOpen.value = false;
+  if (restoreFocus) {
+    void nextTick(() => calendarTriggerRef.value?.focus());
+  }
+}
+
+function onCalendarSelect(dateStr: string): void {
+  const alreadyShown =
+    dateStr === today.activeEditionDate.value &&
+    today.dailyEdition.value?.date === dateStr &&
+    !today.dailyError.value;
+  if (!alreadyShown) {
+    today.selectHistoryDate(dateStr);
+  }
+  if (activeView.value !== 'today') {
+    setView('today');
+  }
+}
+
+function onCalendarOpenEdition(dateStr: string): void {
+  onCalendarSelect(dateStr);
+  closeCalendarModal(false);
+}
+
 function normalizeRouteUrl(route: InitialRouteState, dateInfo: InitialDateState): void {
   const stripDate = dateInfo.hadInvalid || (route.view !== 'today' && dateInfo.hasDateParam);
   const stripWord = route.hasWordParam && !route.exploreWord;
@@ -589,7 +753,6 @@ function normalizeRouteUrl(route: InitialRouteState, dateInfo: InitialDateState)
 
 function onViewAfterLeave(): void {
   if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-    // `instant`, not `auto`: `auto` would inherit the page's smooth scroll-behavior.
     window.scrollTo({top: 0, behavior: 'instant'});
   }
 }
@@ -602,7 +765,7 @@ interface SetViewOptions {
 }
 
 function setView(view: ActiveView, options: SetViewOptions = {}): void {
-  todayViewRef.value?.closeDateMenu();
+  closeCalendarModal(false);
   if (view !== 'explore') {
     explore.onLeaveView();
     quizReturn.value = null;
@@ -722,8 +885,6 @@ function focusQuickSearch(): void {
     exploreViewRef.value.focusSearchInput();
     return;
   }
-  // The explore view mounts only after the out-in leave transition, so focus
-  // the input once its template ref appears instead of on the next tick.
   explore.requestSearchFocus();
   setView('explore');
 }
@@ -742,6 +903,11 @@ async function loadServiceMeta(): Promise<void> {
 }
 
 function handleGlobalKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && calendarModalOpen.value) {
+    event.preventDefault();
+    closeCalendarModal(true);
+    return;
+  }
   const target = event.target as HTMLElement | null;
   const tagName = target?.tagName;
   const isTyping =
@@ -755,6 +921,16 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
   if (event.key === '/') {
     event.preventDefault();
     focusQuickSearch();
+    return;
+  }
+  if (event.key === 'c' || event.key === 'C') {
+    if (activeView.value !== 'quiz') {
+      event.preventDefault();
+      toggleCalendarModal();
+      return;
+    }
+  }
+  if (calendarModalOpen.value) {
     return;
   }
   if (activeView.value === 'explore') {
@@ -781,11 +957,18 @@ onMounted(() => {
   }
 
   today.startClock();
+  void nextTick(() => syncPrimaryNavGlider(false));
+  if (typeof ResizeObserver === 'function' && primaryNavRef.value) {
+    navResizeObserver = new ResizeObserver(() => syncPrimaryNavGlider(false));
+    navResizeObserver.observe(primaryNavRef.value);
+  }
   window.addEventListener('popstate', handlePopState);
   window.addEventListener('keydown', handleGlobalKeydown);
 });
 
 onUnmounted(() => {
+  navResizeObserver?.disconnect();
+  navResizeObserver = null;
   window.removeEventListener('popstate', handlePopState);
   window.removeEventListener('keydown', handleGlobalKeydown);
 });

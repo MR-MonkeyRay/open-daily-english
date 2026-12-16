@@ -715,7 +715,7 @@ import {
   formatUpdatedYmdHm,
 } from '../composables/format';
 import {useI18n, type MessageKey} from '../composables/i18n';
-import {scrollToElementById} from '../composables/motion';
+import {playWAAPI, scrollToElementById} from '../composables/motion';
 import {STATS_RANGE_LABEL_KEYS, useStats} from '../composables/stats';
 import {
   computeSparklineGeometry,
@@ -1243,6 +1243,20 @@ async function switchRange(next: StatsRange, emitInitial: boolean): Promise<void
   await stats.setRange(next);
   if (stats.failedRange.value === next && stats.range.value !== next) {
     emit('range-change', stats.range.value);
+  } else if (usageZoneRef.value) {
+    const kpiNodes = usageZoneRef.value.querySelectorAll<HTMLElement>(
+      '.stats-kpi-card.is-dynamic .stats-kpi-value',
+    );
+    kpiNodes.forEach((node, idx) => {
+      playWAAPI(
+        node,
+        [
+          {transform: 'translate3d(0, 6px, 0)', opacity: 0.45},
+          {transform: 'translate3d(0, 0, 0)', opacity: 1},
+        ],
+        {duration: 210 + idx * 25, easing: 'cubic-bezier(0.23, 1, 0.32, 1)'},
+      );
+    });
   }
 }
 

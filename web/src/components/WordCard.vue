@@ -1,20 +1,42 @@
 <template>
   <article class="word-card">
     <header class="word-header">
-      <div class="word-headline-row">
-        <h2 class="headword">{{ word.word }}</h2>
-        <span
-          v-if="word.cefr"
-          class="meta-badge"
-          :class="isInferredCefr ? 'meta-badge-cefr-inferred' : 'meta-badge-cefr'"
-          :data-cefr="word.cefr"
-          :title="cefrTitle"
-        >
-          CEFR {{ word.cefr }}<template v-if="isInferredCefr">{{ t('word.cefrInferredSuffix') }}</template>
-          <span v-if="isInferredCefr" class="sr-only">
-            {{ cefrTitle }}
+      <div class="word-header-top">
+        <div class="word-headline-row">
+          <h2 class="headword">{{ word.word }}</h2>
+          <span
+            v-if="word.cefr"
+            class="meta-badge"
+            :class="isInferredCefr ? 'meta-badge-cefr-inferred' : 'meta-badge-cefr'"
+            :data-cefr="word.cefr"
+            :title="cefrTitle"
+          >
+            CEFR {{ word.cefr }}<template v-if="isInferredCefr">{{ t('word.cefrInferredSuffix') }}</template>
+            <span v-if="isInferredCefr" class="sr-only">
+              {{ cefrTitle }}
+            </span>
           </span>
-        </span>
+          <HelpTip
+            v-if="cefrTitle"
+            :label="t('word.provenanceAria')"
+            :text="cefrTitle"
+          />
+        </div>
+
+        <div v-if="showActions" class="word-card-actions">
+          <QueueToggleButton :word="word" :dataset-version="datasetVersion" />
+          <button
+            v-if="showQuizCta"
+            type="button"
+            class="btn btn-primary btn-sm word-quiz-btn"
+            @click="emit('quiz')"
+          >
+            <span class="cta-icon-play" aria-hidden="true">
+              <AppIcon name="play" :size="12" />
+            </span>
+            <span>{{ t('word.startQuiz') }}</span>
+          </button>
+        </div>
       </div>
 
       <div v-if="word.ipa?.uk || word.ipa?.us" class="ipa-row">
@@ -28,7 +50,8 @@
         >
           <span class="ipa-region">UK</span>
           <span class="ipa-phonetic">{{ word.ipa.uk }}</span>
-          <AppIcon name="volume" :size="14" />
+          <span class="wave-bars" aria-hidden="true"><i /><i /><i /><i /></span>
+          <AppIcon name="volume" :size="13" />
         </button>
         <button
           v-if="word.ipa?.us"
@@ -40,7 +63,8 @@
         >
           <span class="ipa-region">US</span>
           <span class="ipa-phonetic">{{ word.ipa.us }}</span>
-          <AppIcon name="volume" :size="14" />
+          <span class="wave-bars" aria-hidden="true"><i /><i /><i /><i /></span>
+          <AppIcon name="volume" :size="13" />
         </button>
       </div>
 
@@ -108,6 +132,8 @@ import {useI18n, type MessageKey} from '../composables/i18n';
 import {useSpeech} from '../composables/speech';
 import type {CefrSource, ExampleSentence, LexicalWord} from '../types';
 import AppIcon from './AppIcon.vue';
+import HelpTip from './HelpTip.vue';
+import QueueToggleButton from './QueueToggleButton.vue';
 
 const CEFR_SOURCE_KEYS: Record<CefrSource, MessageKey> = {
   cefrj: 'word.cefrSource.cefrj',
@@ -127,8 +153,22 @@ const EXCHANGE_KEYS: Record<string, MessageKey> = {
   '0': 'word.exchange.0',
 };
 
-const props = defineProps<{
-  word: LexicalWord;
+const props = withDefaults(
+  defineProps<{
+    word: LexicalWord;
+    showActions?: boolean;
+    showQuizCta?: boolean;
+    datasetVersion?: number | null;
+  }>(),
+  {
+    showActions: true,
+    showQuizCta: false,
+    datasetVersion: null,
+  },
+);
+
+const emit = defineEmits<{
+  quiz: [];
 }>();
 
 const {t} = useI18n();

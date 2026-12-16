@@ -3,7 +3,42 @@
     class="reading-stage"
     :aria-label="t('explore.stageAria')"
   >
-    <div class="explorer-toolbar">
+    <div class="explore-mode-bar">
+      <div
+        ref="modeTrackRef"
+        class="seg-track explore-mode-seg"
+        role="tablist"
+        :aria-label="t('explore.modeAria')"
+      >
+        <span ref="modeGliderRef" class="fx-glider" aria-hidden="true" />
+        <button
+          ref="lookupModeBtnRef"
+          type="button"
+          role="tab"
+          class="seg-btn"
+          :class="{'is-active': exploreMode === 'lookup'}"
+          :aria-selected="exploreMode === 'lookup'"
+          @click="setExploreMode('lookup')"
+        >
+          <AppIcon name="search" :size="13" />
+          <span>{{ t('explore.modeLookup') }}</span>
+        </button>
+        <button
+          ref="flashModeBtnRef"
+          type="button"
+          role="tab"
+          class="seg-btn"
+          :class="{'is-active': exploreMode === 'flashcard'}"
+          :aria-selected="exploreMode === 'flashcard'"
+          @click="setExploreMode('flashcard')"
+        >
+          <AppIcon name="layers" :size="13" />
+          <span>{{ t('explore.modeFlashcard') }}</span>
+        </button>
+      </div>
+    </div>
+
+    <div v-show="exploreMode === 'lookup'" class="explorer-toolbar">
       <form class="search-form" @submit.prevent="explore.lookupExactWord">
         <div ref="searchBoxRef" class="search-field">
           <AppIcon name="search" :size="16" class="search-leading-icon" />
@@ -83,7 +118,6 @@
             </div>
           </Transition>
         </div>
-        <!-- Stays enabled while a lookup runs: a new submit supersedes it. -->
         <button
           type="submit"
           class="btn btn-secondary"
@@ -115,7 +149,7 @@
         class="cefr-pill"
         :class="{'is-active': explore.filters.cefr === ''}"
         :aria-pressed="explore.filters.cefr === ''"
-        @click="explore.selectQuickCefr('')"
+        @click="onSelectQuickCefr('')"
       >
         {{ t('explore.cefrAll') }}
       </button>
@@ -127,7 +161,7 @@
         :class="{'is-active': explore.filters.cefr === lvl}"
         :data-cefr="lvl"
         :aria-pressed="explore.filters.cefr === lvl"
-        @click="explore.selectQuickCefr(explore.filters.cefr === lvl ? '' : lvl)"
+        @click="onSelectQuickCefr(explore.filters.cefr === lvl ? '' : lvl)"
       >
         <span class="cefr-dot" aria-hidden="true" />
         <span>{{ lvl }}</span>
@@ -212,8 +246,14 @@
         </div>
 
         <div v-if="explore.activeFilterCount.value > 0" class="filter-drawer-footer">
-          <button type="button" class="btn-link" @click="explore.resetAllFilters">
-            {{ t('explore.resetFilters') }}
+          <button
+            ref="resetFilterBtnRef"
+            type="button"
+            class="btn-link filter-reset-btn"
+            @click="onResetAllFilters"
+          >
+            <AppIcon name="rotate-ccw" :size="13" />
+            <span>{{ t('explore.resetFilters') }}</span>
           </button>
         </div>
       </div>
@@ -255,12 +295,118 @@
 
     <div class="editorial-spread">
       <div class="spread-primary">
-        <Transition :name="explore.randomTransitionName.value" mode="out-in">
+        <!-- Mode B: True Two-Sided 3D Physical Flashcard Deck -->
+        <template v-if="exploreMode === 'flashcard' && explore.displayedRandomWord.value">
+          <div class="flashcard-deck-wrap">
+            <span class="flashcard-stack-back layer-2" aria-hidden="true" />
+            <span class="flashcard-stack-back layer-1" aria-hidden="true" />
+            <Transition :name="explore.randomTransitionName.value" mode="out-in">
+              <div
+                :key="`fc-${explore.displayedRandomWord.value.id}-${explore.displayedRandomWord.value.word}`"
+                class="flashcard-3d-scene"
+              >
+                <div
+                  class="flashcard-3d-body"
+                  :class="{'is-flipped': isFlashcardFlipped}"
+                  role="button"
+                  tabindex="0"
+                  :aria-pressed="isFlashcardFlipped"
+                  :aria-label="explore.displayedRandomWord.value.word"
+                  @click="toggleFlashcardFlip"
+                  @keydown.space.prevent="toggleFlashcardFlip"
+                  @keydown.enter.prevent="toggleFlashcardFlip"
+                >
+                  <!-- Front Face: Headword + CEFR + Acoustic IPA -->
+                  <div class="flashcard-face flashcard-face-front">
+                    <span
+                      v-if="explore.displayedRandomWord.value.cefr"
+                      class="meta-badge meta-badge-cefr"
+                      :data-cefr="explore.displayedRandomWord.value.cefr"
+                    >
+                      CEFR {{ explore.displayedRandomWord.value.cefr }}
+                    </span>
+                    <h2 class="flashcard-headword">{{ explore.displayedRandomWord.value.word }}</h2>
+                    <div
+                      v-if="explore.displayedRandomWord.value.ipa?.uk || explore.displayedRandomWord.value.ipa?.us"
+                      class="ipa-row"
+                      @click.stop
+                    >
+                      <button
+                        v-if="explore.displayedRandomWord.value.ipa?.uk"
+                        type="button"
+                        class="ipa-btn"
+                        :class="{'is-speaking': speakingAccent === 'en-GB'}"
+                        :aria-label="t('word.pronounceUkAria', {word: explore.displayedRandomWord.value.word})"
+                        @click.stop="speakWord(explore.displayedRandomWord.value.word, 'en-GB')"
+                      >
+                        <span class="ipa-region">UK</span>
+                        <span class="ipa-phonetic">{{ explore.displayedRandomWord.value.ipa.uk }}</span>
+                        <span class="wave-bars" aria-hidden="true"><i /><i /><i /><i /></span>
+                      </button>
+                      <button
+                        v-if="explore.displayedRandomWord.value.ipa?.us"
+                        type="button"
+                        class="ipa-btn"
+                        :class="{'is-speaking': speakingAccent === 'en-US'}"
+                        :aria-label="t('word.pronounceUsAria', {word: explore.displayedRandomWord.value.word})"
+                        @click.stop="speakWord(explore.displayedRandomWord.value.word, 'en-US')"
+                      >
+                        <span class="ipa-region">US</span>
+                        <span class="ipa-phonetic">{{ explore.displayedRandomWord.value.ipa.us }}</span>
+                        <span class="wave-bars" aria-hidden="true"><i /><i /><i /><i /></span>
+                      </button>
+                    </div>
+                    <span class="flashcard-hint-pill">{{ t('explore.flipHint') }}</span>
+                  </div>
+
+                  <!-- Back Face: Bilingual Senses + Example + Queue Bookmark -->
+                  <div class="flashcard-face flashcard-face-back">
+                    <div class="word-header-top" @click.stop>
+                      <h3 class="headword">{{ explore.displayedRandomWord.value.word }}</h3>
+                      <QueueToggleButton
+                        :word="explore.displayedRandomWord.value"
+                        :dataset-version="datasetVersion"
+                      />
+                    </div>
+                    <ol v-if="explore.displayedRandomWord.value.senses?.length" class="sense-list">
+                      <li
+                        v-for="(sense, idx) in explore.displayedRandomWord.value.senses.slice(0, 3)"
+                        :key="idx"
+                        class="sense-item"
+                      >
+                        <span class="sense-pos">{{ sense.pos }}</span>
+                        <div class="sense-body">
+                          <p v-if="sense.zh" class="sense-zh">{{ sense.zh }}</p>
+                          <p v-if="sense.en" class="sense-en">{{ sense.en }}</p>
+                        </div>
+                      </li>
+                    </ol>
+                    <p
+                      v-if="explore.displayedRandomWord.value.examples?.[0]"
+                      class="example-en"
+                    >
+                      {{ explore.displayedRandomWord.value.examples[0].en }}
+                    </p>
+                    <span class="flashcard-hint-pill">{{ t('explore.flipBackHint') }}</span>
+                  </div>
+                </div>
+              </div>
+            </Transition>
+          </div>
+        </template>
+
+        <!-- Mode A: Lookup & Full WordCard View -->
+        <Transition v-else :name="explore.randomTransitionName.value" mode="out-in">
           <div
             v-if="explore.displayedRandomWord.value"
             :key="`${explore.displayedRandomWord.value.id}-${explore.displayedRandomWord.value.word}`"
           >
-            <WordCard :word="explore.displayedRandomWord.value" />
+            <WordCard
+              :word="explore.displayedRandomWord.value"
+              :dataset-version="datasetVersion"
+              :show-quiz-cta="true"
+              @quiz="emit('start-quiz')"
+            />
           </div>
           <WordCardSkeleton
             v-else-if="explore.prefetch.isLoading.value || explore.isLookingUp.value"
@@ -299,7 +445,7 @@
               v-if="explore.activeFilterCount.value > 0"
               type="button"
               class="btn btn-primary"
-              @click="explore.resetAllFilters"
+              @click="onResetAllFilters"
             >
               {{ t('explore.resetFilters') }}
             </button>
@@ -312,22 +458,25 @@
             class="btn btn-secondary deck-btn"
             :disabled="!explore.canGoBackRandom.value"
             :title="t('explore.prevWordTitle')"
-            @click="explore.showPreviousRandomWord"
+            @click="onPrevRandomWord"
           >
             <AppIcon name="arrow-left" :size="15" />
             <span>{{ t('explore.prevWord') }}</span>
             <kbd class="deck-kbd" aria-hidden="true">←</kbd>
           </button>
           <button
+            ref="nextDeckBtnRef"
             type="button"
-            class="btn btn-primary deck-btn"
+            class="btn btn-primary deck-btn deck-next-btn"
             :disabled="!explore.canGoNextRandom.value"
             :title="t('explore.nextWordTitle')"
-            @click="explore.showNextRandomWord"
+            @click="onNextRandomWord"
           >
             <span>{{ t('explore.nextWord') }}</span>
             <kbd class="deck-kbd deck-kbd-inverse" aria-hidden="true">→</kbd>
-            <AppIcon name="arrow-right" :size="15" />
+            <span class="cta-icon-arrow" aria-hidden="true">
+              <AppIcon name="arrow-right" :size="15" />
+            </span>
           </button>
         </div>
       </div>
@@ -341,10 +490,11 @@
           >
             <template #actions>
               <button
+                ref="refreshQuoteBtnRef"
                 type="button"
                 class="btn btn-ghost btn-sm quote-refresh-btn"
                 :disabled="explore.isLoadingQuote.value"
-                @click="explore.loadRandomQuote"
+                @click="onRefreshQuote"
               >
                 <AppIcon
                   name="refresh"
@@ -366,19 +516,91 @@ import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
 import {examTagCodeSuffix, examTagLabel} from '../composables/exam_tags';
 import {CEFR_LEVELS, type ExploreDeckController} from '../composables/explore_deck';
 import {useI18n} from '../composables/i18n';
+import {pulseVerbIcon, syncGliderTrack} from '../composables/motion';
+import {useSpeech} from '../composables/speech';
 import type {LexicalWord, RandomFilterOptions, TagStat} from '../types';
 import AppIcon from './AppIcon.vue';
+import QueueToggleButton from './QueueToggleButton.vue';
 import QuoteBox from './QuoteBox.vue';
 import WordCard from './WordCard.vue';
 import WordCardSkeleton from './WordCardSkeleton.vue';
 
-const props = defineProps<{
-  explore: ExploreDeckController;
-  availableTags: readonly TagStat[];
+const props = withDefaults(
+  defineProps<{
+    explore: ExploreDeckController;
+    availableTags: readonly TagStat[];
+    datasetVersion?: number | null;
+  }>(),
+  {
+    datasetVersion: null,
+  },
+);
+
+const emit = defineEmits<{
+  'start-quiz': [];
 }>();
 
 const i18n = useI18n();
 const {t} = i18n;
+const {speakingAccent, speak: speakWord} = useSpeech();
+
+const exploreMode = ref<'lookup' | 'flashcard'>('lookup');
+const isFlashcardFlipped = ref<boolean>(false);
+
+const modeTrackRef = ref<HTMLElement | null>(null);
+const modeGliderRef = ref<HTMLElement | null>(null);
+const lookupModeBtnRef = ref<HTMLButtonElement | null>(null);
+const flashModeBtnRef = ref<HTMLButtonElement | null>(null);
+const nextDeckBtnRef = ref<HTMLButtonElement | null>(null);
+const refreshQuoteBtnRef = ref<HTMLButtonElement | null>(null);
+const resetFilterBtnRef = ref<HTMLButtonElement | null>(null);
+
+function syncExploreModeGlider(animate = true): void {
+  const activeBtn =
+    exploreMode.value === 'lookup' ? lookupModeBtnRef.value : flashModeBtnRef.value;
+  syncGliderTrack(modeTrackRef.value, modeGliderRef.value, activeBtn, 'x', {animate});
+}
+
+function setExploreMode(nextMode: 'lookup' | 'flashcard'): void {
+  if (exploreMode.value === nextMode) {
+    return;
+  }
+  exploreMode.value = nextMode;
+  isFlashcardFlipped.value = false;
+  void nextTick(() => syncExploreModeGlider(true));
+}
+
+function toggleFlashcardFlip(): void {
+  isFlashcardFlipped.value = !isFlashcardFlipped.value;
+}
+
+function onSelectQuickCefr(level: string): void {
+  isFlashcardFlipped.value = false;
+  props.explore.selectQuickCefr(level);
+}
+
+function onPrevRandomWord(): void {
+  isFlashcardFlipped.value = false;
+  props.explore.showPreviousRandomWord();
+}
+
+function onNextRandomWord(): void {
+  isFlashcardFlipped.value = false;
+  pulseVerbIcon(nextDeckBtnRef.value, 'riffle');
+  void props.explore.showNextRandomWord();
+}
+
+function onRefreshQuote(): void {
+  pulseVerbIcon(refreshQuoteBtnRef.value, 'spin-cw');
+  void props.explore.loadRandomQuote();
+}
+
+function onResetAllFilters(): void {
+  isFlashcardFlipped.value = false;
+  pulseVerbIcon(resetFilterBtnRef.value, 'spin-ccw');
+  props.explore.resetAllFilters();
+}
+
 const codeSuffix = computed(() => examTagCodeSuffix(props.availableTags.map(({name}) => name)));
 
 function tagLabel(tag: string): string {
@@ -503,6 +725,15 @@ function onLookupKeydown(event: KeyboardEvent): void {
 }
 
 function focusSearchInput(): void {
+  if (exploreMode.value !== 'lookup') {
+    exploreMode.value = 'lookup';
+    void nextTick(() => {
+      syncExploreModeGlider(false);
+      lookupInputRef.value?.focus();
+      lookupInputRef.value?.select();
+    });
+    return;
+  }
   lookupInputRef.value?.focus();
   lookupInputRef.value?.select();
 }
@@ -515,6 +746,20 @@ watch(
     }
   },
   {flush: 'post'},
+);
+
+watch(
+  () => props.explore.displayedRandomWord.value?.id,
+  () => {
+    isFlashcardFlipped.value = false;
+  },
+);
+
+watch(
+  () => i18n.locale.value,
+  () => {
+    void nextTick(() => syncExploreModeGlider(false));
+  },
 );
 
 function handleOutsidePointerDown(event: PointerEvent): void {
@@ -531,6 +776,7 @@ function handleOutsidePointerDown(event: PointerEvent): void {
 
 onMounted(() => {
   document.addEventListener('pointerdown', handleOutsidePointerDown);
+  void nextTick(() => syncExploreModeGlider(false));
 });
 
 onUnmounted(() => {

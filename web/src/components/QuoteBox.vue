@@ -11,8 +11,24 @@
         <div class="quote-meta-row">
           <span class="quote-author">— {{ quote.author }}</span>
           <span class="quote-source" :title="fullAttribution">{{ quote.source }}</span>
+          <HelpTip
+            v-if="fullAttribution"
+            :label="t('quote.provenanceAria')"
+            :text="fullAttribution"
+            align="end"
+          />
         </div>
-        <div v-if="$slots.actions" class="quote-actions">
+        <div class="quote-actions">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm quote-speak-btn"
+            :class="{'is-speaking': speakingAccent !== null}"
+            :aria-label="t('quote.listenAria')"
+            @click="speakQuote(normalizedEn, 'en-US')"
+          >
+            <span class="wave-bars" aria-hidden="true"><i /><i /><i /><i /></span>
+            <span>{{ t('quote.listen') }}</span>
+          </button>
           <slot name="actions" />
         </div>
       </figcaption>
@@ -22,11 +38,17 @@
 
 <script setup lang="ts">
 import {computed} from 'vue';
+import {useI18n} from '../composables/i18n';
+import {useSpeech} from '../composables/speech';
 import type {BilingualQuote} from '../types';
+import HelpTip from './HelpTip.vue';
 
 const props = defineProps<{
   quote: BilingualQuote;
 }>();
+
+const {t} = useI18n();
+const {speakingAccent, speak: speakQuote} = useSpeech();
 
 const OUTER_QUOTE_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ['"', '"'],
