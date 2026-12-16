@@ -1,12 +1,17 @@
 /**
- * @fileoverview Unit tests for shared reduced-motion and scroll helpers (`motion.ts`).
+ * @fileoverview Unit tests for shared reduced-motion, scroll, WAAPI, FLIP glider,
+ * verb kinetics, and rAF number-roll helpers (`motion.ts`).
  */
 
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
+  animateNumberRoll,
+  playWAAPI,
   prefersReducedMotion,
+  pulseVerbIcon,
   scrollElementIntoView,
   scrollToElementById,
+  syncGliderTrack,
 } from './motion';
 
 describe('motion composable', () => {
@@ -62,8 +67,82 @@ describe('motion composable', () => {
     scrollToElementById('target-section');
     expect(spy).toHaveBeenCalledWith({behavior: 'auto', block: 'start'});
 
-    // Safely ignores null/missing targets.
     expect(() => scrollElementIntoView(null)).not.toThrow();
     expect(() => scrollToElementById('missing-section')).not.toThrow();
+  });
+
+  it('cancels superseded WAAPI animations on the same element and skips under reduced motion', () => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => ({matches: false})),
+    });
+    const el = document.createElement('button');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    el.appendChild(svg);
+
+    const cancelFirst = vi.fn();
+    const cancelSecond = vi.fn();
+    let callCount = 0;
+    Object.defineProperty(svg, 'animate', {
+      configurable: true,
+      value: vi.fn(() => {
+        callCount += 1;
+        return {
+          cancel: callCount === 1 ? cancelFirst : cancelSecond,
+          onfinish: null,
+          oncancel: null,
+        } as unknown as Animation;
+      }),
+    });
+
+    pulseVerbIcon(el, 'spin-cw');
+    expect(callCount).toBe(1);
+    expect(cancelFirst).not.toHaveBeenCalled();
+
+    pulseVerbIcon(el, 'riffle');
+    expect(cancelFirst).toHaveBeenCalledTimes(1);
+    expect(callCount).toBe(2);
+
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((q: string) => ({matches: q === '(prefers-reduced-motion: reduce)'})),
+    });
+    expect(playWAAPI(svg, [{opacity: 0}, {opacity: 1}], {duration: 150})).toBeNull();
+    expect(cancelSecond).toHaveBeenCalledTimes(1);
+  });
+
+  it('positions horizontal and vertical FLIP gliders and jumps counter rolls under reduced motion', () => {
+    const track = document.createElement('div');
+    const glider = document.createElement('span');
+    const item = document.createElement('button');
+    Object.defineProperty(item, 'offsetLeft', {configurable: true, value: 84});
+    Object.defineProperty(item, 'offsetWidth', {configurable: true, value: 72});
+    Object.defineProperty(item, 'offsetTop', {configurable: true, value: 36});
+    Object.defineProperty(item, 'offsetHeight', {configurable: true, value: 32});
+
+    syncGliderTrack(track, glider, item, 'x');
+    expect(track.dataset.gliderReady).toBe('1');
+    expect(glider.style.width).toBe('72px');
+    expect(glider.style.transform).toMatch(/^translate3d\(84px,\s*0(?:px)?,\s*0(?:px)?\)$/);
+    expect(glider.style.opacity).toBe('1');
+
+    syncGliderTrack(track, glider, item, 'y');
+    expect(glider.style.height).toBe('32px');
+    expect(glider.style.transform).toMatch(/^translate3d\(0(?:px)?,\s*36px,\s*0(?:px)?\)$/);
+
+    syncGliderTrack(track, glider, null, 'x');
+    expect(glider.style.opacity).toBe('0');
+
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((q: string) => ({matches: q === '(prefers-reduced-motion: reduce)'})),
+    });
+    const values: number[] = [];
+    const cancel = animateNumberRoll(0, 1240, (val) => values.push(val), 400);
+    expect(values).toEqual([1240]);
+    expect(() => cancel()).not.toThrow();
   });
 });

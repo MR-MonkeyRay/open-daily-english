@@ -1504,3 +1504,42 @@
   line-clamp: 2;
   overflow: hidden;
 }
+
+/* --- v0.2.3 Zero-CLS Mechanical Keycap Detent, Emerald Shockwave & Wrong Shake --- */
+.quiz-option-btn {
+  position: relative;
+  transition:
+    transform 150ms var(--ease-out-quint),
+    box-shadow 150ms var(--ease-out-quint),
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.quiz-option-btn:active:not(:disabled) {
+  transform: translate3d(0, 1px, 0) scale(0.985);
+  transition-duration: 70ms;
+}
+
+.quiz-option-card.is-correct {
+  animation: ode-quiz-emerald-pulse 420ms var(--ease-out-quint);
+}
+
+.quiz-option-card.is-wrong {
+  animation: ode-quiz-wrong-shake 260ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+@keyframes ode-quiz-emerald-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.36);
+  }
+  100% {
+    box-shadow: 0 0 0 9px rgba(16, 185, 129, 0);
+  }
+}
+
+@keyframes ode-quiz-wrong-shake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  22% { transform: translate3d(-5px, 0, 0); }
+  48% { transform: translate3d(4px, 0, 0); }
+  74% { transform: translate3d(-2.5px, 0, 0); }
+}

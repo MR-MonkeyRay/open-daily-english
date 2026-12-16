@@ -23,30 +23,30 @@ describe('chart_theme composable', () => {
   });
 
   it('converts hex and rgb(a) colors with alpha', () => {
-    expect(colorWithAlpha('#1b5e54', 0.25)).toBe('rgba(27, 94, 84, 0.25)');
+    expect(colorWithAlpha('#2563eb', 0.25)).toBe('rgba(37, 99, 235, 0.25)');
     expect(colorWithAlpha('#abc', 0.5)).toBe('rgba(170, 187, 204, 0.5)');
-    expect(colorWithAlpha('rgb(91, 181, 162)', 0.4)).toBe('rgba(91, 181, 162, 0.4)');
-    expect(colorWithAlpha('rgba(91, 181, 162, 0.9)', 0.1)).toBe('rgba(91, 181, 162, 0.1)');
+    expect(colorWithAlpha('rgb(56, 189, 248)', 0.4)).toBe('rgba(56, 189, 248, 0.4)');
+    expect(colorWithAlpha('rgba(56, 189, 248, 0.9)', 0.1)).toBe('rgba(56, 189, 248, 0.1)');
     expect(colorWithAlpha('currentColor', 0.5)).toBe('currentColor');
   });
 
   it('reads CSS variables after nextTick when effectiveTheme changes', async () => {
-    document.documentElement.style.setProperty('--accent-primary', '#1b5e54');
+    document.documentElement.style.setProperty('--accent-primary', '#2563eb');
     const themeRef = ref<EffectiveTheme>('light');
 
     const scope = effectScope();
     const state = scope.run(() => useChartTheme(themeRef))!;
 
     expect(state.tokens.value.isDark).toBe(false);
-    expect(state.tokens.value.accentPrimary).toBe('#1b5e54');
+    expect(state.tokens.value.accentPrimary).toBe('#2563eb');
 
-    document.documentElement.style.setProperty('--accent-primary', '#5bb5a2');
+    document.documentElement.style.setProperty('--accent-primary', '#38bdf8');
     themeRef.value = 'dark';
     await nextTick();
     await nextTick();
 
     expect(state.tokens.value.isDark).toBe(true);
-    expect(state.tokens.value.accentPrimary).toBe('#5bb5a2');
+    expect(state.tokens.value.accentPrimary).toBe('#38bdf8');
 
     scope.stop();
   });
@@ -84,7 +84,7 @@ describe('chart_theme composable', () => {
 
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(state.tokens.value.isDark).toBe(true);
-    expect(state.tokens.value.inkSecondary).toBe('#adb8b3');
+    expect(state.tokens.value.inkSecondary).toBe('#94a3b8');
 
     scope.stop();
   });
@@ -121,7 +121,6 @@ describe('chart_theme composable', () => {
       expect(observeSpies).toHaveLength(1);
       expect(observeSpies[0]).toHaveBeenCalledTimes(1);
 
-      // Mutating html[data-theme] updates all subscribers through the single shared observer.
       document.documentElement.setAttribute('data-theme', 'dark');
       callbacks[0]!([], {} as MutationObserver);
       await nextTick();
@@ -129,7 +128,6 @@ describe('chart_theme composable', () => {
       expect(stateA.tokens.value.isDark).toBe(true);
       expect(stateC.tokens.value.isDark).toBe(true);
 
-      // Stopping individual scopes keeps the shared observer alive until the last subscriber disposes.
       scopeA.stop();
       scopeB.stop();
       expect(disconnectSpies[0]).not.toHaveBeenCalled();
@@ -137,7 +135,6 @@ describe('chart_theme composable', () => {
       scopeC.stop();
       expect(disconnectSpies[0]).toHaveBeenCalledTimes(1);
 
-      // A subsequent caller creates a fresh shared scope.
       const scopeD = effectScope();
       const stateD = scopeD.run(() => useChartTheme())!;
       expect(stateD).not.toBe(stateA);
