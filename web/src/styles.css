@@ -6073,3 +6073,50 @@ button.cal-day-stamp:active {
     border-color: var(--accent-primary);
   }
 }
+
+/* CSS Grid Data-Sizer Width Lock + Pen-Draw Keyframes */
+.grid-width-sizer {
+  grid-area: 1 / 1;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+  visibility: hidden;
+  white-space: nowrap;
+}
+.grid-width-sizer::before {
+  content: attr(data-sizer);
+  display: inline-block;
+  padding-left: 18px;
+}
+.btn-queue-morph .q-layer-active,
+.copy-morph-btn .cm-layer-ok,
+.copy-morph-btn .cm-layer-err {
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale(1);
+  animation: ode-morph-pop 180ms var(--ease-out-quint) both;
+}
+.btn-queue-morph .q-check-path,
+.copy-morph-btn .cm-check-path {
+  stroke-dasharray: 1 2;
+  stroke-dashoffset: 0;
+  animation: ode-pen-draw 235ms var(--ease-out-quint) 20ms both;
+}
+@keyframes ode-morph-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes ode-pen-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}

@@ -7,7 +7,8 @@
     :aria-label="buttonAria"
     @click.stop="toggleQueue"
   >
-    <span class="q-layer q-layer-idle" :aria-hidden="isQueued ? 'true' : undefined">
+    <span class="grid-width-sizer" :data-sizer="activeLabel" aria-hidden="true" />
+    <span v-if="!isQueued" class="q-layer q-layer-idle">
       <svg
         class="q-plus-svg"
         width="13"
@@ -23,7 +24,7 @@
       </svg>
       <span>{{ idleLabel }}</span>
     </span>
-    <span class="q-layer q-layer-active" :aria-hidden="!isQueued ? 'true' : undefined">
+    <span v-else class="q-layer q-layer-active">
       <svg
         class="q-check-svg"
         width="13"
