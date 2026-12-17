@@ -2339,7 +2339,9 @@ html[data-theme='dark'] .filter-count-dot {
 }
 
 .page-container {
+  display: flex;
   flex: 1 0 auto;
+  flex-direction: column;
   width: 100%;
 }
 
@@ -2777,8 +2779,8 @@ html[data-theme='dark'] body {
 }
 
 .docs-layout {
-  gap: 44px;
-  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 22px;
+  grid-template-columns: 244px minmax(0, 1fr);
   margin: 0 auto;
   max-width: 1112px;
   width: 100%;
@@ -2934,6 +2936,8 @@ html[data-theme='dark'] body {
 .footer-inner {
   gap: 12px;
   max-width: 1160px;
+  min-height: 44px;
+  padding: 10px 0;
 }
 
 .footer-sep {
@@ -5746,8 +5750,9 @@ button.cal-day-stamp:active {
 
 /* --- 6. Unified 2-Pane Theme-Harmonized Developer API Workbench --- */
 .api-workbench {
-  align-items: start;
+  align-items: stretch;
   display: grid;
+  flex: 1 1 auto;
   gap: 22px;
   grid-template-columns: 244px minmax(0, 1fr);
   margin: 0 auto;
@@ -5756,6 +5761,7 @@ button.cal-day-stamp:active {
 }
 
 .api-sidebar {
+  align-self: start;
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-radius: 14px;
@@ -5763,9 +5769,13 @@ button.cal-day-stamp:active {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* Exact viewport fit: 61px topbar + 26px main top pad + 22px main bottom pad + 45px footer = 154px */
+  height: calc(100dvh - 154px);
+  min-height: 480px;
   padding: 12px;
   position: sticky;
-  top: 78px;
+  /* Matches 61px sticky topbar + 26px .page-container top padding so scroll never shifts sidebar */
+  top: 87px;
 }
 
 .api-filter-box {
@@ -5797,9 +5807,13 @@ button.cal-day-stamp:active {
 .api-route-track {
   border-left: 0;
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
   position: relative;
+  scrollbar-width: thin;
 }
 
 .fx-rail-glider {
@@ -5929,6 +5943,8 @@ button.cal-day-stamp:active {
 .api-sidebar-foot {
   border-top: 1px solid var(--border-subtle);
   display: flex;
+  flex-shrink: 0;
+  margin-top: auto;
   padding-top: 8px;
 }
 
@@ -5973,11 +5989,43 @@ button.cal-day-stamp:active {
   padding: 1px 5px;
 }
 
+.api-workbench > .docs-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: calc(100dvh - 154px);
+  min-width: 0;
+}
+
 .api-pane {
   display: flex;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+}
+
+.api-pane-endpoint {
+  flex: 1 1 auto;
+}
+
+.api-pane-endpoint .sample-section {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 260px;
+}
+
+.api-pane-endpoint .sample-code-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 216px;
+}
+
+.api-pane-endpoint .code-viewer-sample {
+  flex: 1 1 0px;
+  max-height: none;
+  min-height: 172px;
 }
 
 .api-cmd-card {
@@ -6289,14 +6337,32 @@ button.cal-day-stamp:active {
 
 @media (max-width: 920px) {
   .api-workbench {
+    flex: 0 0 auto;
     grid-template-columns: minmax(0, 1fr);
   }
   .api-sidebar {
+    height: auto;
+    min-height: 0;
     position: static;
   }
+  .api-workbench > .docs-main {
+    min-height: 0;
+  }
+  .api-pane-endpoint .sample-section,
+  .api-pane-endpoint .sample-code-card {
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+  .api-pane-endpoint .code-viewer-sample {
+    flex: 0 0 auto;
+    max-height: 360px;
+    min-height: 0;
+  }
   .api-route-track {
+    flex: 0 0 auto;
     flex-direction: row;
     overflow-x: auto;
+    overflow-y: hidden;
     padding-bottom: 4px;
   }
   .api-cat-heading,

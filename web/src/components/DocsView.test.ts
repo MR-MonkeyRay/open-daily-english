@@ -578,11 +578,19 @@ describe('DocsView.vue', () => {
     ]);
 
     // Clicking a route inside the categorized catalog jumps straight to that endpoint studio
+    // and resets any scrolled window offset cleanly without vertical shift
+    const scrollSpy = vi.fn();
+    Object.defineProperty(window, 'scrollY', {configurable: true, value: 240});
+    Object.defineProperty(window, 'scrollTo', {configurable: true, value: scrollSpy});
+
     await wrapper.find('#catalog [data-catalog-route="ep-stats"]').trigger('click');
     await flushPromises();
+    expect(scrollSpy).toHaveBeenCalledWith({top: 0, behavior: 'instant'});
     expect(wrapper.find('#ep-stats').exists()).toBe(true);
+    expect(wrapper.find('#ep-stats').classes()).toContain('api-pane-endpoint');
     expect(wrapper.find('#ep-stats .api-cat-badge').text()).toBe('Metadata & Stats');
 
+    Object.defineProperty(window, 'scrollY', {configurable: true, value: 0});
     wrapper.unmount();
   });
 });

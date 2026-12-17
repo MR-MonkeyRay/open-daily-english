@@ -90,13 +90,18 @@
 
     <!-- Right Pane: Single-Focus Developer Workbench with 155ms Optical Cross-Fade -->
     <div class="docs-main api-pane">
-      <Transition name="api-optical-fade" mode="out-in">
+      <Transition
+        name="api-optical-fade"
+        mode="out-in"
+        @after-leave="onPaneAfterLeave"
+        @enter="onPaneEnter"
+      >
         <!-- Mode A: Focused Endpoint Studio -->
         <article
           v-if="activeEndpoint"
           :id="activeEndpoint.id"
           :key="activeEndpoint.id"
-          class="api-pane"
+          class="api-pane api-pane-endpoint"
         >
           <!-- Command Bar: Method + Highlighted Path + RPS Quota Pill + Copyable URL -->
           <header class="api-cmd-card">
@@ -1455,10 +1460,32 @@ function syncQuickGlider(animate = true): void {
   syncGliderTrack(quickTrackRef.value, quickGliderRef.value, activeBtn, 'x', {animate});
 }
 
+function resetWindowScrollIfNeeded(): void {
+  if (
+    typeof window !== 'undefined' &&
+    window.scrollY > 0 &&
+    typeof window.scrollTo === 'function'
+  ) {
+    window.scrollTo({top: 0, behavior: 'instant'});
+  }
+}
+
+function onPaneAfterLeave(): void {
+  resetWindowScrollIfNeeded();
+}
+
+function onPaneEnter(): void {
+  void nextTick(() => {
+    syncIdeLangGlider(false);
+    syncQuickGlider(false);
+  });
+}
+
 function selectPane(paneId: string): void {
   if (activePane.value === paneId) {
     return;
   }
+  resetWindowScrollIfNeeded();
   activePane.value = paneId;
   void nextTick(() => {
     syncRouteRailGlider(true);
