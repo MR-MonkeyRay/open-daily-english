@@ -109,6 +109,7 @@ html[data-theme='dark'] {
 
 html {
   overflow-x: clip;
+  scrollbar-gutter: stable;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   scroll-behavior: smooth;
@@ -2783,33 +2784,31 @@ html[data-theme='dark'] body {
   width: 100%;
 }
 
-/* View transition */
+/* View transition — pure optical cross-fade prevents sticky-sidebar jumps and layout tremor */
 .view-fade-enter-active {
-  transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
-  will-change: opacity, transform;
+  transition: opacity 155ms var(--ease-out);
+  will-change: opacity;
 }
 
 .view-fade-leave-active {
-  transition: opacity 110ms var(--ease-in), transform 110ms var(--ease-in);
-  will-change: opacity, transform;
+  transition: opacity 95ms ease-out;
+  will-change: opacity;
 }
 
-.view-fade-enter-from {
-  opacity: 0;
-  transform: translateY(5px);
-}
-
+.view-fade-enter-from,
 .view-fade-leave-to {
   opacity: 0;
-  transform: translateY(-3px);
 }
 
-/* Blurred top bar and vertically centred navigation */
+/* Blurred top bar isolated on its own compositor layer */
 .topbar {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   backdrop-filter: saturate(140%) blur(14px);
   -webkit-backdrop-filter: saturate(140%) blur(14px);
   background: var(--bg-topbar);
   border-bottom: 1px solid var(--border-hairline);
+  transform: translateZ(0);
 }
 
 .topbar-inner {
@@ -2861,13 +2860,13 @@ html[data-theme='dark'] body {
   color: var(--ink-secondary);
   display: inline-flex;
   font-size: 0.86rem;
-  font-weight: 500;
+  font-weight: 600;
   gap: 6px;
   height: 32px;
   line-height: 1;
   min-width: auto;
   padding: 0 15px;
-  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+  transition: background-color 150ms var(--ease-out), color 155ms var(--ease-out);
   white-space: nowrap;
 }
 
@@ -2875,8 +2874,8 @@ html[data-theme='dark'] body {
   display: none;
 }
 
-.nav-link:hover {
-  background: rgba(37, 99, 235, 0.06);
+.nav-link:not(.nav-link-active):hover {
+  background: var(--code-hover-bg);
   color: var(--ink-primary);
 }
 
@@ -4527,20 +4526,16 @@ button.cal-day:hover .cal-word {
 :root {
   --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-editorial: cubic-bezier(0.16, 1, 0.3, 1);
+  /* Critically damped zero-overshoot deceleration so nav gliders never oscillate or tremble */
   --ease-spring-glider: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring-snappy: cubic-bezier(0.34, 1.48, 0.64, 1);
   --dur-press: 90ms;
   --dur-release: 165ms;
-  --dur-glider: 230ms;
+  --dur-glider: 220ms;
 }
 
 @supports (animation-timing-function: linear(0, 1)) {
   :root {
-    --ease-spring-glider: linear(
-      0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 17.6%,
-      1.017 20.6%, 1.041 22.8%, 1.047 24.5%, 1.036 28.1%,
-      1.007 35.8%, 0.998 42.1%, 1.001 55.6%, 1
-    );
     --ease-spring-snappy: linear(
       0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 17.6%,
       1.017 20.5%, 1.053 23.6%, 1.06 26.8%, 1.045 31.3%, 1.008 41.2%,
@@ -4583,15 +4578,20 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
   background: var(--bg-subtle);
   border: 1px solid var(--border-hairline);
   border-radius: 999px;
+  border-top-color: var(--border-hairline);
   display: inline-flex;
   flex-shrink: 1;
   gap: 2px;
   min-width: 0;
+  order: 0;
   padding: 3px;
   position: relative;
+  width: auto;
 }
 
 .fx-glider {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   background: var(--bg-surface);
   border-radius: 999px;
   bottom: 3px;
@@ -4605,7 +4605,7 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
     transform var(--dur-glider) var(--ease-spring-glider),
     width var(--dur-glider) var(--ease-spring-glider),
     opacity 120ms ease;
-  will-change: transform, width;
+  will-change: transform;
   z-index: 0;
 }
 
@@ -4614,7 +4614,8 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
   transition: none !important;
 }
 
-.primary-nav[data-glider-ready='1'] .nav-link-active {
+.primary-nav[data-glider-ready='1'] .nav-link-active,
+.primary-nav[data-glider-ready='1'] .nav-link-active:hover {
   background: transparent;
   box-shadow: none;
 }
@@ -4695,6 +4696,8 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
   .primary-nav {
     flex: 1 1 auto;
     justify-content: space-between;
+    order: 0;
+    width: auto;
   }
   .primary-nav .nav-link {
     flex: 1 1 0;
