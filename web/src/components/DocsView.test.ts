@@ -509,4 +509,80 @@ describe('DocsView.vue', () => {
     w1.unmount();
     w2.unmount();
   });
+
+  it('groups all 10 endpoints into 4 domain categories in the sidebar and protocol catalog, filters by category, and omits redundant auth/CORS text in the sidebar footer', async () => {
+    const wrapper = mount(DocsView);
+
+    // Sidebar footer omits "免鉴权 · CORS 只读" so OpenAPI 3.1 never wraps across lines
+    const sidebarFoot = wrapper.find('.api-sidebar-foot');
+    expect(sidebarFoot.exists()).toBe(true);
+    expect(sidebarFoot.text()).toContain('OpenAPI 3.1');
+    expect(sidebarFoot.text()).toContain('YAML');
+    expect(sidebarFoot.text()).not.toContain('免鉴权');
+    expect(sidebarFoot.text()).not.toContain('CORS');
+
+    // Sidebar displays 4 domain categories with exact counts (3 + 3 + 2 + 2 = 10)
+    const getCategoryPairs = () =>
+      wrapper.findAll('.api-cat-heading').map((h) => [
+        h.attributes('data-category'),
+        h.find('.api-cat-title').text(),
+        h.find('.api-cat-count').text(),
+      ]);
+
+    expect(getCategoryPairs()).toEqual([
+      ['daily', '每日刊期', '3'],
+      ['practice', '抽样与测验', '3'],
+      ['dictionary', '词典检索', '2'],
+      ['system', '元数据与统计', '2'],
+    ]);
+    expect(wrapper.find('#ep-daily .api-cat-badge').text()).toBe('每日刊期');
+
+    // Filtering by category title narrows sidebar to matching category only
+    const filterInput = wrapper.find('.api-filter-input');
+    await filterInput.setValue('词典检索');
+    await flushPromises();
+    expect(getCategoryPairs()).toEqual([['dictionary', '词典检索', '2']]);
+    expect(
+      wrapper.findAll('.api-route-btn[data-route-id]').map((b) => b.attributes('data-route-id')),
+    ).toEqual(['ep-dictionary-search', 'ep-dictionary']);
+
+    await filterInput.setValue('');
+    await flushPromises();
+    expect(getCategoryPairs()).toHaveLength(4);
+
+    // Switch to English and check Protocol categorized directory (#catalog) + jump navigation
+    setLocale('en');
+    await flushPromises();
+    expect(sidebarFoot.text()).not.toContain('No Auth');
+    expect(sidebarFoot.text()).not.toContain('CORS');
+    expect(getCategoryPairs()).toEqual([
+      ['daily', 'Daily Editions', '3'],
+      ['practice', 'Sampling & Quiz', '3'],
+      ['dictionary', 'Dictionary', '2'],
+      ['system', 'Metadata & Stats', '2'],
+    ]);
+
+    await wrapper.find('#nav-protocol').trigger('click');
+    await flushPromises();
+    // Protocol overview still shows No Auth & CORS Read-Only pills on the right pane
+    expect(wrapper.find('#overview .doc-pills').text()).toContain('No Auth');
+    expect(wrapper.find('#overview .doc-pills').text()).toContain('CORS Read-Only');
+
+    const catalogCards = wrapper.findAll('#catalog .api-catalog-card');
+    expect(catalogCards).toHaveLength(4);
+    expect(catalogCards.map((c) => c.find('.api-catalog-card-title').text())).toEqual([
+      'Daily Editions',
+      'Sampling & Quiz',
+      'Dictionary',
+      'Metadata & Stats',
+    ]);
+
+    // Clicking a route inside the categorized catalog jumps straight to that endpoint studio
+    await wrapper.find('#catalog [data-catalog-route="ep-stats"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('#ep-stats').exists()).toBe(true);
+    expect(wrapper.find('#ep-stats .api-cat-badge').text()).toBe('Metadata & Stats');
+
+    wrapper.unmount();
+  });
 });

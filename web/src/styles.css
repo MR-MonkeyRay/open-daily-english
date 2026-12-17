@@ -5795,6 +5795,7 @@ button.cal-day-stamp:active {
 }
 
 .api-route-track {
+  border-left: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -5802,6 +5803,8 @@ button.cal-day-stamp:active {
 }
 
 .fx-rail-glider {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   background: var(--accent-soft);
   border-radius: 9px;
   box-shadow: inset 3px 0 0 var(--accent-primary);
@@ -5815,7 +5818,45 @@ button.cal-day-stamp:active {
     transform 200ms var(--ease-spring-glider),
     height 200ms var(--ease-spring-glider),
     opacity 120ms ease;
+  will-change: transform;
   z-index: 0;
+}
+
+.api-cat-heading {
+  align-items: center;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+  margin-top: 5px;
+  padding: 8px 9px 3px;
+  white-space: nowrap;
+}
+
+.api-cat-title {
+  color: var(--ink-muted);
+  font-size: 0.71rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.api-cat-count {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1;
+  padding: 2px 6px;
+}
+
+.api-filter-empty {
+  padding: 8px 9px 4px;
 }
 
 .api-route-btn {
@@ -5827,8 +5868,9 @@ button.cal-day-stamp:active {
   color: var(--ink-secondary);
   cursor: pointer;
   display: flex;
+  font-weight: 500;
   gap: 7px;
-  padding: 7px 9px;
+  padding: 6px 9px;
   position: relative;
   text-align: left;
   width: 100%;
@@ -5858,23 +5900,77 @@ button.cal-day-stamp:active {
   font-family: var(--font-mono);
   font-size: 0.65rem;
   font-weight: 700;
+  line-height: 1.25;
+  min-width: 34px;
   padding: 1px 5px;
+  text-align: center;
+}
+
+.api-route-label {
+  flex: 1 1 auto;
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .api-route-path {
+  flex: 1 1 auto;
   font-family: var(--font-mono);
   font-size: 0.76rem;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .api-sidebar-foot {
-  align-items: center;
   border-top: 1px solid var(--border-subtle);
   display: flex;
-  justify-content: space-between;
   padding-top: 8px;
+}
+
+.api-sidebar-foot .toc-spec-link {
+  align-items: center;
+  border-radius: 9px;
+  color: var(--ink-secondary);
+  display: flex;
+  font-size: 0.78rem;
+  font-weight: 500;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 6px 9px;
+  text-decoration: none;
+  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+  white-space: nowrap;
+  width: 100%;
+}
+
+.api-sidebar-foot .toc-spec-link:hover {
+  background: var(--bg-subtle);
+  color: var(--accent-text);
+}
+
+.toc-spec-link-label,
+.toc-spec-link-meta {
+  align-items: center;
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.toc-spec-ext {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 1px 5px;
 }
 
 .api-pane {
@@ -5895,23 +5991,77 @@ button.cal-day-stamp:active {
   padding: 18px 20px;
 }
 
+.api-cmd-card .doc-section-head {
+  align-items: flex-start;
+  gap: 10px 16px;
+}
+
+.api-cmd-card .endpoint-head-main {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.api-cmd-card .endpoint-head-meta {
+  flex-shrink: 0;
+  padding-top: 1px;
+}
+
+.doc-pill,
+.endpoint-param-badge,
+.param-loc-tag,
+.param-req-tag {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.api-cat-badge {
+  align-items: center;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  color: var(--accent-text);
+  display: inline-flex;
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 9px;
+  white-space: nowrap;
+}
+
 .api-cmd-urlbar {
   align-items: center;
   background: var(--bg-canvas);
   border: 1px solid var(--border-hairline);
   border-radius: 10px;
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 10px;
+  flex-wrap: nowrap;
+  gap: 10px;
   justify-content: space-between;
   padding: 8px 10px 8px 12px;
 }
 
 .api-url-mono {
   color: var(--ink-primary);
+  flex: 1 1 auto;
   font-family: var(--font-mono);
   font-size: 0.83rem;
-  overflow-wrap: anywhere;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+
+.api-url-mono::-webkit-scrollbar {
+  display: none;
+}
+
+.api-cmd-urlbar .copy-btn,
+.api-ide-head .btn-code-copy {
+  flex-shrink: 0;
+}
+
+.api-ide-head .btn-code-copy {
+  margin-left: auto;
 }
 
 .api-quota-pill {
@@ -5921,12 +6071,98 @@ button.cal-day-stamp:active {
   border-radius: 999px;
   color: var(--tech-text);
   display: inline-flex;
+  flex-shrink: 0;
   font-family: var(--font-mono);
   font-size: 0.73rem;
   font-weight: 600;
   gap: 5px;
   padding: 2px 9px;
   white-space: nowrap;
+}
+
+/* Categorized API Catalog Bento Grid on Protocol Overview */
+.api-catalog-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.api-catalog-card {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+}
+
+.api-catalog-card-head {
+  align-items: center;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  padding-bottom: 7px;
+}
+
+.api-catalog-card-title {
+  color: var(--ink-primary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.api-catalog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.api-catalog-item {
+  align-items: flex-start;
+  appearance: none;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  color: var(--ink-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  text-align: left;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+  width: 100%;
+}
+
+.api-catalog-item:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.api-catalog-item-route {
+  align-items: center;
+  display: inline-flex;
+  gap: 7px;
+  max-width: 100%;
+}
+
+.api-catalog-path {
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.api-catalog-desc {
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+  line-height: 1.45;
 }
 
 /* Untruncated Parameter Schema Cards */
@@ -6063,9 +6299,35 @@ button.cal-day-stamp:active {
     overflow-x: auto;
     padding-bottom: 4px;
   }
+  .api-cat-heading,
   .fx-rail-glider {
     display: none;
   }
+}
+
+@media (max-width: 720px) {
+  .api-catalog-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 440px) {
+  .api-ide-head {
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+  .api-ide-head .code-tab {
+    font-size: 0.74rem;
+    padding: 0 8px;
+  }
+  .api-ide-head .btn-code-copy {
+    min-width: 60px;
+    padding: 4px 6px;
+  }
+}
+
+@media (max-width: 920px) {
   .api-route-btn {
     border: 1px solid var(--border-hairline);
     flex-shrink: 0;

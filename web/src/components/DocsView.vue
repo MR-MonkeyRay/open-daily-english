@@ -36,34 +36,39 @@
           @click="selectPane('protocol')"
         >
           <ShieldCheck class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
-          <span class="api-route-path">{{ t('docs.navProtocol') }}</span>
+          <span class="api-route-label">{{ t('docs.navProtocol') }}</span>
         </button>
 
-        <p class="toc-heading">{{ t('docs.navEndpointsGroup') }}</p>
+        <template v-for="group in filteredEndpointGroups" :key="group.id">
+          <div class="api-cat-heading" :data-category="group.id">
+            <span class="api-cat-title">{{ t(group.labelKey) }}</span>
+            <span class="api-cat-count tabular-nums">{{ group.endpoints.length }}</span>
+          </div>
 
-        <button
-          v-for="ep in filteredEndpoints"
-          :id="`nav-${ep.id}`"
-          :key="ep.id"
-          :ref="(el) => setRouteBtnRef(ep.id, el)"
-          type="button"
-          class="api-route-btn"
-          :class="{'is-active': activePane === ep.id}"
-          :data-route-id="ep.id"
-          :aria-current="activePane === ep.id ? 'page' : undefined"
-          @click="selectPane(ep.id)"
-        >
-          <span class="api-route-method">GET</span>
-          <span class="api-route-path">{{ shortRoutePath(ep.path) }}</span>
-        </button>
+          <button
+            v-for="ep in group.endpoints"
+            :id="`nav-${ep.id}`"
+            :key="ep.id"
+            :ref="(el) => setRouteBtnRef(ep.id, el)"
+            type="button"
+            class="api-route-btn"
+            :class="{'is-active': activePane === ep.id}"
+            :data-route-id="ep.id"
+            :data-route-category="ep.category"
+            :aria-current="activePane === ep.id ? 'page' : undefined"
+            @click="selectPane(ep.id)"
+          >
+            <span class="api-route-method">GET</span>
+            <span class="api-route-path">{{ shortRoutePath(ep.path) }}</span>
+          </button>
+        </template>
 
-        <p v-if="filteredEndpoints.length === 0" class="endpoint-note">
+        <p v-if="filteredEndpoints.length === 0" class="endpoint-note api-filter-empty">
           {{ t('docs.filterEmpty') }}
         </p>
       </nav>
 
       <div class="api-sidebar-foot">
-        <span class="endpoint-toggle-hint">{{ t('docs.pill.noAuth') }} · {{ t('docs.pill.cors') }}</span>
         <a
           class="toc-spec-link"
           href="/openapi.yaml"
@@ -71,9 +76,14 @@
           rel="noopener noreferrer"
           :title="t('docs.openapiLink')"
         >
-          <AppIcon name="file-code" :size="13" />
-          <span>OpenAPI 3.1</span>
-          <ExternalLink class="app-icon" :size="11" :stroke-width="1.85" aria-hidden="true" />
+          <span class="toc-spec-link-label">
+            <AppIcon name="file-code" :size="13" />
+            <span>OpenAPI 3.1</span>
+          </span>
+          <span class="toc-spec-link-meta">
+            <span class="toc-spec-ext">YAML</span>
+            <ExternalLink class="app-icon" :size="11" :stroke-width="1.85" aria-hidden="true" />
+          </span>
         </a>
       </div>
     </aside>
@@ -101,6 +111,7 @@
                 <p class="endpoint-summary">{{ t(activeEndpoint.summaryKey) }}</p>
               </div>
               <div class="endpoint-head-meta">
+                <span class="api-cat-badge">{{ getCategoryLabel(activeEndpoint.category) }}</span>
                 <span class="api-quota-pill tabular-nums">
                   <AppIcon name="clock" :size="12" />
                   <span>{{ endpointQuotaText(activeEndpoint) }}</span>
@@ -411,6 +422,46 @@
             </div>
           </section>
 
+          <!-- Categorized API Directory -->
+          <section id="catalog" class="api-cmd-card" aria-labelledby="doc-catalog-title">
+            <div class="doc-section-head">
+              <div>
+                <h2 id="doc-catalog-title" class="doc-section-title">{{ t('docs.catalog.title') }}</h2>
+                <p class="doc-lead">{{ t('docs.catalog.lead') }}</p>
+              </div>
+            </div>
+
+            <div class="api-catalog-grid">
+              <div
+                v-for="group in allEndpointGroups"
+                :key="group.id"
+                class="api-catalog-card"
+                :data-catalog-group="group.id"
+              >
+                <div class="api-catalog-card-head">
+                  <span class="api-catalog-card-title">{{ t(group.labelKey) }}</span>
+                  <span class="api-cat-count tabular-nums">{{ group.endpoints.length }}</span>
+                </div>
+                <div class="api-catalog-list">
+                  <button
+                    v-for="ep in group.endpoints"
+                    :key="ep.id"
+                    type="button"
+                    class="api-catalog-item"
+                    :data-catalog-route="ep.id"
+                    @click="selectPane(ep.id)"
+                  >
+                    <span class="api-catalog-item-route">
+                      <span class="api-route-method">GET</span>
+                      <code class="api-catalog-path">{{ shortRoutePath(ep.path) }}</code>
+                    </span>
+                    <span class="api-catalog-desc">{{ t(ep.summaryKey) }}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <!-- Rate Limiting -->
           <section id="limits" class="api-cmd-card" aria-labelledby="doc-limits-title">
             <div class="doc-section-head">
@@ -566,8 +617,34 @@ type QuickLang = (typeof CODE_LANG_TABS)[number]['id'];
 const SAMPLE_TABS = ['request', 'response'] as const;
 type SampleTab = (typeof SAMPLE_TABS)[number];
 
+type EndpointCategoryId = 'daily' | 'practice' | 'dictionary' | 'system';
+
+interface EndpointCategorySpec {
+  id: EndpointCategoryId;
+  labelKey: MessageKey;
+}
+
+interface EndpointCategoryGroup extends EndpointCategorySpec {
+  endpoints: readonly EndpointSpec[];
+}
+
+const ENDPOINT_CATEGORIES: readonly EndpointCategorySpec[] = [
+  {id: 'daily', labelKey: 'docs.cat.daily'},
+  {id: 'practice', labelKey: 'docs.cat.practice'},
+  {id: 'dictionary', labelKey: 'docs.cat.dictionary'},
+  {id: 'system', labelKey: 'docs.cat.system'},
+];
+
+const CATEGORY_LABEL_MAP: Readonly<Record<EndpointCategoryId, MessageKey>> = {
+  daily: 'docs.cat.daily',
+  practice: 'docs.cat.practice',
+  dictionary: 'docs.cat.dictionary',
+  system: 'docs.cat.system',
+};
+
 interface EndpointSpec {
   id: string;
+  category: EndpointCategoryId;
   path: string;
   sampleUrlPath: string;
   summaryKey: MessageKey;
@@ -626,6 +703,7 @@ const SHARED_SELECT_PARAM: ParamSpec = {
 const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   {
     id: 'ep-daily',
+    category: 'daily',
     path: '/api/v1/daily',
     sampleUrlPath: '/api/v1/daily',
     summaryKey: 'docs.ep.daily',
@@ -683,6 +761,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-history',
+    category: 'daily',
     path: '/api/v1/daily/history',
     sampleUrlPath: '/api/v1/daily/history?days=7',
     summaryKey: 'docs.ep.history',
@@ -720,6 +799,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-calendar',
+    category: 'daily',
     path: '/api/v1/daily/calendar',
     sampleUrlPath: '/api/v1/daily/calendar?month=2026-12',
     summaryKey: 'docs.ep.calendar',
@@ -746,6 +826,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-words-random',
+    category: 'practice',
     path: '/api/v1/words/random',
     sampleUrlPath: '/api/v1/words/random?count=1&cefr=C1,C2&pos=n,adj&tag=ielts&seed=study-01',
     summaryKey: 'docs.ep.randomWords',
@@ -790,6 +871,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-quiz',
+    category: 'practice',
     path: '/api/v1/quiz',
     sampleUrlPath: '/api/v1/quiz?seed=0123456789abcdef0123456789abcdef&diff=3&tag=cet4,cet6&count=3',
     summaryKey: 'docs.ep.quiz',
@@ -937,6 +1019,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-quotes-random',
+    category: 'practice',
     path: '/api/v1/quotes/random',
     sampleUrlPath: '/api/v1/quotes/random?count=1&category=quote',
     summaryKey: 'docs.ep.randomQuotes',
@@ -973,6 +1056,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-dictionary-search',
+    category: 'dictionary',
     path: '/api/v1/dictionary',
     sampleUrlPath: '/api/v1/dictionary?q=ser&limit=5',
     summaryKey: 'docs.ep.dictionarySearch',
@@ -1009,6 +1093,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-dictionary',
+    category: 'dictionary',
     path: '/api/v1/dictionary/{word}',
     sampleUrlPath: '/api/v1/dictionary/serendipity',
     summaryKey: 'docs.ep.dictionary',
@@ -1044,6 +1129,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-meta',
+    category: 'system',
     path: '/api/v1/meta',
     sampleUrlPath: '/api/v1/meta',
     summaryKey: 'docs.ep.meta',
@@ -1089,6 +1175,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-stats',
+    category: 'system',
     path: '/api/v1/stats',
     sampleUrlPath: '/api/v1/stats?range=7d',
     summaryKey: 'docs.ep.stats',
@@ -1269,6 +1356,30 @@ const ideLangBtnMap = new Map<QuickLang, HTMLButtonElement>();
 const quickTabButtons = new Map<QuickLang, HTMLButtonElement>();
 const sampleTabButtons = new Map<string, HTMLButtonElement>();
 let copyTimer: number | null = null;
+let routeResizeObserver: ResizeObserver | null = null;
+
+function getCategoryLabel(category: EndpointCategoryId): string {
+  return t(CATEGORY_LABEL_MAP[category]);
+}
+
+function groupEndpointsByCategory(endpoints: readonly EndpointSpec[]): EndpointCategoryGroup[] {
+  const groups: EndpointCategoryGroup[] = [];
+  for (const cat of ENDPOINT_CATEGORIES) {
+    const matched = endpoints.filter((ep) => ep.category === cat.id);
+    if (matched.length > 0) {
+      groups.push({
+        id: cat.id,
+        labelKey: cat.labelKey,
+        endpoints: matched,
+      });
+    }
+  }
+  return groups;
+}
+
+const allEndpointGroups = computed<readonly EndpointCategoryGroup[]>(() =>
+  groupEndpointsByCategory(ENDPOINT_SPECS),
+);
 
 const filteredEndpoints = computed<readonly EndpointSpec[]>(() => {
   const q = routeFilterQuery.value.trim().toLowerCase();
@@ -1276,12 +1387,20 @@ const filteredEndpoints = computed<readonly EndpointSpec[]>(() => {
     return ENDPOINT_SPECS;
   }
   return ENDPOINT_SPECS.filter((ep) => {
-    if (ep.path.toLowerCase().includes(q) || t(ep.summaryKey).toLowerCase().includes(q)) {
+    if (
+      ep.path.toLowerCase().includes(q) ||
+      t(ep.summaryKey).toLowerCase().includes(q) ||
+      getCategoryLabel(ep.category).toLowerCase().includes(q)
+    ) {
       return true;
     }
     return [...ep.params, ...ep.commonParams].some((p) => p.name.toLowerCase().includes(q));
   });
 });
+
+const filteredEndpointGroups = computed<readonly EndpointCategoryGroup[]>(() =>
+  groupEndpointsByCategory(filteredEndpoints.value),
+);
 
 const activeEndpoint = computed<EndpointSpec | null>(() => {
   if (activePane.value === 'protocol') {
@@ -1653,10 +1772,25 @@ onMounted(() => {
   void nextTick(() => {
     syncRouteRailGlider(false);
     syncIdeLangGlider(false);
+    if (typeof ResizeObserver === 'function' && routeTrackRef.value) {
+      let lastHeight = Math.round(routeTrackRef.value.getBoundingClientRect().height);
+      routeResizeObserver = new ResizeObserver((entries) => {
+        const nextHeight = Math.round(
+          entries[0]?.contentRect.height ?? routeTrackRef.value?.getBoundingClientRect().height ?? 0,
+        );
+        if (nextHeight !== lastHeight) {
+          lastHeight = nextHeight;
+          syncRouteRailGlider(false);
+        }
+      });
+      routeResizeObserver.observe(routeTrackRef.value);
+    }
   });
 });
 
 onUnmounted(() => {
+  routeResizeObserver?.disconnect();
+  routeResizeObserver = null;
   if (copyTimer !== null) {
     window.clearTimeout(copyTimer);
   }
