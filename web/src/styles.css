@@ -5598,6 +5598,87 @@ button.cal-day-stamp:active {
   z-index: 1;
 }
 
+.tearoff-leaf-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+
+.tearoff-leaf-content .tearoff-word {
+  margin: 2px 0 0;
+}
+
+.tearoff-ipa-row {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  position: relative;
+  z-index: 1;
+}
+
+.tearoff-ipa-btn {
+  font-size: 0.77rem;
+  gap: 5px;
+  height: auto;
+  min-height: 26px;
+  padding: 2px 8px;
+}
+
+.tearoff-sense-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  position: relative;
+  z-index: 1;
+}
+
+.tearoff-sense-item {
+  align-items: baseline;
+  display: flex;
+  gap: 8px;
+}
+
+.tearoff-pos {
+  flex-shrink: 0;
+  font-size: 0.74rem;
+  min-width: 28px;
+}
+
+.tearoff-sense-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tearoff-sense-zh {
+  color: var(--ink-primary);
+  font-size: 0.88rem;
+  font-weight: 500;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.tearoff-sense-en {
+  -webkit-box-orient: vertical;
+  color: var(--ink-muted);
+  display: -webkit-box;
+  font-size: 0.78rem;
+  -webkit-line-clamp: 2;
+  line-height: 1.4;
+  margin: 0;
+  overflow: hidden;
+}
+
 .tearoff-gloss {
   -webkit-box-orient: vertical;
   color: var(--ink-secondary);
@@ -5605,7 +5686,7 @@ button.cal-day-stamp:active {
   font-size: 0.9rem;
   -webkit-line-clamp: 3;
   line-height: 1.55;
-  margin: 0;
+  margin: 2px 0 0;
   overflow: hidden;
 }
 

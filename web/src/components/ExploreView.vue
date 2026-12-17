@@ -749,6 +749,17 @@ watch(
 );
 
 watch(
+  () => props.explore.lookupQuery.value,
+  (q) => {
+    if (q && exploreMode.value !== 'lookup') {
+      exploreMode.value = 'lookup';
+      isFlashcardFlipped.value = false;
+      void nextTick(() => syncExploreModeGlider(false));
+    }
+  },
+);
+
+watch(
   () => props.explore.displayedRandomWord.value?.id,
   () => {
     isFlashcardFlipped.value = false;

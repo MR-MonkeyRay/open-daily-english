@@ -36,8 +36,40 @@ function calendarResponse(month: string, serverDate = '2026-11-29'): Response {
   });
 }
 
+const WORD_FIXTURES: Record<string, {ipa: {uk: string; us: string}; senses: Array<{pos: string; zh: string; en: string}>}> = {
+  ephemeral: {
+    ipa: {uk: '/ɪˈfem.ər.əl/', us: '/ɪˈfem.ɚ.əl/'},
+    senses: [{pos: 'adj', zh: '短暂的；朝生暮死的', en: 'lasting for a very short time'}],
+  },
+  pragmatic: {
+    ipa: {uk: '/præɡˈmæt.ɪk/', us: '/præɡˈmæt̬.ɪk/'},
+    senses: [{pos: 'adj', zh: '务实的；实用主义的', en: 'dealing with things sensibly and realistically'}],
+  },
+  serendipity: {
+    ipa: {uk: '/ˌser.ənˈdɪp.ə.ti/', us: '/ˌser.ənˈdɪp.ə.t̬i/'},
+    senses: [{pos: 'n', zh: '机缘巧合', en: 'the occurrence of events by chance in a happy way'}],
+  },
+  nostalgia: {
+    ipa: {uk: '/nɒˈstæl.dʒə/', us: '/nɑːˈstæl.dʒə/'},
+    senses: [{pos: 'n', zh: '怀旧；乡愁', en: 'a sentimental longing for the past'}],
+  },
+};
+
 const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async (input) => {
-  const month = new URL(String(input), 'http://localhost').searchParams.get('month') ?? '2026-11';
+  const rawUrl = String(input);
+  if (rawUrl.startsWith('/api/v1/dictionary/')) {
+    const seg = decodeURIComponent(rawUrl.slice('/api/v1/dictionary/'.length).split('?')[0] ?? '');
+    const word = seg.endsWith('.json') ? seg.slice(0, -'.json'.length) : seg;
+    const entry = WORD_FIXTURES[word.toLowerCase()];
+    if (!entry) {
+      return new Response(JSON.stringify({detail: 'not found'}), {status: 404});
+    }
+    return new Response(
+      JSON.stringify({data: {id: 1, word, ipa: entry.ipa, senses: entry.senses}, meta: {server_date: '2026-11-29'}}),
+      {status: 200, headers: {'content-type': 'application/json'}},
+    );
+  }
+  const month = new URL(rawUrl, 'http://localhost').searchParams.get('month') ?? '2026-11';
   if (month > '2026-11') {
     return new Response(JSON.stringify({detail: 'month must be YYYY-MM not exceeding server local month'}), {
       status: 400,
@@ -47,7 +79,7 @@ const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => P
 });
 
 function calendarUrls(): string[] {
-  return fetchMock.mock.calls.map(([u]) => String(u));
+  return fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith('/api/v1/daily/calendar'));
 }
 
 function mountCalendar(props: {serverDate?: string; selectedDate?: string} = {}): VueWrapper {
@@ -118,8 +150,31 @@ describe('EditionCalendar.vue', () => {
     // Days without an edition are not buttons.
     expect(wrapper.findAll('button.cal-day')).toHaveLength(3);
 
+    // Hovering over another date must NOT change the right-pane preview (selection is click-only)
+    expect(wrapper.find('.tearoff-word').text()).toBe('pragmatic');
+    expect(wrapper.find('.tearoff-ipa-row').text()).toContain('/præɡˈmæt.ɪk/');
+    expect(wrapper.find('.tearoff-sense-list').text()).toContain('adj.');
+    expect(wrapper.find('.tearoff-sense-list').text()).toContain('务实的；实用主义的');
+
+    await stored[0]!.find('button').trigger('mouseenter');
+    await flushPromises();
+    expect(wrapper.find('.tearoff-word').text()).toBe('pragmatic');
+
+    // Clicking a date updates the right pane with its word, IPA, POS, and translation
     await stored[0]!.find('button').trigger('click');
+    await flushPromises();
     expect(wrapper.emitted('select')).toEqual([['2026-11-27']]);
+    expect(wrapper.find('.tearoff-word').text()).toBe('ephemeral');
+    expect(wrapper.find('.tearoff-ipa-row').text()).toContain('/ɪˈfem.ər.əl/');
+    expect(wrapper.find('.tearoff-sense-list').text()).toContain('adj.');
+    expect(wrapper.find('.tearoff-sense-list').text()).toContain('短暂的；朝生暮死的');
+
+    // CTA reads "查询单词" (not "阅读本期") and emits lookup-word with the selected headword
+    const lookupBtn = wrapper.find('.tearoff-open-btn');
+    expect(lookupBtn.text()).toContain('查询单词');
+    expect(lookupBtn.text()).not.toContain('阅读本期');
+    await lookupBtn.trigger('click');
+    expect(wrapper.emitted('lookup-word')).toEqual([['ephemeral']]);
   });
 
   it('uses Sunday-first weeks and English labels in English', async () => {

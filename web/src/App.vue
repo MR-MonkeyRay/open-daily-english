@@ -48,7 +48,6 @@
             ref="calendarTriggerRef"
             type="button"
             class="icon-btn cal-dock-btn"
-            :class="{'is-history-date': today.isViewingHistoryDate.value}"
             :aria-label="t('topbar.calendarAria')"
             :aria-expanded="calendarModalOpen"
             aria-haspopup="dialog"
@@ -56,11 +55,6 @@
             @click="toggleCalendarModal"
           >
             <AppIcon name="calendar" :size="16" />
-            <span
-              v-if="today.isViewingHistoryDate.value"
-              class="cal-dock-dot"
-              aria-hidden="true"
-            />
           </button>
           <button
             ref="localeBtnRef"
@@ -185,9 +179,9 @@
             ref="calendarModalRef"
             :server-date="today.maxSelectableDate.value"
             :selected-date="today.activeEditionDate.value"
+            :seed-word="today.dailyEdition.value?.word ?? null"
             :closable="true"
-            @select="onCalendarSelect"
-            @open-edition="onCalendarOpenEdition"
+            @lookup-word="onCalendarLookupWord"
             @close="closeCalendarModal(true)"
           />
         </div>
@@ -661,22 +655,15 @@ function closeCalendarModal(restoreFocus = false): void {
   }
 }
 
-function onCalendarSelect(dateStr: string): void {
-  const alreadyShown =
-    dateStr === today.activeEditionDate.value &&
-    today.dailyEdition.value?.date === dateStr &&
-    !today.dailyError.value;
-  if (!alreadyShown) {
-    today.selectHistoryDate(dateStr);
+function onCalendarLookupWord(word: string): void {
+  const trimmed = word.trim();
+  if (!trimmed) {
+    return;
   }
-  if (activeView.value !== 'today') {
-    setView('today');
-  }
-}
-
-function onCalendarOpenEdition(dateStr: string): void {
-  onCalendarSelect(dateStr);
   closeCalendarModal(false);
+  explore.openFromStatsWord(trimmed, (targetWord) =>
+    setView('explore', {skipExploreWords: true, word: targetWord}),
+  );
 }
 
 function normalizeRouteUrl(route: InitialRouteState, dateInfo: InitialDateState): void {
