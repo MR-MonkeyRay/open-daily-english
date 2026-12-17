@@ -4,13 +4,13 @@
  */
 
 /** International Phonetic Alphabet transcriptions for UK and US English. */
-interface IpaTranscription {
+export interface IpaTranscription {
   uk?: string;
   us?: string;
 }
 
 /** Part-of-speech aligned bilingual sense definition. */
-interface WordSense {
+export interface WordSense {
   pos: string;
   zh?: string;
   en?: string;
@@ -142,6 +142,15 @@ export type StatsRangeGroup = keyof typeof STATS_RANGE_GROUPS;
 
 /** Default time range for `/api/v1/stats`. */
 export const DEFAULT_STATS_RANGE: StatsRange = '7d';
+
+/** Allowed sub-tabs for the `?view=quiz` view. */
+export const QUIZ_TABS = ['start', 'wrongbook', 'history'] as const;
+
+/** Sub-tab identifier for the Quiz view (`start` is the default, omitted from URL). */
+export type QuizTab = (typeof QUIZ_TABS)[number];
+
+/** Default Quiz sub-tab (omitted from `?tab=` query param). */
+export const DEFAULT_QUIZ_TAB: QuizTab = 'start';
 
 /** Bucket granularity returned in `StatsUsageSummary.granularity`. */
 export type StatsGranularity = 'hour' | 'day';

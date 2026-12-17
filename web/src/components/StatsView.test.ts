@@ -46,6 +46,7 @@ interface FixtureOverrides {
   refreshInterval?: number;
   corpusUpdatedAt?: string;
   hotWords?: Array<{name: string; count: number; cefr: string | null}>;
+  quoteCategories?: Array<{name: string; count: number}>;
 }
 
 function makeStatsEnvelope(overrides: FixtureOverrides = {}): ApiEnvelope<StatsPayload> {
@@ -138,10 +139,10 @@ function makeStatsEnvelope(overrides: FixtureOverrides = {}): ApiEnvelope<StatsP
           {name: 'kaoyan', count: 200},
           {name: 'ngsl', count: 300},
         ],
-        quote_categories: [
-          {name: 'learning', count: 120},
-          {name: 'proverb', count: 90},
-          {name: 'science', count: 60},
+        quote_categories: overrides.quoteCategories ?? [
+          {name: 'idiom', count: 550},
+          {name: 'proverb', count: 120},
+          {name: 'quote', count: 90},
         ],
         ngsl_tiers: [
           {name: 'NGSL', count: 300},
@@ -708,35 +709,92 @@ describe('StatsView.vue', () => {
     wrapper.unmount();
   });
 
-  it('localizes proverb and science quote categories in both languages', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResp(makeStatsEnvelope())));
+  it('localizes idiom, proverb, and quote categories in both languages and falls back for unknown names', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResp(
+          makeStatsEnvelope({
+            quoteCategories: [
+              {name: 'idiom', count: 5500},
+              {name: 'proverb', count: 1200},
+              {name: 'quote', count: 230},
+              {name: 'folk_saying', count: 10},
+            ],
+          }),
+        ),
+      ),
+    );
     const wrapper = mount(StatsView);
     await flushPromises();
 
     const labels = () => wrapper.get('#stats-corpus')
       .findAll('.stats-donut-chip-name').map((label) => label.text());
-    expect(labels()).toEqual(['学习', '谚语', '科学']);
+    expect(labels()).toEqual(['成语', '谚语', '名言', 'Folk Saying']);
     setLocale('en');
     await nextTick();
-    expect(labels()).toEqual(['Learning', 'Proverb', 'Science']);
+    expect(labels()).toEqual(['Idiom', 'Proverb', 'Quote', 'Folk Saying']);
     wrapper.unmount();
   });
 
-  it('emits lookup-word and explore-filter on item clicks', async () => {
+  it('renders hot words as explore deep links, intercepts only plain primary clicks, and emits explore-filter on chart clicks', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => jsonResp(makeStatsEnvelope())),
+      vi.fn(async () =>
+        jsonResp(
+          makeStatsEnvelope({
+            hotWords: [
+              {name: 'serendipity', count: 57, cefr: 'C1'},
+              {name: 'C++', count: 31, cefr: null},
+              {name: 'resilience', count: 26, cefr: 'B2'},
+              {name: 'foo/bar.md', count: 21, cefr: 'C1'},
+              {name: 'lucid', count: 18, cefr: null},
+            ],
+          }),
+        ),
+      ),
     );
     const wrapper = mount(StatsView);
     await flushPromises();
 
-    const hotWordBtn = wrapper
-      .find('#stats-popular')
-      .findAll('button.ranked-row-btn')
-      .find((b) => b.text().includes('serendipity'));
-    expect(hotWordBtn).toBeDefined();
-    await hotWordBtn!.trigger('click');
-    expect(wrapper.emitted('lookup-word')).toEqual([['serendipity']]);
+    const popular = wrapper.find('#stats-popular');
+    expect(popular.findAll('button.ranked-row-btn')).toHaveLength(0);
+    const hotWordLinks = popular.findAll('a.ranked-row-btn');
+    expect(hotWordLinks).toHaveLength(5);
+
+    const serendipityLink = hotWordLinks.find((a) => a.text().includes('serendipity'))!;
+    const cppLink = hotWordLinks.find((a) => a.text().includes('C++'))!;
+    const registerLink = hotWordLinks.find((a) => a.text().includes('foo/bar.md'))!;
+    expect(serendipityLink.attributes('href')).toBe('/?view=explore&word=serendipity');
+    expect(cppLink.attributes('href')).toBe('/?view=explore&word=C%2B%2B');
+    expect(registerLink.attributes('href')).toBe('/?view=explore&word=foo%2Fbar.md');
+
+    // Modified and non-primary clicks fall through to native browser navigation.
+    for (const init of [
+      {button: 0, ctrlKey: true},
+      {button: 0, metaKey: true},
+      {button: 0, shiftKey: true},
+      {button: 0, altKey: true},
+      {button: 1},
+    ]) {
+      const ev = new MouseEvent('click', {bubbles: true, cancelable: true, ...init});
+      serendipityLink.element.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(false);
+    }
+    const alreadyPrevented = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+    alreadyPrevented.preventDefault();
+    serendipityLink.element.dispatchEvent(alreadyPrevented);
+    expect(wrapper.emitted('lookup-word')).toBeUndefined();
+
+    // Plain primary clicks prevent native navigation and emit lookup-word for podium and register links.
+    const plainPodiumEv = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+    serendipityLink.element.dispatchEvent(plainPodiumEv);
+    expect(plainPodiumEv.defaultPrevented).toBe(true);
+
+    const plainRegisterEv = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+    registerLink.element.dispatchEvent(plainRegisterEv);
+    expect(plainRegisterEv.defaultPrevented).toBe(true);
+    expect(wrapper.emitted('lookup-word')).toEqual([['serendipity'], ['foo/bar.md']]);
 
     const cefrSegment = wrapper
       .find('#stats-corpus')

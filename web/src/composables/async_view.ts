@@ -1,6 +1,6 @@
 /**
  * @fileoverview Resilient async view loading and Vite stale-chunk preload recovery
- * for lazily split SPA tabs (`StatsView` and `DocsView`).
+ * for lazily split SPA tabs (`QuizView`, `StatsView`, and `DocsView`).
  */
 
 import {
@@ -14,7 +14,7 @@ import {
 } from 'vue';
 
 /** Lazily loaded top-level SPA tabs managed by `defineAsyncComponent`. */
-export type AsyncViewId = 'stats' | 'docs';
+export type AsyncViewId = 'quiz' | 'stats' | 'docs';
 
 /** Delay before showing the loading skeleton so fast chunk loads never flash. */
 export const ASYNC_VIEW_LOADING_DELAY_MS = 150;
@@ -25,6 +25,7 @@ export const ASYNC_VIEW_LOADING_DELAY_MS = 150;
  * Vite preload errors, and reloads without patching non-configurable globals.
  */
 export const asyncViewRuntime = {
+  loadQuizView: (): Promise<unknown> => import('../components/QuizView.vue'),
   loadStatsView: (): Promise<unknown> => import('../components/StatsView.vue'),
   loadDocsView: (): Promise<unknown> => import('../components/DocsView.vue'),
   reloadPage: (): void => {
@@ -83,6 +84,7 @@ function toError(value: unknown, fallback: string): Error {
  */
 export function useAsyncViewRecovery(): AsyncViewRecovery {
   const views = reactive<Record<AsyncViewId, AsyncViewSlotState>>({
+    quiz: {attempt: 0, failed: false, isPreloadError: false},
     stats: {attempt: 0, failed: false, isPreloadError: false},
     docs: {attempt: 0, failed: false, isPreloadError: false},
   });

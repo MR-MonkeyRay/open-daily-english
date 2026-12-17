@@ -142,12 +142,42 @@ func TestValidation(t *testing.T) {
 		{"digest-type", "etl: {manythings_sha256: 123}", "etl.manythings_sha256 must be a string, got int"},
 		{"digest-whitespace", "etl: {manythings_sha256: '" + strings.Repeat("a", 64) + " '}", "etl.manythings_sha256 must be 64 lowercase hexadecimal characters"},
 		{"digest-final-newline", `etl: {manythings_sha256: "` + strings.Repeat("a", 64) + `\n"}`, "etl.manythings_sha256 must be 64 lowercase hexadecimal characters"},
+		{"upstream-map-type", "etl: {upstream_sha256: []}", "etl.upstream_sha256 must be a mapping, got list"},
+		{"upstream-null", "etl: {upstream_sha256: {cc_cedict: null}}", "Configuration fields must not be null (etl.upstream_sha256.cc_cedict); comment out unused optional keys instead"},
+		{"upstream-digest-type", "etl: {upstream_sha256: {cc_cedict: 123}}", "etl.upstream_sha256.cc_cedict must be a string, got int"},
+		{"upstream-digest-uppercase", "etl: {upstream_sha256: {cc_cedict: '" + strings.Repeat("A", 64) + "'}}", "etl.upstream_sha256.cc_cedict must be 64 lowercase hexadecimal characters"},
+		{"upstream-unknown", "etl: {upstream_sha256: {not_a_source: '" + strings.Repeat("a", 64) + "'}}", "Unknown configuration keys: etl.upstream_sha256.not_a_source"},
+		{"upstream-pinned", "etl: {upstream_sha256: {ecdict: '" + strings.Repeat("a", 64) + "'}}", "etl.upstream_sha256 source 'ecdict' is pinned in the manifest"},
+		{"legacy-conflict", "etl: {manythings_sha256: '" + strings.Repeat("a", 64) + "', upstream_sha256: {manythings_cmn: '" + strings.Repeat("b", 64) + "'}}", "etl.manythings_sha256 and etl.upstream_sha256.manythings_cmn must match when both are set"},
 		{"timestamp-type", "database: {host: 2025-01-01}", "database.host must be a string, got date"},
 		{"binary-type", "database: {host: !!binary YWJj}", "database.host must be a string, got bytes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := Load(writeConfig(t, tc.input))
 			checkError(t, err, tc.want)
+		})
+	}
+}
+
+func TestUpstreamSHA256Resolution(t *testing.T) {
+	a := strings.Repeat("a", 64)
+	b := strings.Repeat("b", 64)
+	for _, tc := range []struct {
+		name, input string
+		want        map[string]string
+	}{
+		{"legacy-alias", "etl: {manythings_sha256: '" + a + "'}", map[string]string{"manythings_cmn": a}},
+		{"alias-with-other-pin", "etl: {manythings_sha256: '" + a + "', upstream_sha256: {cc_cedict: '" + b + "'}}", map[string]string{"manythings_cmn": a, "cc_cedict": b}},
+		{"matching-alias", "etl: {manythings_sha256: '" + a + "', upstream_sha256: {manythings_cmn: '" + a + "'}}", map[string]string{"manythings_cmn": a}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Load(writeConfig(t, tc.input))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(tc.want, got.ETL.UpstreamSHA256); diff != "" {
+				t.Errorf("UpstreamSHA256 mismatch (-want +got):\n%s", diff)
+			}
 		})
 	}
 }

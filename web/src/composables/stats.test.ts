@@ -33,7 +33,7 @@ function makeStatsPayload(
       cefr_levels: [{name: 'B1', count: 320}],
       pos_list: [{name: 'n', count: 650}],
       tags: [{name: 'cet4', count: 220}],
-      quote_categories: [{name: 'learning', count: 120}],
+      quote_categories: [{name: 'quote', count: 120}],
       ngsl_tiers: [{name: 'NGSL', count: 300}, {name: 'unlisted', count: 700}],
       collins_stars: [{name: '0', count: 850}, {name: '3', count: 150}],
       word_length_buckets: [

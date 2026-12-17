@@ -16,10 +16,10 @@
         "http_user_agent": null,
         "init_schema": true,
         "kaikki_jsonl_path": null,
-        "manythings_sha256": null,
         "max_upstream_examples": null,
         "max_upstream_words": null,
         "mode": "seed",
+        "upstream_sha256": {},
         "verify_after_import": true
       }
     }
@@ -41,10 +41,10 @@
         "http_user_agent": null,
         "init_schema": true,
         "kaikki_jsonl_path": null,
-        "manythings_sha256": null,
         "max_upstream_examples": null,
         "max_upstream_words": null,
         "mode": "seed",
+        "upstream_sha256": {},
         "verify_after_import": true
       }
     }
@@ -66,10 +66,10 @@
         "http_user_agent": null,
         "init_schema": true,
         "kaikki_jsonl_path": null,
-        "manythings_sha256": null,
         "max_upstream_examples": null,
         "max_upstream_words": null,
         "mode": "seed",
+        "upstream_sha256": {},
         "verify_after_import": true
       }
     }
@@ -139,10 +139,10 @@
         "http_user_agent": null,
         "init_schema": true,
         "kaikki_jsonl_path": null,
-        "manythings_sha256": null,
         "max_upstream_examples": null,
         "max_upstream_words": null,
         "mode": "seed",
+        "upstream_sha256": {},
         "verify_after_import": true
       }
     }
@@ -192,10 +192,10 @@
         "http_user_agent": null,
         "init_schema": true,
         "kaikki_jsonl_path": null,
-        "manythings_sha256": null,
         "max_upstream_examples": 3,
         "max_upstream_words": 7,
         "mode": "full",
+        "upstream_sha256": {},
         "verify_after_import": true
       }
     }
@@ -217,10 +217,10 @@
         "http_user_agent": null,
         "init_schema": false,
         "kaikki_jsonl_path": null,
-        "manythings_sha256": null,
         "max_upstream_examples": null,
         "max_upstream_words": null,
         "mode": "incremental",
+        "upstream_sha256": {},
         "verify_after_import": true
       }
     }
@@ -250,10 +250,10 @@
         "http_user_agent": null,
         "init_schema": true,
         "kaikki_jsonl_path": null,
-        "manythings_sha256": null,
         "max_upstream_examples": null,
         "max_upstream_words": null,
         "mode": "seed",
+        "upstream_sha256": {},
         "verify_after_import": true
       }
     }
@@ -275,10 +275,10 @@
         "http_user_agent": "",
         "init_schema": true,
         "kaikki_jsonl_path": " ",
-        "manythings_sha256": null,
         "max_upstream_examples": null,
         "max_upstream_words": null,
         "mode": "seed",
+        "upstream_sha256": {},
         "verify_after_import": true
       }
     }
@@ -300,10 +300,10 @@
         "http_user_agent": null,
         "init_schema": true,
         "kaikki_jsonl_path": null,
-        "manythings_sha256": null,
         "max_upstream_examples": null,
         "max_upstream_words": null,
         "mode": "seed",
+        "upstream_sha256": {},
         "verify_after_import": true
       }
     }
@@ -329,10 +329,40 @@
         "http_user_agent": null,
         "init_schema": true,
         "kaikki_jsonl_path": null,
-        "manythings_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "max_upstream_examples": null,
         "max_upstream_words": null,
         "mode": "seed",
+        "upstream_sha256": {
+          "manythings_cmn": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "verify_after_import": true
+      }
+    }
+  },
+  {
+    "input": "etl: {upstream_sha256: {cc_cedict: \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\", tatoeba_cmn_tags: \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}",
+    "output": {
+      "database": {
+        "host": "127.0.0.1",
+        "name": "open_daily_english",
+        "password": "",
+        "password_file": "",
+        "port": 3306,
+        "tls": null,
+        "user": "ode_etl_rw"
+      },
+      "etl": {
+        "data_dir": "/work/data",
+        "http_user_agent": null,
+        "init_schema": true,
+        "kaikki_jsonl_path": null,
+        "max_upstream_examples": null,
+        "max_upstream_words": null,
+        "mode": "seed",
+        "upstream_sha256": {
+          "cc_cedict": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "tatoeba_cmn_tags": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
         "verify_after_import": true
       }
     }

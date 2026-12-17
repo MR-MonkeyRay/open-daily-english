@@ -32,7 +32,7 @@
 <script setup lang="ts">
 import {computed} from 'vue';
 import type {AsyncViewId} from '../composables/async_view';
-import {useI18n} from '../composables/i18n';
+import {useI18n, type MessageKey} from '../composables/i18n';
 import AppIcon from './AppIcon.vue';
 
 const props = withDefaults(
@@ -54,10 +54,14 @@ const emit = defineEmits<{
 
 const {t} = useI18n();
 
+const VIEW_LABEL_KEYS: Record<AsyncViewId, MessageKey> = {
+  quiz: 'nav.quiz',
+  stats: 'nav.stats',
+  docs: 'nav.docs',
+};
+
 const titleId = computed<string>(() => `async-view-error-title-${props.view}`);
-const viewLabel = computed<string>(() =>
-  props.view === 'stats' ? t('nav.stats') : t('nav.docs'),
-);
+const viewLabel = computed<string>(() => t(VIEW_LABEL_KEYS[props.view]));
 const titleText = computed<string>(() =>
   t(
     props.isPreloadError ? 'asyncView.preloadFailedTitle' : 'asyncView.loadFailedTitle',

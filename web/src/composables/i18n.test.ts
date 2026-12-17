@@ -10,6 +10,7 @@ import {
   setLocale,
   toggleLocale,
   useI18n,
+  type MessageKey,
 } from './i18n';
 
 describe('i18n composable', () => {
@@ -92,5 +93,52 @@ describe('i18n composable', () => {
     setLocale('auto');
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBeNull();
     expect(locale.value).toBe('zh-CN');
+  });
+
+  it('defines only the three quote category labels in both languages', () => {
+    const {t} = useI18n();
+    const obsoleteKeys = [
+      'stats.quoteCat.wisdom',
+      'stats.quoteCat.learning',
+      'stats.quoteCat.perseverance',
+      'stats.quoteCat.literature',
+      'stats.quoteCat.curiosity',
+      'stats.quoteCat.life',
+      'stats.quoteCat.time',
+      'stats.quoteCat.courage',
+      'stats.quoteCat.science',
+    ];
+
+    setLocale('zh-CN');
+    expect(t('stats.quoteCat.quote')).toBe('名言');
+    expect(t('stats.quoteCat.proverb')).toBe('谚语');
+    expect(t('stats.quoteCat.idiom')).toBe('成语');
+    for (const key of obsoleteKeys) {
+      expect(t(key as unknown as MessageKey)).toBe(key);
+    }
+
+    setLocale('en');
+    expect(t('stats.quoteCat.quote')).toBe('Quote');
+    expect(t('stats.quoteCat.proverb')).toBe('Proverb');
+    expect(t('stats.quoteCat.idiom')).toBe('Idiom');
+    for (const key of obsoleteKeys) {
+      expect(t(key as unknown as MessageKey)).toBe(key);
+    }
+  });
+
+  it('inserts replacement values containing $-patterns literally without interpretation', () => {
+    mockNavigatorLanguages(['zh-CN']);
+    initLocalePreference();
+    const {t} = useI18n();
+
+    expect(t('quiz.wrongBook.confirmDeletePrompt', {word: 'A$&B'})).toBe(
+      '确定从错题本删除「A$&B」？',
+    );
+    expect(t('explore.notFound', {query: '$1$$$`$\''})).toBe('未找到 “$1$$$`$\'”');
+
+    setLocale('en');
+    expect(t('quiz.wrongBook.confirmDeletePrompt', {word: 'A$&B'})).toBe(
+      'Remove "A$&B" from your wrong book?',
+    );
   });
 });

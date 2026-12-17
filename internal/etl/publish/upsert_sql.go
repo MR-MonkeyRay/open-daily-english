@@ -72,9 +72,12 @@ var insertQuotes = batchSQL{
 	tuple: `(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	suffix: `
         ON DUPLICATE KEY UPDATE
+            en_quote = VALUES(en_quote),
             zh_quote = VALUES(zh_quote),
             author = VALUES(author),
             category = VALUES(category),
+            char_len = VALUES(char_len),
+            source = VALUES(source),
             attribution = VALUES(attribution),
             license = VALUES(license)` + "\n    ",
 }

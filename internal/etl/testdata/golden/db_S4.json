@@ -11,9 +11,21 @@
   ],
   "daily_quotes": [
     {
-      "attribution": "Wikiquote (Louis Pasteur) · CC BY-SA 4.0",
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "char_len": 30,
+      "en_quote": "Does the wind wake the dragon?",
+      "id": 36,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "00c1477d19849337dba447e746b4b950957491ac",
+      "source": "wiktionary",
+      "zh_quote": "风起,  龙醒"
+    },
+    {
+      "attribution": "Variant of Louis Pasteur, lecture at the University of Lille (1854) / Wikiquote · CC BY-SA 4.0",
       "author": "Louis Pasteur",
-      "category": "wisdom",
+      "category": "quote",
       "char_len": 33,
       "en_quote": "Fortune favors the prepared mind.",
       "id": 1,
@@ -23,9 +35,21 @@
       "zh_quote": "机遇偏爱有准备的头脑。"
     },
     {
-      "attribution": "Don Juan (1821, Public Domain) · CC0 1.0",
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "char_len": 45,
+      "en_quote": "Does a careful question preserve punctuation?",
+      "id": 32,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "0fc5d76312bb80e38934b1f2beff0582263b677c",
+      "source": "cc_cedict",
+      "zh_quote": "步步生光"
+    },
+    {
+      "attribution": "Paraphrase of Don Juan, Canto III (1821, Public Domain) · zh: Open Daily English · CC0 1.0",
       "author": "Lord Byron",
-      "category": "literature",
+      "category": "quote",
       "char_len": 39,
       "en_quote": "A drop of ink may make a million think.",
       "id": 5,
@@ -35,9 +59,33 @@
       "zh_quote": "一滴墨水，可启迪百万人深思。"
     },
     {
-      "attribution": "Poor Richard's Almanack (1750, Public Domain) · CC0 1.0",
-      "author": "Benjamin Franklin",
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "char_len": 16,
+      "en_quote": "a valid fallback",
+      "id": 27,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "1d0ea3ec1dee7ee406c335977f3e1bd66c77084d",
+      "source": "cc_cedict",
+      "zh_quote": "纸上迷途"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
       "category": "proverb",
+      "char_len": 28,
+      "en_quote": "Gentle rain arrives on time.",
+      "id": 28,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "2431b454e5fd9bce6b8fbeb390bd45742c8c65a5",
+      "source": "cc_cedict",
+      "zh_quote": "春雨知时"
+    },
+    {
+      "attribution": "Poor Richard's Almanack (1750, Public Domain) · zh: Open Daily English · CC0 1.0",
+      "author": "Benjamin Franklin",
+      "category": "quote",
       "char_len": 31,
       "en_quote": "Little strokes fell great oaks.",
       "id": 8,
@@ -47,9 +95,33 @@
       "zh_quote": "水滴石穿，绳锯木断。"
     },
     {
-      "attribution": "Wikiquote (EWD498) · CC BY-SA 4.0",
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "char_len": 29,
+      "en_quote": "A single hair feels the wind.",
+      "id": 35,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "26b5cd77019fd3c2facb2f328aaa2ec0de9ce569",
+      "source": "wiktionary",
+      "zh_quote": "细发知风"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "char_len": 11,
+      "en_quote": "Idiom text.",
+      "id": 33,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "29e304b8666eb10d53320b2c0f4c8893440ec5b3",
+      "source": "cc_cedict",
+      "zh_quote": "双标同类"
+    },
+    {
+      "attribution": "How do we tell truths that might hurt? (EWD498, 1975) / Wikiquote · CC BY-SA 4.0",
       "author": "Edsger W. Dijkstra",
-      "category": "science",
+      "category": "quote",
       "char_len": 43,
       "en_quote": "Simplicity is prerequisite for reliability.",
       "id": 3,
@@ -59,9 +131,21 @@
       "zh_quote": "简洁是可靠的先决条件。"
     },
     {
-      "attribution": "The Story of Philosophy / Wikiquote · CC BY-SA 4.0",
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "char_len": 59,
+      "en_quote": "Slow boats reach the shore; patience completes the journey.",
+      "id": 21,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "3869f6341a73ed974196d96012c731262162c568",
+      "source": "cc_cedict",
+      "zh_quote": "慢舟到岸"
+    },
+    {
+      "attribution": "The Story of Philosophy (1926), paraphrasing Aristotle / Wikiquote · CC BY-SA 4.0",
       "author": "Will Durant",
-      "category": "wisdom",
+      "category": "quote",
       "char_len": 75,
       "en_quote": "We are what we repeatedly do. Excellence, then, is not an act, but a habit.",
       "id": 12,
@@ -71,9 +155,21 @@
       "zh_quote": "我们重复做的事造就了我们。因此，卓越不是一次行为，而是一种习惯。"
     },
     {
-      "attribution": "Tractatus Logico-Philosophicus / Wikiquote · CC BY-SA 4.0",
+      "attribution": "Analects 2.3 · tr. James Legge via Standard Ebooks · zh: chinese-poetry (MIT)",
+      "author": "Confucius",
+      "category": "quote",
+      "char_len": 40,
+      "en_quote": "When the lamp goes out, the stars shine.",
+      "id": 16,
+      "license": "MIT",
+      "quote_hash": "3f1ea87d351479ddde2fcd4df46e118d64952d32",
+      "source": "classics",
+      "zh_quote": "灯灭而星明。"
+    },
+    {
+      "attribution": "Tractatus Logico-Philosophicus 5.6 (1922) / Wikiquote · CC BY-SA 4.0",
       "author": "Ludwig Wittgenstein",
-      "category": "learning",
+      "category": "quote",
       "char_len": 54,
       "en_quote": "The limits of my language mean the limits of my world.",
       "id": 2,
@@ -83,9 +179,129 @@
       "zh_quote": "我语言的界限，意味着我世界的界限。"
     },
     {
-      "attribution": "Wikiquote (Caltech Blackboard, 1988) · CC BY-SA 4.0",
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "char_len": 23,
+      "en_quote": "moonlight shows the way",
+      "id": 31,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "55bec15b954efe56ba4f71e07f1c78f08cfe6120",
+      "source": "cc_cedict",
+      "zh_quote": "月照归途"
+    },
+    {
+      "attribution": "Analects 1.1 · tr. James Legge via Standard Ebooks · zh: chinese-poetry (MIT)",
+      "author": "Confucius",
+      "category": "quote",
+      "char_len": 78,
+      "en_quote": "Cross the bridge at dawn. Cross it at dusk. Behold!—the water is not the same.",
+      "id": 14,
+      "license": "MIT",
+      "quote_hash": "596de0819e3213123929ed7fbb833f302e745c49",
+      "source": "classics",
+      "zh_quote": "晨过桥，暮过桥，水不同矣。"
+    },
+    {
+      "attribution": "Tatoeba #2 (Ada) & #25 (Mei) · CC BY 2.0 FR",
+      "author": "Proverb",
+      "category": "proverb",
+      "char_len": 36,
+      "en_quote": "The wind passes; the bridge remains.",
+      "id": 17,
+      "license": "CC-BY-2.0-FR",
+      "quote_hash": "5a9153e511d348054038b29619fe99aca74693eb",
+      "source": "tatoeba_proverb",
+      "zh_quote": "风过桥留。"
+    },
+    {
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "char_len": 50,
+      "en_quote": "Wind crosses above the bridge, water passes below.",
+      "id": 41,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "5e994f8663012976f68ea23c10f6141a9526f01d",
+      "source": "wiktionary",
+      "zh_quote": "桥上有风，桥下有水"
+    },
+    {
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "char_len": 22,
+      "en_quote": "A poem grows on stone.",
+      "id": 38,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "63bb8ee7b160f5a09e4c3c2b38190863b1acd527",
+      "source": "wiktionary",
+      "zh_quote": "石上生诗"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "char_len": 34,
+      "en_quote": "A calm morning makes a calmer day.",
+      "id": 23,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "737f52fda153ff05620e939fa7e6830e2543b08a",
+      "source": "cc_cedict",
+      "zh_quote": "早起一刻，从容一天"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "char_len": 29,
+      "en_quote": "quiet planning prevents haste",
+      "id": 24,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "79e5861952337c2be28d16d9bbb8e28eea8030d3",
+      "source": "cc_cedict",
+      "zh_quote": "静思免忙"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "char_len": 26,
+      "en_quote": "Clear bells awaken dreams.",
+      "id": 22,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "97709364e7ffbf20db45022041b7fe048fe88d2e",
+      "source": "cc_cedict",
+      "zh_quote": "晨钟醒梦"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "char_len": 72,
+      "en_quote": "something helps somebody; somebody's patience protects something's value",
+      "id": 25,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "98e88344b3a479d0b55f494aa998b5742356ffd3",
+      "source": "cc_cedict",
+      "zh_quote": "互助成桥"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "char_len": 18,
+      "en_quote": "words carry weight",
+      "id": 29,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "9b42888bdb4576c5746dde148426a9d90b023308",
+      "source": "cc_cedict",
+      "zh_quote": "石鸣有意"
+    },
+    {
+      "attribution": "Caltech blackboard at his death (1988) / Wikiquote · CC BY-SA 4.0",
       "author": "Richard P. Feynman",
-      "category": "science",
+      "category": "quote",
       "char_len": 42,
       "en_quote": "What I cannot create, I do not understand.",
       "id": 9,
@@ -95,43 +311,151 @@
       "zh_quote": "凡我不能亲手创造之物，我便尚未真正理解。"
     },
     {
-      "attribution": "Wikiquote · CC BY-SA 4.0",
-      "author": "Charlemagne",
-      "category": "learning",
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "char_len": 24,
+      "en_quote": "Every day is a good day.",
+      "id": 40,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "ab0e0a6798154688cb92002a3a923d7431329dab",
+      "source": "wiktionary",
+      "zh_quote": "日日是好日"
+    },
+    {
+      "attribution": "Traditionally attributed to Charlemagne; no primary source · zh: Open Daily English · CC0 1.0",
+      "author": "Anonymous",
+      "category": "quote",
       "char_len": 53,
       "en_quote": "To have another language is to possess a second soul.",
       "id": 10,
-      "license": "CC-BY-SA-4.0",
+      "license": "CC0-1.0",
       "quote_hash": "b3e84e086f3b62573146db53d7eb62ba53a4720d",
-      "source": "wikiquote",
+      "source": "curated",
       "zh_quote": "掌握另一门语言，就如同拥有第二个灵魂。"
     },
     {
-      "attribution": "Tatoeba Proverb Subset · CC0 1.0",
-      "author": "Aristotle",
+      "attribution": "Tatoeba #9 & #30 · CC BY 2.0 FR",
+      "author": "Proverb",
+      "category": "proverb",
+      "char_len": 40,
+      "en_quote": "A quiet night reveals a dragon's breath.",
+      "id": 18,
+      "license": "CC-BY-2.0-FR",
+      "quote_hash": "b6c880b9c38d459c20260061d8e9cf6397bec75c",
+      "source": "tatoeba_proverb",
+      "zh_quote": "静夜闻龙息。"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "char_len": 31,
+      "en_quote": "trouble gives way; hope returns",
+      "id": 30,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "b939177a4d5aff399529a747aa3d94ae1dbd0737",
+      "source": "cc_cedict",
+      "zh_quote": "风转云开"
+    },
+    {
+      "attribution": "Analects 2.2 · tr. James Legge via Standard Ebooks · zh: chinese-poetry (MIT)",
+      "author": "Zixia",
+      "category": "quote",
+      "char_len": 44,
+      "en_quote": "When the clouds part, we see the North Star.",
+      "id": 15,
+      "license": "MIT",
+      "quote_hash": "c2d60e5ed773ea5d655895e287e6d509af9f28e0",
+      "source": "classics",
+      "zh_quote": "云开则见北辰。"
+    },
+    {
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "char_len": 54,
+      "en_quote": "Morning grows through hardship; evening rests in ease.",
+      "id": 39,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "d15bd05cd20182ecf06e5ac2389a8351bbfb39a7",
+      "source": "wiktionary",
+      "zh_quote": "晨忧，暮安"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "char_len": 35,
+      "en_quote": "clear roots support strong branches",
+      "id": 26,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "daf8ae7f7927bc4902dc5fe29e891d363bc3ce27",
+      "source": "cc_cedict",
+      "zh_quote": "根深叶茂"
+    },
+    {
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "char_len": 28,
+      "en_quote": "inspiration arrives suddenly",
+      "id": 20,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "e0e87e4cd7000103b3d4dd8004237310eb9164f4",
+      "source": "cc_cedict",
+      "zh_quote": "星落成诗"
+    },
+    {
+      "attribution": "Ancient Greek proverb, cited by Aristotle in Politics V (Public Domain) · zh: Open Daily English · CC0 1.0",
+      "author": "Proverb",
       "category": "proverb",
       "char_len": 24,
       "en_quote": "Well begun is half done.",
       "id": 4,
       "license": "CC0-1.0",
       "quote_hash": "ea015e9baf45ce8c26525a9ad85eeb122072081a",
-      "source": "tatoeba_proverb",
+      "source": "public_domain",
       "zh_quote": "良好的开端是成功的一半。"
     },
     {
-      "attribution": "Wikiquote · CC BY-SA 4.0",
-      "author": "Jimi Hendrix",
-      "category": "wisdom",
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "char_len": 41,
+      "en_quote": "steady care endures; patient effort lasts",
+      "id": 19,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "ecc4b3f734299388beab7edffd1f70c61db144d3",
+      "source": "cc_cedict",
+      "zh_quote": "细水长流"
+    },
+    {
+      "attribution": "Unsourced saying, often misattributed to Jimi Hendrix · zh: Open Daily English · CC0 1.0",
+      "author": "Anonymous",
+      "category": "quote",
       "char_len": 37,
       "en_quote": "Knowledge speaks, but wisdom listens.",
       "id": 7,
-      "license": "CC-BY-SA-4.0",
+      "license": "CC0-1.0",
       "quote_hash": "ee214cbf5c88d7d31f3efa657ee154f6723e2110",
-      "source": "wikiquote",
+      "source": "curated",
       "zh_quote": "知识善于言辞，而智慧懂得倾听。"
     },
     {
-      "attribution": "Tatoeba Proverb Subset · CC0 1.0",
+      "attribution": "CC-CEDICT (MDBG) · CC BY-SA 4.0",
+      "author": "Chinese Idiom",
+      "category": "idiom",
+      "char_len": 12,
+      "en_quote": "tidy wording",
+      "id": 34,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "f00b0e6ac49b8ed076f28da86623dcd564a9af19",
+      "source": "cc_cedict",
+      "zh_quote": "修辞收尾"
+    },
+    {
+      "attribution": "Traditional English proverb (Public Domain) · zh: Open Daily English · CC0 1.0",
       "author": "English Proverb",
       "category": "proverb",
       "char_len": 22,
@@ -139,11 +463,23 @@
       "id": 6,
       "license": "CC0-1.0",
       "quote_hash": "f5de0ee88135edbc3c665ed774c3895ede23abb7",
-      "source": "tatoeba_proverb",
+      "source": "public_domain",
       "zh_quote": "静水流深。"
     },
     {
-      "attribution": "Tatoeba Proverb Subset · CC0 1.0",
+      "attribution": "Analects 1.2 · tr. James Legge via Standard Ebooks · zh: chinese-poetry (MIT)",
+      "author": "Zengzi",
+      "category": "quote",
+      "char_len": 37,
+      "en_quote": "My friend named his boat ‘Stillness.’",
+      "id": 13,
+      "license": "MIT",
+      "quote_hash": "f7fb71f140376c7afb973d39f1f0f698fdcbfea7",
+      "source": "classics",
+      "zh_quote": "吾友以‘静’名其舟。"
+    },
+    {
+      "attribution": "Traditional proverb of uncertain origin · zh: Open Daily English · CC0 1.0",
       "author": "Proverb",
       "category": "proverb",
       "char_len": 41,
@@ -151,17 +487,29 @@
       "id": 11,
       "license": "CC0-1.0",
       "quote_hash": "f9ea143d83f4b129b047e192b0cd9b3341b7c52a",
-      "source": "tatoeba_proverb",
+      "source": "curated",
       "zh_quote": "平静的海面练不出娴熟的水手。"
+    },
+    {
+      "attribution": "Wiktionary via kaikki.org · CC BY-SA 4.0",
+      "author": "Chinese Proverb",
+      "category": "proverb",
+      "char_len": 38,
+      "en_quote": "(At night) still waters hold the moon!",
+      "id": 37,
+      "license": "CC-BY-SA-4.0",
+      "quote_hash": "f9f8be69aeadc9ee229c88c1b8ddde5b47521a33",
+      "source": "wiktionary",
+      "zh_quote": "月照静水"
     }
   ],
   "dataset_meta": {
     "etl_source_ts": "mode:full",
     "example_count": 29,
     "id": 1,
-    "quote_count": 12,
+    "quote_count": 41,
     "version": 2,
-    "word_count": 66
+    "word_count": 80
   },
   "examples": [
     {
@@ -596,7 +944,7 @@
       "rank_score": 98,
       "source_key": "tatoeba_cc0:013",
       "word": "collaborate",
-      "word_id": 63
+      "word_id": 77
     },
     {
       "example_id": 28,
@@ -695,6 +1043,13 @@
       "source_key": "tatoeba_cc0:023",
       "word": "journey",
       "word_id": 28
+    },
+    {
+      "example_id": 29,
+      "rank_score": 98,
+      "source_key": "tatoeba_cc0:022",
+      "word": "listen",
+      "word_id": 67
     },
     {
       "example_id": 13,
@@ -819,7 +1174,7 @@
   "word_senses": [
     {
       "en_def": "An uppercase case",
-      "id": 82,
+      "id": 96,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -829,7 +1184,7 @@
     },
     {
       "en_def": "A curved path; A repeated-normalized gloss falls through; Full width gloss",
-      "id": 80,
+      "id": 94,
       "pos": "n",
       "sort_order": 0,
       "source": "kaikki",
@@ -839,7 +1194,7 @@
     },
     {
       "en_def": "To travel around",
-      "id": 81,
+      "id": 95,
       "pos": "v",
       "sort_order": 1,
       "source": "ecdict",
@@ -849,7 +1204,7 @@
     },
     {
       "en_def": "able to exercise agency independently; capable of autonomous planning and goal-directed action",
-      "id": 144,
+      "id": 158,
       "pos": "adj",
       "sort_order": 0,
       "source": "kaikki",
@@ -859,7 +1214,7 @@
     },
     {
       "en_def": "make suffering, deficiency, or a problem less severe",
-      "id": 133,
+      "id": 147,
       "pos": "v",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -869,7 +1224,7 @@
     },
     {
       "en_def": "open to more than one interpretation; not having one obvious meaning",
-      "id": 132,
+      "id": 146,
       "pos": "adj",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -879,7 +1234,7 @@
     },
     {
       "en_def": "Move at ease",
-      "id": 116,
+      "id": 130,
       "pos": "v",
       "sort_order": 0,
       "source": "ecdict",
@@ -889,7 +1244,7 @@
     },
     {
       "en_def": null,
-      "id": 96,
+      "id": 110,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -899,7 +1254,7 @@
     },
     {
       "en_def": "of undisputed origin and not a copy; genuine",
-      "id": 137,
+      "id": 151,
       "pos": "adj",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -909,7 +1264,7 @@
     },
     {
       "en_def": "a standard or point of reference against which things may be compared",
-      "id": 139,
+      "id": 153,
       "pos": "n",
       "sort_order": 0,
       "source": "kaikki+oewn",
@@ -919,7 +1274,7 @@
     },
     {
       "en_def": "evaluate or check something by comparison with a standard",
-      "id": 140,
+      "id": 154,
       "pos": "v",
       "sort_order": 1,
       "source": "kaikki+oewn",
@@ -928,8 +1283,18 @@
       "zh_def": "按基准评估；对……进行基准测试"
     },
     {
+      "en_def": "a vehicle with two wheels propelled by pedals",
+      "id": 177,
+      "pos": "n",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "bicycle",
+      "word_id": 66,
+      "zh_def": "自行车；脚踏车"
+    },
+    {
       "en_def": "a sudden, dramatic, and important discovery or development",
-      "id": 159,
+      "id": 173,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -939,7 +1304,7 @@
     },
     {
       "en_def": "A lowercase case",
-      "id": 83,
+      "id": 97,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -949,7 +1314,7 @@
     },
     {
       "en_def": "a substance that increases reaction rate; a person or thing that precipitates an event",
-      "id": 131,
+      "id": 145,
       "pos": "n",
       "sort_order": 0,
       "source": "kaikki+oewn",
@@ -958,8 +1323,18 @@
       "zh_def": "催化剂；促进因素；引发重大变化的人或事"
     },
     {
+      "en_def": "acknowledge a significant or happy day or event with a social gathering or enjoyable activity",
+      "id": 182,
+      "pos": "v",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "celebrate",
+      "word_id": 71,
+      "zh_def": "庆祝；庆贺"
+    },
+    {
       "en_def": "A place to live",
-      "id": 117,
+      "id": 131,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -969,17 +1344,17 @@
     },
     {
       "en_def": "work jointly on an activity or project",
-      "id": 160,
+      "id": 188,
       "pos": "v",
       "sort_order": 0,
       "source": "ecdict+oewn",
       "word": "collaborate",
-      "word_id": 63,
+      "word_id": 77,
       "zh_def": "合作；协作；协同工作"
     },
     {
       "en_def": "giving a lot of information clearly and in a few words; brief but comprehensive",
-      "id": 152,
+      "id": 166,
       "pos": "adj",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -988,8 +1363,18 @@
       "zh_def": "简明的；言简意赅的"
     },
     {
+      "en_def": "feeling or showing certainty about one's abilities or qualities",
+      "id": 185,
+      "pos": "adj",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "confident",
+      "word_id": 74,
+      "zh_def": "自信的；有把握的"
+    },
+    {
       "en_def": "try to acquire or develop a quality or skill; prepare and use land for crops",
-      "id": 151,
+      "id": 165,
       "pos": "v",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -999,7 +1384,7 @@
     },
     {
       "en_def": "a strong desire to know or learn something",
-      "id": 147,
+      "id": 161,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1009,7 +1394,7 @@
     },
     {
       "en_def": "find unexpectedly or during a search; become aware of a fact or situation",
-      "id": 156,
+      "id": 170,
       "pos": "v",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1019,7 +1404,7 @@
     },
     {
       "en_def": "fluent or persuasive in speaking or writing",
-      "id": 130,
+      "id": 144,
       "pos": "adj",
       "sort_order": 0,
       "source": "kaikki+oewn",
@@ -1029,7 +1414,7 @@
     },
     {
       "en_def": "based on, concerned with, or verifiable by observation or experience rather than pure logic",
-      "id": 154,
+      "id": 168,
       "pos": "adj",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1039,7 +1424,7 @@
     },
     {
       "en_def": "lasting for a very short time",
-      "id": 127,
+      "id": 141,
       "pos": "adj",
       "sort_order": 0,
       "source": "kaikki+oewn",
@@ -1049,7 +1434,7 @@
     },
     {
       "en_def": null,
-      "id": 114,
+      "id": 128,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1058,18 +1443,48 @@
       "zh_def": "多余字段"
     },
     {
+      "en_def": "kind, pleasant, and welcoming toward others",
+      "id": 179,
+      "pos": "adj",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "friendly",
+      "word_id": 68,
+      "zh_def": "友好的；亲切的"
+    },
+    {
+      "en_def": "a piece of ground used for growing flowers, fruit, or vegetables",
+      "id": 174,
+      "pos": "n",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "garden",
+      "word_id": 63,
+      "zh_def": "花园；菜园；庭园"
+    },
+    {
       "en_def": "same; fallback unique; third",
-      "id": 121,
+      "id": 135,
       "pos": "adv",
       "sort_order": 0,
       "source": "kaikki",
       "word": "gloss-only",
-      "word_id": 66,
+      "word_id": 80,
       "zh_def": null
     },
     {
+      "en_def": "feeling or showing an appreciation of kindness; thankful",
+      "id": 186,
+      "pos": "adj",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "grateful",
+      "word_id": 75,
+      "zh_def": "感激的；感谢的"
+    },
+    {
       "en_def": "apparent perception of something not present; plausible but false output generated by an AI model",
-      "id": 143,
+      "id": 157,
       "pos": "n",
       "sort_order": 0,
       "source": "kaikki",
@@ -1079,7 +1494,7 @@
     },
     {
       "en_def": "the quality of forming a pleasing and consistent whole; agreement or concord",
-      "id": 158,
+      "id": 172,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1089,7 +1504,7 @@
     },
     {
       "en_def": "the line at which earth and sky appear to meet; the limit of mental perception",
-      "id": 157,
+      "id": 171,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1098,8 +1513,18 @@
       "zh_def": "地平线；眼界；见识；视野范围"
     },
     {
+      "en_def": "an institution providing medical and surgical treatment and nursing care",
+      "id": 176,
+      "pos": "n",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "hospital",
+      "word_id": 65,
+      "zh_def": "医院"
+    },
+    {
       "en_def": "denoting an operation that produces the same result even when applied multiple times",
-      "id": 142,
+      "id": 156,
       "pos": "adj",
       "sort_order": 0,
       "source": "kaikki",
@@ -1109,7 +1534,7 @@
     },
     {
       "en_def": "light up; help to clarify or explain a subject or matter",
-      "id": 150,
+      "id": 164,
       "pos": "v",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1119,7 +1544,7 @@
     },
     {
       "en_def": "unchanging over time or unable to be changed",
-      "id": 145,
+      "id": 159,
       "pos": "adj",
       "sort_order": 0,
       "source": "kaikki+oewn",
@@ -1129,7 +1554,7 @@
     },
     {
       "en_def": "rank branch A1",
-      "id": 101,
+      "id": 115,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1139,7 +1564,7 @@
     },
     {
       "en_def": "tag branch A2",
-      "id": 102,
+      "id": 116,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1149,7 +1574,7 @@
     },
     {
       "en_def": "rank branch B1",
-      "id": 103,
+      "id": 117,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1159,7 +1584,7 @@
     },
     {
       "en_def": "rank branch B2",
-      "id": 104,
+      "id": 118,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1169,7 +1594,7 @@
     },
     {
       "en_def": "rank branch C1",
-      "id": 105,
+      "id": 119,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1179,7 +1604,7 @@
     },
     {
       "en_def": "rank branch C2",
-      "id": 106,
+      "id": 120,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1189,7 +1614,7 @@
     },
     {
       "en_def": "no inference",
-      "id": 107,
+      "id": 121,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1198,8 +1623,18 @@
       "zh_def": "无推断"
     },
     {
+      "en_def": "fill someone with the urge or ability to do or feel something creative or worthwhile",
+      "id": 187,
+      "pos": "v",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "inspire",
+      "word_id": 76,
+      "zh_def": "激励；鼓舞；赋予灵感"
+    },
+    {
       "en_def": "invalid � byte survives replacement",
-      "id": 100,
+      "id": 114,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1209,7 +1644,7 @@
     },
     {
       "en_def": "an act of traveling from one place to another",
-      "id": 119,
+      "id": 133,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1219,7 +1654,7 @@
     },
     {
       "en_def": "travel somewhere",
-      "id": 155,
+      "id": 169,
       "pos": "v",
       "sort_order": 1,
       "source": "ecdict+oewn",
@@ -1238,8 +1673,28 @@
       "zh_def": "灯笼鱼"
     },
     {
+      "en_def": "a building or room containing collections of books for reading or borrowing",
+      "id": 175,
+      "pos": "n",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "library",
+      "word_id": 64,
+      "zh_def": "图书馆；藏书室"
+    },
+    {
+      "en_def": "give attention with the ear to a sound or speech",
+      "id": 178,
+      "pos": "v",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "listen",
+      "word_id": 67,
+      "zh_def": "听；倾听"
+    },
+    {
       "en_def": "showing great attention to detail; very careful and precise",
-      "id": 129,
+      "id": 143,
       "pos": "adj",
       "sort_order": 0,
       "source": "kaikki+oewn",
@@ -1249,7 +1704,7 @@
     },
     {
       "en_def": "the impetus gained by a moving object; the driving force gained by a process",
-      "id": 136,
+      "id": 150,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1258,8 +1713,18 @@
       "zh_def": "势头；冲力；动量；发展契机"
     },
     {
+      "en_def": "a building in which objects of historical, scientific, or artistic interest are exhibited",
+      "id": 180,
+      "pos": "n",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "museum",
+      "word_id": 69,
+      "zh_def": "博物馆；展览馆"
+    },
+    {
       "en_def": "plan or coordinate the elements of a situation to produce a desired effect",
-      "id": 146,
+      "id": 160,
       "pos": "v",
       "sort_order": 0,
       "source": "kaikki+oewn",
@@ -1268,8 +1733,18 @@
       "zh_def": "精心安排；统筹编排；把……改编成管弦乐"
     },
     {
+      "en_def": "able to accept or tolerate delays, problems, or suffering without becoming annoyed",
+      "id": 183,
+      "pos": "adj",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "patient",
+      "word_id": 72,
+      "zh_def": "有耐心的；能忍耐的"
+    },
+    {
       "en_def": "continue in a course of action even in the face of difficulty",
-      "id": 148,
+      "id": 162,
       "pos": "v",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1279,7 +1754,7 @@
     },
     {
       "en_def": "a particular attitude toward or way of regarding something; a point of view",
-      "id": 149,
+      "id": 163,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1289,7 +1764,7 @@
     },
     {
       "en_def": "adjective marker; adjective short; adjective long; adjective satellite; superlative; compound adjective",
-      "id": 86,
+      "id": 100,
       "pos": "adj",
       "sort_order": 2,
       "source": "ecdict",
@@ -1299,7 +1774,7 @@
     },
     {
       "en_def": "adverb marker; adverb short; adverb long; adverb alt",
-      "id": 87,
+      "id": 101,
       "pos": "adv",
       "sort_order": 3,
       "source": "ecdict",
@@ -1309,7 +1784,7 @@
     },
     {
       "en_def": "conjunction marker",
-      "id": 90,
+      "id": 104,
       "pos": "conj",
       "sort_order": 6,
       "source": "ecdict",
@@ -1319,7 +1794,7 @@
     },
     {
       "en_def": "interjection marker; interjection short; exclamation; interjection alt",
-      "id": 91,
+      "id": 105,
       "pos": "interj",
       "sort_order": 7,
       "source": "ecdict",
@@ -1329,7 +1804,7 @@
     },
     {
       "en_def": "noun marker; noun long; abbreviation; plural; number; article; prefix; suffix; suffix alt; combining; uncountable; noun adjective; preposition. preposition long; conjunction. conjunction long; interjection. interjection long",
-      "id": 84,
+      "id": 98,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1339,7 +1814,7 @@
     },
     {
       "en_def": "phrase marker; idiom marker; proverb marker; phrase short; phrase st; phrase pr",
-      "id": 92,
+      "id": 106,
       "pos": "phrase",
       "sort_order": 8,
       "source": "ecdict",
@@ -1349,7 +1824,7 @@
     },
     {
       "en_def": "preposition marker",
-      "id": 88,
+      "id": 102,
       "pos": "prep",
       "sort_order": 4,
       "source": "ecdict",
@@ -1359,7 +1834,7 @@
     },
     {
       "en_def": "pronoun marker; pronoun long",
-      "id": 89,
+      "id": 103,
       "pos": "pron",
       "sort_order": 5,
       "source": "ecdict",
@@ -1369,7 +1844,7 @@
     },
     {
       "en_def": "verb marker; transitive; intransitive; verb long; auxiliary; verbal; participle; imperative; past; preterite; compound verb",
-      "id": 85,
+      "id": 99,
       "pos": "v",
       "sort_order": 1,
       "source": "ecdict",
@@ -1379,7 +1854,7 @@
     },
     {
       "en_def": "dealing with things sensibly and realistically based on practical considerations",
-      "id": 128,
+      "id": 142,
       "pos": "adj",
       "sort_order": 0,
       "source": "kaikki+oewn",
@@ -1389,7 +1864,7 @@
     },
     {
       "en_def": "A \"quoted\", comma-bearing gloss",
-      "id": 93,
+      "id": 107,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1399,7 +1874,7 @@
     },
     {
       "en_def": "CSV line",
-      "id": 94,
+      "id": 108,
       "pos": "phrase",
       "sort_order": 1,
       "source": "ecdict",
@@ -1409,7 +1884,7 @@
     },
     {
       "en_def": "spans a physical",
-      "id": 95,
+      "id": 109,
       "pos": "v",
       "sort_order": 2,
       "source": "ecdict",
@@ -1419,7 +1894,7 @@
     },
     {
       "en_def": "A timed contest",
-      "id": 118,
+      "id": 132,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1429,17 +1904,17 @@
     },
     {
       "en_def": "Default noun with raw IPA",
-      "id": 123,
+      "id": 137,
       "pos": "n",
       "sort_order": 0,
       "source": "kaikki",
       "word": "regional-ipa",
-      "word_id": 67,
+      "word_id": 81,
       "zh_def": null
     },
     {
       "en_def": "able to withstand or recover quickly from difficult conditions",
-      "id": 125,
+      "id": 139,
       "pos": "adj",
       "sort_order": 0,
       "source": "kaikki+oewn",
@@ -1449,7 +1924,7 @@
     },
     {
       "en_def": "Move quickly",
-      "id": 115,
+      "id": 129,
       "pos": "v",
       "sort_order": 0,
       "source": "ecdict",
@@ -1459,7 +1934,7 @@
     },
     {
       "en_def": "examine or inspect closely and thoroughly",
-      "id": 134,
+      "id": 148,
       "pos": "v",
       "sort_order": 0,
       "source": "kaikki+oewn",
@@ -1469,7 +1944,7 @@
     },
     {
       "en_def": "the occurrence and development of events by chance in a happy or beneficial way",
-      "id": 124,
+      "id": 138,
       "pos": "n",
       "sort_order": 0,
       "source": "kaikki+oewn",
@@ -1479,7 +1954,7 @@
     },
     {
       "en_def": "Only English",
-      "id": 113,
+      "id": 127,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1489,7 +1964,7 @@
     },
     {
       "en_def": "slash variant one",
-      "id": 109,
+      "id": 123,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1499,7 +1974,7 @@
     },
     {
       "en_def": "slash variant two",
-      "id": 110,
+      "id": 124,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1509,7 +1984,7 @@
     },
     {
       "en_def": "able to be maintained at a certain rate or level; conserving an ecological balance",
-      "id": 135,
+      "id": 149,
       "pos": "adj",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1519,7 +1994,7 @@
     },
     {
       "en_def": "the combination of components or elements to form a connected whole",
-      "id": 153,
+      "id": 167,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1529,17 +2004,17 @@
     },
     {
       "en_def": null,
-      "id": 120,
+      "id": 134,
       "pos": "v",
       "sort_order": 0,
       "source": "kaikki",
       "word": "tagged-ipa",
-      "word_id": 65,
+      "word_id": 79,
       "zh_def": "测试音标"
     },
     {
       "en_def": "the magnitude or intensity that must be exceeded for a reaction or phenomenon to occur",
-      "id": 141,
+      "id": 155,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1549,7 +2024,7 @@
     },
     {
       "en_def": "explicit CEFR tie",
-      "id": 108,
+      "id": 122,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1559,7 +2034,7 @@
     },
     {
       "en_def": "present, appearing, or found everywhere",
-      "id": 126,
+      "id": 140,
       "pos": "adj",
       "sort_order": 0,
       "source": "kaikki+oewn",
@@ -1569,7 +2044,7 @@
     },
     {
       "en_def": "line",
-      "id": 98,
+      "id": 112,
       "pos": "adv",
       "sort_order": 1,
       "source": "ecdict",
@@ -1579,7 +2054,7 @@
     },
     {
       "en_def": "Full width and HTML kept text; break",
-      "id": 97,
+      "id": 111,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1589,7 +2064,7 @@
     },
     {
       "en_def": "phrase words",
-      "id": 99,
+      "id": 113,
       "pos": "phrase",
       "sort_order": 2,
       "source": "ecdict",
@@ -1599,7 +2074,7 @@
     },
     {
       "en_def": "capable of working successfully; feasible",
-      "id": 138,
+      "id": 152,
       "pos": "adj",
       "sort_order": 0,
       "source": "ecdict+oewn",
@@ -1608,8 +2083,28 @@
       "zh_def": "切实可行的；能独立生存或发展的"
     },
     {
+      "en_def": "a person who freely offers to take part in an enterprise or undertake a task",
+      "id": 184,
+      "pos": "n",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "volunteer",
+      "word_id": 73,
+      "zh_def": "志愿者；义工"
+    },
+    {
+      "en_def": "the state of the atmosphere at a place and time as regards heat, wind, or rain",
+      "id": 181,
+      "pos": "n",
+      "sort_order": 0,
+      "source": "ecdict+oewn",
+      "word": "weather",
+      "word_id": 70,
+      "zh_def": "天气；气象"
+    },
+    {
       "en_def": "Exactly ninety-six code points",
-      "id": 112,
+      "id": 126,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1619,7 +2114,7 @@
     },
     {
       "en_def": "Unicode capital dotted I",
-      "id": 111,
+      "id": 125,
       "pos": "n",
       "sort_order": 0,
       "source": "ecdict",
@@ -1629,7 +2124,7 @@
     },
     {
       "en_def": "A city with dotted İ",
-      "id": 122,
+      "id": 136,
       "pos": "phrase",
       "sort_order": 0,
       "source": "kaikki",
@@ -1811,6 +2306,25 @@
       "word_len": 9
     },
     {
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "collins": 4,
+      "exchange_json": {
+        "s": "bicycles"
+      },
+      "id": 66,
+      "ipa_uk": "/ˈbaɪ.sɪ.kəl/",
+      "ipa_us": "/ˈbaɪ.sɪ.kəl/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 1,
+      "sw": "bicycle",
+      "tag_csv": "zk,gk,cet4,ngsl",
+      "word": "bicycle",
+      "word_len": 7
+    },
+    {
       "cefr": "B2",
       "cefr_source": "curated",
       "collins": 3,
@@ -1868,6 +2382,28 @@
       "word_len": 8
     },
     {
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "collins": 4,
+      "exchange_json": {
+        "3": "celebrates",
+        "d": "celebrated",
+        "i": "celebrating",
+        "p": "celebrated"
+      },
+      "id": 71,
+      "ipa_uk": "/ˈsel.ə.breɪt/",
+      "ipa_us": "/ˈsel.ə.breɪt/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 2,
+      "sw": "celebrate",
+      "tag_csv": "zk,gk,cet4,ngsl",
+      "word": "celebrate",
+      "word_len": 9
+    },
+    {
       "cefr": null,
       "cefr_source": null,
       "collins": 0,
@@ -1894,7 +2430,7 @@
         "i": "collaborating",
         "p": "collaborated"
       },
-      "id": 63,
+      "id": 77,
       "ipa_uk": "/kəˈlæb.ə.reɪt/",
       "ipa_us": "/kəˈlæb.ə.reɪt/",
       "is_daily_eligible": 1,
@@ -1925,6 +2461,23 @@
       "tag_csv": "cet6,kaoyan,ielts,toefl,gre",
       "word": "concise",
       "word_len": 7
+    },
+    {
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange_json": null,
+      "id": 74,
+      "ipa_uk": "/ˈkɒn.fɪ.dənt/",
+      "ipa_us": "/ˈkɑːn.fə.dənt/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 4,
+      "sw": "confident",
+      "tag_csv": "gk,cet4,cet6,kaoyan,ielts",
+      "word": "confident",
+      "word_len": 9
     },
     {
       "cefr": "B2",
@@ -2058,11 +2611,50 @@
       "word_len": 13
     },
     {
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "collins": 4,
+      "exchange_json": {
+        "r": "friendlier",
+        "t": "friendliest"
+      },
+      "id": 68,
+      "ipa_uk": "/ˈfrend.li/",
+      "ipa_us": "/ˈfrend.li/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 4,
+      "sw": "friendly",
+      "tag_csv": "zk,gk,cet4,ngsl",
+      "word": "friendly",
+      "word_len": 8
+    },
+    {
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "collins": 4,
+      "exchange_json": {
+        "s": "gardens"
+      },
+      "id": 63,
+      "ipa_uk": "/ˈɡɑː.dən/",
+      "ipa_us": "/ˈɡɑːr.dən/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 1,
+      "sw": "garden",
+      "tag_csv": "zk,gk,cet4,ngsl",
+      "word": "garden",
+      "word_len": 6
+    },
+    {
       "cefr": null,
       "cefr_source": null,
       "collins": 0,
       "exchange_json": null,
-      "id": 66,
+      "id": 80,
       "ipa_uk": null,
       "ipa_us": null,
       "is_daily_eligible": 0,
@@ -2073,6 +2665,23 @@
       "tag_csv": null,
       "word": "gloss-only",
       "word_len": 10
+    },
+    {
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange_json": null,
+      "id": 75,
+      "ipa_uk": "/ˈɡreɪt.fəl/",
+      "ipa_us": "/ˈɡreɪt.fəl/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 4,
+      "sw": "grateful",
+      "tag_csv": "gk,cet4,cet6,kaoyan,ielts",
+      "word": "grateful",
+      "word_len": 8
     },
     {
       "cefr": "C1",
@@ -2130,6 +2739,25 @@
       "tag_csv": "gk,cet4,cet6,kaoyan,ielts",
       "word": "horizon",
       "word_len": 7
+    },
+    {
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "collins": 4,
+      "exchange_json": {
+        "s": "hospitals"
+      },
+      "id": 65,
+      "ipa_uk": "/ˈhɒs.pɪ.təl/",
+      "ipa_us": "/ˈhɑː.spɪ.t̬əl/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 1,
+      "sw": "hospital",
+      "tag_csv": "zk,gk,cet4,ngsl",
+      "word": "hospital",
+      "word_len": 8
     },
     {
       "cefr": "C2",
@@ -2307,6 +2935,28 @@
       "word_len": 10
     },
     {
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange_json": {
+        "3": "inspires",
+        "d": "inspired",
+        "i": "inspiring",
+        "p": "inspired"
+      },
+      "id": 76,
+      "ipa_uk": "/ɪnˈspaɪər/",
+      "ipa_us": "/ɪnˈspaɪr/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 2,
+      "sw": "inspire",
+      "tag_csv": "gk,cet4,cet6,kaoyan,ielts",
+      "word": "inspire",
+      "word_len": 7
+    },
+    {
       "cefr": null,
       "cefr_source": null,
       "collins": 0,
@@ -2366,6 +3016,47 @@
       "word_len": 11
     },
     {
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "collins": 4,
+      "exchange_json": {
+        "s": "libraries"
+      },
+      "id": 64,
+      "ipa_uk": "/ˈlaɪ.brər.i/",
+      "ipa_us": "/ˈlaɪ.brer.i/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 1,
+      "sw": "library",
+      "tag_csv": "zk,gk,cet4,ngsl",
+      "word": "library",
+      "word_len": 7
+    },
+    {
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "collins": 4,
+      "exchange_json": {
+        "3": "listens",
+        "d": "listened",
+        "i": "listening",
+        "p": "listened"
+      },
+      "id": 67,
+      "ipa_uk": "/ˈlɪs.ən/",
+      "ipa_us": "/ˈlɪs.ən/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 2,
+      "sw": "listen",
+      "tag_csv": "zk,gk,cet4,ngsl",
+      "word": "listen",
+      "word_len": 6
+    },
+    {
       "cefr": "C1",
       "cefr_source": "curated",
       "collins": 2,
@@ -2400,6 +3091,25 @@
       "word_len": 8
     },
     {
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "collins": 4,
+      "exchange_json": {
+        "s": "museums"
+      },
+      "id": 69,
+      "ipa_uk": "/mjuːˈziː.əm/",
+      "ipa_us": "/mjuːˈziː.əm/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 1,
+      "sw": "museum",
+      "tag_csv": "zk,gk,cet4,ngsl",
+      "word": "museum",
+      "word_len": 6
+    },
+    {
       "cefr": "C1",
       "cefr_source": "curated",
       "collins": 2,
@@ -2420,6 +3130,23 @@
       "tag_csv": "cet6,ielts,toefl,gre",
       "word": "orchestrate",
       "word_len": 11
+    },
+    {
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "collins": 4,
+      "exchange_json": null,
+      "id": 72,
+      "ipa_uk": "/ˈpeɪ.ʃənt/",
+      "ipa_us": "/ˈpeɪ.ʃənt/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 4,
+      "sw": "patient",
+      "tag_csv": "zk,gk,cet4,ngsl",
+      "word": "patient",
+      "word_len": 7
     },
     {
       "cefr": "B2",
@@ -2538,7 +3265,7 @@
       "cefr_source": null,
       "collins": 0,
       "exchange_json": null,
-      "id": 67,
+      "id": 81,
       "ipa_uk": " UK raw ",
       "ipa_us": "/ga/",
       "is_daily_eligible": 0,
@@ -2723,7 +3450,7 @@
       "cefr_source": null,
       "collins": 0,
       "exchange_json": null,
-      "id": 65,
+      "id": 79,
       "ipa_uk": "/uk/",
       "ipa_us": "/us/",
       "is_daily_eligible": 0,
@@ -2821,6 +3548,42 @@
       "tag_csv": "cet6,kaoyan,ielts,toefl,gre",
       "word": "viable",
       "word_len": 6
+    },
+    {
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "collins": 3,
+      "exchange_json": {
+        "s": "volunteers"
+      },
+      "id": 73,
+      "ipa_uk": "/ˌvɒl.ənˈtɪər/",
+      "ipa_us": "/ˌvɑː.lənˈtɪr/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 1,
+      "sw": "volunteer",
+      "tag_csv": "gk,cet4,cet6,kaoyan,ielts",
+      "word": "volunteer",
+      "word_len": 9
+    },
+    {
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "collins": 4,
+      "exchange_json": null,
+      "id": 70,
+      "ipa_uk": "/ˈweð.ər/",
+      "ipa_us": "/ˈweð.ɚ/",
+      "is_daily_eligible": 1,
+      "ngsl_tier": "NGSL",
+      "oxford_3000": 1,
+      "pos_mask": 1,
+      "sw": "weather",
+      "tag_csv": "zk,gk,cet4,ngsl",
+      "word": "weather",
+      "word_len": 7
     },
     {
       "cefr": null,

@@ -34,17 +34,26 @@ import {
   BookOpen,
   Calendar,
   ChartColumn,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CircleHelp,
   Clock,
   Compass,
+  Copy,
   FileCode2,
+  GraduationCap,
+  Layers,
   Moon,
+  Play,
   RefreshCw,
+  RotateCcw,
   Scale,
   Search,
+  Shuffle,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Volume2,
   X,
@@ -62,6 +71,8 @@ export type IconName =
   | 'chevron-right'
   | 'chevron-down'
   | 'refresh'
+  | 'rotate-ccw'
+  | 'shuffle'
   | 'x'
   | 'calendar'
   | 'clock'
@@ -70,8 +81,15 @@ export type IconName =
   | 'book-open'
   | 'compass'
   | 'file-code'
+  | 'graduation-cap'
   | 'scale'
-  | 'chart-column';
+  | 'chart-column'
+  | 'help'
+  | 'check'
+  | 'copy'
+  | 'play'
+  | 'layers'
+  | 'sparkles';
 
 const ICON_MAP: Record<Exclude<IconName, 'github'>, Component> = {
   sun: Sun,
@@ -85,6 +103,8 @@ const ICON_MAP: Record<Exclude<IconName, 'github'>, Component> = {
   'chevron-right': ChevronRight,
   'chevron-down': ChevronDown,
   refresh: RefreshCw,
+  'rotate-ccw': RotateCcw,
+  shuffle: Shuffle,
   x: X,
   calendar: Calendar,
   clock: Clock,
@@ -92,8 +112,15 @@ const ICON_MAP: Record<Exclude<IconName, 'github'>, Component> = {
   'book-open': BookOpen,
   compass: Compass,
   'file-code': FileCode2,
+  'graduation-cap': GraduationCap,
   scale: Scale,
   'chart-column': ChartColumn,
+  help: CircleHelp,
+  check: Check,
+  copy: Copy,
+  play: Play,
+  layers: Layers,
+  sparkles: Sparkles,
 };
 
 const props = withDefaults(
@@ -108,5 +135,7 @@ const props = withDefaults(
   },
 );
 
-const iconComponent = computed<Component | null>(() => (props.name === 'github' ? null : ICON_MAP[props.name]));
+const iconComponent = computed<Component | null>(() =>
+  props.name === 'github' ? null : ICON_MAP[props.name],
+);
 </script>

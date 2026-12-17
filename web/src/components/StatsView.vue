@@ -405,15 +405,15 @@
                     :key="item.name"
                     class="specimen-podium-slot"
                   >
-                    <button
-                      type="button"
+                    <a
+                      :href="buildExploreWordHref(item.name)"
                       class="specimen-podium-card ranked-row-btn"
                       :class="{
                         'is-matched': isHotWordMatched(item.cefr),
                         'is-dimmed': selectedRadarCefr !== null && !isHotWordMatched(item.cefr),
                       }"
                       :title="item.hint"
-                      @click="emit('lookup-word', item.name)"
+                      @click="onHotWordClick($event, item.name)"
                     >
                       <span class="specimen-podium-top">
                         <span class="specimen-rank-seal tabular-nums">
@@ -445,7 +445,7 @@
                           />
                         </span>
                       </span>
-                    </button>
+                    </a>
                   </li>
                 </ol>
 
@@ -460,15 +460,15 @@
                     :key="item.name"
                     class="specimen-register-slot"
                   >
-                    <button
-                      type="button"
+                    <a
+                      :href="buildExploreWordHref(item.name)"
                       class="specimen-register-row ranked-row-btn"
                       :class="{
                         'is-matched': isHotWordMatched(item.cefr),
                         'is-dimmed': selectedRadarCefr !== null && !isHotWordMatched(item.cefr),
                       }"
                       :title="item.hint"
-                      @click="emit('lookup-word', item.name)"
+                      @click="onHotWordClick($event, item.name)"
                     >
                       <span class="specimen-register-rank tabular-nums">
                         {{ String(idx + 4).padStart(2, '0') }}
@@ -485,7 +485,7 @@
                       <span class="specimen-register-count tabular-nums">
                         {{ formatInteger(item.count, locale) }}
                       </span>
-                    </button>
+                    </a>
                   </li>
                 </ol>
               </template>
@@ -705,6 +705,7 @@ import {Activity, ChartPie, Flame, Info, Table2} from '@lucide/vue';
 import {onClickOutside, useIntersectionObserver} from '@vueuse/core';
 import {computed, ref, watch} from 'vue';
 import {canonicalExamTag, examTagCodeSuffix} from '../composables/exam_tags';
+import {buildExploreWordHref, isPlainPrimaryClick} from '../composables/explore_link';
 import {
   computePercentChange,
   extractLocalHour,
@@ -714,7 +715,7 @@ import {
   formatUpdatedYmdHm,
 } from '../composables/format';
 import {useI18n, type MessageKey} from '../composables/i18n';
-import {scrollToElementById} from '../composables/motion';
+import {playWAAPI, scrollToElementById} from '../composables/motion';
 import {STATS_RANGE_LABEL_KEYS, useStats} from '../composables/stats';
 import {
   computeSparklineGeometry,
@@ -756,6 +757,14 @@ const emit = defineEmits<{
   'lookup-word': [word: string];
   'explore-filter': [filter: {cefr?: string; tag?: string}];
 }>();
+
+function onHotWordClick(event: MouseEvent, word: string): void {
+  if (!isPlainPrimaryClick(event)) {
+    return;
+  }
+  event.preventDefault();
+  emit('lookup-word', word);
+}
 
 const ZONE_NAV_ITEMS: ReadonlyArray<{id: string; labelKey: MessageKey}> = [
   {id: 'stats-zone-usage', labelKey: 'stats.zone.telemetry'},
@@ -805,16 +814,9 @@ const TAG_FULL_LABEL_KEYS: Readonly<Record<string, MessageKey>> = {
 };
 
 const QUOTE_CAT_KEYS: Readonly<Record<string, MessageKey>> = {
-  wisdom: 'stats.quoteCat.wisdom',
-  learning: 'stats.quoteCat.learning',
-  perseverance: 'stats.quoteCat.perseverance',
-  literature: 'stats.quoteCat.literature',
-  curiosity: 'stats.quoteCat.curiosity',
-  life: 'stats.quoteCat.life',
-  time: 'stats.quoteCat.time',
-  courage: 'stats.quoteCat.courage',
+  quote: 'stats.quoteCat.quote',
   proverb: 'stats.quoteCat.proverb',
-  science: 'stats.quoteCat.science',
+  idiom: 'stats.quoteCat.idiom',
 };
 
 const {locale, t} = useI18n();
@@ -1241,6 +1243,20 @@ async function switchRange(next: StatsRange, emitInitial: boolean): Promise<void
   await stats.setRange(next);
   if (stats.failedRange.value === next && stats.range.value !== next) {
     emit('range-change', stats.range.value);
+  } else if (usageZoneRef.value) {
+    const kpiNodes = usageZoneRef.value.querySelectorAll<HTMLElement>(
+      '.stats-kpi-card.is-dynamic .stats-kpi-value',
+    );
+    kpiNodes.forEach((node, idx) => {
+      playWAAPI(
+        node,
+        [
+          {transform: 'translate3d(0, 6px, 0)', opacity: 0.45},
+          {transform: 'translate3d(0, 0, 0)', opacity: 1},
+        ],
+        {duration: 210 + idx * 25, easing: 'cubic-bezier(0.23, 1, 0.32, 1)'},
+      );
+    });
   }
 }
 

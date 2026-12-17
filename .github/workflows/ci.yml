@@ -260,6 +260,9 @@ jobs:
           context: .
           file: build/package/Dockerfile.api
           load: true
+          build-args: |
+            VERSION=${{ env.ODE_VERSION }}
+            GIT_COMMIT=${{ github.run_id }}-${{ github.run_attempt }}
           tags: ghcr.io/mr-monkeyray/open-daily-english/api-server:${{ env.ODE_VERSION }}
           cache-from: type=gha,scope=compose-api-server
           cache-to: type=gha,mode=max,scope=compose-api-server
@@ -270,6 +273,9 @@ jobs:
           context: .
           file: build/package/Dockerfile.web
           load: true
+          build-args: |
+            VERSION=${{ env.ODE_VERSION }}
+            GIT_COMMIT=${{ github.run_id }}-${{ github.run_attempt }}
           tags: ghcr.io/mr-monkeyray/open-daily-english/web-gateway:${{ env.ODE_VERSION }}
           cache-from: type=gha,scope=compose-web-gateway
           cache-to: type=gha,mode=max,scope=compose-web-gateway

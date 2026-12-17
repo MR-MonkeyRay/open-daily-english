@@ -72,15 +72,15 @@ CREATE TABLE IF NOT EXISTS word_example_map (
 -- 5. Bilingual Daily Quotes & Proverbs Pool
 CREATE TABLE IF NOT EXISTS daily_quotes (
     id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    quote_hash  CHAR(40) NOT NULL COMMENT 'SHA-1 of normalized en_quote',
+    quote_hash  CHAR(40) NOT NULL COMMENT 'SHA1Hex(en_quote) or SHA1Hex("zh" + NUL + QuoteZHKey(zh_quote))',
     en_quote    TEXT NOT NULL,
     zh_quote    TEXT NOT NULL,
     author      VARCHAR(128) NOT NULL DEFAULT 'Anonymous',
     category    VARCHAR(32) NOT NULL DEFAULT 'wisdom',
     char_len    SMALLINT UNSIGNED NOT NULL,
-    source      VARCHAR(32) NOT NULL COMMENT 'wikiquote | public_domain | tatoeba_proverb',
+    source      VARCHAR(32) NOT NULL COMMENT 'curated | public_domain | wikiquote | classics | tatoeba_proverb | cc_cedict | wiktionary',
     attribution VARCHAR(255) NOT NULL,
-    license     VARCHAR(32) NOT NULL COMMENT 'CC-BY-SA-4.0 | CC0-1.0',
+    license     VARCHAR(32) NOT NULL COMMENT 'CC0-1.0 | CC-BY-SA-4.0 | CC-BY-2.0-FR | Public-Domain | MIT',
     UNIQUE KEY uk_quote_hash (quote_hash),
     KEY idx_category (category)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

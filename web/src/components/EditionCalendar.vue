@@ -1,59 +1,91 @@
 <template>
   <section ref="rootRef" class="edition-calendar" :aria-label="t('calendar.eyebrow')">
     <header class="cal-head">
-      <div class="cal-heading">
+      <div class="cal-head-left">
         <h2 :id="HEADING_ID" ref="headingRef" class="cal-title" tabindex="-1">
           <Transition :name="`cal-title-${direction}`" mode="out-in">
             <span :key="displayMonth || 'pending'" class="cal-title-text">{{ monthTitle }}</span>
           </Transition>
         </h2>
-        <p v-if="summaryText" class="cal-summary">{{ summaryText }}</p>
+        <p v-if="summaryText" class="cal-summary cal-count-pill tabular-nums">{{ summaryText }}</p>
       </div>
 
-      <div class="cal-nav" role="group" :aria-label="t('calendar.navAria')">
-        <button
-          type="button"
-          class="cal-nav-btn"
-          :disabled="!canPrev"
-          :aria-label="t('calendar.prevMonth')"
-          :title="t('calendar.prevMonth')"
-          @click="shiftMonth(-1)"
+      <div class="cal-head-right">
+        <div
+          ref="modeTrackRef"
+          class="seg-track cal-mode-seg"
+          role="tablist"
+          :aria-label="t('calendar.eyebrow')"
         >
-          <AppIcon name="chevron-left" :size="15" />
-        </button>
+          <span ref="modeGliderRef" class="fx-glider" aria-hidden="true" />
+          <button
+            ref="gridModeBtnRef"
+            type="button"
+            role="tab"
+            class="seg-btn"
+            :class="{'is-active': viewMode === 'grid'}"
+            :aria-selected="viewMode === 'grid'"
+            @click="setViewMode('grid')"
+          >
+            {{ t('calendar.modeGrid') }}
+          </button>
+          <button
+            ref="listModeBtnRef"
+            type="button"
+            role="tab"
+            class="seg-btn"
+            :class="{'is-active': viewMode === 'list'}"
+            :aria-selected="viewMode === 'list'"
+            @click="setViewMode('list')"
+          >
+            {{ t('calendar.modeList') }}
+          </button>
+        </div>
+
+        <div class="cal-nav" role="group" :aria-label="t('calendar.navAria')">
+          <button
+            type="button"
+            class="cal-nav-btn"
+            :disabled="!canPrev"
+            :aria-label="t('calendar.prevMonth')"
+            :title="t('calendar.prevMonth')"
+            @click="shiftMonth(-1)"
+          >
+            <AppIcon name="chevron-left" :size="15" />
+          </button>
+          <button
+            type="button"
+            class="cal-nav-current"
+            :disabled="!canGoCurrent"
+            @click="goToMonth(currentMonth)"
+          >
+            {{ t('calendar.thisMonth') }}
+          </button>
+          <button
+            type="button"
+            class="cal-nav-btn"
+            :disabled="!canNext"
+            :aria-label="t('calendar.nextMonth')"
+            :title="t('calendar.nextMonth')"
+            @click="shiftMonth(1)"
+          >
+            <AppIcon name="chevron-right" :size="15" />
+          </button>
+        </div>
+
         <button
+          v-if="closable"
           type="button"
-          class="cal-nav-current"
-          :disabled="!canGoCurrent"
-          @click="goToMonth(currentMonth)"
+          class="cal-close-btn"
+          :aria-label="t('calendar.closeAria')"
+          @click="emit('close')"
         >
-          {{ t('calendar.thisMonth') }}
-        </button>
-        <button
-          type="button"
-          class="cal-nav-btn"
-          :disabled="!canNext"
-          :aria-label="t('calendar.nextMonth')"
-          :title="t('calendar.nextMonth')"
-          @click="shiftMonth(1)"
-        >
-          <AppIcon name="chevron-right" :size="15" />
+          <AppIcon name="x" :size="15" />
         </button>
       </div>
     </header>
 
     <div class="cal-body">
-      <div class="cal-weekdays" aria-hidden="true">
-        <span
-          v-for="wd in weekdays"
-          :key="wd.weekday"
-          class="cal-weekday"
-          :class="{'is-weekend': wd.weekend}"
-        >
-          {{ wd.label }}
-        </span>
-      </div>
-
       <div v-if="errorText && monthData" class="alert-banner cal-inline-alert" role="alert">
         <AppIcon name="alert" :size="15" />
         <span>{{ errorText }}</span>
@@ -64,72 +96,165 @@
 
       <div class="cal-viewport" :class="{'is-loading': isLoading && monthData}" :aria-busy="isLoading">
         <span class="cal-progress" aria-hidden="true" />
-        <Transition :name="`cal-slide-${direction}`" mode="out-in">
-          <ol
-            v-if="monthData"
-            :key="monthData.month"
-            class="cal-grid"
-            :aria-label="monthTitle"
-          >
-            <li
-              v-for="cell in cells"
-              :key="cell.key"
-              class="cal-cell"
-              :class="{
-                'has-edition': cell.day !== null,
-                'is-padding': !cell.inMonth,
-                'is-today': cell.isToday,
-                'is-selected': cell.isSelected,
-                'is-future': cell.isFuture,
-                'is-weekend': cell.isWeekend,
-              }"
-              :style="{'--i': cell.order}"
-              :aria-hidden="cell.day === null ? 'true' : undefined"
-            >
+
+        <div v-if="monthData" class="cal-dual-stage">
+          <!-- Left Pane: 56px Jewel Stamp Matrix OR Scrollable Word List -->
+          <div class="cal-matrix-pane">
+            <template v-if="viewMode === 'grid'">
+              <div class="cal-weekdays" aria-hidden="true">
+                <span
+                  v-for="wd in weekdays"
+                  :key="wd.weekday"
+                  class="cal-weekday"
+                  :class="{'is-weekend': wd.weekend}"
+                >
+                  {{ wd.label }}
+                </span>
+              </div>
+
+              <Transition :name="`cal-slide-${direction}`" mode="out-in">
+                <ol
+                  :key="monthData.month"
+                  class="cal-grid cal-stamp-grid"
+                  :aria-label="monthTitle"
+                >
+                  <li
+                    v-for="cell in cells"
+                    :key="cell.key"
+                    class="cal-cell cal-stamp-cell"
+                    :class="{
+                      'has-edition': cell.day !== null,
+                      'is-padding': !cell.inMonth,
+                      'is-today': cell.isToday,
+                      'is-selected': cell.isSelected,
+                      'is-previewed': cell.day !== null && cell.iso === activePreviewDate,
+                      'is-future': cell.isFuture,
+                      'is-weekend': cell.isWeekend,
+                    }"
+                    :aria-hidden="cell.day === null ? 'true' : undefined"
+                  >
+                    <button
+                      v-if="cell.day"
+                      type="button"
+                      class="cal-day cal-day-stamp"
+                      :data-cefr="cefrBand(cell.day.cefr)"
+                      :data-cefr-level="cell.day.cefr || undefined"
+                      :aria-label="dayAriaLabel(cell)"
+                      :aria-current="cell.isToday ? 'date' : undefined"
+                      :title="cell.day.zh ? `${cell.day.word} · ${cell.day.zh}` : cell.day.word"
+                      @mouseenter="onPreviewDay(cell.iso)"
+                      @focus="onPreviewDay(cell.iso)"
+                      @click="onStampClick(cell.iso)"
+                    >
+                      <span class="cal-stamp-num tabular-nums">{{ pad2(cell.dayNum) }}</span>
+                      <span class="cal-stamp-jewel" aria-hidden="true" />
+                      <span class="sr-only cal-word">{{ cell.day.word }}</span>
+                      <span v-if="cell.day.zh" class="sr-only cal-gloss" lang="zh-CN">{{ cell.day.zh }}</span>
+                    </button>
+                    <span v-else-if="cell.inMonth" class="cal-day cal-day-blank cal-day-stamp cal-day-stamp-blank">
+                      <span class="cal-stamp-num tabular-nums">{{ cell.dayNum }}</span>
+                    </span>
+                  </li>
+                </ol>
+              </Transition>
+            </template>
+
+            <div v-else class="cal-wordlist-pane">
               <button
-                v-if="cell.day"
+                v-for="item in sortedStoredDays"
+                :key="item.date"
                 type="button"
-                class="cal-day"
-                :data-cefr="cefrBand(cell.day.cefr)"
-                :aria-label="dayAriaLabel(cell)"
-                :aria-current="cell.isToday ? 'date' : undefined"
-                :title="cell.day.zh ? `${cell.day.word} · ${cell.day.zh}` : cell.day.word"
-                @click="emit('select', cell.iso)"
+                class="cal-wordlist-row"
+                :class="{'is-previewed': item.date === activePreviewDate}"
+                @mouseenter="onPreviewDay(item.date)"
+                @focus="onPreviewDay(item.date)"
+                @click="onStampClick(item.date)"
               >
-                <span class="cal-day-top">
-                  <span class="cal-day-num tabular-nums">{{ cell.dayNum }}</span>
-                  <span v-if="cell.day.cefr" class="cal-cefr">{{ cell.day.cefr }}</span>
+                <span class="cal-wordlist-date tabular-nums">{{ item.date.slice(5) }}</span>
+                <span>
+                  <span class="cal-wordlist-word">{{ item.word }}</span>
+                  <span v-if="item.zh" class="cal-wordlist-gloss" lang="zh-CN">{{ item.zh }}</span>
                 </span>
-                <span class="cal-word">{{ cell.day.word }}</span>
-                <span v-if="cell.day.zh" class="cal-gloss" lang="zh-CN">{{ cell.day.zh }}</span>
-                <span class="cal-dot" aria-hidden="true" />
+                <span
+                  v-if="item.cefr"
+                  class="meta-badge meta-badge-cefr"
+                  :data-cefr="item.cefr"
+                >
+                  {{ item.cefr }}
+                </span>
               </button>
-              <span v-else-if="cell.inMonth" class="cal-day cal-day-blank">
-                <span class="cal-day-top">
-                  <span class="cal-day-num tabular-nums">{{ cell.dayNum }}</span>
-                </span>
+            </div>
+          </div>
+
+          <!-- Right Pane: Locked-Height Zero-Jump Tear-Off Almanac Sheet -->
+          <aside class="tearoff-almanac-sheet">
+            <div class="tearoff-perforation">
+              <span class="tearoff-date-code tabular-nums">
+                {{ activePreviewDay ? activePreviewDay.date : (displayMonth || '—') }}
               </span>
-            </li>
-          </ol>
-          <div v-else-if="errorText" key="error" class="cal-state" role="alert">
-            <span class="empty-state-medallion" aria-hidden="true">
-              <AppIcon name="alert" :size="20" class="empty-state-icon" />
-            </span>
-            <p class="cal-state-text">{{ errorText }}</p>
-            <button type="button" class="btn btn-secondary btn-sm" @click="retry">
-              {{ t('today.retry') }}
-            </button>
-          </div>
-          <div
-            v-else
-            key="skeleton"
-            class="cal-grid cal-grid-skeleton"
-            role="status"
-            :aria-label="t('calendar.loadingAria')"
-          >
-            <span v-for="n in 35" :key="n" class="skeleton-line cal-cell-skeleton" />
-          </div>
-        </Transition>
+              <span
+                v-if="activePreviewDay?.cefr"
+                class="meta-badge meta-badge-cefr"
+                :data-cefr="activePreviewDay.cefr"
+              >
+                {{ activePreviewDay.cefr }}
+              </span>
+            </div>
+
+            <div class="tearoff-leaf-stage">
+              <Transition :name="almanacSlideName" mode="out-in">
+                <div
+                  v-if="activePreviewDay"
+                  :key="activePreviewDay.date"
+                  class="tearoff-leaf-content"
+                >
+                  <span class="tearoff-watermark tabular-nums" aria-hidden="true">
+                    {{ activePreviewDay.date.slice(8, 10) }}
+                  </span>
+                  <h3 class="tearoff-word">{{ activePreviewDay.word }}</h3>
+                  <p v-if="activePreviewDay.zh" class="tearoff-gloss" lang="zh-CN">
+                    {{ activePreviewDay.zh }}
+                  </p>
+                </div>
+                <div v-else key="empty-almanac" class="tearoff-leaf-empty">
+                  <p class="tearoff-gloss">{{ emptyNoteText || t('calendar.noEditions') }}</p>
+                </div>
+              </Transition>
+
+              <div v-if="activePreviewDay" class="tearoff-actions">
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm tearoff-open-btn"
+                  @click="onOpenEdition(activePreviewDay.date)"
+                >
+                  <span>{{ t('calendar.readEdition') }}</span>
+                  <span class="cta-icon-arrow" aria-hidden="true">
+                    <AppIcon name="arrow-right" :size="14" />
+                  </span>
+                </button>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <div v-else-if="errorText" class="cal-state" role="alert">
+          <span class="empty-state-medallion" aria-hidden="true">
+            <AppIcon name="alert" :size="20" class="empty-state-icon" />
+          </span>
+          <p class="cal-state-text">{{ errorText }}</p>
+          <button type="button" class="btn btn-secondary btn-sm" @click="retry">
+            {{ t('today.retry') }}
+          </button>
+        </div>
+
+        <div
+          v-else
+          class="cal-grid cal-grid-skeleton"
+          role="status"
+          :aria-label="t('calendar.loadingAria')"
+        >
+          <span v-for="n in 35" :key="n" class="skeleton-line cal-cell-skeleton" />
+        </div>
 
         <Transition name="popover-fade">
           <div v-if="emptyNoteText" class="cal-empty-note" role="status">
@@ -139,19 +264,11 @@
       </div>
     </div>
 
-    <footer class="cal-legend">
+    <footer class="cal-legend cal-legend-centered">
       <ul class="cal-legend-items">
-        <li v-for="band in LEGEND_BANDS" :key="band.band">
-          <span class="cal-swatch" :data-cefr="band.band" aria-hidden="true" />
-          <span>{{ band.label }}</span>
-        </li>
-        <li>
-          <span class="cal-swatch cal-swatch-today" aria-hidden="true" />
-          <span>{{ t('calendar.legendToday') }}</span>
-        </li>
-        <li>
-          <span class="cal-swatch cal-swatch-blank" aria-hidden="true" />
-          <span>{{ t('calendar.legendEmpty') }}</span>
+        <li v-for="lvl in JEWEL_LEGEND_LEVELS" :key="lvl">
+          <span class="cal-jewel-dot" :data-cefr-level="lvl" aria-hidden="true" />
+          <span>{{ lvl }}</span>
         </li>
       </ul>
     </footer>
@@ -159,10 +276,9 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onMounted, onUnmounted, ref, watch} from 'vue';
-import AppIcon from './AppIcon.vue';
+import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
 import {useI18n} from '../composables/i18n';
-import {scrollElementIntoView} from '../composables/motion';
+import {scrollElementIntoView, syncGliderTrack} from '../composables/motion';
 import {
   keyedMessage,
   rawMessage,
@@ -170,6 +286,7 @@ import {
   type UiMessage,
 } from '../composables/ui_message';
 import type {CalendarDay, DailyCalendar} from '../types';
+import AppIcon from './AppIcon.vue';
 
 interface CalendarCell {
   key: string;
@@ -178,7 +295,6 @@ interface CalendarCell {
   dayNum: number;
   inMonth: boolean;
   day: CalendarDay | null;
-  /** Position in the grid, used to stagger the entrance animation. */
   order: number;
   isToday: boolean;
   isSelected: boolean;
@@ -186,32 +302,46 @@ interface CalendarCell {
   isWeekend: boolean;
 }
 
-const props = defineProps<{
-  /** The server's local date (`YYYY-MM-DD`), or empty while unknown. */
-  serverDate: string;
-  /** The edition date being viewed; the calendar follows it across months. */
-  selectedDate: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    /** The server's local date (`YYYY-MM-DD`), or empty while unknown. */
+    serverDate: string;
+    /** The edition date being viewed; the calendar follows it across months. */
+    selectedDate: string;
+    /** Shows a modal close button in the top-right header when true. */
+    closable?: boolean;
+  }>(),
+  {
+    closable: false,
+  },
+);
 
 const emit = defineEmits<{
   select: [date: string];
+  'open-edition': [date: string];
+  close: [];
 }>();
 
 const HEADING_ID = 'edition-calendar-heading';
 const MONTH_RE = /^\d{4}-\d{2}$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const JSON_HEADERS = {Accept: 'application/json'} as const;
-const LEGEND_BANDS = [
-  {band: 'a', label: 'A1–A2'},
-  {band: 'b', label: 'B1–B2'},
-  {band: 'c', label: 'C1–C2'},
-] as const;
+const JEWEL_LEGEND_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
 
 const i18n = useI18n();
 const {t} = i18n;
 
 const rootRef = ref<HTMLElement | null>(null);
 const headingRef = ref<HTMLElement | null>(null);
+const modeTrackRef = ref<HTMLElement | null>(null);
+const modeGliderRef = ref<HTMLElement | null>(null);
+const gridModeBtnRef = ref<HTMLButtonElement | null>(null);
+const listModeBtnRef = ref<HTMLButtonElement | null>(null);
+
+const viewMode = ref<'grid' | 'list'>('grid');
+const previewDate = ref<string>('');
+const almanacSlideName = ref<'almanac-leaf-next' | 'almanac-leaf-prev'>('almanac-leaf-next');
+
 /** Fetched months by `YYYY-MM`. */
 const months = ref<Record<string, DailyCalendar>>({});
 /** The month whose grid is shown; it changes only once that month's data is in. */
@@ -229,6 +359,19 @@ const direction = ref<'next' | 'prev'>('next');
 let requestSeq = 0;
 let requestAbort: AbortController | null = null;
 let lastRequest: {month: string; revalidate: boolean} = {month: '', revalidate: false};
+
+function syncModeGlider(animate = true): void {
+  const activeBtn = viewMode.value === 'grid' ? gridModeBtnRef.value : listModeBtnRef.value;
+  syncGliderTrack(modeTrackRef.value, modeGliderRef.value, activeBtn, 'x', {animate});
+}
+
+function setViewMode(nextMode: 'grid' | 'list'): void {
+  if (viewMode.value === nextMode) {
+    return;
+  }
+  viewMode.value = nextMode;
+  void nextTick(() => syncModeGlider(true));
+}
 
 function monthOf(isoDate: string): string {
   return ISO_DATE_RE.test(isoDate) ? isoDate.slice(0, 7) : '';
@@ -263,8 +406,13 @@ function parseCalendar(raw: unknown): DailyCalendar | null {
       continue;
     }
     const day = item as Record<string, unknown>;
-    if (typeof day.date !== 'string' || !day.date.startsWith(candidate.month) || !ISO_DATE_RE.test(day.date) ||
-        typeof day.word !== 'string' || day.word.trim() === '') {
+    if (
+      typeof day.date !== 'string' ||
+      !day.date.startsWith(candidate.month) ||
+      !ISO_DATE_RE.test(day.date) ||
+      typeof day.word !== 'string' ||
+      day.word.trim() === ''
+    ) {
       continue;
     }
     days.push({
@@ -287,11 +435,60 @@ const today = computed<string>(
 );
 const currentMonth = computed<string>(() => monthOf(today.value));
 const minMonth = computed<string>(() => monthOf(firstDate.value));
-/** Where navigation continues from: the month being fetched (treating `''` as `currentMonth`), else the one shown. */
 const targetMonth = computed<string>(() =>
   isLoading.value ? (pendingMonth.value || currentMonth.value || displayMonth.value) : displayMonth.value,
 );
 const monthData = computed<DailyCalendar | null>(() => months.value[displayMonth.value] ?? null);
+
+const sortedStoredDays = computed<CalendarDay[]>(() => {
+  const data = monthData.value;
+  if (!data) {
+    return [];
+  }
+  return [...data.days].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+});
+
+const activePreviewDate = computed<string>(() => {
+  const data = monthData.value;
+  if (!data || data.days.length === 0) {
+    return '';
+  }
+  if (previewDate.value && data.days.some((d) => d.date === previewDate.value)) {
+    return previewDate.value;
+  }
+  if (props.selectedDate && data.days.some((d) => d.date === props.selectedDate)) {
+    return props.selectedDate;
+  }
+  return data.days[data.days.length - 1]?.date ?? '';
+});
+
+const activePreviewDay = computed<CalendarDay | null>(() => {
+  const data = monthData.value;
+  const target = activePreviewDate.value;
+  if (!data || !target) {
+    return null;
+  }
+  return data.days.find((d) => d.date === target) ?? null;
+});
+
+function onPreviewDay(iso: string): void {
+  const prev = activePreviewDate.value;
+  if (!iso || iso === prev) {
+    return;
+  }
+  almanacSlideName.value = prev && iso < prev ? 'almanac-leaf-prev' : 'almanac-leaf-next';
+  previewDate.value = iso;
+}
+
+function onStampClick(iso: string): void {
+  onPreviewDay(iso);
+  emit('select', iso);
+}
+
+function onOpenEdition(iso: string): void {
+  emit('select', iso);
+  emit('open-edition', iso);
+}
 
 const canPrev = computed<boolean>(
   () => Boolean(targetMonth.value && minMonth.value) && targetMonth.value > minMonth.value,
@@ -304,7 +501,6 @@ const canGoCurrent = computed<boolean>(
 );
 
 const localeTag = computed<string>(() => (i18n.locale.value === 'zh-CN' ? 'zh-CN' : 'en-US'));
-/** Weeks start on Monday in Chinese and on Sunday in English. */
 const weekStart = computed<number>(() => (i18n.locale.value === 'zh-CN' ? 1 : 0));
 
 const weekdays = computed<Array<{weekday: number; label: string; weekend: boolean}>>(() => {
@@ -314,7 +510,6 @@ const weekdays = computed<Array<{weekday: number; label: string; weekend: boolea
   });
   return Array.from({length: 7}, (_, i) => {
     const weekday = (weekStart.value + i) % 7;
-    // 2023-01-01 was a Sunday.
     return {
       weekday,
       label: fmt.format(new Date(Date.UTC(2023, 0, 1 + weekday))),
@@ -435,7 +630,6 @@ async function loadMonth(month: string, revalidate = false): Promise<void> {
     const resp = await fetch(`/api/v1/daily/calendar${query}`, {
       headers: JSON_HEADERS,
       signal: controller.signal,
-      // A new server day adds an edition; skip a cached copy of the month it belongs to.
       ...(revalidate ? {cache: 'no-cache' as RequestCache} : {}),
     });
     if (reqSeq !== requestSeq) {
@@ -443,7 +637,6 @@ async function loadMonth(month: string, revalidate = false): Promise<void> {
     }
     if (!resp.ok) {
       if (resp.status === 400 && month && month !== currentMonth.value) {
-        // A month the server rejects (e.g. from a future `?date=` link): show its current month.
         await loadMonth('', revalidate);
         return;
       }
@@ -469,7 +662,6 @@ async function loadMonth(month: string, revalidate = false): Promise<void> {
     if (typeof serverDate === 'string' && ISO_DATE_RE.test(serverDate) && serverDate > responseServerDate.value) {
       responseServerDate.value = serverDate;
     }
-    // The implicit request may have started before the server crossed into a new month.
     if (!month && data.month < currentMonth.value) {
       await loadMonth(currentMonth.value, true);
       return;
@@ -477,6 +669,7 @@ async function loadMonth(month: string, revalidate = false): Promise<void> {
     months.value = {...months.value, [data.month]: data};
     firstDate.value = data.first_date ?? '';
     displayMonth.value = data.month;
+    previewDate.value = '';
   } catch {
     if (reqSeq === requestSeq) {
       loadError.value = keyedMessage('calendar.networkError');
@@ -490,7 +683,6 @@ async function loadMonth(month: string, revalidate = false): Promise<void> {
   }
 }
 
-/** Shows `month`, from the cache when possible. */
 function goToMonth(month: string): void {
   if (!MONTH_RE.test(month) || month === targetMonth.value) {
     return;
@@ -502,6 +694,7 @@ function goToMonth(month: string): void {
     cancelRequest();
     loadError.value = null;
     displayMonth.value = month;
+    previewDate.value = '';
     return;
   }
   void loadMonth(month);
@@ -523,7 +716,6 @@ function retry(): void {
   void loadMonth(lastRequest.month, lastRequest.revalidate);
 }
 
-/** Scrolls the calendar into view and moves focus to its heading. */
 function reveal(): void {
   scrollElementIntoView(rootRef.value, {block: 'start'});
   headingRef.value?.focus({preventScroll: true});
@@ -532,12 +724,23 @@ function reveal(): void {
 defineExpose({reveal});
 
 watch(
-  () => monthOf(props.selectedDate),
-  (month) => {
+  () => props.selectedDate,
+  (iso) => {
+    if (ISO_DATE_RE.test(iso)) {
+      previewDate.value = iso;
+    }
+    const month = monthOf(iso);
     if (!month || (currentMonth.value && month > currentMonth.value)) {
       return;
     }
     goToMonth(month);
+  },
+);
+
+watch(
+  () => i18n.locale.value,
+  () => {
+    void nextTick(() => syncModeGlider(false));
   },
 );
 
@@ -547,7 +750,6 @@ watch(
     if (!prev || !next || next === prev) {
       return;
     }
-    // The new day's edition belongs to these months; keep the shown grid until its refresh lands.
     const stale = new Set([monthOf(prev), monthOf(next)]);
     const target = targetMonth.value;
     months.value = Object.fromEntries(
@@ -561,6 +763,7 @@ watch(
 
 onMounted(() => {
   void loadMonth(monthOf(props.selectedDate));
+  void nextTick(() => syncModeGlider(false));
 });
 
 onUnmounted(() => {

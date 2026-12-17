@@ -784,6 +784,316 @@
       ]
     },
     {
+      "word": "garden",
+      "ipa_uk": "/ˈɡɑː.dən/",
+      "ipa_us": "/ˈɡɑːr.dən/",
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "s": "gardens"
+      },
+      "senses": [
+        [
+          "n",
+          "花园；菜园；庭园",
+          "a piece of ground used for growing flowers, fruit, or vegetables",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "library",
+      "ipa_uk": "/ˈlaɪ.brər.i/",
+      "ipa_us": "/ˈlaɪ.brer.i/",
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "s": "libraries"
+      },
+      "senses": [
+        [
+          "n",
+          "图书馆；藏书室",
+          "a building or room containing collections of books for reading or borrowing",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "hospital",
+      "ipa_uk": "/ˈhɒs.pɪ.təl/",
+      "ipa_us": "/ˈhɑː.spɪ.t̬əl/",
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "s": "hospitals"
+      },
+      "senses": [
+        [
+          "n",
+          "医院",
+          "an institution providing medical and surgical treatment and nursing care",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "bicycle",
+      "ipa_uk": "/ˈbaɪ.sɪ.kəl/",
+      "ipa_us": "/ˈbaɪ.sɪ.kəl/",
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "s": "bicycles"
+      },
+      "senses": [
+        [
+          "n",
+          "自行车；脚踏车",
+          "a vehicle with two wheels propelled by pedals",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "listen",
+      "ipa_uk": "/ˈlɪs.ən/",
+      "ipa_us": "/ˈlɪs.ən/",
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "p": "listened",
+        "d": "listened",
+        "i": "listening",
+        "3": "listens"
+      },
+      "senses": [
+        [
+          "v",
+          "听；倾听",
+          "give attention with the ear to a sound or speech",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "friendly",
+      "ipa_uk": "/ˈfrend.li/",
+      "ipa_us": "/ˈfrend.li/",
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "r": "friendlier",
+        "t": "friendliest"
+      },
+      "senses": [
+        [
+          "adj",
+          "友好的；亲切的",
+          "kind, pleasant, and welcoming toward others",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "museum",
+      "ipa_uk": "/mjuːˈziː.əm/",
+      "ipa_us": "/mjuːˈziː.əm/",
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "s": "museums"
+      },
+      "senses": [
+        [
+          "n",
+          "博物馆；展览馆",
+          "a building in which objects of historical, scientific, or artistic interest are exhibited",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "weather",
+      "ipa_uk": "/ˈweð.ər/",
+      "ipa_us": "/ˈweð.ɚ/",
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {},
+      "senses": [
+        [
+          "n",
+          "天气；气象",
+          "the state of the atmosphere at a place and time as regards heat, wind, or rain",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "celebrate",
+      "ipa_uk": "/ˈsel.ə.breɪt/",
+      "ipa_us": "/ˈsel.ə.breɪt/",
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "p": "celebrated",
+        "d": "celebrated",
+        "i": "celebrating",
+        "3": "celebrates"
+      },
+      "senses": [
+        [
+          "v",
+          "庆祝；庆贺",
+          "acknowledge a significant or happy day or event with a social gathering or enjoyable activity",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "patient",
+      "ipa_uk": "/ˈpeɪ.ʃənt/",
+      "ipa_us": "/ˈpeɪ.ʃənt/",
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {},
+      "senses": [
+        [
+          "adj",
+          "有耐心的；能忍耐的",
+          "able to accept or tolerate delays, problems, or suffering without becoming annoyed",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "volunteer",
+      "ipa_uk": "/ˌvɒl.ənˈtɪər/",
+      "ipa_us": "/ˌvɑː.lənˈtɪr/",
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 3,
+      "oxford_3000": 1,
+      "tags": "gk,cet4,cet6,kaoyan,ielts",
+      "exchange": {
+        "s": "volunteers"
+      },
+      "senses": [
+        [
+          "n",
+          "志愿者；义工",
+          "a person who freely offers to take part in an enterprise or undertake a task",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "confident",
+      "ipa_uk": "/ˈkɒn.fɪ.dənt/",
+      "ipa_us": "/ˈkɑːn.fə.dənt/",
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 3,
+      "oxford_3000": 1,
+      "tags": "gk,cet4,cet6,kaoyan,ielts",
+      "exchange": {},
+      "senses": [
+        [
+          "adj",
+          "自信的；有把握的",
+          "feeling or showing certainty about one's abilities or qualities",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "grateful",
+      "ipa_uk": "/ˈɡreɪt.fəl/",
+      "ipa_us": "/ˈɡreɪt.fəl/",
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 3,
+      "oxford_3000": 1,
+      "tags": "gk,cet4,cet6,kaoyan,ielts",
+      "exchange": {},
+      "senses": [
+        [
+          "adj",
+          "感激的；感谢的",
+          "feeling or showing an appreciation of kindness; thankful",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "inspire",
+      "ipa_uk": "/ɪnˈspaɪər/",
+      "ipa_us": "/ɪnˈspaɪr/",
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 3,
+      "oxford_3000": 1,
+      "tags": "gk,cet4,cet6,kaoyan,ielts",
+      "exchange": {
+        "p": "inspired",
+        "d": "inspired",
+        "i": "inspiring",
+        "3": "inspires"
+      },
+      "senses": [
+        [
+          "v",
+          "激励；鼓舞；赋予灵感",
+          "fill someone with the urge or ability to do or feel something creative or worthwhile",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
       "word": "collaborate",
       "ipa_uk": "/kəˈlæb.ə.reɪt/",
       "ipa_us": "/kəˈlæb.ə.reɪt/",
@@ -1023,45 +1333,45 @@
       "en": "Fortune favors the prepared mind.",
       "zh": "机遇偏爱有准备的头脑。",
       "author": "Louis Pasteur",
-      "category": "wisdom",
+      "category": "quote",
       "source": "wikiquote",
-      "attribution": "Wikiquote (Louis Pasteur) · CC BY-SA 4.0",
+      "attribution": "Variant of Louis Pasteur, lecture at the University of Lille (1854) / Wikiquote · CC BY-SA 4.0",
       "license": "CC-BY-SA-4.0"
     },
     {
       "en": "The limits of my language mean the limits of my world.",
       "zh": "我语言的界限，意味着我世界的界限。",
       "author": "Ludwig Wittgenstein",
-      "category": "learning",
+      "category": "quote",
       "source": "wikiquote",
-      "attribution": "Tractatus Logico-Philosophicus / Wikiquote · CC BY-SA 4.0",
+      "attribution": "Tractatus Logico-Philosophicus 5.6 (1922) / Wikiquote · CC BY-SA 4.0",
       "license": "CC-BY-SA-4.0"
     },
     {
       "en": "Simplicity is prerequisite for reliability.",
       "zh": "简洁是可靠的先决条件。",
       "author": "Edsger W. Dijkstra",
-      "category": "science",
+      "category": "quote",
       "source": "wikiquote",
-      "attribution": "Wikiquote (EWD498) · CC BY-SA 4.0",
+      "attribution": "How do we tell truths that might hurt? (EWD498, 1975) / Wikiquote · CC BY-SA 4.0",
       "license": "CC-BY-SA-4.0"
     },
     {
       "en": "Well begun is half done.",
       "zh": "良好的开端是成功的一半。",
-      "author": "Aristotle",
+      "author": "Proverb",
       "category": "proverb",
-      "source": "tatoeba_proverb",
-      "attribution": "Tatoeba Proverb Subset · CC0 1.0",
+      "source": "public_domain",
+      "attribution": "Ancient Greek proverb, cited by Aristotle in Politics V (Public Domain) · zh: Open Daily English · CC0 1.0",
       "license": "CC0-1.0"
     },
     {
       "en": "A drop of ink may make a million think.",
       "zh": "一滴墨水，可启迪百万人深思。",
       "author": "Lord Byron",
-      "category": "literature",
+      "category": "quote",
       "source": "public_domain",
-      "attribution": "Don Juan (1821, Public Domain) · CC0 1.0",
+      "attribution": "Paraphrase of Don Juan, Canto III (1821, Public Domain) · zh: Open Daily English · CC0 1.0",
       "license": "CC0-1.0"
     },
     {
@@ -1069,62 +1379,62 @@
       "zh": "静水流深。",
       "author": "English Proverb",
       "category": "proverb",
-      "source": "tatoeba_proverb",
-      "attribution": "Tatoeba Proverb Subset · CC0 1.0",
+      "source": "public_domain",
+      "attribution": "Traditional English proverb (Public Domain) · zh: Open Daily English · CC0 1.0",
       "license": "CC0-1.0"
     },
     {
       "en": "Knowledge speaks, but wisdom listens.",
       "zh": "知识善于言辞，而智慧懂得倾听。",
-      "author": "Jimi Hendrix",
-      "category": "wisdom",
-      "source": "wikiquote",
-      "attribution": "Wikiquote · CC BY-SA 4.0",
-      "license": "CC-BY-SA-4.0"
+      "author": "Anonymous",
+      "category": "quote",
+      "source": "curated",
+      "attribution": "Unsourced saying, often misattributed to Jimi Hendrix · zh: Open Daily English · CC0 1.0",
+      "license": "CC0-1.0"
     },
     {
       "en": "Little strokes fell great oaks.",
       "zh": "水滴石穿，绳锯木断。",
       "author": "Benjamin Franklin",
-      "category": "proverb",
+      "category": "quote",
       "source": "public_domain",
-      "attribution": "Poor Richard's Almanack (1750, Public Domain) · CC0 1.0",
+      "attribution": "Poor Richard's Almanack (1750, Public Domain) · zh: Open Daily English · CC0 1.0",
       "license": "CC0-1.0"
     },
     {
       "en": "What I cannot create, I do not understand.",
       "zh": "凡我不能亲手创造之物，我便尚未真正理解。",
       "author": "Richard P. Feynman",
-      "category": "science",
+      "category": "quote",
       "source": "wikiquote",
-      "attribution": "Wikiquote (Caltech Blackboard, 1988) · CC BY-SA 4.0",
+      "attribution": "Caltech blackboard at his death (1988) / Wikiquote · CC BY-SA 4.0",
       "license": "CC-BY-SA-4.0"
     },
     {
       "en": "To have another language is to possess a second soul.",
       "zh": "掌握另一门语言，就如同拥有第二个灵魂。",
-      "author": "Charlemagne",
-      "category": "learning",
-      "source": "wikiquote",
-      "attribution": "Wikiquote · CC BY-SA 4.0",
-      "license": "CC-BY-SA-4.0"
+      "author": "Anonymous",
+      "category": "quote",
+      "source": "curated",
+      "attribution": "Traditionally attributed to Charlemagne; no primary source · zh: Open Daily English · CC0 1.0",
+      "license": "CC0-1.0"
     },
     {
       "en": "Smooth seas do not make skillful sailors.",
       "zh": "平静的海面练不出娴熟的水手。",
       "author": "Proverb",
       "category": "proverb",
-      "source": "tatoeba_proverb",
-      "attribution": "Tatoeba Proverb Subset · CC0 1.0",
+      "source": "curated",
+      "attribution": "Traditional proverb of uncertain origin · zh: Open Daily English · CC0 1.0",
       "license": "CC0-1.0"
     },
     {
       "en": "We are what we repeatedly do. Excellence, then, is not an act, but a habit.",
       "zh": "我们重复做的事造就了我们。因此，卓越不是一次行为，而是一种习惯。",
       "author": "Will Durant",
-      "category": "wisdom",
+      "category": "quote",
       "source": "wikiquote",
-      "attribution": "The Story of Philosophy / Wikiquote · CC BY-SA 4.0",
+      "attribution": "The Story of Philosophy (1926), paraphrasing Aristotle / Wikiquote · CC BY-SA 4.0",
       "license": "CC-BY-SA-4.0"
     }
   ]

@@ -1,6 +1,7 @@
 package sampler_test
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -425,6 +426,36 @@ func TestPickDailyMissingPools(t *testing.T) {
 					wordID, quoteID, tc.wordID, tc.quoteID)
 			}
 		})
+	}
+}
+
+func TestPickDailySkipsIdioms(t *testing.T) {
+	words := []sampler.WordEntry{{ID: 1, DailyEligible: true}}
+	mixed := sampler.NewSnapshot(1, 1, 0, 4, "", words, []sampler.QuoteEntry{
+		{ID: 10, Category: "idiom"}, {ID: 11, Category: "quote"}, {ID: 12, Category: "Idiom"}, {ID: 13, Category: "proverb"},
+	})
+	if got := mixed.DailyQuoteIDs; !slices.Equal(got, []uint32{11, 13}) {
+		t.Fatalf("DailyQuoteIDs = %v, want [11 13]", got)
+	}
+	for day := 1; day <= 28; day++ {
+		date := fmt.Sprintf("2026-02-%02d", day)
+		if _, quoteID := mixed.PickDaily("salt-a", date, nil, nil); quoteID != 11 && quoteID != 13 {
+			t.Fatalf("PickDaily(salt-a, %s) picked idiom %d", date, quoteID)
+		}
+	}
+	// Only idioms remain: fall back to them rather than publishing no quote.
+	idioms := sampler.NewSnapshot(1, 1, 0, 2, "", words, []sampler.QuoteEntry{
+		{ID: 20, Category: "idiom"}, {ID: 21, Category: "idiom"},
+	})
+	if got := idioms.DailyQuoteIDs; !slices.Equal(got, []uint32{20, 21}) {
+		t.Fatalf("DailyQuoteIDs = %v, want the idiom fallback [20 21]", got)
+	}
+	if _, quoteID := idioms.PickDaily("salt-a", "2026-02-01", nil, nil); quoteID != 20 && quoteID != 21 {
+		t.Fatalf("PickDaily with only idioms = %d, want 20 or 21", quoteID)
+	}
+	// Random sampling still reaches idioms.
+	if got := mixed.SampleQuotes(sampler.QuoteFilter{Count: 4, Categories: map[string]bool{"idiom": true}}); len(got) != 2 {
+		t.Fatalf("SampleQuotes(category=idiom) = %v, want both idioms", got)
 	}
 }
 

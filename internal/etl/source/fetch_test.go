@@ -38,6 +38,30 @@ func TestManifestMatchesPythonOrder(t *testing.T) {
 		{Name: "cefrj", Filename: "cefrj.csv", URL: "https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/d4e45b75b38f27b30dfc5c44d8c571aec7e7092f/cefrj-vocabulary-profile-1.5.csv", SHA256: "b0dd3c635f1c9a4fdf1490c7e5b7c48e8bbe55b652ad0c9860a95f98e10ae498"},
 		{Name: "octanove_c1c2", Filename: "octanove_c1c2.csv", URL: "https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/d4e45b75b38f27b30dfc5c44d8c571aec7e7092f/octanove-vocabulary-profile-c1c2-1.0.csv", SHA256: "18c33a407f2f89f7b8de9671c6d45fe3ea0bce45e7d2d7dcaab48d73e0f7b380"},
 		{Name: "manythings_cmn", Filename: "cmn-eng.zip", URL: "https://www.manythings.org/anki/cmn-eng.zip"},
+		{Name: "cc_cedict", Filename: "cedict_1_0_ts_utf-8_mdbg.txt.gz", URL: "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz"},
+		{Name: "tatoeba_eng_tags", Filename: "eng_tags.tsv.bz2", URL: "https://downloads.tatoeba.org/exports/per_language/eng/eng_tags.tsv.bz2"},
+		{Name: "tatoeba_eng_cmn_links", Filename: "eng-cmn_links.tsv.bz2", URL: "https://downloads.tatoeba.org/exports/per_language/eng/eng-cmn_links.tsv.bz2"},
+		{Name: "tatoeba_cmn_sentences", Filename: "cmn_sentences_detailed.tsv.bz2", URL: "https://downloads.tatoeba.org/exports/per_language/cmn/cmn_sentences_detailed.tsv.bz2"},
+		{Name: "tatoeba_eng_sentences", Filename: "eng_sentences_detailed.tsv.bz2", URL: "https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences_detailed.tsv.bz2"},
+		{Name: "tatoeba_cmn_tags", Filename: "cmn_tags.tsv.bz2", URL: "https://downloads.tatoeba.org/exports/per_language/cmn/cmn_tags.tsv.bz2"},
+		{Name: "kaikki_zh_proverb", Filename: "kaikki-zh-proverb.jsonl", URL: "https://kaikki.org/dictionary/Chinese/pos-proverb/kaikki.org-dictionary-Chinese-by-pos-proverb.jsonl"},
+		{Name: "chinese_poetry_lunyu", Filename: "lunyu.json", URL: "https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/b8594f81a89752241442f2ce267d6f66f96704ee/%E8%AE%BA%E8%AF%AD/lunyu.json", SHA256: "bc336a3839706377892719db44c48a09794a493190535a42bf1c7d4c4233e96c"},
+	}
+	leggeSHA256 := []string{
+		"7119009e3c7501e5dec78c1b24b18f9b202c46bd6a33f408f03e024c05f87609", "d6728c35767debf8f58afdb5764e5e5edddfda51ec5b37fa3097d36ec32a1e36",
+		"f3474fb519414cea742235a4220f8857d577bfd2af27d689d1b302d26bf5f2ff", "5728137c91ffb58c733dfadea5ac9383591eaff069f2dc51fca35dcf4d3894bc",
+		"6635290851d95a2cc0ec319c831656e8b9f9330f9dbf46be059051fb905fccdf", "d27b2dd7836119558c48bec3e25f4f91afe3dcc984594230d692936bc7d90e03",
+		"3bf45301387b6e32e2a367718b6b212d7c85740980a17637affda6b8ed5cb496", "50efe5831079f0391f40558abf6cb346073296f439e4c42efe34ce4534a7e1b2",
+		"891d3ceb923421f18fc257b640cd8746a87c9dfc7b6f5c1d8a2eff8f5641a96d", "8d77483e7ed2ed40d212bd3ec253928f188f891a618e6e025914db6951d91b83",
+		"bff35debb5b14048b1d1ad7cded6e5d6926c21752c0ba4b074e6a8db12a08d93", "f211f62cb87bbf98c1b507f3ff08df9ae9e917135381fdf4b24781d39338e882",
+		"901e5c0046ff5c717c98a2c5e404b5fb02bbb1aa4f6f2ec403166c4ba97d18bc", "405cbf1afe04811a52dc8d1eddfd24b19001ed3d7110dd04e076e20d5b2c262f",
+		"11e4947af0acc8e32f63dd893374f8b119c5c0f08aded8d731bf994a8776067c", "756d7fc06e0fb67b6e95c707dc50d1996461d41a5f0947a36df5c79bd659e551",
+		"51254b71eee467f10da5833d54b016f43c9edf68698e7ef954bd4907267268de", "c5074cd1ef69a121dd5ceb3576d07004b0eb7b40cffc021dfad532aa07238390",
+		"e1fbe0d70ed404075b525daa98085853f1fa690a23015fe86c150659e286c79b", "6c613a4b39c254f70176e079b91424d92d1b729a452e875f1c2684fd642478c6",
+	}
+	for i, digest := range leggeSHA256 {
+		chapter := i + 1
+		want = append(want, Source{Name: "legge_analects_" + strconv.Itoa(chapter), Filename: "legge-analects-chapter-" + strconv.Itoa(chapter) + ".xhtml", URL: leggeBase + "/chapter-" + strconv.Itoa(chapter) + ".xhtml", SHA256: digest})
 	}
 	if !slices.Equal(Manifest, want) {
 		t.Fatalf("Manifest = %#v, want %#v", Manifest, want)
@@ -135,27 +159,25 @@ func TestFetchRollingETag304Reuse(t *testing.T) {
 
 func TestFetchRollingPinMismatchDoesNotSendValidators(t *testing.T) {
 	content := zipBody(t, "replacement")
-	conditional := make(chan string, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conditional <- r.Header.Get("If-None-Match")
-		_, _ = w.Write(content)
-	}))
-	t.Cleanup(server.Close)
+	src := Source{Name: "manythings_cmn", Filename: "corpus.zip", URL: "https://example.test/corpus.zip"}
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if got := r.Header.Get("If-None-Match"); got != "" {
+			t.Errorf("If-None-Match = %q", got)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(content))}, nil
+	})
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "corpus.zip")
 	if err := os.WriteFile(dest, []byte("stale"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	meta := `{"url":"` + server.URL + `","sha256":"` + digest([]byte("stale")) + `","etag":"\"stale\""}`
+	meta := `{"url":"` + src.URL + `","sha256":"` + digest([]byte("stale")) + `","etag":"\"stale\""}`
 	if err := os.WriteFile(dest+".etag.json", []byte(meta), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	src := Source{Name: "rolling", Filename: "corpus.zip", URL: server.URL}
-	if _, err := Fetch(t.Context(), src, dir, FetchOptions{ManyThingsSHA256: digest(content)}); err != nil {
+	opts := FetchOptions{Client: &http.Client{Transport: transport}, RollingSHA256: map[string]string{src.Name: digest(content)}}
+	if _, err := Fetch(t.Context(), src, dir, opts); err != nil {
 		t.Fatal(err)
-	}
-	if got := <-conditional; got != "" {
-		t.Fatalf("If-None-Match = %q", got)
 	}
 }
 
@@ -169,17 +191,20 @@ func TestRollingMetadataIgnoresFalsyValidators(t *testing.T) {
 }
 
 func TestFetchRollingPinRejectsChangedUpstream(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "changed upstream")
-	}))
-	t.Cleanup(server.Close)
+	transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("changed upstream"))}, nil
+	})
 	dir := t.TempDir()
-	dest := filepath.Join(dir, "corpus.zip")
+	src := Source{Name: "cc_cedict", Filename: "corpus.txt", URL: "https://example.test/corpus.txt"}
+	dest := filepath.Join(dir, src.Filename)
 	if err := os.WriteFile(dest, []byte("previous cache"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	src := Source{Name: "rolling", Filename: "corpus.zip", URL: server.URL}
-	_, err := Fetch(t.Context(), src, dir, FetchOptions{ManyThingsSHA256: digest([]byte("pinned version"))})
+	opts := FetchOptions{Client: &http.Client{Transport: transport}, RollingSHA256: map[string]string{
+		"manythings_cmn": digest([]byte("changed upstream")),
+		"cc_cedict":      digest([]byte("pinned version")),
+	}}
+	_, err := Fetch(t.Context(), src, dir, opts)
 	if err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
 		t.Fatalf("Fetch error = %v", err)
 	}
@@ -189,6 +214,11 @@ func TestFetchRollingPinRejectsChangedUpstream(t *testing.T) {
 	}
 	if string(got) != "previous cache" {
 		t.Fatalf("destination = %q", got)
+	}
+	delete(opts.RollingSHA256, src.Name)
+	opts.RollingSHA256["manythings_cmn"] = digest([]byte("another archive"))
+	if _, err := Fetch(t.Context(), src, dir, opts); err != nil {
+		t.Fatalf("unrelated rolling pin affected unpinned source: %v", err)
 	}
 }
 

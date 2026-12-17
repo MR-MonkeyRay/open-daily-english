@@ -1,7 +1,7 @@
 // Copyright 2026 Open Daily English Authors
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Package normalize applies the ETL's lexical and example-sentence rules.
+// Package normalize applies the ETL's lexical, example-sentence, and quote rules.
 package normalize
 
 import (
@@ -9,15 +9,14 @@ import (
 	"encoding/hex"
 	"slices"
 	"strings"
-
-	"golang.org/x/text/unicode/norm"
+	"unicode"
 
 	"github.com/MR-MonkeyRay/open-daily-english/internal/etl/pystr"
 )
 
 // RulesRevision is part of the import fingerprint. Bump it whenever a
 // normalization rule changes, including changes in the underlying Unicode rules.
-const RulesRevision = "2"
+const RulesRevision = "3"
 
 func asciiLetter(c byte) bool {
 	c |= 0x20
@@ -84,10 +83,7 @@ var lineEscapes = strings.NewReplacer("\\n", "\n", "\\r", "")
 // NormalizeText applies NFKC, decodes literal backslash-n/backslash-r sequences,
 // strips HTML-style tags, and collapses whitespace within nonempty lines.
 func NormalizeText(text string) string {
-	normalized := norm.NFKC.String(text)
-	if strings.Contains(normalized, norm.GraphemeJoiner) {
-		normalized = normalizeWithoutStreamLimit(text)
-	}
+	normalized := nfkc(text)
 	if strings.ContainsRune(normalized, '\\') {
 		normalized = lineEscapes.Replace(normalized)
 	}
@@ -195,6 +191,25 @@ func NormalizeTags(raw, tier string) *string {
 	slices.Sort(sorted)
 	result := pystr.Truncate(strings.Join(sorted, ","), 128)
 	return &result
+}
+
+// QuoteENKey returns the text hashed for an English-keyed quote. Unlike the
+// merge's spelling comparison, it preserves punctuation and internal spaces.
+func QuoteENKey(en string) string {
+	return pystr.Lower(pystr.Strip(en))
+}
+
+// QuoteZHKey keys Chinese quote text; it does not produce display text. It
+// applies NFKC, removes whitespace, Unicode punctuation (P*), symbols (S*) and
+// invisible format characters (Cf), and lowercases Latin letters, as SHA1Hex
+// would, so callers that compare keys directly agree with quote_hash.
+func QuoteZHKey(zh string) string {
+	return pystr.Lower(strings.Map(func(r rune) rune {
+		if pystr.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, nfkc(zh)))
 }
 
 // SHA1Hex returns the stable corpus key for the trimmed, lowercased input.
