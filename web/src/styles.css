@@ -145,6 +145,7 @@ a {
 .sr-only {
   border: 0;
   clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
   height: 1px;
   margin: -1px;
   overflow: hidden;
@@ -3290,7 +3291,7 @@ html[data-theme='dark'] body {
   display: inline-flex;
   font: inherit;
   font-size: 0.78rem;
-  font-weight: 500;
+  font-weight: 600;
   gap: 6px;
   padding: 5px 12px;
   transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
@@ -4704,12 +4705,12 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
     width: auto;
   }
   .primary-nav .nav-link {
-    flex: 1 1 0;
+    flex: 1 1 auto;
     font-size: 0.78rem;
     gap: 4px;
     height: 30px;
     min-width: 0;
-    padding: 0 6px;
+    padding: 0 7px;
   }
   .primary-nav .nav-link-icon {
     display: none;
@@ -4728,12 +4729,39 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
 }
 
 @media (max-width: 390px) {
+  .topbar-inner {
+    gap: 4px;
+    padding: 0 6px;
+  }
   .brand-mark {
     display: none;
   }
+  .primary-nav {
+    gap: 1px;
+    padding: 2px;
+  }
   .primary-nav .nav-link {
-    font-size: 0.75rem;
+    font-size: 0.73rem;
+    gap: 3px;
+    height: 28px;
+    padding: 0 5px;
+  }
+  .nav-badge-count {
+    font-size: 0.63rem;
+    height: 15px;
+    min-width: 15px;
     padding: 0 4px;
+  }
+  .topbar-actions {
+    gap: 3px;
+  }
+  .topbar-actions .icon-btn {
+    height: 28px;
+    width: 28px;
+  }
+  .topbar-actions .locale-toggle-btn {
+    min-width: 28px;
+    padding: 0 5px;
   }
 }
 
@@ -5091,7 +5119,7 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
   color: var(--ink-secondary);
   font-size: 0.79rem;
   font-weight: 400;
-  left: 0;
+  left: var(--help-shift-x, 0px);
   line-height: 1.55;
   max-width: min(300px, calc(100vw - 32px));
   min-width: 220px;
@@ -5104,7 +5132,7 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
 
 .help-tip-popover.is-align-end {
   left: auto;
-  right: 0;
+  right: calc(var(--help-shift-x, 0px) * -1);
   transform-origin: calc(100% - 10px) top;
 }
 
@@ -5660,6 +5688,7 @@ button.cal-day-stamp:active {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
+  gap: 12px;
   justify-content: space-between;
   min-height: 0;
   position: relative;
@@ -5847,6 +5876,40 @@ button.cal-day-stamp:active {
 }
 
 @media (max-width: 640px) {
+  .cal-modal-backdrop {
+    padding: 12px;
+  }
+  .cal-modal-sheet {
+    max-height: calc(100dvh - 24px);
+  }
+  .cal-head {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 14px 12px;
+    position: relative;
+  }
+  .cal-head-left {
+    min-height: 32px;
+    padding-right: 40px;
+  }
+  .cal-head-right {
+    flex-wrap: nowrap;
+    gap: 8px;
+    justify-content: space-between;
+    width: 100%;
+  }
+  .cal-close-btn {
+    position: absolute;
+    right: 14px;
+    top: 14px;
+  }
+  .cal-head-right .seg-btn {
+    padding: 0 10px;
+  }
+  .cal-head-right .cal-nav-current {
+    padding: 0 10px;
+  }
   .cal-matrix-pane .cal-weekdays,
   .cal-stamp-grid {
     gap: 4px;
@@ -6637,6 +6700,7 @@ button.cal-day-stamp:active {
   .api-route-btn {
     border: 1px solid var(--border-hairline);
     flex-shrink: 0;
+    font-weight: 600;
     width: auto;
   }
   .api-route-btn.is-active {

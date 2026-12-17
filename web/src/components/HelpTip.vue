@@ -37,7 +37,7 @@ let nextHelpTipSeq = 0;
 <script setup lang="ts">
 import {nextTick, onMounted, onUnmounted, ref} from 'vue';
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     label: string;
     heading?: string;
@@ -60,17 +60,39 @@ const triggerRef = ref<HTMLButtonElement | null>(null);
 const panelRef = ref<HTMLElement | null>(null);
 
 function syncDynamicOrigin(): void {
+  const wrap = wrapRef.value;
   const trigger = triggerRef.value;
   const panel = panelRef.value;
-  if (!trigger || !panel || typeof trigger.getBoundingClientRect !== 'function') {
+  if (!wrap || !trigger || !panel || typeof trigger.getBoundingClientRect !== 'function') {
     return;
   }
+  panel.style.removeProperty('--help-shift-x');
+  const wRect = wrap.getBoundingClientRect();
   const tRect = trigger.getBoundingClientRect();
   const pRect = panel.getBoundingClientRect();
-  if (pRect.width > 0) {
-    const ox = Math.max(8, Math.min(pRect.width - 8, tRect.left + tRect.width / 2 - pRect.left));
-    panel.style.transformOrigin = `${Math.round(ox)}px top`;
+  const panelW = panel.offsetWidth || pRect.width;
+  if (panelW <= 0) {
+    return;
   }
+  const baseLeft = props.align === 'end' ? wRect.right - panelW : wRect.left;
+  const baseRight = baseLeft + panelW;
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 0;
+  let shiftX = 0;
+  if (vw > 0) {
+    const pad = 12;
+    if (baseRight > vw - pad) {
+      shiftX = Math.round(vw - pad - baseRight);
+    }
+    if (baseLeft + shiftX < pad) {
+      shiftX = Math.round(pad - baseLeft);
+    }
+    if (shiftX !== 0) {
+      panel.style.setProperty('--help-shift-x', `${shiftX}px`);
+    }
+  }
+  const finalLeft = baseLeft + shiftX;
+  const ox = Math.max(8, Math.min(panelW - 8, tRect.left + tRect.width / 2 - finalLeft));
+  panel.style.transformOrigin = `${Math.round(ox)}px top`;
 }
 
 function close(restoreFocus = false): void {

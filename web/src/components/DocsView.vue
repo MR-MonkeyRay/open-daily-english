@@ -1553,6 +1553,20 @@ function onPaneEnter(): void {
   });
 }
 
+function scrollActiveRoutePillIntoTrack(): void {
+  const track = routeTrackRef.value;
+  if (!track || track.scrollWidth <= track.clientWidth + 2) {
+    return;
+  }
+  const activeBtn = track.querySelector<HTMLElement>('.api-route-btn.is-active');
+  if (!activeBtn) {
+    return;
+  }
+  const targetLeft =
+    activeBtn.offsetLeft - Math.max(0, (track.clientWidth - activeBtn.offsetWidth) / 2);
+  track.scrollTo({left: Math.max(0, targetLeft), behavior: 'smooth'});
+}
+
 function selectPane(paneId: string): void {
   if (activePane.value === paneId) {
     return;
@@ -1561,6 +1575,7 @@ function selectPane(paneId: string): void {
   activePane.value = paneId;
   void nextTick(() => {
     syncRouteRailGlider(true);
+    scrollActiveRoutePillIntoTrack();
     syncIdeLangGlider(false);
     syncQuickGlider(false);
   });

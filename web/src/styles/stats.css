@@ -159,7 +159,7 @@ html[data-theme='dark'] {
   color: var(--ink-secondary);
   display: inline-flex;
   font-size: 0.8125rem;
-  font-weight: 500;
+  font-weight: 600;
   height: 30px;
   padding: 0 11px;
   text-decoration: none;
@@ -210,7 +210,7 @@ html[data-theme='dark'] {
   display: inline-flex;
   font-family: var(--font-sans);
   font-size: 0.78rem;
-  font-weight: 500;
+  font-weight: 600;
   height: 28px;
   justify-content: center;
   padding: 0 11px;
@@ -1418,7 +1418,7 @@ html[data-theme='dark'] {
   display: inline-flex;
   font-family: var(--font-sans);
   font-size: 0.73rem;
-  font-weight: 500;
+  font-weight: 600;
   gap: 5px;
   height: 28px;
   padding: 0 9px;
@@ -1465,7 +1465,7 @@ html[data-theme='dark'] {
   display: inline-flex;
   font-family: var(--font-sans);
   font-size: 0.73rem;
-  font-weight: 500;
+  font-weight: 600;
   gap: 4px;
   height: 24px;
   justify-content: center;
@@ -1910,7 +1910,7 @@ html[data-theme='dark'] {
   display: inline-flex;
   font-family: var(--font-sans);
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: 600;
   gap: 6px;
   height: 28px;
   padding: 0 11px;
@@ -3556,7 +3556,7 @@ html[data-theme='dark'] {
   display: inline-flex;
   font-family: var(--font-sans);
   font-size: 0.78rem;
-  font-weight: 500;
+  font-weight: 600;
   gap: 5px;
   height: 28px;
   padding: 0 11px;
