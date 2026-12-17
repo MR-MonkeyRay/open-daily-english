@@ -84,8 +84,8 @@ describe('HourOfDayChart.vue', () => {
 
     const dataset = data.datasets[0]!;
     const colors = dataset.backgroundColor as string[];
-    expect(colors[0]).toBe('#5d8d83');
-    expect(colors[9]).toBe('#1b5e54');
+    expect(colors[0]).toBe('#3b82f6');
+    expect(colors[9]).toBe('#2563eb');
 
     const peakPlugin = plugins.find((p) => p.id === 'peakHourDot');
     expect(peakPlugin).toBeDefined();
@@ -139,8 +139,8 @@ describe('HourOfDayChart.vue', () => {
       const options = stub.props('options') as ChartOptions<'bar'>;
       const plugins = stub.props('plugins') as Array<Plugin<'bar'>>;
 
-      expect(options.scales?.x?.ticks?.color).toBe('#adb8b3');
-      expect(options.scales?.y?.ticks?.color).toBe('#adb8b3');
+      expect(options.scales?.x?.ticks?.color).toBe('#94a3b8');
+      expect(options.scales?.y?.ticks?.color).toBe('#94a3b8');
 
       const titleCb = options.plugins?.tooltip?.callbacks?.title as (
         items: Array<TooltipItem<'bar'>>,

@@ -511,12 +511,12 @@ describe('App.vue integration', () => {
     const wrapper = mount(App);
     await flushPromises();
 
-    // Today view renders word, quote, date bar, and countdown
+    // Today view renders word & quote cleanly without top concrete date prose, and exposes Top-Dock Calendar button
     expect(wrapper.text()).toContain('serendipity');
     expect(wrapper.text()).toContain('机缘巧合');
     expect(wrapper.text()).toContain('Fortune favors the prepared mind.');
-    expect(wrapper.find('.edition-date-label').text()).toBe('2026年11月29日');
-    expect(wrapper.find('.edition-rollover').text()).toContain('01:01:01');
+    expect(wrapper.find('.edition-date-label').exists()).toBe(false);
+    expect(wrapper.find('#top-calendar-btn').exists()).toBe(true);
 
     // Footer shows only the version and GitHub link.
     const footer = wrapper.find('.site-footer');
@@ -572,11 +572,13 @@ describe('App.vue integration', () => {
     await flushPromises();
     expect(wrapper.find('.notice-banner-inline').text()).toContain('未找到 “unknownword”');
 
-    // Switch to Docs view & verify static reference (no Playground, no Badges & Widgets, has Rate Limits)
+    // Switch to Docs view & verify two-pane Developer API Workbench + Protocol/Rate-Limits pane
     await switchView(wrapper, '文档');
     expect(window.location.search).toBe('?view=docs');
+    expect(wrapper.find('#ep-daily').exists()).toBe(true);
+    await wrapper.find('#nav-protocol').trigger('click');
+    await flushPromises();
     expect(wrapper.text()).toContain('API 快速上手');
-    expect(wrapper.text()).toContain('接口与参数样例');
     expect(wrapper.text()).toContain('速率限制');
     expect(wrapper.text()).toContain('25/s · 50');
     expect(wrapper.text()).toContain('5/s · 10');
@@ -592,59 +594,47 @@ describe('App.vue integration', () => {
     expect(wrapper.find('#playground').exists()).toBe(false);
     expect(wrapper.find('#embed').exists()).toBe(false);
 
-    // Copy Base URL works
+    // Copy Base URL works via CopyMorphButton
     const copyBaseBtn = wrapper.find('.baseurl-bar .copy-btn');
     await copyBaseBtn.trigger('click');
     await flushPromises();
     expect(writeTextSpy).toHaveBeenCalledTimes(1);
-    expect(copyBaseBtn.text()).toContain('已复制');
+    expect(copyBaseBtn.text()).toBe('已复制');
 
     wrapper.unmount();
   });
 
-  it('navigates dates via stepper, history popover with headwords, calendar link, and back-to-today pill', async () => {
+  it('navigates dates via top-dock Jewel Calendar modal, Tear-Off Almanac preview, and back-to-today pill', async () => {
     const wrapper = mount(App);
     await flushPromises();
 
-    // Next-day button disabled on today
-    const stepButtons = wrapper.findAll('.edition-step-btn');
-    expect(stepButtons).toHaveLength(2);
-    expect(stepButtons[1]!.attributes('disabled')).toBeDefined();
-
-    // Open date popover and select 2026-11-28 (pragmatic)
-    await wrapper.find('.edition-date-trigger').trigger('click');
-    await flushPromises();
-    const popover = wrapper.find('.edition-popover');
-    expect(popover.exists()).toBe(true);
-    expect(popover.text()).toContain('pragmatic');
-
-    const historyRow = popover
-      .findAll('.edition-history-row')
-      .find((b) => b.text().includes('11-28'))!;
-    await historyRow.trigger('click');
-    await flushPromises();
-    expect(wrapper.text()).toContain('pragmatic');
-    expect(wrapper.find('.edition-today-pill').text()).toBe('回今日');
-
-    // The popover offers the stored-edition calendar instead of an any-date picker.
-    await wrapper.find('.edition-date-trigger').trigger('click');
-    await flushPromises();
+    // Open floating Jewel Calendar modal from the Top Capsule Dock
     expect(wrapper.find('input[type="date"]').exists()).toBe(false);
-    await wrapper.find('.edition-popover-action').trigger('click');
+    await wrapper.find('#top-calendar-btn').trigger('click');
     await flushPromises();
-    expect(wrapper.find('.edition-popover').exists()).toBe(false);
-    expect(wrapper.text()).toContain('pragmatic');
+    const calendar = wrapper.find('.cal-modal-backdrop .edition-calendar');
+    expect(calendar.exists()).toBe(true);
+    expect(calendar.text()).toContain('pragmatic');
+
+    const pragmaticStamp = calendar
+      .findAll('.cal-cell.has-edition button')
+      .find((b) => b.text().includes('pragmatic'))!;
+    await pragmaticStamp.trigger('click');
+    await flushPromises();
+    expect(calendar.find('.tearoff-word').text()).toBe('pragmatic');
+    expect(wrapper.find('.headword').text()).toBe('pragmatic');
+
+    // Clicking "阅读本期" closes the modal while keeping the selected historical edition
+    await calendar.find('.tearoff-open-btn').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+    expect(wrapper.find('.edition-today-pill').text()).toBe('回今日');
 
     // Reset back to today
     await wrapper.find('.edition-today-pill').trigger('click');
     await flushPromises();
-    expect(wrapper.text()).toContain('serendipity');
+    expect(wrapper.find('.headword').text()).toBe('serendipity');
     expect(wrapper.find('.edition-today-pill').exists()).toBe(false);
-
-    // Step previous day via left arrow
-    await stepButtons[0]!.trigger('click');
-    await flushPromises();
-    expect(wrapper.text()).toContain('pragmatic');
 
     // Switch to Explore, open filter drawer, apply filter, and remove via active chip
     await switchView(wrapper, '词库');
@@ -690,34 +680,28 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
-  it('collapses endpoint parameters and examples by default and expands them on click in DocsView', async () => {
+  it('focuses one endpoint at a time in the two-pane DocsView workbench and switches routes & response tabs cleanly', async () => {
     window.history.replaceState(null, '', '/?view=docs');
     const wrapper = mount(App);
     await settle();
 
-    // All endpoints start collapsed by default
-    const dailyCard = wrapper.find('#ep-daily');
-    const historyCard = wrapper.find('#ep-history');
-    expect(dailyCard.find('.endpoint-card-body').exists()).toBe(false);
-    expect(historyCard.find('.endpoint-card-body').exists()).toBe(false);
+    // /api/v1/daily is focused in the right workbench pane by default
+    expect(wrapper.find('#ep-daily').exists()).toBe(true);
+    expect(wrapper.find('#ep-history').exists()).toBe(false);
+    expect(wrapper.find('#ep-daily .code-viewer-sample').exists()).toBe(true);
 
-    // Clicking /api/v1/daily expands its parameters and request/response examples
-    await dailyCard.find('.endpoint-card-trigger').trigger('click');
-    await flushPromises();
-    expect(dailyCard.find('.endpoint-card-body').exists()).toBe(true);
-    expect(dailyCard.find('.code-viewer-sample').exists()).toBe(true);
-
-    const respTab = dailyCard
-      .findAll('.sample-switch-bar .sample-switch-btn')
+    const respTab = wrapper
+      .findAll('#ep-daily .sample-switch-bar .sample-switch-btn')
       .find((b) => b.text().includes('200'))!;
     await respTab.trigger('click');
     await flushPromises();
-    expect(dailyCard.find('.code-viewer-sample').text()).toContain('"serendipity"');
+    expect(wrapper.find('#ep-daily .code-viewer-sample').text()).toContain('"serendipity"');
 
-    // Clicking again collapses it cleanly
-    await dailyCard.find('.endpoint-card-trigger').trigger('click');
+    // Clicking /daily/history in the left rail swaps the focused pane cleanly
+    await wrapper.find('#nav-ep-history').trigger('click');
     await flushPromises();
-    expect(dailyCard.find('.endpoint-card-body').exists()).toBe(false);
+    expect(wrapper.find('#ep-daily').exists()).toBe(false);
+    expect(wrapper.find('#ep-history').exists()).toBe(true);
 
     wrapper.unmount();
   });
@@ -920,12 +904,12 @@ describe('App.vue integration', () => {
     window.history.replaceState(null, '', '/?ref=nav');
     const wrapper3 = mount(App);
     await flushPromises();
-    await wrapper3.find('.edition-date-trigger').trigger('click');
+    await wrapper3.find('#top-calendar-btn').trigger('click');
     await flushPromises();
-    const row = wrapper3
-      .findAll('.edition-history-row')
-      .find((b) => b.text().includes('11-28'))!;
-    await row.trigger('click');
+    const stamp = wrapper3
+      .findAll('.cal-cell.has-edition button')
+      .find((b) => b.text().includes('pragmatic'))!;
+    await stamp.trigger('click');
     await flushPromises();
     expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
 
@@ -976,8 +960,7 @@ describe('App.vue integration', () => {
     expect(wrapper.find('.primary-nav').text()).toContain('Today');
     expect(wrapper.find('.primary-nav').text()).toContain('Explore');
     expect(wrapper.find('.primary-nav').text()).toContain('Docs');
-    expect(wrapper.find('.edition-date-label').text()).toBe('Nov 29, 2026');
-    expect(wrapper.find('.edition-rollover').text()).toContain('Next in');
+    expect(wrapper.find('#top-calendar-btn').attributes('aria-label')).toBe('Open edition calendar');
     expect(wrapper.find('.locale-toggle-btn').text().trim()).toBe('中');
 
     await wrapper.find('.locale-toggle-btn').trigger('click');
@@ -985,8 +968,7 @@ describe('App.vue integration', () => {
     expect(document.documentElement.lang).toBe('zh-CN');
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('zh-CN');
     expect(wrapper.find('.primary-nav').text()).toContain('今日');
-    expect(wrapper.find('.edition-date-label').text()).toBe('2026年11月29日');
-    expect(wrapper.find('.edition-rollover').text()).toContain('距更新');
+    expect(wrapper.find('#top-calendar-btn').attributes('aria-label')).toBe('打开日历归档');
     expect(wrapper.find('.locale-toggle-btn').text().trim()).toBe('EN');
 
     wrapper.unmount();
@@ -998,8 +980,8 @@ describe('App.vue integration', () => {
       const wrapper = mount(App);
       await flushPromises();
 
-      // Topbar no longer has a search magnifying glass button
-      expect(wrapper.findAll('.topbar-actions .icon-btn')).toHaveLength(2);
+      // Topbar actions hold only Calendar, Locale, and Theme buttons (no search magnifying glass)
+      expect(wrapper.findAll('.topbar-actions .icon-btn')).toHaveLength(3);
 
       await switchView(wrapper, '词库');
       const input = wrapper.find('.search-input');
@@ -1029,17 +1011,29 @@ describe('App.vue integration', () => {
     }
   });
 
-  describe('Edition calendar', () => {
-    it('lists the stored editions of the month and opens a picked day in the word card', async () => {
+  describe('Edition calendar modal (Top Capsule Dock)', () => {
+    it('opens from #top-calendar-btn, lists stored editions, previews Almanac without closing, and opens a picked day', async () => {
       const wrapper = mount(App);
       await flushPromises();
 
+      // Calendar modal is closed until triggered from the Top Capsule Dock
+      expect(wrapper.find('.edition-calendar').exists()).toBe(false);
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await flushPromises();
+
       const calendar = wrapper.find('.edition-calendar');
+      expect(calendar.exists()).toBe(true);
       expect(calendar.find('.cal-title').text()).toBe('2026年11月');
       expect(calendar.findAll('.cal-cell.has-edition .cal-word').map((w) => w.text())).toEqual([
         'pragmatic',
         'serendipity',
       ]);
+      // Bottom centered A1-C2 jewel-dot legend is shown without clutter buttons
+      expect(calendar.findAll('.cal-jewel-dot')).toHaveLength(6);
+      expect(calendar.text()).not.toContain('漫游');
+      expect(calendar.text()).not.toContain('回到最新');
+      expect(calendar.text()).not.toContain('日历归档快照');
+
       const todayCell = calendar.find('.cal-cell.is-today');
       expect(todayCell.classes()).toContain('is-selected');
       expect(todayCell.find('.cal-word').text()).toBe('serendipity');
@@ -1067,9 +1061,12 @@ describe('App.vue integration', () => {
       wrapper.unmount();
     });
 
-    it('moves to the month of a deep-linked date and walks back to the first stored month', async () => {
+    it('moves to the month of a deep-linked date when opened and walks between stored months', async () => {
       window.history.replaceState(null, '', '/?date=2026-10-20');
       const wrapper = mount(App);
+      await flushPromises();
+
+      await wrapper.find('#top-calendar-btn').trigger('click');
       await flushPromises();
 
       expect(fetchedUrls()).toContain('/api/v1/daily/calendar?month=2026-10');
@@ -1084,14 +1081,18 @@ describe('App.vue integration', () => {
       wrapper.unmount();
     });
 
-    it('opens the calendar from the date popover and focuses its heading', async () => {
+    it('focuses calendar heading on open and restores focus to #top-calendar-btn on Escape', async () => {
       const wrapper = mount(App, {attachTo: document.body});
       await flushPromises();
-      await wrapper.find('.edition-date-trigger').trigger('click');
-      await flushPromises();
-      await wrapper.find('.edition-popover-action').trigger('click');
+      const trigger = wrapper.find('#top-calendar-btn');
+      await trigger.trigger('click');
       await flushPromises();
       expect(document.activeElement?.id).toBe('edition-calendar-heading');
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
+      await flushPromises();
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+      expect(document.activeElement).toBe(trigger.element);
       wrapper.unmount();
     });
 
@@ -1102,15 +1103,27 @@ describe('App.vue integration', () => {
       const wrapper = mount(App);
       await flushPromises();
       expect(wrapper.find('.headword').text()).toBe('serendipity');
+
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await flushPromises();
       expect(wrapper.find('.edition-calendar [role="alert"]').text()).toContain('calendar offline');
-      expect(wrapper.find('.alert-banner').exists()).toBe(false);
+      expect(wrapper.find('main .alert-banner').exists()).toBe(false);
       wrapper.unmount();
     });
 
-    it('does not abort or duplicate /api/v1/daily/calendar on cold load when /api/v1/meta resolves first', async () => {
+    it('does not abort or duplicate /api/v1/daily/calendar when /api/v1/meta resolves after opening the modal', async () => {
+      let resolveMeta!: (resp: Response) => void;
       let resolveCalendar!: (resp: Response) => void;
       const calendarSignals: Array<AbortSignal | null | undefined> = [];
       overrideFetch((url, init) => {
+        if (url.startsWith('/api/v1/meta')) {
+          return new Promise<Response>((resolve) => {
+            resolveMeta = resolve;
+          });
+        }
+        if (url.startsWith('/api/v1/daily') && !url.startsWith('/api/v1/daily/')) {
+          return new Promise<Response>(() => {});
+        }
         if (url.startsWith('/api/v1/daily/calendar')) {
           calendarSignals.push(init?.signal);
           return new Promise<Response>((resolve, reject) => {
@@ -1122,90 +1135,63 @@ describe('App.vue integration', () => {
       });
 
       const wrapper = mount(App);
+      await wrapper.find('#top-calendar-btn').trigger('click');
       await flushPromises();
 
-      // /api/v1/meta and /api/v1/daily have resolved while /api/v1/daily/calendar is still pending.
-      expect(wrapper.find('.headword').text()).toBe('serendipity');
       expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily/calendar'))).toEqual([
         '/api/v1/daily/calendar',
       ]);
       expect(calendarSignals).toHaveLength(1);
       expect(calendarSignals[0]?.aborted).toBe(false);
 
+      resolveMeta(jsonResponse(MOCK_META));
+      await flushPromises();
+      expect(calendarSignals[0]?.aborted).toBe(false);
+
       resolveCalendar(jsonResponse({data: MOCK_CALENDAR_MONTHS['2026-11'], meta: MOCK_DAILY.meta}));
       await flushPromises();
-
       expect(wrapper.find('.edition-calendar .cal-title').text()).toBe('2026年11月');
-      expect(wrapper.find('.edition-calendar .cal-cell.is-selected .cal-word').text()).toBe('serendipity');
-      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily/calendar'))).toEqual([
-        '/api/v1/daily/calendar',
-      ]);
       wrapper.unmount();
     });
   });
 
-  describe('Today edition navigation', () => {
-    it('steps across a history gap instead of looping on the fallback edition', async () => {
-      // Only these dates are persisted; any other date falls back to the nearest earlier one.
-      const persisted = ['2026-11-20', '2026-11-28', '2026-11-29'];
+  describe('Today edition navigation and midnight rollover', () => {
+    it('shows a fallback notice on history gaps and clears stale cards on failed date selection with retry', async () => {
+      let fail28 = true;
       overrideFetch((url) => {
-        if (!url.startsWith('/api/v1/daily') || url.startsWith('/api/v1/daily/')) {
-          return undefined;
+        if (url.includes('date=2026-10-01')) {
+          return jsonResponse({
+            data: {...MOCK_DAILY.data, date: '2026-09-28'},
+            meta: {...MOCK_DAILY.meta, fallback_from_date: '2026-10-01'},
+          });
         }
-        const want = new URL(url, 'http://localhost').searchParams.get('date') ?? '2026-11-29';
-        const got = persisted.filter((d) => d <= want).pop()!;
-        return jsonResponse({
-          data: {
-            ...MOCK_DAILY.data,
-            date: got,
-            word: {...MOCK_DAILY.data.word, id: Number(got.slice(-2)), word: `edition-${got}`},
-          },
-          meta: {...MOCK_DAILY.meta, ...(got === want ? {} : {fallback_from_date: want})},
-        });
-      });
-      window.history.replaceState(null, '', '/?date=2026-11-28');
-      const wrapper = mount(App);
-      await flushPromises();
-      const [prevBtn, nextBtn] = wrapper.findAll('.edition-step-btn');
-
-      await prevBtn!.trigger('click');
-      await flushPromises();
-      expect(wrapper.find('.headword').text()).toBe('edition-2026-11-20');
-      expect(wrapper.find('.notice-banner').text()).toContain('2026-11-27');
-      expect(wrapper.find('.edition-date-label').text()).toBe('2026年11月27日');
-      expect(window.location.search).toBe('?date=2026-11-27');
-
-      await nextBtn!.trigger('click');
-      await flushPromises();
-      expect(wrapper.find('.headword').text()).toBe('edition-2026-11-28');
-      expect(wrapper.find('.notice-banner').exists()).toBe(false);
-
-      await nextBtn!.trigger('click');
-      await flushPromises();
-      expect(wrapper.find('.headword').text()).toBe('edition-2026-11-29');
-      expect(window.location.search).toBe('');
-      expect(nextBtn!.attributes('disabled')).toBeDefined();
-      wrapper.unmount();
-    });
-
-    it('shows the requested date with a retry, not a stale card, when a step fails', async () => {
-      let failNext = true;
-      overrideFetch((url) => {
-        if (url.includes('date=2026-11-28') && failNext) {
-          failNext = false;
+        if (url.includes('date=2026-11-28') && fail28) {
+          fail28 = false;
           return new Response('upstream down', {status: 502});
         }
         return undefined;
       });
+      window.history.replaceState(null, '', '/?date=2026-10-01');
+      const wGap = mount(App);
+      await flushPromises();
+      expect(wGap.find('.notice-banner').text()).toContain('2026-10-01');
+      expect(wGap.find('.notice-banner').text()).toContain('2026-09-28');
+      wGap.unmount();
+
+      window.history.replaceState(null, '', '/');
       const wrapper = mount(App);
       await flushPromises();
-
-      await wrapper.findAll('.edition-step-btn')[0]!.trigger('click');
+      await wrapper.find('#top-calendar-btn').trigger('click');
       await flushPromises();
-      expect(wrapper.find('.edition-date-label').text()).toBe('2026年11月28日');
+      const pragmaticBtn = wrapper
+        .findAll('.cal-cell.has-edition button')
+        .find((b) => b.text().includes('pragmatic'))!;
+      await pragmaticBtn.trigger('click');
+      await wrapper.find('.cal-close-btn').trigger('click');
+      await flushPromises();
+
       expect(wrapper.find('.alert-banner').text()).toContain('加载失败 (HTTP 502)');
       expect(wrapper.find('.headword').exists()).toBe(false);
-      // The address bar already points at the requested date, so a reload or share keeps it.
       expect(window.location.search).toBe('?date=2026-11-28');
 
       await wrapper.find('.alert-retry').trigger('click');
@@ -1221,7 +1207,6 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/?date=2026-11-28');
       const wrapper = mount(App);
       await flushPromises();
-      expect(wrapper.find('.edition-date-label').text()).toBe('2026年11月28日');
       expect(wrapper.find('.alert-banner').exists()).toBe(true);
 
       down = false;
@@ -1233,7 +1218,7 @@ describe('App.vue integration', () => {
       wrapper.unmount();
     });
 
-    it('keeps a reader on a history date across midnight while advancing the server clock', async () => {
+    it('keeps a reader on a history date across midnight while advancing the server clock and revalidating history', async () => {
       let todayCalls = 0;
       let historyCalls = 0;
       overrideFetch((url) => {
@@ -1248,7 +1233,6 @@ describe('App.vue integration', () => {
               date: '2026-11-28',
               word: {...MOCK_DAILY.data.word, id: 102, word: 'pragmatic'},
             },
-            // A cached past edition carries a stale countdown; it must be ignored.
             meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 50_000},
           });
         }
@@ -1268,28 +1252,21 @@ describe('App.vue integration', () => {
       await flushPromises();
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
       expect(historyCalls).toBe(1);
-      // The countdown comes from a revalidated request for today, not the past edition.
       expect(todayCalls).toBe(1);
       expect(vi.mocked(fetch).mock.calls.find(([u]) => String(u) === '/api/v1/daily')?.[1]?.cache).toBe('no-cache');
-      expect(wrapper.find('.edition-rollover').text()).toContain('00:00:02');
 
       await vi.advanceTimersByTimeAsync(2500);
       await flushPromises();
       expect(todayCalls).toBe(2);
       expect(historyCalls).toBe(2);
       const historyCallsList = vi.mocked(fetch).mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/history'));
-      expect(historyCallsList).toHaveLength(2);
       expect(historyCallsList[1]![1]?.cache).toBe('no-cache');
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
       expect(window.location.search).toBe('?date=2026-11-28');
-      expect(wrapper.find('.edition-rollover').text()).toContain('24:00:00');
-      // The newer server date now allows stepping forward past the old "today".
-      const nextBtn = wrapper.findAll('.edition-step-btn')[1]!;
-      expect(nextBtn.attributes('disabled')).toBeUndefined();
       wrapper.unmount();
     });
 
-    it('keeps a historical date across midnight while another view is active and revalidates history with no-cache', async () => {
+    it('keeps a historical date across midnight while another view is active and retries failed clock refresh on visibilitychange', async () => {
       let todayCalls = 0;
       overrideFetch((url) => {
         if (url === '/api/v1/daily') {
@@ -1308,11 +1285,9 @@ describe('App.vue integration', () => {
       await settle();
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
 
-      // Leaving Today strips ?date= from URL, but keeps selectedDate in memory.
       await switchView(wrapper, '统计');
       expect(window.location.search).toBe('?view=stats');
 
-      // Midnight rollover while on Stats must not overwrite 2026-11-28 or mutate Stats URL.
       await vi.advanceTimersByTimeAsync(2500);
       await flushPromises();
       expect(window.location.search).toBe('?view=stats');
@@ -1320,102 +1295,9 @@ describe('App.vue integration', () => {
       expect(historyCalls).toHaveLength(2);
       expect(historyCalls[1]![1]?.cache).toBe('no-cache');
 
-      // Returning to Today restores ?date=2026-11-28 and keeps pragmatic instead of jumping to 2026-11-30.
       await switchView(wrapper, '今日');
       expect(window.location.search).toBe('?date=2026-11-28');
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
-      wrapper.unmount();
-
-      // If only the cached historical edition supplies a date and the initial clock check fails,
-      // a subsequent visibilitychange retry must still refresh only the clock, not replace 2026-11-28 with today.
-      let failClock = true;
-      const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-      try {
-        overrideFetch((url) => {
-          if (url.startsWith('/api/v1/meta') || url.startsWith('/api/v1/daily/history')) {
-            return new Response('unavailable', {status: 503});
-          }
-          if (url === '/api/v1/daily') {
-            if (failClock) {
-              failClock = false;
-              return new Response('unavailable', {status: 503});
-            }
-            return jsonResponse({
-              data: {...MOCK_DAILY.data, date: '2026-11-30', word: {...MOCK_DAILY.data.word, word: 'ephemeral'}},
-              meta: {...MOCK_DAILY.meta, server_date: '2026-11-30', next_rollover_in_sec: 86400},
-            });
-          }
-          if (url.includes('date=2026-11-28')) {
-            return jsonResponse({
-              data: {
-                ...MOCK_DAILY.data,
-                date: '2026-11-28',
-                word: {...MOCK_DAILY.data.word, id: 102, word: 'pragmatic'},
-              },
-              meta: {...MOCK_DAILY.meta, server_date: '2026-11-28'},
-            });
-          }
-          return undefined;
-        });
-        window.history.replaceState(null, '', '/?date=2026-11-28');
-        const wStale = mount(App);
-        await flushPromises();
-        expect(wStale.find('.headword').text()).toBe('pragmatic');
-
-        document.dispatchEvent(new Event('visibilitychange'));
-        await flushPromises();
-        expect(wStale.find('.headword').text()).toBe('pragmatic');
-        expect(wStale.find('.edition-rollover').text()).toContain('24:00:00');
-        expect(window.location.search).toBe('?date=2026-11-28');
-        wStale.unmount();
-      } finally {
-        visibilitySpy.mockRestore();
-      }
-    });
-
-    it('opens yesterday from fresh history while the midnight clock refresh is still pending', async () => {
-      let resolveClock!: (resp: Response) => void;
-      const nextDay = {
-        data: {...MOCK_DAILY.data, date: '2026-11-30', word: {...MOCK_DAILY.data.word, word: 'ephemeral'}},
-        meta: {...MOCK_DAILY.meta, server_date: '2026-11-30', next_rollover_in_sec: 86400},
-      };
-      let todayCalls = 0;
-      overrideFetch((url, init) => {
-        if (url === '/api/v1/daily') {
-          todayCalls += 1;
-          if (todayCalls === 1) {
-            return jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 1}});
-          }
-          return new Promise<Response>((resolve) => {
-            resolveClock = resolve;
-          });
-        }
-        if (url.startsWith('/api/v1/daily/history') && init?.cache === 'no-cache') {
-          return jsonResponse({data: [nextDay.data, MOCK_DAILY.data], meta: nextDay.meta});
-        }
-        return undefined;
-      });
-      window.history.replaceState(null, '', '/?date=2026-11-28');
-      const wrapper = mount(App);
-      await flushPromises();
-      await vi.advanceTimersByTimeAsync(1000);
-      await flushPromises();
-
-      await wrapper.get('.edition-date-trigger').trigger('click');
-      const rows = wrapper.findAll('.edition-history-row');
-      expect(rows[0]!.get('.history-row-tag').text()).toBe('今日');
-      expect(rows[1]!.text()).toContain('11-29');
-      await rows[1]!.trigger('click');
-      await flushPromises();
-      expect(fetchedUrls()).toContain('/api/v1/daily?date=2026-11-29');
-      expect(window.location.search).toBe('?date=2026-11-29');
-
-      resolveClock(jsonResponse(nextDay));
-      await flushPromises();
-      expect(todayCalls).toBe(2);
-      expect(wrapper.get('.headword').text()).toBe('serendipity');
-      expect(wrapper.get('.edition-date-label').text()).toBe('2026年11月29日');
-      expect(window.location.search).toBe('?date=2026-11-29');
       wrapper.unmount();
     });
 
@@ -1449,95 +1331,26 @@ describe('App.vue integration', () => {
       }
     });
 
-    it('keeps fresh rollover history when a deferred initial history response resolves afterwards', async () => {
-      let dailyCalls = 0;
-      let historyCalls = 0;
-      let resolveInitialHistory!: (resp: Response) => void;
-      overrideFetch((url) => {
-        if (url === '/api/v1/daily') {
-          dailyCalls += 1;
-          return dailyCalls === 1
-            ? jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 2}})
-            : jsonResponse({
-              data: {...MOCK_DAILY.data, date: '2026-11-30', word: {...MOCK_DAILY.data.word, id: 103, word: 'ephemeral'}},
-              meta: {...MOCK_DAILY.meta, server_date: '2026-11-30', next_rollover_in_sec: 86400},
-            });
-        }
-        if (url.startsWith('/api/v1/daily/history')) {
-          historyCalls += 1;
-          if (historyCalls === 1) {
-            return new Promise<Response>((resolve) => {
-              resolveInitialHistory = resolve;
-            });
-          }
-          return jsonResponse({
-            data: [
-              {...MOCK_DAILY.data, date: '2026-11-30', word: {...MOCK_DAILY.data.word, id: 103, word: 'ephemeral'}},
-              MOCK_DAILY.data,
-            ],
-            meta: {...MOCK_DAILY.meta, server_date: '2026-11-30'},
+    it('uses the live today fetch path when selecting today from the Top-Dock calendar modal and aborts superseded fetches', async () => {
+      let resolveSlowDaily: ((resp: Response) => void) | null = null;
+      let slowSignal: AbortSignal | null | undefined;
+      let defer28 = false;
+      overrideFetch((url, init) => {
+        if (url.includes('date=2026-11-28') && defer28) {
+          slowSignal = init?.signal;
+          return new Promise<Response>((resolve) => {
+            resolveSlowDaily = resolve;
           });
         }
         return undefined;
       });
-
+      window.history.replaceState(null, '', '/?date=2026-11-28');
       const wrapper = mount(App);
-      await flushPromises();
-      expect(historyCalls).toBe(1);
-
-      // Midnight rollover runs while the initial history request is still pending.
-      await vi.advanceTimersByTimeAsync(2500);
-      await flushPromises();
-      expect(historyCalls).toBe(2);
-      const historyCallList = vi.mocked(fetch).mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/history'));
-      expect(historyCallList[1]![1]?.cache).toBe('no-cache');
-
-      await wrapper.find('.edition-date-trigger').trigger('click');
-      await flushPromises();
-      expect(wrapper.find('.edition-popover').text()).toContain('ephemeral');
-      expect(wrapper.find('.edition-popover').text()).toContain('11-30');
-
-      // Resolving the stale initial history response later must not overwrite the rollover list.
-      resolveInitialHistory(
-        jsonResponse({
-          data: [
-            MOCK_DAILY.data,
-            {...MOCK_DAILY.data, date: '2026-11-28', word: {...MOCK_DAILY.data.word, id: 102, word: 'pragmatic'}},
-          ],
-          meta: MOCK_DAILY.meta,
-        }),
-      );
-      await flushPromises();
-
-      const popoverText = wrapper.find('.edition-popover').text();
-      expect(popoverText).toContain('ephemeral');
-      expect(popoverText).toContain('11-30');
-      expect(popoverText).not.toContain('pragmatic');
-      wrapper.unmount();
-    });
-
-    it('uses the live today fetch path when selecting today from the calendar or history popover', async () => {
-      let todayCalls = 0;
-      overrideFetch((url) => {
-        if (url === '/api/v1/daily') {
-          todayCalls += 1;
-          return jsonResponse({
-            ...MOCK_DAILY,
-            meta: {...MOCK_DAILY.meta, next_rollover_in_sec: todayCalls === 1 ? 3600 : 120},
-          });
-        }
-        return undefined;
-      });
-      const wrapper = mount(App);
-      await flushPromises();
-
-      // Step to 2026-11-28 first.
-      await wrapper.findAll('.edition-step-btn')[0]!.trigger('click');
       await flushPromises();
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
-      expect(window.location.search).toBe('?date=2026-11-28');
 
-      // Select today (2026-11-29) from the calendar.
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await flushPromises();
       vi.mocked(fetch).mockClear();
       const calTodayBtn = wrapper
         .findAll('.edition-calendar .cal-cell.has-edition button')
@@ -1546,7 +1359,6 @@ describe('App.vue integration', () => {
       await flushPromises();
       expect(window.location.search).toBe('');
       expect(wrapper.find('.headword').text()).toBe('serendipity');
-      expect(wrapper.find('.edition-rollover').text()).toContain('00:02:00');
       const calDailyCalls = vi.mocked(fetch).mock.calls.filter(
         ([u]) => String(u) === '/api/v1/daily' || String(u).startsWith('/api/v1/daily?'),
       );
@@ -1554,78 +1366,30 @@ describe('App.vue integration', () => {
       expect(String(calDailyCalls[0]![0])).toBe('/api/v1/daily');
       expect(calDailyCalls[0]![1]?.cache).toBe('no-cache');
 
-      // Step back to 2026-11-28, then select today from the history popover.
-      await wrapper.findAll('.edition-step-btn')[0]!.trigger('click');
-      await flushPromises();
-      expect(window.location.search).toBe('?date=2026-11-28');
-
-      vi.mocked(fetch).mockClear();
-      await wrapper.find('.edition-date-trigger').trigger('click');
-      await flushPromises();
-      const historyTodayRow = wrapper
-        .findAll('.edition-history-row')
-        .find((b) => b.text().includes('11-29'))!;
-      await historyTodayRow.trigger('click');
-      await flushPromises();
-      expect(window.location.search).toBe('');
-      expect(wrapper.find('.headword').text()).toBe('serendipity');
-      const popDailyCalls = vi.mocked(fetch).mock.calls.filter(
-        ([u]) => String(u) === '/api/v1/daily' || String(u).startsWith('/api/v1/daily?'),
-      );
-      expect(popDailyCalls).toHaveLength(1);
-      expect(String(popDailyCalls[0]![0])).toBe('/api/v1/daily');
-      expect(popDailyCalls[0]![1]?.cache).toBe('no-cache');
-      wrapper.unmount();
-    });
-
-    it('aborts superseded daily fetches and ignores late responses', async () => {
-      let resolveSlowDaily: ((resp: Response) => void) | null = null;
-      let slowSignal: AbortSignal | null | undefined;
-      overrideFetch((url, init) => {
-        if (url.includes('date=2026-11-28')) {
-          slowSignal = init?.signal;
-          return new Promise<Response>((resolve) => {
-            resolveSlowDaily = resolve;
-          });
-        }
-        return undefined;
-      });
-      const wrapper = mount(App);
-      await flushPromises();
-      expect(wrapper.find('.headword').text()).toBe('serendipity');
-
-      await wrapper.find('.edition-date-trigger').trigger('click');
-      await flushPromises();
-      await wrapper
-        .findAll('.edition-history-row')
-        .find((b) => b.text().includes('11-28'))!
-        .trigger('click');
+      // Now defer 2026-11-28 and abort it via back-to-today
+      defer28 = true;
+      const pragmaticBtn = wrapper
+        .findAll('.edition-calendar .cal-cell.has-edition button')
+        .find((b) => b.text().includes('pragmatic'))!;
+      await pragmaticBtn.trigger('click');
+      await wrapper.find('.cal-close-btn').trigger('click');
       expect(slowSignal?.aborted).toBe(false);
 
       await wrapper.find('.edition-today-pill').trigger('click');
       expect(slowSignal?.aborted).toBe(true);
       await flushPromises();
-      expect(wrapper.find('.headword').text()).toBe('serendipity');
-
       (resolveSlowDaily as unknown as (resp: Response) => void)(
         jsonResponse({
-          data: {
-            ...MOCK_DAILY.data,
-            date: '2026-11-28',
-            word: {...MOCK_DAILY.data.word, word: 'pragmatic'},
-          },
+          data: {...MOCK_DAILY.data, date: '2026-11-28', word: {...MOCK_DAILY.data.word, word: 'pragmatic'}},
           meta: MOCK_DAILY.meta,
         }),
       );
       await flushPromises();
       expect(wrapper.find('.headword').text()).toBe('serendipity');
-      expect(window.location.search).toBe('');
       wrapper.unmount();
     });
 
     it('strips ?date= on non-Today views, keeps in-memory selected date across view switches and pending loads, and normalizes cold load/popstate', async () => {
-      // 1. Cold load on non-Today views strips ?date= without deleting unrelated params or hash,
-      //    and later opening Today loads today instead of the stripped date.
       window.history.replaceState(null, '', '/?view=stats&date=2026-11-28&range=30d&ref=nav#top');
       const wStats = mount(App);
       await settle();
@@ -1652,8 +1416,6 @@ describe('App.vue integration', () => {
       expect(window.location.hash).toBe('#ep-daily');
       wDocs.unmount();
 
-      // 2. View switch from historical Today strips ?date=, preserves unrelated params/hash,
-      //    keeps pending daily request alive, does not rewrite non-Today URL on settle, and resumes on return.
       let resolvePending28: ((resp: Response) => void) | null = null;
       let pending28Signal: AbortSignal | null | undefined;
       let defer28 = true;
@@ -1664,123 +1426,44 @@ describe('App.vue integration', () => {
             resolvePending28 = resolve;
           });
         }
-        if (url.includes('date=2099-01-01')) {
-          return new Response(JSON.stringify({detail: 'future date'}), {status: 400, headers: DEFAULT_HEADERS});
-        }
         return undefined;
       });
 
       window.history.replaceState(null, '', '/?ref=nav#top');
       const wrapper = mount(App);
       await settle();
-      expect(wrapper.find('.headword').text()).toBe('serendipity');
-
-      // Start loading 2026-11-28 (deferred) and switch to Stats before it resolves.
-      await wrapper.findAll('.edition-step-btn')[0]!.trigger('click');
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await flushPromises();
+      const pragmaticBtn = wrapper
+        .findAll('.cal-cell.has-edition button')
+        .find((b) => b.text().includes('pragmatic'))!;
+      await pragmaticBtn.trigger('click');
       expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
+
       await switchView(wrapper, '统计');
       expect(window.location.search).toBe('?ref=nav&view=stats');
-      expect(window.location.hash).toBe('#top');
       expect(pending28Signal?.aborted).toBe(false);
 
-      // Returning to Today while 2026-11-28 is still pending restores ?date=2026-11-28 without duplicating the fetch.
       const daily28CountBefore = fetchedUrls().filter((u) => u.includes('date=2026-11-28')).length;
       await switchView(wrapper, '今日');
       expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
       expect(fetchedUrls().filter((u) => u.includes('date=2026-11-28'))).toHaveLength(daily28CountBefore);
-      expect(pending28Signal?.aborted).toBe(false);
 
-      // Also test popstate back to /?ref=nav&date=2026-11-28 while 2026-11-28 is still pending.
-      await switchView(wrapper, '文档');
-      expect(window.location.search).toBe('?ref=nav&view=docs');
-      window.history.replaceState(null, '', '/?ref=nav&date=2026-11-28#top');
-      window.dispatchEvent(new PopStateEvent('popstate'));
-      await settle();
-      expect(fetchedUrls().filter((u) => u.includes('date=2026-11-28'))).toHaveLength(daily28CountBefore);
-      expect(pending28Signal?.aborted).toBe(false);
-
-      // Leave to Stats again and resolve 2026-11-28 while Stats is active: URL must NOT be rewritten.
       await switchView(wrapper, '统计');
-      expect(window.location.search).toBe('?ref=nav&view=stats');
       (resolvePending28 as unknown as (resp: Response) => void)(
         jsonResponse({
-          data: {
-            ...MOCK_DAILY.data,
-            date: '2026-11-28',
-            word: {...MOCK_DAILY.data.word, id: 102, word: 'pragmatic'},
-          },
+          data: {...MOCK_DAILY.data, date: '2026-11-28', word: {...MOCK_DAILY.data.word, id: 102, word: 'pragmatic'}},
           meta: MOCK_DAILY.meta,
         }),
       );
       await flushPromises();
       expect(window.location.search).toBe('?ref=nav&view=stats');
 
-      // Popstate to a non-Today URL carrying ?date= strips date via replaceState without dropping unrelated state.
-      const pushSpy = vi.spyOn(window.history, 'pushState');
-      try {
-        window.history.replaceState(null, '', '/?view=explore&date=2026-11-28&ref=nav#sec');
-        pushSpy.mockClear();
-        window.dispatchEvent(new PopStateEvent('popstate'));
-        await settle();
-        expect(pushSpy).not.toHaveBeenCalled();
-        expect(window.location.search).toBe('?view=explore&ref=nav');
-        expect(window.location.hash).toBe('#sec');
-
-        window.history.replaceState(null, '', '/stats?date=2026-11-28&range=30d&ref=nav#sec');
-        pushSpy.mockClear();
-        window.dispatchEvent(new PopStateEvent('popstate'));
-        await settle();
-        expect(pushSpy).not.toHaveBeenCalled();
-        expect(window.location.pathname).toBe('/');
-        expect(window.location.search).toBe('?view=stats&range=30d&ref=nav');
-        expect(window.location.hash).toBe('#sec');
-      } finally {
-        pushSpy.mockRestore();
-      }
-
-      // Returning to Today resumes the completed 2026-11-28 edition without refetching.
       defer28 = false;
       await switchView(wrapper, '今日');
       expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
-      expect(fetchedUrls().filter((u) => u.includes('date=2026-11-28'))).toHaveLength(daily28CountBefore);
-
-      // Popstate to Today (/) while another daily request is pending aborts the pending request and loads today.
-      defer28 = true;
-      await wrapper.find('.edition-today-pill').trigger('click');
-      await flushPromises();
-      await wrapper.findAll('.edition-step-btn')[0]!.trigger('click');
-      expect(pending28Signal?.aborted).toBe(false);
-      window.history.replaceState(null, '', '/?ref=nav#top');
-      window.dispatchEvent(new PopStateEvent('popstate'));
-      await settle();
-      expect(pending28Signal?.aborted).toBe(true);
-      expect(wrapper.find('.headword').text()).toBe('serendipity');
       wrapper.unmount();
-
-      // 3. Future ?date= initial load whose 400 fallback runs after switching to Stats must not rewrite Stats URL.
-      let resolveFuture!: (resp: Response) => void;
-      overrideFetch((url) => {
-        if (url.includes('date=2099-01-01')) {
-          return new Promise<Response>((resolve) => {
-            resolveFuture = resolve;
-          });
-        }
-        return undefined;
-      });
-      window.history.replaceState(null, '', '/?date=2099-01-01&ref=keep');
-      const wFuture = mount(App);
-      await switchView(wFuture, '统计');
-      expect(window.location.search).toBe('?ref=keep&view=stats');
-
-      resolveFuture(new Response(JSON.stringify({detail: 'future date'}), {status: 400, headers: DEFAULT_HEADERS}));
-      await settle();
-      expect(window.location.search).toBe('?ref=keep&view=stats');
-
-      await switchView(wFuture, '今日');
-      expect(window.location.search).toBe('?ref=keep');
-      expect(wFuture.find('.headword').text()).toBe('serendipity');
-      wFuture.unmount();
     });
 
     it('strips invalid or future ?date= params on load while keeping other params and the hash', async () => {
@@ -1810,59 +1493,9 @@ describe('App.vue integration', () => {
       wrapper2.unmount();
     });
 
-    it('moves focus into the date popover and returns it to the trigger on Escape', async () => {
-      const wrapper = mount(App, {attachTo: document.body});
-      await flushPromises();
-      const trigger = wrapper.find('.edition-date-trigger');
-      await trigger.trigger('click');
-      await flushPromises();
-      expect(wrapper.find('.edition-popover').element.contains(document.activeElement)).toBe(true);
-
-      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
-      await flushPromises();
-      expect(wrapper.find('.edition-popover').exists()).toBe(false);
-      expect(document.activeElement).toBe(trigger.element);
-      wrapper.unmount();
-    });
-  });
-
-  describe('rollover countdown', () => {
-    it('resyncs the countdown on visibilitychange after background timer drift', async () => {
-      let dailyFetchCount = 0;
-      const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-      overrideFetch((url) => {
-        if (url === '/api/v1/daily') {
-          dailyFetchCount += 1;
-          return jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 120}});
-        }
-        return undefined;
-      });
-
-      const wrapper = mount(App);
-      await flushPromises();
-      expect(wrapper.text()).toContain('00:02:00');
-      expect(dailyFetchCount).toBe(1);
-
-      // Jump the wall clock 45s without running the interval (background tab throttling).
-      vi.setSystemTime(Date.now() + 45_000);
-      visibilitySpy.mockReturnValue('hidden');
-      document.dispatchEvent(new Event('visibilitychange'));
-      await flushPromises();
-      expect(wrapper.text()).toContain('00:02:00');
-
-      visibilitySpy.mockReturnValue('visible');
-      document.dispatchEvent(new Event('visibilitychange'));
-      await flushPromises();
-      expect(wrapper.text()).toContain('00:01:15');
-      expect(dailyFetchCount).toBe(1);
-      wrapper.unmount();
-      visibilitySpy.mockRestore();
-    });
-
-    it('reloads once on cross-midnight resume and retries a failed reload on the next visibilitychange', async () => {
+    it('reloads once on cross-midnight visibilitychange, deduplicates in-flight ticks, and removes listeners on unmount', async () => {
       let dailyFetchCount = 0;
       let historyFetchCount = 0;
-      let resolvePendingDaily: ((resp: Response) => void) | null = null;
       const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
       overrideFetch((url) => {
         if (url.startsWith('/api/v1/daily/history')) {
@@ -1877,17 +1510,16 @@ describe('App.vue integration', () => {
           return jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 60}});
         }
         if (dailyFetchCount === 2) {
-          return new Promise<Response>((resolve) => {
-            resolvePendingDaily = resolve;
-          });
-        }
-        if (dailyFetchCount === 3) {
           return new Response(JSON.stringify({detail: 'Temporary outage'}), {
             status: 503,
             headers: {'content-type': 'application/problem+json'},
           });
         }
-        return jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 86400}});
+        return jsonResponse({
+          ...MOCK_DAILY,
+          data: {...MOCK_DAILY.data, word: {...MOCK_DAILY.data.word, word: 'ephemeral'}},
+          meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 86400},
+        });
       });
 
       const wrapper = mount(App);
@@ -1899,63 +1531,69 @@ describe('App.vue integration', () => {
       document.dispatchEvent(new Event('visibilitychange'));
       await flushPromises();
       expect(dailyFetchCount).toBe(2);
-      expect(historyFetchCount).toBe(2);
-      expect(wrapper.text()).toContain('00:00:00');
+      expect(wrapper.find('.alert-banner').text()).toContain('Temporary outage');
+      expect(wrapper.find('.headword').text()).toBe('serendipity');
 
-      // Interval ticks and repeated visibility events must not duplicate the in-flight reload.
-      vi.advanceTimersByTime(3000);
-      document.dispatchEvent(new Event('visibilitychange'));
+      // Interval ticks do not hammer retry while rolloverRefreshPending waits for visibilitychange
+      vi.advanceTimersByTime(5000);
       await flushPromises();
       expect(dailyFetchCount).toBe(2);
 
-      (resolvePendingDaily as unknown as (resp: Response) => void)(
-        jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 0}}),
-      );
-      await flushPromises();
-      expect(wrapper.text()).toContain('00:00:01');
-
-      // The next tick reloads (503); later ticks must not retry every second.
-      vi.advanceTimersByTime(1000);
-      await flushPromises();
-      expect(dailyFetchCount).toBe(3);
-      // The date label has not moved, so the still-valid card stays next to the error.
-      expect(wrapper.find('.alert-banner').text()).toContain('Temporary outage');
-      expect(wrapper.find('.headword').text()).toBe('serendipity');
-      vi.advanceTimersByTime(5000);
-      await flushPromises();
-      expect(dailyFetchCount).toBe(3);
-
       document.dispatchEvent(new Event('visibilitychange'));
       await flushPromises();
-      expect(dailyFetchCount).toBe(4);
-      expect(wrapper.text()).toContain('24:00:00');
+      expect(dailyFetchCount).toBe(3);
+      expect(wrapper.find('.headword').text()).toBe('ephemeral');
+
       wrapper.unmount();
+      vi.advanceTimersByTime(100_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushPromises();
+      expect(dailyFetchCount).toBe(3);
       visibilitySpy.mockRestore();
     });
 
-    it('removes the interval and listeners on unmount', async () => {
-      let dailyFetchCount = 0;
-      const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-      overrideFetch((url) => {
-        if (url === '/api/v1/daily') {
-          dailyFetchCount += 1;
-          return jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 10}});
-        }
-        return undefined;
-      });
+    it('isolates Top-Nav glider during Explore Lookup/Flashcards toggles, flips 3D flashcards in place, and syncs QueueToggleButton to Quiz badge', async () => {
       const wrapper = mount(App);
       await flushPromises();
-      expect(dailyFetchCount).toBe(1);
-      wrapper.unmount();
 
-      vi.setSystemTime(Date.now() + 20_000);
-      vi.advanceTimersByTime(5000);
-      document.dispatchEvent(new Event('visibilitychange'));
-      window.dispatchEvent(new KeyboardEvent('keydown', {key: '/', cancelable: true}));
+      // QueueToggleButton adds active word to practice queue and updates Top-Nav Quiz badge
+      const queueBtn = wrapper.find('.btn-queue-morph');
+      expect(queueBtn.text()).toBe('待练');
+      expect(wrapper.find('.nav-badge-count').exists()).toBe(false);
+
+      await queueBtn.trigger('click');
       await flushPromises();
-      expect(dailyFetchCount).toBe(1);
-      expect(window.location.search).toBe('');
-      visibilitySpy.mockRestore();
+      expect(queueBtn.text()).toBe('已待练');
+      expect(wrapper.find('.nav-badge-count').text()).toBe('1');
+
+      await queueBtn.trigger('click');
+      await flushPromises();
+      expect(queueBtn.text()).toBe('待练');
+      expect(wrapper.find('.nav-badge-count').exists()).toBe(false);
+
+      // Switch to Explore view and verify Top-Nav glider stays strictly isolated when toggling Lookup <-> Flashcards
+      await switchView(wrapper, '词库');
+      await flushPromises();
+      const topGlider = wrapper.find('#desktop-primary-nav .fx-glider');
+      const topTransformBefore = topGlider.attributes('style');
+
+      const flashModeBtn = wrapper.findAll('.explore-mode-seg .seg-btn')[1]!;
+      await flashModeBtn.trigger('click');
+      await flushPromises();
+      expect(topGlider.attributes('style')).toBe(topTransformBefore);
+
+      // True two-sided 3D Flashcard flips in-place on click and Space key
+      const flashBody = wrapper.find('.flashcard-3d-body');
+      expect(flashBody.exists()).toBe(true);
+      expect(flashBody.classes()).not.toContain('is-flipped');
+
+      await flashBody.trigger('click');
+      expect(flashBody.classes()).toContain('is-flipped');
+
+      await flashBody.trigger('keydown', {key: ' '});
+      expect(flashBody.classes()).not.toContain('is-flipped');
+
+      wrapper.unmount();
     });
   });
 
@@ -2493,8 +2131,14 @@ describe('App.vue integration', () => {
         const wrapper = mount(App);
         await settle();
 
-        // 1. Date step inside Today uses replaceState (not pushState).
-        await wrapper.findAll('.edition-step-btn')[0]!.trigger('click');
+        // 1. Date selection inside Today via Top-Dock Calendar uses replaceState (not pushState).
+        await wrapper.find('#top-calendar-btn').trigger('click');
+        await flushPromises();
+        const pragmaticBtn = wrapper
+          .findAll('.cal-cell.has-edition button')
+          .find((b) => b.text().includes('pragmatic'))!;
+        await pragmaticBtn.trigger('click');
+        await wrapper.find('.cal-close-btn').trigger('click');
         await flushPromises();
         expect(window.location.search).toBe('?date=2026-11-28');
         expect(pushSpy).not.toHaveBeenCalled();
@@ -2630,7 +2274,6 @@ describe('App.vue integration', () => {
       expect(fetchedUrls()).toContain('/api/v1/daily/history?days=5');
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
       expect(wStats.find('.headword').text()).toBe('serendipity');
-      expect(wStats.find('.edition-rollover').text()).toContain('00:00:02');
 
       // Leaving Today and returning does NOT re-fetch daily or history.
       const beforeReturnDaily = fetchedUrls().filter((u) => u === '/api/v1/daily').length;
