@@ -125,7 +125,7 @@
         <template v-else>
           <div ref="trendWrapRef" class="quiz-trend-chart-wrap">
             <svg
-              class="quiz-trend-svg"
+              class="quiz-trend-svg tabular-nums"
               :width="chartWidth"
               :height="CHART_HEIGHT"
               :viewBox="svgViewBox"

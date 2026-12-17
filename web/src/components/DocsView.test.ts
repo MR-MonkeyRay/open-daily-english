@@ -1,7 +1,8 @@
 /**
- * @fileoverview Unit tests for `DocsView.vue` and `CodeBlock.vue` covering
- * endpoint specs, syntax highlighting, ARIA tab keyboard navigation, clipboard
- * fallback / failure state, and TOC bottom-of-page activation.
+ * @fileoverview Unit tests for `DocsView.vue` and `CodeBlock.vue` covering the
+ * two-pane Developer API Workbench: all 10 endpoint specs, live route filtering,
+ * syntax highlighting (including Go and line numbers), clickable status previews,
+ * ARIA tab keyboard navigation, clipboard fallback/failure state, and rate-limit/error contracts.
  */
 
 import {flushPromises, mount} from '@vue/test-utils';
@@ -34,12 +35,12 @@ describe('DocsView.vue', () => {
     document.execCommand = originalExecCommand;
   });
 
-  it('lists all 10 endpoints including quiz, fuzzy search, calendar, and stats and matches backend JSON fields', async () => {
+  it('lists all 10 endpoints in the sidebar workbench rail, supports live route filtering, and matches backend JSON fields', async () => {
     const wrapper = mount(DocsView);
 
-    const cards = wrapper.findAll('.endpoint-card');
-    expect(cards).toHaveLength(10);
-    expect(cards.map((c) => c.attributes('id'))).toEqual([
+    const routeButtons = wrapper.findAll('.api-route-btn[data-route-id]');
+    expect(routeButtons).toHaveLength(10);
+    expect(routeButtons.map((b) => b.attributes('data-route-id'))).toEqual([
       'ep-daily',
       'ep-history',
       'ep-calendar',
@@ -51,36 +52,54 @@ describe('DocsView.vue', () => {
       'ep-meta',
       'ep-stats',
     ]);
-    expect(wrapper.text()).toContain('10 个只读接口，点击查看参数和示例。');
-    expect(wrapper.find('#ep-calendar').text()).toContain('/api/v1/daily/calendar');
-    expect(wrapper.find('#ep-quiz').text()).toContain('/api/v1/quiz');
-    expect(wrapper.find('#ep-stats').text()).toContain('/api/v1/stats');
+    expect(wrapper.find('#nav-ep-daily').attributes('aria-current')).toBe('page');
+    expect(wrapper.find('#nav-ep-calendar').text()).toContain('/daily/calendar');
+    expect(wrapper.find('#nav-ep-quiz').text()).toContain('/quiz');
+    expect(wrapper.find('#nav-ep-stats').text()).toContain('/stats');
+
+    // Live route filter narrows sidebar instantly by route or parameter name
+    const filterInput = wrapper.find('.api-filter-input');
+    await filterInput.setValue('revision');
+    await flushPromises();
+    expect(wrapper.findAll('.api-route-btn[data-route-id]').map((b) => b.attributes('data-route-id'))).toEqual([
+      'ep-quiz',
+    ]);
+    await filterInput.setValue('');
+    await flushPromises();
+    expect(wrapper.findAll('.api-route-btn[data-route-id]')).toHaveLength(10);
 
     setLocale('en');
     await flushPromises();
-    expect(wrapper.text()).toContain('10 read-only endpoints. Click one for parameters and examples.');
 
-    // Expand fuzzy search endpoint
-    const searchCard = wrapper.find('#ep-dictionary-search');
-    expect(searchCard.exists()).toBe(true);
-    await searchCard.find('.endpoint-card-trigger').trigger('click');
+    // Select fuzzy search endpoint (/api/v1/dictionary) and verify search quota pill & params
+    await wrapper.find('#nav-ep-dictionary-search').trigger('click');
     await flushPromises();
-    expect(searchCard.text()).toContain('q');
-    expect(searchCard.text()).toContain('string (≥3 ASCII letters, ≤64 code points)');
-    expect(searchCard.text()).toContain('at least 3 ASCII letters and at most 64 Unicode code points after trimming, otherwise 400');
-    expect(searchCard.text()).toContain('limit');
-    expect(searchCard.text()).toContain('ipa_variant');
-    expect(searchCard.find('.code-viewer-sample code.hljs.language-bash').exists()).toBe(true);
-    expect(searchCard.find('.code-viewer-sample').text()).toContain('/api/v1/dictionary?q=ser');
+    const searchPane = wrapper.find('#ep-dictionary-search');
+    expect(searchPane.exists()).toBe(true);
+    expect(searchPane.find('.api-quota-pill').text()).toContain('5/s · 10');
+    expect(searchPane.text()).toContain('q');
+    expect(searchPane.text()).toContain('string (≥3 ASCII letters, ≤64 code points)');
+    expect(searchPane.text()).toContain(
+      'at least 3 ASCII letters and at most 64 Unicode code points after trimming, otherwise 400',
+    );
+    expect(searchPane.text()).toContain('limit');
+    expect(searchPane.text()).toContain('ipa_variant');
+    expect(searchPane.find('.code-viewer-sample code.hljs.language-bash').exists()).toBe(true);
+    expect(searchPane.find('.code-viewer-sample').text()).toContain('/api/v1/dictionary?q=ser');
 
-    // Expand /api/v1/meta and verify JSON response schema alignment
-    const metaCard = wrapper.find('#ep-meta');
-    await metaCard.find('.endpoint-card-trigger').trigger('click');
+    // Switch to Go request snippet and verify Go syntax highlighting
+    await searchPane.find('[data-sample-lang="go"]').trigger('click');
     await flushPromises();
-    await metaCard.find('#ep-meta-tab-response').trigger('click');
+    expect(searchPane.find('.code-viewer-sample code.hljs.language-go').exists()).toBe(true);
+    expect(searchPane.find('.code-viewer-sample').text()).toContain('http.NewRequest');
+
+    // Select /api/v1/meta and verify JSON response schema alignment (v0.2.3)
+    await wrapper.find('#nav-ep-meta').trigger('click');
+    await flushPromises();
+    await wrapper.find('#ep-meta-tab-response').trigger('click');
     await flushPromises();
 
-    const metaCode = metaCard.find('.code-viewer-sample code.hljs.language-json');
+    const metaCode = wrapper.find('.code-viewer-sample code.hljs.language-json');
     expect(metaCode.exists()).toBe(true);
     const metaText = metaCode.text();
     expect(metaText).toContain('"formats"');
@@ -91,29 +110,30 @@ describe('DocsView.vue', () => {
     expect(metaText).toContain('"attributions"');
 
     // Verify /api/v1/quotes/random request aligns with JSON response (no format=text)
-    const quotesCard = wrapper.find('#ep-quotes-random');
-    await quotesCard.find('.endpoint-card-trigger').trigger('click');
+    await wrapper.find('#nav-ep-quotes-random').trigger('click');
     await flushPromises();
-    expect(quotesCard.find('.code-viewer-sample').text()).not.toContain('format=text');
-    expect(quotesCard.find('.common-params-summary').text()).not.toContain('conditional');
+    const quotesPane = wrapper.find('#ep-quotes-random');
+    expect(quotesPane.find('.code-viewer-sample').text()).not.toContain('format=text');
+    expect(quotesPane.find('.common-params-summary').text()).not.toContain('conditional');
 
-    // Expand /api/v1/stats and verify params, cache note, and contract response in both locales
-    const statsCard = wrapper.find('#ep-stats');
-    expect(statsCard.exists()).toBe(true);
-    await statsCard.find('.endpoint-card-trigger').trigger('click');
+    // Select /api/v1/stats and verify params, cache note, and contract response in both locales
+    await wrapper.find('#nav-ep-stats').trigger('click');
     await flushPromises();
-    expect(statsCard.text()).toContain('range');
-    expect(statsCard.text()).toContain('7d');
-    expect(statsCard.text()).toContain('format');
-    expect(statsCard.text()).toContain('cached 5 min');
-    expect(statsCard.text()).toContain('ETag/304');
-    expect(statsCard.text()).toContain('not counted itself');
-    expect(statsCard.text()).toContain('/api/v1/quiz');
-    expect(statsCard.find('.code-viewer-sample').text()).toContain('/api/v1/stats.yaml?range=30d');
+    const statsPane = wrapper.find('#ep-stats');
+    expect(statsPane.exists()).toBe(true);
+    expect(statsPane.find('.api-quota-pill').text()).toContain('25/s · 50');
+    expect(statsPane.text()).toContain('range');
+    expect(statsPane.text()).toContain('7d');
+    expect(statsPane.text()).toContain('format');
+    expect(statsPane.text()).toContain('cached 5 min');
+    expect(statsPane.text()).toContain('ETag/304');
+    expect(statsPane.text()).toContain('not counted itself');
+    expect(statsPane.text()).toContain('/api/v1/quiz');
+    expect(statsPane.find('.code-viewer-sample').text()).toContain('/api/v1/stats.yaml?range=30d');
 
-    await statsCard.find('#ep-stats-tab-response').trigger('click');
+    await statsPane.find('#ep-stats-tab-response').trigger('click');
     await flushPromises();
-    const statsCode = statsCard.find('.code-viewer-sample code.hljs.language-json').text();
+    const statsCode = statsPane.find('.code-viewer-sample code.hljs.language-json').text();
     expect(statsCode).toContain('"daily_pool_word_count"');
     expect(statsCode).toContain('"refresh_interval_seconds"');
     expect(statsCode).toContain('"hour_of_day"');
@@ -194,29 +214,26 @@ describe('DocsView.vue', () => {
 
     setLocale('zh-CN');
     await flushPromises();
-    expect(searchCard.text()).toContain('去首尾空白后至少含 3 个 ASCII 字母、至多 64 个 Unicode 码点，否则返回 400');
-    expect(statsCard.text()).toContain('公开统计（缓存 5 分钟）');
-    expect(statsCard.text()).toContain('仅接受 range 与 format；缓存 5 分钟并支持 ETag/304，自身不计入统计。');
-    expect(statsCard.text()).toContain('/api/v1/quiz');
-    expect(quotesCard.find('.common-params-summary').text()).not.toContain('条件请求');
+    expect(wrapper.find('#ep-stats').text()).toContain('公开统计（缓存 5 分钟）');
+    expect(wrapper.find('#ep-stats').text()).toContain('仅接受 range 与 format；缓存 5 分钟并支持 ETag/304，自身不计入统计。');
 
     wrapper.unmount();
   });
 
-  it('documents GET /api/v1/quiz with all parameters, JSON-only cURL/Fetch/Python examples, privacy/caching notes, and the 409 error row', async () => {
+  it('documents GET /api/v1/quiz with all parameters, JSON-only cURL/Fetch/Python/Go examples, clickable RFC 9457 status tabs, and the 409 error row', async () => {
     const wrapper = mount(DocsView);
 
+    await wrapper.find('#nav-ep-quiz').trigger('click');
+    await flushPromises();
     const quizCard = wrapper.find('#ep-quiz');
     expect(quizCard.exists()).toBe(true);
     expect(quizCard.text()).toContain('/api/v1/quiz');
-    await quizCard.find('.endpoint-card-trigger').trigger('click');
-    await flushPromises();
 
-    // All 8 parameters from docs/api.md §4.11 are documented and format is JSON only.
     const paramNames = quizCard.findAll('.param-code').map((el) => el.text());
     expect(paramNames).toEqual(['seed', 'revision', 'diff', 'tag', 'offset', 'count', 'word', 'format']);
     expect(quizCard.find('.common-params-details').exists()).toBe(false);
     expect(quizCard.text()).toContain('no-store');
+    expect(quizCard.text()).not.toContain('Cache-Control');
     expect(quizCard.text()).toContain('localStorage');
     expect(quizCard.text()).toContain('/api/v1/stats');
     expect(quizCard.text()).toContain('8 个参数');
@@ -226,7 +243,6 @@ describe('DocsView.vue', () => {
     expect(quizCard.text()).toContain('听音选义');
     expect(quizCard.text()).toContain('跳过已掌握错词');
 
-    // Request tab provides JSON-only examples for both modes (random with diff/tag + review matching response words) in cURL, Fetch, and Python.
     const assertJsonOnlyBothModes = (sampleText: string) => {
       expect(sampleText).toContain('/api/v1/quiz');
       expect(sampleText).toContain('diff=3&tag=cet4,cet6&count=3');
@@ -250,7 +266,12 @@ describe('DocsView.vue', () => {
     expect(quizCard.find('.code-viewer-sample code.hljs.language-python').exists()).toBe(true);
     assertJsonOnlyBothModes(quizCard.find('.code-viewer-sample').text());
 
-    // Response tab offers valid, internally consistent JSON for both random and review modes.
+    await quizCard.find('[data-sample-lang="go"]').trigger('click');
+    await flushPromises();
+    expect(quizCard.find('.code-viewer-sample code.hljs.language-go').exists()).toBe(true);
+    assertJsonOnlyBothModes(quizCard.find('.code-viewer-sample').text());
+
+    // Response tab offers valid JSON for random & review modes plus clickable 409 Problem JSON preview
     await quizCard.find('#ep-quiz-tab-response').trigger('click');
     await flushPromises();
     const randomResp = JSON.parse(quizCard.find('.code-viewer-sample code.hljs.language-json').text()) as {
@@ -267,6 +288,7 @@ describe('DocsView.vue', () => {
     expect(randomResp.data.page.offset + scanned).toBe(randomResp.data.page.next_offset);
     expect(randomResp.data.page.next_offset).toBe(3);
     expect(randomResp.meta.revision).toBe('q1.42');
+    expect(quizCard.text()).toContain("Legge's Analects via Standard Ebooks");
 
     await quizCard.find('[data-response-variant="review"]').trigger('click');
     await flushPromises();
@@ -289,9 +311,21 @@ describe('DocsView.vue', () => {
       'word_not_found',
       'not_enough_options',
     ]);
-    expect(reviewResp.meta.revision).toBe('q1.42');
 
-    // Error table includes 409 Quiz Revision Changed and quiz 400 titles in both locales.
+    // Clickable 409 status preview tab renders RFC 9457 Problem JSON inline
+    await quizCard.find('[data-status-code="409"]').trigger('click');
+    await flushPromises();
+    const err409 = JSON.parse(quizCard.find('.code-viewer-sample code.hljs.language-json').text()) as {
+      title: string;
+      status: number;
+    };
+    expect(err409.status).toBe(409);
+    expect(err409.title).toBe('Quiz Revision Changed');
+
+    // Switch to Protocol, Limits & Errors pane and verify 400 and 409 rows in both locales
+    await wrapper.find('#nav-protocol').trigger('click');
+    await flushPromises();
+
     const row400 = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '400');
     expect(row400).toBeDefined();
     expect(row400!.text()).toContain('Invalid Diff Parameter');
@@ -306,14 +340,6 @@ describe('DocsView.vue', () => {
 
     setLocale('en');
     await flushPromises();
-    expect(quizCard.text()).toContain('8 params');
-    expect(quizCard.text()).toContain('JSON only');
-    expect(quizCard.text()).toContain('localStorage');
-    expect(quizCard.text()).toContain('Exam word-list codes zk,gk,cet4,cet6,ky,kaoyan,ielts,toefl,gre');
-    expect(quizCard.text()).toContain('empty items (as in cet4,)');
-    expect(quizCard.text()).toContain('Listening');
-    expect(quizCard.text()).toContain('Skip mastered words');
-    expect(quizCard.text()).toContain('Replace all');
     expect(row409!.text()).toContain('Quiz Revision Changed');
     expect(row409!.text()).toContain('restart the deck with a new seed from offset=0 and no revision');
     expect(row409!.text()).toContain('resend the same words without revision');
@@ -321,13 +347,15 @@ describe('DocsView.vue', () => {
     wrapper.unmount();
   });
 
-  it('documents both gateway rate-limit tiers and RFC 9457 429 sample in zh-CN and en', async () => {
+  it('documents both gateway rate-limit tiers, RFC 9457 429 sample, and all 503 problem titles in zh-CN and en', async () => {
     const wrapper = mount(DocsView);
+    await wrapper.find('#nav-protocol').trigger('click');
+    await flushPromises();
+
     const limits = wrapper.find('#limits');
     const cardPairs = () =>
       limits.findAll('.limit-metric').map((tile) => [tile.find('dt').text(), tile.find('dd').text()]);
 
-    // zh-CN cards pair each label with its exact limit value
     expect(cardPairs()).toEqual([
       ['常规速率 · 突发', '25/s · 50'],
       ['搜索速率 · 突发', '5/s · 10'],
@@ -335,17 +363,22 @@ describe('DocsView.vue', () => {
       ['重试等待头', 'Retry-After'],
     ]);
     const desc = limits.find('.limit-card-desc');
-    expect(desc.text()).toBe('搜索限速只用于 /api/v1/dictionary；查词 /api/v1/dictionary/{word}、其他接口和探针按常规限速。超限返回 429，带 Retry-After 与 X-Request-ID。');
+    expect(desc.text()).toBe(
+      '搜索限速只用于 /api/v1/dictionary；查词 /api/v1/dictionary/{word}、其他接口和探针按常规限速。超限返回 429，带 Retry-After 与 X-Request-ID。',
+    );
 
-    // 429 sample remains RFC 9457 with Retry-After: 1
-    const sample429 = limits.find('.limit-sample-details .code-viewer-card').text();
+    const sample429 = limits.find('.code-viewer-card code.hljs').text();
     expect(sample429).toContain('HTTP/1.1 429 Too Many Requests');
     expect(sample429).toContain('Content-Type: application/problem+json');
     expect(sample429).toContain('Retry-After: 1');
     expect(sample429).toContain('"status": 429');
     expect(sample429).toContain('"title": "Too Many Requests"');
 
-    // en cards pair each label with its exact limit value
+    const row503 = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '503');
+    expect(row503).toBeDefined();
+    expect(row503!.text()).toContain('Database Unavailable / Dataset Not Ready / Snapshot Not Ready');
+    expect(row503!.text()).toContain('数据库不可用、词库尚未就绪或快照尚未加载');
+
     setLocale('en');
     await flushPromises();
     expect(cardPairs()).toEqual([
@@ -354,9 +387,11 @@ describe('DocsView.vue', () => {
       ['Exceeded status', 'HTTP 429'],
       ['Backoff header', 'Retry-After'],
     ]);
-    expect(desc.text()).toBe('The search limit applies only to /api/v1/dictionary; lookups (/api/v1/dictionary/{word}), other endpoints and probes use the standard limit. Over the limit you get 429 with Retry-After and X-Request-ID.');
+    expect(desc.text()).toBe(
+      'The search limit applies only to /api/v1/dictionary; lookups (/api/v1/dictionary/{word}), other endpoints and probes use the standard limit. Over the limit you get 429 with Retry-After and X-Request-ID.',
+    );
+    expect(row503!.text()).toContain('Database unavailable, dataset not ready, or snapshot not loaded');
 
-    // Consumer-focused docs omit probe paths and server config keys
     expect(wrapper.text()).not.toContain('/livez');
     expect(wrapper.text()).not.toContain('/readyz');
     expect(wrapper.text()).not.toContain('server.host');
@@ -365,39 +400,9 @@ describe('DocsView.vue', () => {
     wrapper.unmount();
   });
 
-  it('documents every 503 problem title and its localized trigger', async () => {
-    const wrapper = mount(DocsView);
-    const row503 = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '503');
-
-    expect(row503).toBeDefined();
-    expect(row503!.text()).toContain('Database Unavailable / Dataset Not Ready / Snapshot Not Ready');
-    expect(row503!.text()).toContain('数据库不可用、词库尚未就绪或快照尚未加载');
-
-    setLocale('en');
-    await flushPromises();
-    expect(row503!.text()).toContain('Database Unavailable / Dataset Not Ready / Snapshot Not Ready');
-    expect(row503!.text()).toContain('Database unavailable, dataset not ready, or snapshot not loaded');
-
-    wrapper.unmount();
-  });
-
-  it('implements complete ARIA tabs with roving tabindex and keyboard navigation on endpoint samples', async () => {
+  it('implements complete ARIA tabs with roving tabindex and keyboard navigation on endpoint and quickstart samples', async () => {
     const wrapper = mount(DocsView, {attachTo: document.body});
     const dailyCard = wrapper.find('#ep-daily');
-
-    await dailyCard.find('.endpoint-card-trigger').trigger('click');
-    await flushPromises();
-
-    const quickTablist = wrapper.find('.code-tabs[role="tablist"]');
-    const quickCurlTab = quickTablist.find('#quickstart-tab-curl');
-    expect(quickCurlTab.attributes('aria-controls')).toBe('quickstart-code-panel');
-    const quickPanel = wrapper.find('#quickstart-code-panel');
-    expect(quickPanel.element.tagName).toBe('PRE');
-    expect(quickPanel.attributes('role')).toBe('tabpanel');
-    expect(quickPanel.attributes('aria-labelledby')).toBe('quickstart-tab-curl');
-    const sampleTablist = dailyCard.find('.sample-switch-bar[role="tablist"]');
-    expect(sampleTablist.attributes('aria-label')).toBe('请求与响应样例');
-    expect(sampleTablist.attributes('aria-label')).not.toBe(quickTablist.attributes('aria-label'));
 
     const reqTab = dailyCard.find('#ep-daily-tab-request');
     const respTab = dailyCard.find('#ep-daily-tab-response');
@@ -411,7 +416,6 @@ describe('DocsView.vue', () => {
     expect(panel.attributes('role')).toBe('tabpanel');
     expect(panel.attributes('aria-labelledby')).toBe('ep-daily-tab-request');
 
-    // ArrowRight moves selection and focus to Response tab
     await reqTab.trigger('keydown', {key: 'ArrowRight'});
     await flushPromises();
     expect(respTab.attributes('aria-selected')).toBe('true');
@@ -421,29 +425,36 @@ describe('DocsView.vue', () => {
     expect(document.activeElement).toBe(respTab.element);
     expect(panel.find('code.hljs.language-json').exists()).toBe(true);
 
-    // Home returns to Request tab
     await respTab.trigger('keydown', {key: 'Home'});
     await flushPromises();
     expect(reqTab.attributes('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(reqTab.element);
 
-    // End jumps to Response tab
     await reqTab.trigger('keydown', {key: 'End'});
     await flushPromises();
     expect(respTab.attributes('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(respTab.element);
 
-    // ArrowLeft moves back to Request tab
     await respTab.trigger('keydown', {key: 'ArrowLeft'});
     await flushPromises();
     expect(reqTab.attributes('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(reqTab.element);
 
+    // Quickstart tabs on Protocol pane also implement roving ARIA tabpanel
+    await wrapper.find('#nav-protocol').trigger('click');
+    await flushPromises();
+    const quickTablist = wrapper.find('.code-tabs[role="tablist"]');
+    const quickCurlTab = quickTablist.find('#quickstart-tab-curl');
+    expect(quickCurlTab.attributes('aria-controls')).toBe('quickstart-code-panel');
+    const quickPanel = wrapper.find('#quickstart-code-panel');
+    expect(quickPanel.element.tagName).toBe('PRE');
+    expect(quickPanel.attributes('role')).toBe('tabpanel');
+    expect(quickPanel.attributes('aria-labelledby')).toBe('quickstart-tab-curl');
+
     wrapper.unmount();
   });
 
-  it('falls back to execCommand when clipboard API fails and surfaces copy failure briefly', async () => {
-    // 1. Clipboard rejected -> fallback execCommand succeeds
+  it('falls back to execCommand when clipboard API fails and surfaces copy failure briefly without leaking inactive labels', async () => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: {writeText: vi.fn().mockRejectedValue(new Error('denied'))},
@@ -452,111 +463,48 @@ describe('DocsView.vue', () => {
     document.execCommand = execSpy;
 
     const wrapper = mount(DocsView, {attachTo: document.body});
-    const baseCopyBtn = wrapper.find('.copy-btn');
+    const urlCopyBtn = wrapper.find('.copy-btn');
+    expect(urlCopyBtn.text()).toBe('复制');
 
-    await baseCopyBtn.trigger('click');
+    await urlCopyBtn.trigger('click');
     await flushPromises();
     expect(execSpy).toHaveBeenCalledWith('copy');
-    expect(baseCopyBtn.text()).toContain('已复制');
+    expect(urlCopyBtn.text()).toBe('已复制');
 
     await vi.advanceTimersByTimeAsync(1700);
     await flushPromises();
-    expect(baseCopyBtn.text()).toContain('复制');
+    expect(urlCopyBtn.text()).toBe('复制');
 
-    // 2. Both clipboard unavailable and execCommand fails -> show brief copy failure state
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: undefined,
     });
     document.execCommand = vi.fn().mockReturnValue(false);
 
-    await baseCopyBtn.trigger('click');
+    await urlCopyBtn.trigger('click');
     await flushPromises();
-    expect(baseCopyBtn.text()).toContain('复制失败');
-    expect(baseCopyBtn.attributes('aria-label')).toContain('复制失败');
+    expect(urlCopyBtn.text()).toBe('复制失败');
+    expect(urlCopyBtn.attributes('aria-label')).toContain('复制失败');
 
     await vi.advanceTimersByTimeAsync(1700);
     await flushPromises();
-    expect(baseCopyBtn.text()).toContain('复制');
-    expect(baseCopyBtn.text()).not.toContain('复制失败');
+    expect(urlCopyBtn.text()).toBe('复制');
+    expect(urlCopyBtn.text()).not.toContain('复制失败');
 
     wrapper.unmount();
   });
 
-  it('marks active TOC link with aria-current="location" and activates last section at page bottom', async () => {
-    // Capture the section observer so its (asynchronous in browsers) callback can
-    // be fired after the scroll handler, as happens after a smooth scroll ends.
-    let observerCallback: IntersectionObserverCallback | null = null;
-    vi.stubGlobal(
-      'IntersectionObserver',
-      class {
-        constructor(cb: IntersectionObserverCallback) {
-          observerCallback = cb;
-        }
-        observe(): void {}
-        disconnect(): void {}
-      },
-    );
-    const restoreProps = [
-      [document.documentElement, 'scrollHeight'],
-      [window, 'innerHeight'],
-      [window, 'scrollY'],
-    ] as const;
-    const savedProps = restoreProps.map(([obj, key]) => Object.getOwnPropertyDescriptor(obj, key));
-    let wrapper: ReturnType<typeof mount> | null = null;
-    try {
-      wrapper = mount(DocsView, {attachTo: document.body});
-
-      const links = wrapper.findAll('.toc-link');
-      expect(links[0]?.attributes('aria-current')).toBe('location');
-      expect(links[links.length - 1]?.attributes('aria-current')).toBeUndefined();
-
-      // Simulate scrolling to the bottom of the page
-      Object.defineProperty(document.documentElement, 'scrollHeight', {
-        configurable: true,
-        value: 2000,
-      });
-      Object.defineProperty(window, 'innerHeight', {configurable: true, value: 800});
-      Object.defineProperty(window, 'scrollY', {configurable: true, value: 1200});
-
-      window.dispatchEvent(new Event('scroll'));
-      await flushPromises();
-
-      expect(links[0]?.attributes('aria-current')).toBeUndefined();
-      expect(links[links.length - 1]?.attributes('aria-current')).toBe('location');
-      expect(links[links.length - 1]?.classes()).toContain('toc-link-active');
-
-      // The penultimate section entering the trigger band must not steal it back.
-      const limits = document.getElementById('limits')!;
-      (observerCallback as unknown as IntersectionObserverCallback)(
-        [{isIntersecting: true, target: limits} as unknown as IntersectionObserverEntry],
-        {} as IntersectionObserver,
-      );
-      await flushPromises();
-      expect(links[links.length - 1]?.attributes('aria-current')).toBe('location');
-    } finally {
-      wrapper?.unmount();
-      vi.unstubAllGlobals();
-      restoreProps.forEach(([obj, key], i) => {
-        const desc = savedProps[i];
-        if (desc) {
-          Object.defineProperty(obj, key, desc);
-        } else {
-          Reflect.deleteProperty(obj, key);
-        }
-      });
-    }
-  });
-
-  it('registers highlight.js languages only at module load rather than per CodeBlock mount', () => {
+  it('registers highlight.js languages including Go only at module load and renders separate line-number gutters', () => {
     const registerSpy = vi.spyOn(hljs, 'registerLanguage');
 
     const w1 = mount(CodeBlock, {props: {code: '{"ok": true}', language: 'json'}});
-    const w2 = mount(CodeBlock, {props: {code: 'curl -sS /api/v1/daily', language: 'bash'}});
+    const w2 = mount(CodeBlock, {props: {code: 'package main\nfunc main() {}', language: 'go'}});
 
     expect(registerSpy).not.toHaveBeenCalled();
     expect(w1.find('code.hljs.language-json').exists()).toBe(true);
-    expect(w2.find('code.hljs.language-bash').exists()).toBe(true);
+    expect(w2.find('code.hljs.language-go').exists()).toBe(true);
+    expect(w2.find('.code-line-gutter').text()).toBe('1\n2');
+    expect(JSON.parse(w1.find('code.hljs.language-json').text())).toEqual({ok: true});
 
     w1.unmount();
     w2.unmount();

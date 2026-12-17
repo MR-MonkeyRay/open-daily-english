@@ -100,9 +100,9 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 | 执行分支 | `stdout` JSON 结构 |
 | :--- | :--- |
-| 普通发布 | `{"dataset_version": 1, "version": 1, "word_count": 36, "example_count": 23, "quote_count": 12}` |
-| 指纹未变或 `--pending-only` 跳过 | `{"skipped": true, "dataset_version": 1, "word_count": 36, "example_count": 23, "quote_count": 12}` |
-| `--verify-only` | `{"status": "OK", "dataset_version": 1, "word_count": 36, "example_count": 23, "quote_count": 12}` |
+| 普通发布 | `{"dataset_version": 1, "version": 1, "word_count": 50, "example_count": 23, "quote_count": 12}` |
+| 指纹未变或 `--pending-only` 跳过 | `{"skipped": true, "dataset_version": 1, "word_count": 50, "example_count": 23, "quote_count": 12}` |
+| `--verify-only` | `{"status": "OK", "dataset_version": 1, "word_count": 50, "example_count": 23, "quote_count": 12}` |
 | `--migrate-only` | `{"migrated": true}` |
 | `--bootstrap` | `{"bootstrap": "seeded"\|"initialized", "dataset_version": 1, "upstream_pending": true, "upstream_mode": "full"}` |
 
@@ -124,7 +124,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 | 顶层列表 | 规模 | 输入字段与发布期派生规则 |
 | :--- | :--- | :--- |
-| `words` | `36` 词头 / `38` 词义 | 含 `word`, `ipa_uk`, `ipa_us`, `cefr`, `cefr_source`（`"curated"`）, `ngsl_tier`, `collins`, `oxford_3000`, `tags`（直接作为 `tag_csv` 写入，不重排）, `exchange`（有序词形映射）, `senses`（`[pos, zh_def, en_def, source]` 数组，按下标生成 `sort_order`）；`sw` 与 `word_len` 在发布写入时计算。 |
+| `words` | `50` 词头 / `52` 词义 | 含 `word`, `ipa_uk`, `ipa_us`, `cefr`, `cefr_source`（`"curated"`）, `ngsl_tier`, `collins`, `oxford_3000`, `tags`（直接作为 `tag_csv` 写入，不重排）, `exchange`（有序词形映射）, `senses`（`[pos, zh_def, en_def, source]` 数组，按下标生成 `sort_order`）；`sw` 与 `word_len` 在发布写入时计算。 |
 | `examples` | `23` 条双语例句 | 自然键 `tatoeba_cc0:001`–`023`（`source="curated_cc0"`, `license="CC0-1.0"`）；发布时动态计算 `word_count`、质量评分并与当前暂存词表做词形对齐。 |
 | `quotes` | `9` 条名言 / `3` 条谚语 | 含 `en`, `zh`, `author`, `category`, `source`, `attribution`, `license`；内置种子沿用英文键 `quote_hash = SHA1Hex(en)`，中文原文作键的规则见第 6.3 节。 |
 

@@ -2214,6 +2214,63 @@ describe('quiz_session', () => {
       expect(storage.getDeckCursor(5, 'zk')?.nextOffset).toBeNull();
       engineSmall.dispose();
     });
+
+    it('returns to setup with insufficient-pool when offset=0 has candidates but zero questions assemble', async () => {
+      const backend = createMemoryStorage();
+      const clock = makeClock();
+      const storage = createQuizStorage({storage: backend, now: clock.now});
+      storage.updatePrefs({diff: 2, tag: 'zk', roundSize: 10});
+
+      const fetchUnplayable = vi.fn<FetchQuizPageFn>(async () =>
+        makeRandomOk([], {offset: 0, next_offset: null, candidate_total: 2, skipped: 2}),
+      );
+      const engine = createQuizSession({storage, fetchPage: fetchUnplayable, now: clock.now});
+      await engine.startRandomRound();
+      expect(engine.phase.value).toBe('idle');
+      expect(engine.notice.value).toEqual({
+        code: 'insufficient-pool',
+        tag: 'zk',
+        candidateTotal: 2,
+      });
+      expect(storage.session.value).toBeNull();
+      expect(storage.getDeckCursor(2, 'zk')).toBeNull();
+      engine.dispose();
+
+      // Multi-page fresh unplayable pool (candidate_total=15 > 10) also returns to idle with insufficient-pool
+      let calls = 0;
+      const fetchMultiUnplayable = vi.fn<FetchQuizPageFn>(async () => {
+        calls += 1;
+        return calls === 1
+          ? makeRandomOk([], {offset: 0, next_offset: 10, candidate_total: 15, skipped: 10})
+          : makeRandomOk([], {offset: 10, next_offset: null, candidate_total: 15, skipped: 5});
+      });
+      const engineMulti = createQuizSession({storage, fetchPage: fetchMultiUnplayable, now: clock.now});
+      await engineMulti.startRandomRound();
+      expect(engineMulti.phase.value).toBe('idle');
+      expect(engineMulti.notice.value).toEqual({
+        code: 'insufficient-pool',
+        tag: 'zk',
+        candidateTotal: 15,
+      });
+      engineMulti.dispose();
+
+      // Tail cursor exhaustion (offset=10 > 0 on playable 12-word pool) settles with candidateTotal=12 so Next Round reshuffles cleanly
+      storage.updatePrefs({diff: 4, tag: null, roundSize: 10});
+      storage.saveDeckCursor(
+        4,
+        {seed: 'a'.repeat(32), revision: 'q1.42', nextOffset: 10, candidateTotal: 12, updatedAt: clock.now().toISOString()},
+        null,
+      );
+      const fetchTailSkip = vi.fn<FetchQuizPageFn>(async () =>
+        makeRandomOk([], {offset: 10, next_offset: null, candidate_total: 12, skipped: 2}),
+      );
+      const engineTail = createQuizSession({storage, fetchPage: fetchTailSkip, now: clock.now});
+      await engineTail.startRandomRound();
+      expect(engineTail.phase.value).toBe('summary');
+      expect(engineTail.notice.value).toEqual({code: 'deck-exhausted'});
+      expect(engineTail.isEmptyPoolExhausted.value).toBe(false);
+      engineTail.dispose();
+    });
   });
 
   it('stops a stale tab when another tab prefetches more questions or advances the deck cursor', async () => {

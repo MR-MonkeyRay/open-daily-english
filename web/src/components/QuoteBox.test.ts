@@ -63,4 +63,25 @@ describe('QuoteBox.vue', () => {
     expect(source.attributes('title')).toBe('curated');
     wrapper.unmount();
   });
+
+  it('strips balanced outer quotes while preserving leading, trailing, or multi-segment inner quotes', () => {
+    const cases: Array<[string, string]> = [
+      ['"Fortune favors the prepared mind."', 'Fortune favors the prepared mind.'],
+      ['“Fortune favors the bold.”', 'Fortune favors the bold.'],
+      ["‘Don't give up.’", "Don't give up."],
+      ["‘Don’t give up.’", "Don’t give up."],
+      ['“Yes / no” is not enough.', '“Yes / no” is not enough.'],
+      ['Never say "never".', 'Never say "never".'],
+      ['Never say "never"', 'Never say "never"'],
+      ['“Yes” and “no”', '“Yes” and “no”'],
+      ['"Wait," he said, "go."', '"Wait," he said, "go."'],
+    ];
+    for (const [input, expected] of cases) {
+      const wrapper = mount(QuoteBox, {
+        props: {quote: makeQuote({en: input})},
+      });
+      expect(wrapper.get('.quote-en').text()).toBe(expected);
+      wrapper.unmount();
+    }
+  });
 });

@@ -88,7 +88,7 @@ func TestLiveCommandLifecycle(t *testing.T) {
 		"Staging words and senses (elapsed ", "Staging examples and alignments (elapsed ",
 		"Staging quotes (elapsed ", "Recomputing daily eligibility (elapsed ",
 		"Swapping corpus tables (elapsed ", "Cleaning up old corpus tables (elapsed ",
-		"Seed: 36 words", "Seed: 23 examples", "Seed: 12 quotes",
+		"Seed: 50 words", "Seed: 23 examples", "Seed: 12 quotes",
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("bootstrap log missing %q: %s", want, log)

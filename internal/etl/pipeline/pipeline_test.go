@@ -118,7 +118,7 @@ func TestCorpusStreams(t *testing.T) {
 			if words[0] != "lanternfish" || wantAt != len(tc.wantWords) {
 				t.Errorf("words = %q; want %q in source order", words, tc.wantWords)
 			}
-			if tc.mode == config.ModeIncremental && (len(words) != 37 || words[1] != "serendipity") {
+			if tc.mode == config.ModeIncremental && (len(words) != 51 || words[1] != "serendipity") {
 				t.Errorf("incremental words did not honor limit or added Kaikki: %q", words)
 			}
 			var examples []string
@@ -136,7 +136,7 @@ func TestCorpusStreams(t *testing.T) {
 				t.Errorf("lemma lookup[ran] = %q, want override", got)
 			}
 			checkFixtureQuotes(t, in.Quotes)
-			counts := []string{"Seed: 36 words", "Seed: 23 examples", "Seed: 12 quotes", "Merged: 41 quotes"}
+			counts := []string{"Seed: 50 words", "Seed: 23 examples", "Seed: 12 quotes", "Merged: 41 quotes"}
 			if tc.mode == config.ModeFull {
 				counts = append(counts, "ECDICT: 28 words", "Kaikki: 6 English words", "ManyThings: 7 examples")
 			} else {

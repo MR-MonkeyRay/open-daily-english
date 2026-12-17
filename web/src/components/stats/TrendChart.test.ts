@@ -428,8 +428,8 @@ describe('TrendChart.vue', () => {
         '01:00 (UTC\u22128)',
         '02:00',
       ]);
-      expect(options.scales?.x?.ticks?.color).toBe('#adb8b3');
-      expect(options.scales?.y?.ticks?.color).toBe('#adb8b3');
+      expect(options.scales?.x?.ticks?.color).toBe('#94a3b8');
+      expect(options.scales?.y?.ticks?.color).toBe('#94a3b8');
 
       wrapper.unmount();
     } finally {

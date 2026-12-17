@@ -784,6 +784,316 @@
       ]
     },
     {
+      "word": "garden",
+      "ipa_uk": "/ˈɡɑː.dən/",
+      "ipa_us": "/ˈɡɑːr.dən/",
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "s": "gardens"
+      },
+      "senses": [
+        [
+          "n",
+          "花园；菜园；庭园",
+          "a piece of ground used for growing flowers, fruit, or vegetables",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "library",
+      "ipa_uk": "/ˈlaɪ.brər.i/",
+      "ipa_us": "/ˈlaɪ.brer.i/",
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "s": "libraries"
+      },
+      "senses": [
+        [
+          "n",
+          "图书馆；藏书室",
+          "a building or room containing collections of books for reading or borrowing",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "hospital",
+      "ipa_uk": "/ˈhɒs.pɪ.təl/",
+      "ipa_us": "/ˈhɑː.spɪ.t̬əl/",
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "s": "hospitals"
+      },
+      "senses": [
+        [
+          "n",
+          "医院",
+          "an institution providing medical and surgical treatment and nursing care",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "bicycle",
+      "ipa_uk": "/ˈbaɪ.sɪ.kəl/",
+      "ipa_us": "/ˈbaɪ.sɪ.kəl/",
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "s": "bicycles"
+      },
+      "senses": [
+        [
+          "n",
+          "自行车；脚踏车",
+          "a vehicle with two wheels propelled by pedals",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "listen",
+      "ipa_uk": "/ˈlɪs.ən/",
+      "ipa_us": "/ˈlɪs.ən/",
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "p": "listened",
+        "d": "listened",
+        "i": "listening",
+        "3": "listens"
+      },
+      "senses": [
+        [
+          "v",
+          "听；倾听",
+          "give attention with the ear to a sound or speech",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "friendly",
+      "ipa_uk": "/ˈfrend.li/",
+      "ipa_us": "/ˈfrend.li/",
+      "cefr": "A1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "r": "friendlier",
+        "t": "friendliest"
+      },
+      "senses": [
+        [
+          "adj",
+          "友好的；亲切的",
+          "kind, pleasant, and welcoming toward others",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "museum",
+      "ipa_uk": "/mjuːˈziː.əm/",
+      "ipa_us": "/mjuːˈziː.əm/",
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "s": "museums"
+      },
+      "senses": [
+        [
+          "n",
+          "博物馆；展览馆",
+          "a building in which objects of historical, scientific, or artistic interest are exhibited",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "weather",
+      "ipa_uk": "/ˈweð.ər/",
+      "ipa_us": "/ˈweð.ɚ/",
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {},
+      "senses": [
+        [
+          "n",
+          "天气；气象",
+          "the state of the atmosphere at a place and time as regards heat, wind, or rain",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "celebrate",
+      "ipa_uk": "/ˈsel.ə.breɪt/",
+      "ipa_us": "/ˈsel.ə.breɪt/",
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {
+        "p": "celebrated",
+        "d": "celebrated",
+        "i": "celebrating",
+        "3": "celebrates"
+      },
+      "senses": [
+        [
+          "v",
+          "庆祝；庆贺",
+          "acknowledge a significant or happy day or event with a social gathering or enjoyable activity",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "patient",
+      "ipa_uk": "/ˈpeɪ.ʃənt/",
+      "ipa_us": "/ˈpeɪ.ʃənt/",
+      "cefr": "A2",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 4,
+      "oxford_3000": 1,
+      "tags": "zk,gk,cet4,ngsl",
+      "exchange": {},
+      "senses": [
+        [
+          "adj",
+          "有耐心的；能忍耐的",
+          "able to accept or tolerate delays, problems, or suffering without becoming annoyed",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "volunteer",
+      "ipa_uk": "/ˌvɒl.ənˈtɪər/",
+      "ipa_us": "/ˌvɑː.lənˈtɪr/",
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 3,
+      "oxford_3000": 1,
+      "tags": "gk,cet4,cet6,kaoyan,ielts",
+      "exchange": {
+        "s": "volunteers"
+      },
+      "senses": [
+        [
+          "n",
+          "志愿者；义工",
+          "a person who freely offers to take part in an enterprise or undertake a task",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "confident",
+      "ipa_uk": "/ˈkɒn.fɪ.dənt/",
+      "ipa_us": "/ˈkɑːn.fə.dənt/",
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 3,
+      "oxford_3000": 1,
+      "tags": "gk,cet4,cet6,kaoyan,ielts",
+      "exchange": {},
+      "senses": [
+        [
+          "adj",
+          "自信的；有把握的",
+          "feeling or showing certainty about one's abilities or qualities",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "grateful",
+      "ipa_uk": "/ˈɡreɪt.fəl/",
+      "ipa_us": "/ˈɡreɪt.fəl/",
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 3,
+      "oxford_3000": 1,
+      "tags": "gk,cet4,cet6,kaoyan,ielts",
+      "exchange": {},
+      "senses": [
+        [
+          "adj",
+          "感激的；感谢的",
+          "feeling or showing an appreciation of kindness; thankful",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
+      "word": "inspire",
+      "ipa_uk": "/ɪnˈspaɪər/",
+      "ipa_us": "/ɪnˈspaɪr/",
+      "cefr": "B1",
+      "cefr_source": "curated",
+      "ngsl_tier": "NGSL",
+      "collins": 3,
+      "oxford_3000": 1,
+      "tags": "gk,cet4,cet6,kaoyan,ielts",
+      "exchange": {
+        "p": "inspired",
+        "d": "inspired",
+        "i": "inspiring",
+        "3": "inspires"
+      },
+      "senses": [
+        [
+          "v",
+          "激励；鼓舞；赋予灵感",
+          "fill someone with the urge or ability to do or feel something creative or worthwhile",
+          "ecdict+oewn"
+        ]
+      ]
+    },
+    {
       "word": "collaborate",
       "ipa_uk": "/kəˈlæb.ə.reɪt/",
       "ipa_us": "/kəˈlæb.ə.reɪt/",

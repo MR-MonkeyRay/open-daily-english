@@ -86,7 +86,7 @@ sudo chmod 600 configs/api.yaml configs/etl.yaml
 > **挂载注意**：Compose 不会自动创建缺失的配置文件。启动前请确认两个 YAML 路径都是普通文件。若数据库已初始化且无需挂载写库凭据，可移除 `etl.yaml` 的整个挂载项；仅设置 `bootstrap.enabled: false` 不会取消挂载。
 
 ```bash
-docker compose up -d          # v0.2.2 发布后可用 ODE_VERSION=v0.2.2 固定镜像版本
+docker compose up -d          # v0.2.3 发布后可用 ODE_VERSION=v0.2.3 固定镜像版本
 docker compose logs -f api-server
 ```
 

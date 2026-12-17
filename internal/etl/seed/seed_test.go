@@ -30,8 +30,8 @@ func TestEmbeddedCorpusCountsAndOrder(t *testing.T) {
 	words := collect(t, Words())
 	examples := collect(t, Examples())
 	quotes := collect(t, Quotes())
-	if len(words) != 36 || len(examples) != 23 || len(quotes) != 12 {
-		t.Fatalf("counts = %d/%d/%d; want 36/23/12", len(words), len(examples), len(quotes))
+	if len(words) != 50 || len(examples) != 23 || len(quotes) != 12 {
+		t.Fatalf("counts = %d/%d/%d; want 50/23/12", len(words), len(examples), len(quotes))
 	}
 	if words[0].Word != "serendipity" || words[len(words)-1].Word != "collaborate" {
 		t.Fatalf("word order starts/ends %q/%q", words[0].Word, words[len(words)-1].Word)

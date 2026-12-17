@@ -1,6 +1,9 @@
 <template>
   <section class="quiz-stage" :aria-label="t('quiz.stageAria')">
-    <header class="quiz-header">
+    <header
+      class="quiz-header"
+      :class="{'is-in-round': props.tab === 'start' && (engine.phase.value === 'answering' || engine.phase.value === 'revealed')}"
+    >
       <h2 class="quiz-page-title">{{ t('quiz.title') }}</h2>
       <div
         class="quiz-subtabs"
@@ -295,6 +298,13 @@ const summaryNextRoundBlockedReason = computed<string>(() => {
   if (storage.prefs.value.mode === 'listen-zh' && isSpeechUnavailable.value) {
     return t('quiz.summary.listenNextBlocked');
   }
+  if (
+    engine.lastSummary.value?.total === 0 &&
+    engine.lastSummary.value.source === 'random' &&
+    engine.isEmptyPoolExhausted.value
+  ) {
+    return t('quiz.summary.emptyPoolNextBlocked');
+  }
   return '';
 });
 
@@ -438,6 +448,11 @@ const sessionNoticeText = computed<string>(() => {
   }
   if (notice.code === 'empty-tag-pool') {
     return t('quiz.notice.emptyTagPool');
+  }
+  if (notice.code === 'insufficient-pool') {
+    return t('quiz.notice.insufficientPool', {
+      count: formatInteger(notice.candidateTotal, locale.value),
+    });
   }
   if (notice.code === 'revision-changed') {
     return t('quiz.notice.revisionChanged');
