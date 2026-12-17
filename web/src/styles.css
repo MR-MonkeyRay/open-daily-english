@@ -5836,14 +5836,23 @@ button.cal-day-stamp:active {
   z-index: 0;
 }
 
+.api-guide-heading {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+  padding: 2px 9px 3px;
+  white-space: nowrap;
+}
+
 .api-cat-heading {
   align-items: center;
   border-top: 1px solid var(--border-subtle);
   display: flex;
   gap: 6px;
   justify-content: space-between;
-  margin-top: 5px;
-  padding: 8px 9px 3px;
+  margin-top: 4px;
+  padding: 6px 9px 2px;
   white-space: nowrap;
 }
 
@@ -5884,7 +5893,7 @@ button.cal-day-stamp:active {
   display: flex;
   font-weight: 500;
   gap: 7px;
-  padding: 6px 9px;
+  padding: 5px 9px;
   position: relative;
   text-align: left;
   width: 100%;
@@ -6004,7 +6013,8 @@ button.cal-day-stamp:active {
   min-width: 0;
 }
 
-.api-pane-endpoint {
+.api-pane-endpoint,
+.api-pane-guide {
   flex: 1 1 auto;
 }
 
@@ -6015,17 +6025,33 @@ button.cal-day-stamp:active {
   min-height: 260px;
 }
 
-.api-pane-endpoint .sample-code-card {
+.api-pane-endpoint .sample-code-card,
+.api-pane-guide .guide-code-card {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 216px;
 }
 
-.api-pane-endpoint .code-viewer-sample {
+.api-pane-endpoint .code-viewer-sample,
+.api-pane-guide .guide-code-viewer {
   flex: 1 1 0px;
   max-height: none;
   min-height: 172px;
+}
+
+.api-pane-guide .guide-fill-card {
+  flex: 1 1 auto;
+}
+
+.param-card-head {
+  align-items: center;
+}
+
+.param-whitelist-hint {
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
 }
 
 .api-cmd-card {
@@ -6349,11 +6375,14 @@ button.cal-day-stamp:active {
     min-height: 0;
   }
   .api-pane-endpoint .sample-section,
-  .api-pane-endpoint .sample-code-card {
+  .api-pane-endpoint .sample-code-card,
+  .api-pane-guide .guide-code-card,
+  .api-pane-guide .guide-fill-card {
     flex: 0 0 auto;
     min-height: 0;
   }
-  .api-pane-endpoint .code-viewer-sample {
+  .api-pane-endpoint .code-viewer-sample,
+  .api-pane-guide .guide-code-viewer {
     flex: 0 0 auto;
     max-height: 360px;
     min-height: 0;
@@ -6365,6 +6394,7 @@ button.cal-day-stamp:active {
     overflow-y: hidden;
     padding-bottom: 4px;
   }
+  .api-guide-heading,
   .api-cat-heading,
   .fx-rail-glider {
     display: none;

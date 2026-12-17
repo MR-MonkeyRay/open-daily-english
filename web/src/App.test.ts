@@ -572,14 +572,33 @@ describe('App.vue integration', () => {
     await flushPromises();
     expect(wrapper.find('.notice-banner-inline').text()).toContain('未找到 “unknownword”');
 
-    // Switch to Docs view & verify two-pane Developer API Workbench + Protocol/Rate-Limits pane
+    // Switch to Docs view & verify two-pane Developer API Workbench + split Quickstart / Rate-Limits / Errors panes
     await switchView(wrapper, '文档');
     expect(window.location.search).toBe('?view=docs');
     expect(wrapper.find('#ep-daily').exists()).toBe(true);
-    await wrapper.find('#nav-protocol').trigger('click');
+    expect(wrapper.find('#nav-protocol').exists()).toBe(false);
+    expect(wrapper.findAll('.doc-lead')).toHaveLength(0);
+
+    await wrapper.find('#nav-quickstart').trigger('click');
     await flushPromises();
-    expect(wrapper.text()).toContain('API 快速上手');
-    expect(wrapper.text()).toContain('速率限制');
+    expect(wrapper.find('#quickstart').exists()).toBe(true);
+    expect(wrapper.text()).toContain('快速上手');
+    expect(wrapper.text()).not.toContain('免鉴权');
+    expect(wrapper.text()).not.toContain('无需鉴权');
+    expect(wrapper.text()).not.toContain('CORS');
+    expect(wrapper.text()).not.toContain('只读');
+
+    // Copy Base URL works via CopyMorphButton on Quickstart pane
+    const copyBaseBtn = wrapper.find('.baseurl-bar .copy-btn');
+    await copyBaseBtn.trigger('click');
+    await flushPromises();
+    expect(writeTextSpy).toHaveBeenCalledTimes(1);
+    expect(copyBaseBtn.text()).toBe('已复制');
+
+    await wrapper.find('#nav-limits').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('#limits').exists()).toBe(true);
+    expect(wrapper.text()).toContain('请求限流');
     expect(wrapper.text()).toContain('25/s · 50');
     expect(wrapper.text()).toContain('5/s · 10');
     expect(wrapper.text()).toContain('Retry-After');
@@ -593,13 +612,6 @@ describe('App.vue integration', () => {
     expect(wrapper.text()).not.toContain('实时调试');
     expect(wrapper.find('#playground').exists()).toBe(false);
     expect(wrapper.find('#embed').exists()).toBe(false);
-
-    // Copy Base URL works via CopyMorphButton
-    const copyBaseBtn = wrapper.find('.baseurl-bar .copy-btn');
-    await copyBaseBtn.trigger('click');
-    await flushPromises();
-    expect(writeTextSpy).toHaveBeenCalledTimes(1);
-    expect(copyBaseBtn.text()).toBe('已复制');
 
     wrapper.unmount();
   });

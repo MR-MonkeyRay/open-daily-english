@@ -26,18 +26,34 @@
       <nav ref="routeTrackRef" class="toc-nav api-route-track">
         <span ref="routeGliderRef" class="fx-rail-glider" aria-hidden="true" />
 
-        <button
-          id="nav-protocol"
-          :ref="(el) => setRouteBtnRef('protocol', el)"
-          type="button"
-          class="api-route-btn"
-          :class="{'is-active': activePane === 'protocol'}"
-          :aria-current="activePane === 'protocol' ? 'page' : undefined"
-          @click="selectPane('protocol')"
-        >
-          <ShieldCheck class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
-          <span class="api-route-label">{{ t('docs.navProtocol') }}</span>
-        </button>
+        <template v-if="filteredGuideItems.length > 0">
+          <div class="api-guide-heading">
+            <span class="api-cat-title">{{ t('docs.navGuideGroup') }}</span>
+            <span class="api-cat-count tabular-nums">{{ filteredGuideItems.length }}</span>
+          </div>
+
+          <button
+            v-for="guide in filteredGuideItems"
+            :id="`nav-${guide.id}`"
+            :key="guide.id"
+            :ref="(el) => setRouteBtnRef(guide.id, el)"
+            type="button"
+            class="api-route-btn"
+            :class="{'is-active': activePane === guide.id}"
+            :data-guide-id="guide.id"
+            :aria-current="activePane === guide.id ? 'page' : undefined"
+            @click="selectPane(guide.id)"
+          >
+            <component
+              :is="guide.icon"
+              class="app-icon"
+              :size="14"
+              :stroke-width="1.85"
+              aria-hidden="true"
+            />
+            <span class="api-route-label">{{ t(guide.labelKey) }}</span>
+          </button>
+        </template>
 
         <template v-for="group in filteredEndpointGroups" :key="group.id">
           <div class="api-cat-heading" :data-category="group.id">
@@ -63,7 +79,7 @@
           </button>
         </template>
 
-        <p v-if="filteredEndpoints.length === 0" class="endpoint-note api-filter-empty">
+        <p v-if="filteredEndpoints.length === 0 && filteredGuideItems.length === 0" class="endpoint-note api-filter-empty">
           {{ t('docs.filterEmpty') }}
         </p>
       </nav>
@@ -147,8 +163,9 @@
 
           <!-- Untruncated Parameter Schema Cards -->
           <section class="api-cmd-card" :aria-label="t('docs.ref.colParam')">
-            <div class="doc-section-head">
-              <span class="filter-field-label">{{ t('docs.ref.colParam') }} · {{ t('docs.ref.whitelistNote') }}</span>
+            <div class="doc-section-head param-card-head">
+              <span class="filter-field-label">{{ t('docs.ref.colParam') }}</span>
+              <span class="param-whitelist-hint">{{ t('docs.ref.whitelistNote') }}</span>
             </div>
 
             <div class="api-param-list">
@@ -332,23 +349,17 @@
           </section>
         </article>
 
-        <!-- Mode B: Protocol, Quickstart, Rate Limiting & RFC 9457 Error Reference -->
-        <div v-else key="protocol" class="api-pane">
+        <!-- Mode B1: Quickstart & Categorized API Directory -->
+        <div
+          v-else-if="activePane === 'quickstart'"
+          id="quickstart"
+          key="quickstart"
+          class="api-pane api-pane-guide"
+        >
           <section id="overview" class="api-cmd-card" aria-labelledby="doc-overview-title">
             <div class="doc-section-head">
-              <div>
-                <h2 id="doc-overview-title" class="doc-section-title">{{ t('docs.overview.title') }}</h2>
-                <p class="doc-lead">{{ t('docs.overview.lead') }}</p>
-              </div>
+              <h2 id="doc-overview-title" class="doc-section-title">{{ t('docs.overview.title') }}</h2>
               <div class="doc-pills">
-                <span class="doc-pill">
-                  <ShieldCheck class="app-icon" :size="12" :stroke-width="1.85" aria-hidden="true" />
-                  <span>{{ t('docs.pill.noAuth') }}</span>
-                </span>
-                <span class="doc-pill">
-                  <AppIcon name="compass" :size="12" />
-                  <span>{{ t('docs.pill.cors') }}</span>
-                </span>
                 <a
                   class="doc-pill doc-pill-link"
                   href="/openapi.yaml"
@@ -427,13 +438,9 @@
             </div>
           </section>
 
-          <!-- Categorized API Directory -->
-          <section id="catalog" class="api-cmd-card" aria-labelledby="doc-catalog-title">
+          <section id="catalog" class="api-cmd-card guide-fill-card" aria-labelledby="doc-catalog-title">
             <div class="doc-section-head">
-              <div>
-                <h2 id="doc-catalog-title" class="doc-section-title">{{ t('docs.catalog.title') }}</h2>
-                <p class="doc-lead">{{ t('docs.catalog.lead') }}</p>
-              </div>
+              <h2 id="doc-catalog-title" class="doc-section-title">{{ t('docs.catalog.title') }}</h2>
             </div>
 
             <div class="api-catalog-grid">
@@ -466,14 +473,19 @@
               </div>
             </div>
           </section>
+        </div>
 
-          <!-- Rate Limiting -->
-          <section id="limits" class="api-cmd-card" aria-labelledby="doc-limits-title">
+        <!-- Mode B2: Rate Limiting -->
+        <section
+          v-else-if="activePane === 'limits'"
+          id="limits"
+          key="limits"
+          class="api-pane api-pane-guide"
+          aria-labelledby="doc-limits-title"
+        >
+          <div class="api-cmd-card">
             <div class="doc-section-head">
-              <div>
-                <h2 id="doc-limits-title" class="doc-section-title">{{ t('docs.limits.title') }}</h2>
-                <p class="doc-lead">{{ t('docs.limits.lead') }}</p>
-              </div>
+              <h2 id="doc-limits-title" class="doc-section-title">{{ t('docs.limits.title') }}</h2>
             </div>
 
             <dl class="limit-metrics limit-metrics-four">
@@ -495,47 +507,40 @@
               </div>
             </dl>
             <p class="limit-card-desc">{{ t('docs.limits.desc') }}</p>
+          </div>
 
-            <div class="api-ide-card">
-              <div class="api-ide-head">
-                <span class="code-card-label">HTTP/1.1 429 Too Many Requests</span>
-                <CopyMorphButton
-                  class="btn-code-copy"
-                  :status="copyStatus('429')"
-                  :aria-label="copyAriaLabel('429', 'code')"
-                  :idle-text="t('docs.copy')"
-                  :copied-text="t('docs.copied')"
-                  :failed-text="t('docs.copyFailed')"
-                  @copy="copyText('429', RATE_LIMIT_429_SAMPLE)"
-                />
-              </div>
-              <CodeBlock :code="RATE_LIMIT_429_SAMPLE" language="http" viewer-class="code-viewer-card" />
+          <div class="api-ide-card guide-code-card">
+            <div class="api-ide-head">
+              <span class="code-card-label">HTTP/1.1 429 Too Many Requests</span>
+              <CopyMorphButton
+                class="btn-code-copy"
+                :status="copyStatus('429')"
+                :aria-label="copyAriaLabel('429', 'code')"
+                :idle-text="t('docs.copy')"
+                :copied-text="t('docs.copied')"
+                :failed-text="t('docs.copyFailed')"
+                @copy="copyText('429', RATE_LIMIT_429_SAMPLE)"
+              />
             </div>
-          </section>
+            <CodeBlock
+              :code="RATE_LIMIT_429_SAMPLE"
+              language="http"
+              viewer-class="code-viewer-card guide-code-viewer"
+            />
+          </div>
+        </section>
 
-          <!-- Errors & Status Codes -->
-          <section id="errors" class="api-cmd-card" aria-labelledby="doc-errors-title">
+        <!-- Mode B3: Error Status Codes -->
+        <section
+          v-else
+          id="errors"
+          key="errors"
+          class="api-pane api-pane-guide"
+          aria-labelledby="doc-errors-title"
+        >
+          <div class="api-cmd-card">
             <div class="doc-section-head">
-              <div>
-                <h2 id="doc-errors-title" class="doc-section-title">{{ t('docs.errors.title') }}</h2>
-                <p class="doc-lead">{{ t('docs.errors.lead') }}</p>
-              </div>
-            </div>
-
-            <div class="api-ide-card">
-              <div class="api-ide-head">
-                <span class="code-card-label">{{ t('docs.errors.sampleLabel') }}</span>
-                <CopyMorphButton
-                  class="btn-code-copy"
-                  :status="copyStatus('err400')"
-                  :aria-label="copyAriaLabel('err400', 'code')"
-                  :idle-text="t('docs.copy')"
-                  :copied-text="t('docs.copied')"
-                  :failed-text="t('docs.copyFailed')"
-                  @copy="copyText('err400', PROBLEM_DETAILS_SAMPLE)"
-                />
-              </div>
-              <CodeBlock :code="PROBLEM_DETAILS_SAMPLE" language="json" viewer-class="code-viewer-card" />
+              <h2 id="doc-errors-title" class="doc-section-title">{{ t('docs.errors.title') }}</h2>
             </div>
 
             <div class="table-wrap">
@@ -562,8 +567,28 @@
                 </tbody>
               </table>
             </div>
-          </section>
-        </div>
+          </div>
+
+          <div class="api-ide-card guide-code-card">
+            <div class="api-ide-head">
+              <span class="code-card-label">{{ t('docs.errors.sampleLabel') }}</span>
+              <CopyMorphButton
+                class="btn-code-copy"
+                :status="copyStatus('err400')"
+                :aria-label="copyAriaLabel('err400', 'code')"
+                :idle-text="t('docs.copy')"
+                :copied-text="t('docs.copied')"
+                :failed-text="t('docs.copyFailed')"
+                @copy="copyText('err400', PROBLEM_DETAILS_SAMPLE)"
+              />
+            </div>
+            <CodeBlock
+              :code="PROBLEM_DETAILS_SAMPLE"
+              language="json"
+              viewer-class="code-viewer-card guide-code-viewer"
+            />
+          </div>
+        </section>
       </Transition>
     </div>
   </div>
@@ -571,10 +596,12 @@
 
 <script setup lang="ts">
 import {
+  AlertCircle,
   Braces,
   ExternalLink,
+  Gauge,
   Send,
-  ShieldCheck,
+  Terminal,
 } from '@lucide/vue';
 import {
   computed,
@@ -584,6 +611,7 @@ import {
   reactive,
   ref,
   watch,
+  type Component,
   type ComponentPublicInstance,
 } from 'vue';
 import {useI18n, type MessageKey} from '../composables/i18n';
@@ -621,6 +649,38 @@ type QuickLang = (typeof CODE_LANG_TABS)[number]['id'];
 
 const SAMPLE_TABS = ['request', 'response'] as const;
 type SampleTab = (typeof SAMPLE_TABS)[number];
+
+type GuidePaneId = 'quickstart' | 'limits' | 'errors';
+
+interface GuideNavSpec {
+  id: GuidePaneId;
+  labelKey: MessageKey;
+  icon: Component;
+  keywords: readonly string[];
+}
+
+const GUIDE_ITEMS: readonly GuideNavSpec[] = [
+  {
+    id: 'quickstart',
+    labelKey: 'docs.navQuickstart',
+    icon: Terminal,
+    keywords: ['quickstart', 'overview', 'base url', 'curl', 'fetch', 'python', 'go', '快速上手', '概览'],
+  },
+  {
+    id: 'limits',
+    labelKey: 'docs.navLimits',
+    icon: Gauge,
+    keywords: ['rate', 'limit', '429', 'retry-after', 'quota', '限流', '限速', '频率'],
+  },
+  {
+    id: 'errors',
+    labelKey: 'docs.navErrors',
+    icon: AlertCircle,
+    keywords: ['error', 'status', '400', '404', '405', '406', '409', '500', '503', '错误', '状态码', '报错'],
+  },
+];
+
+const GUIDE_PANE_IDS = new Set<string>(GUIDE_ITEMS.map((g) => g.id));
 
 type EndpointCategoryId = 'daily' | 'practice' | 'dictionary' | 'system';
 
@@ -1334,7 +1394,7 @@ const PROBLEM_503_SAMPLE = `{
 }`;
 
 const apiOrigin = computed<string>(() =>
-  typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null'
+  typeof window !== 'undefined' && /^https?:\/\//.test(window.location.origin)
     ? window.location.origin
     : 'http://localhost:10620',
 );
@@ -1403,12 +1463,24 @@ const filteredEndpoints = computed<readonly EndpointSpec[]>(() => {
   });
 });
 
+const filteredGuideItems = computed<readonly GuideNavSpec[]>(() => {
+  const q = routeFilterQuery.value.trim().toLowerCase();
+  if (!q) {
+    return GUIDE_ITEMS;
+  }
+  return GUIDE_ITEMS.filter(
+    (g) =>
+      t(g.labelKey).toLowerCase().includes(q) ||
+      g.keywords.some((kw) => kw.includes(q)),
+  );
+});
+
 const filteredEndpointGroups = computed<readonly EndpointCategoryGroup[]>(() =>
   groupEndpointsByCategory(filteredEndpoints.value),
 );
 
 const activeEndpoint = computed<EndpointSpec | null>(() => {
-  if (activePane.value === 'protocol') {
+  if (GUIDE_PANE_IDS.has(activePane.value)) {
     return null;
   }
   return ENDPOINT_SPECS.find((ep) => ep.id === activePane.value) ?? null;
@@ -1453,7 +1525,7 @@ function syncIdeLangGlider(animate = true): void {
 }
 
 function syncQuickGlider(animate = true): void {
-  if (activePane.value !== 'protocol') {
+  if (activePane.value !== 'quickstart') {
     return;
   }
   const activeBtn = quickTabButtons.get(quickLang.value) ?? null;
