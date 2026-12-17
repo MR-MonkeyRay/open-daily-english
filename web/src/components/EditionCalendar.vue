@@ -7,7 +7,6 @@
             <span :key="displayMonth || 'pending'" class="cal-title-text">{{ monthTitle }}</span>
           </Transition>
         </h2>
-        <p v-if="summaryText" class="cal-summary cal-count-pill tabular-nums">{{ summaryText }}</p>
       </div>
 
       <div class="cal-head-right">
@@ -270,8 +269,7 @@
                   class="btn btn-primary btn-sm tearoff-open-btn"
                   @click="onLookupWord(activePreviewDay.word)"
                 >
-                  <AppIcon name="search" :size="14" />
-                  <span>{{ t('calendar.lookupWord') }}</span>
+                  <span>{{ t('calendar.viewDetails') }}</span>
                   <span class="cta-icon-arrow" aria-hidden="true">
                     <AppIcon name="arrow-right" :size="14" />
                   </span>
@@ -692,18 +690,6 @@ const monthTitle = computed<string>(() => {
     return `${y}年${m}月`;
   }
   return formatDate(`${month}-01`, {month: 'long', year: 'numeric'});
-});
-
-const summaryText = computed<string>(() => {
-  const data = monthData.value;
-  if (!data) {
-    return '';
-  }
-  const count = data.days.length;
-  if (count === 0) {
-    return t('calendar.monthEmpty');
-  }
-  return count === 1 ? t('calendar.monthCountOne') : t('calendar.monthCount', {n: count});
 });
 
 const errorText = computed<string>(() => renderUiMessage(loadError.value));

@@ -118,7 +118,7 @@ describe('EditionCalendar.vue', () => {
     expect(calendarUrls()).toEqual(['/api/v1/daily/calendar?month=2026-11']);
     expect(wrapper.find('section.edition-calendar').attributes('aria-label')).toBe('日历');
     expect(wrapper.find('#edition-calendar-heading').text()).toBe('2026年11月');
-    expect(wrapper.find('.cal-summary').text()).toBe('本月 3 词');
+    expect(wrapper.find('.cal-summary').exists()).toBe(false);
     expect(wrapper.findAll('.cal-weekday').map((w) => w.text())).toEqual(['一', '二', '三', '四', '五', '六', '日']);
 
     // 2026-11-01 is a Sunday: six leading pads, then 30 days, padded to six weeks.
@@ -169,9 +169,10 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.find('.tearoff-sense-list').text()).toContain('adj.');
     expect(wrapper.find('.tearoff-sense-list').text()).toContain('短暂的；朝生暮死的');
 
-    // CTA reads "查询单词" (not "阅读本期") and emits lookup-word with the selected headword
+    // CTA reads "查看详情" (not "阅读本期" or "查询单词") and emits lookup-word with the selected headword
     const lookupBtn = wrapper.find('.tearoff-open-btn');
-    expect(lookupBtn.text()).toContain('查询单词');
+    expect(lookupBtn.text()).toContain('查看详情');
+    expect(lookupBtn.text()).not.toContain('查询单词');
     expect(lookupBtn.text()).not.toContain('阅读本期');
     await lookupBtn.trigger('click');
     expect(wrapper.emitted('lookup-word')).toEqual([['ephemeral']]);
@@ -191,7 +192,8 @@ describe('EditionCalendar.vue', () => {
     ]);
     expect(wrapper.findAll('.cal-cell')).toHaveLength(35);
     expect(wrapper.findAll('.cal-cell')[0]!.text()).toBe('1');
-    expect(wrapper.find('.cal-summary').text()).toBe('3 words this month');
+    expect(wrapper.find('.cal-summary').exists()).toBe(false);
+    expect(wrapper.find('.tearoff-open-btn').text()).toContain('View details');
     expect(wrapper.find('.cal-cell.is-today .cal-day').attributes('aria-label')).toBe(
       'Sunday, November 29, 2026: serendipity (C1), today, now viewing',
     );
@@ -211,7 +213,7 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.findAll('.cal-cell.has-edition').map((c) => c.find('.cal-word').text())).toEqual(['nostalgia']);
     expect(prev!.attributes('disabled')).toBeDefined();
     expect(next!.attributes('disabled')).toBeUndefined();
-    expect(wrapper.find('.cal-summary').text()).toBe('本月 1 词');
+    expect(wrapper.find('.cal-summary').exists()).toBe(false);
 
     await current!.trigger('click');
     await flushPromises();
@@ -294,7 +296,7 @@ describe('EditionCalendar.vue', () => {
     const empty = mountCalendar();
     await flushPromises();
     expect(empty.find('.cal-empty-note').text()).toBe('暂无内容');
-    expect(empty.find('.cal-summary').text()).toBe('本月暂无');
+    expect(empty.find('.cal-summary').exists()).toBe(false);
   });
 
   it('shows a retryable error, keeping a loaded grid in place when a later month fails', async () => {

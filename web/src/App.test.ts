@@ -616,7 +616,7 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
-  it('previews word, IPA, POS, and translation on calendar date click without mutating Today, and jumps to Explore via 查询单词', async () => {
+  it('previews word, IPA, POS, and translation on calendar date click without mutating Today, and jumps to Explore via 查看详情', async () => {
     const wrapper = mount(App);
     await flushPromises();
     expect(wrapper.find('.headword').text()).toBe('serendipity');
@@ -642,8 +642,9 @@ describe('App.vue integration', () => {
     expect(window.location.search).toBe('');
     expect(wrapper.find('.edition-today-pill').exists()).toBe(false);
 
-    // Clicking "查询单词" closes the modal and switches to Explore lookup for that exact word
-    expect(calendar.find('.tearoff-open-btn').text()).toContain('查询单词');
+    // Clicking "查看详情" closes the modal and switches to Explore lookup for that exact word
+    expect(calendar.find('.cal-summary').exists()).toBe(false);
+    expect(calendar.find('.tearoff-open-btn').text()).toContain('查看详情');
     await calendar.find('.tearoff-open-btn').trigger('click');
     await flushPromises();
     expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
@@ -1068,7 +1069,7 @@ describe('App.vue integration', () => {
       // Clicking dates in the calendar never triggers /api/v1/daily?date=...
       expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily?'))).toHaveLength(0);
 
-      // Clicking "查询单词" closes the calendar and switches to Explore exact lookup
+      // Clicking "查看详情" closes the calendar and switches to Explore exact lookup
       await calendar.find('.tearoff-open-btn').trigger('click');
       await flushPromises();
       expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
@@ -2129,7 +2130,7 @@ describe('App.vue integration', () => {
         await settle();
 
         // 1. Date preview click inside Top-Dock Calendar does not mutate history or Today;
-        //    clicking "查询单词" uses pushState to jump to Explore word lookup.
+        //    clicking "查看详情" uses pushState to jump to Explore word lookup.
         await wrapper.find('#top-calendar-btn').trigger('click');
         await flushPromises();
         const pragmaticBtn = wrapper
