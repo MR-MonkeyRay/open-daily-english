@@ -3397,4 +3397,42 @@ describe('App.vue integration', () => {
       wrapper.unmount();
     });
   });
+
+  describe('explore flashcard 3d flip targets', () => {
+    it('flips on front headword and back headword clicks while keeping ipa and queue buttons isolated', async () => {
+      const wrapper = mount(App);
+      await settle();
+
+      await switchView(wrapper, '词库');
+      const modeBtns = wrapper.findAll('.explore-mode-seg .seg-btn');
+      expect(modeBtns).toHaveLength(2);
+      await modeBtns[1]!.trigger('click');
+      await settle();
+
+      const card = wrapper.find('.flashcard-3d-body');
+      expect(card.exists()).toBe(true);
+      expect(card.classes()).not.toContain('is-flipped');
+
+      // Clicking IPA pronunciation button does NOT flip the card
+      const ipaBtn = wrapper.find('.flashcard-face-front .ipa-btn');
+      if (ipaBtn.exists()) {
+        await ipaBtn.trigger('click');
+        expect(card.classes()).not.toContain('is-flipped');
+      }
+
+      // Clicking front ipa-row container or headword flips to back
+      await wrapper.find('.flashcard-face-front .flashcard-headword').trigger('click');
+      expect(card.classes()).toContain('is-flipped');
+
+      // Clicking QueueToggleButton on the back face does NOT flip back
+      await wrapper.find('.flashcard-face-back .btn-queue-morph').trigger('click');
+      expect(card.classes()).toContain('is-flipped');
+
+      // Clicking back-face headword flips cleanly back to front
+      await wrapper.find('.flashcard-face-back .headword').trigger('click');
+      expect(card.classes()).not.toContain('is-flipped');
+
+      wrapper.unmount();
+    });
+  });
 });
