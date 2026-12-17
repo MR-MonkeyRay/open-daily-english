@@ -134,13 +134,17 @@ export function syncGliderTrack(
       activeRect !== null &&
       trackRect.width > 0 &&
       activeRect.width > 0;
+    const scaleX =
+      hasSubpixelLayout && trackEl.offsetWidth > 0
+        ? trackRect.width / trackEl.offsetWidth
+        : 1;
     coord = hasSubpixelLayout
       ? roundSubpixel(
-          activeRect.left - trackRect.left - trackEl.clientLeft + trackEl.scrollLeft,
+          (activeRect.left - trackRect.left) / scaleX - trackEl.clientLeft + trackEl.scrollLeft,
         )
       : activeEl.offsetLeft;
     extent = hasSubpixelLayout
-      ? roundSubpixel(activeRect.width)
+      ? roundSubpixel(activeRect.width / scaleX)
       : activeEl.offsetWidth;
   } else {
     const hasSubpixelLayout =
@@ -148,13 +152,17 @@ export function syncGliderTrack(
       activeRect !== null &&
       trackRect.height > 0 &&
       activeRect.height > 0;
+    const scaleY =
+      hasSubpixelLayout && trackEl.offsetHeight > 0
+        ? trackRect.height / trackEl.offsetHeight
+        : 1;
     coord = hasSubpixelLayout
       ? roundSubpixel(
-          activeRect.top - trackRect.top - trackEl.clientTop + trackEl.scrollTop,
+          (activeRect.top - trackRect.top) / scaleY - trackEl.clientTop + trackEl.scrollTop,
         )
       : activeEl.offsetTop;
     extent = hasSubpixelLayout
-      ? roundSubpixel(activeRect.height)
+      ? roundSubpixel(activeRect.height / scaleY)
       : activeEl.offsetHeight;
   }
 

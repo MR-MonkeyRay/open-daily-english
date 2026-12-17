@@ -193,4 +193,31 @@ describe('motion composable', () => {
     syncGliderTrack(track, glider, secondBtn, 'x', {animate: false});
     expect(addSpy).not.toHaveBeenCalledWith('is-instant');
   });
+
+  it('normalizes bounding-rect coordinates against ancestor CSS scale transforms (e.g. modal enter scale 0.975)', () => {
+    const track = document.createElement('div');
+    const glider = document.createElement('span');
+    const btn = document.createElement('button');
+
+    const scale = 0.975;
+    Object.defineProperty(track, 'clientLeft', {configurable: true, value: 1});
+    Object.defineProperty(track, 'scrollLeft', {configurable: true, value: 0});
+    Object.defineProperty(track, 'offsetWidth', {configurable: true, value: 108});
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue({
+      left: 200,
+      top: 50,
+      width: 108 * scale,
+      height: 36 * scale,
+    } as DOMRect);
+    vi.spyOn(btn, 'getBoundingClientRect').mockReturnValue({
+      left: 200 + 4 * scale,
+      top: 50 + 4 * scale,
+      width: 50 * scale,
+      height: 28 * scale,
+    } as DOMRect);
+
+    syncGliderTrack(track, glider, btn, 'x', {animate: false});
+    expect(glider.style.width).toBe('50px');
+    expect(glider.style.transform).toMatch(/^translate3d\(3px,\s*0(?:px)?,\s*0(?:px)?\)$/);
+  });
 });

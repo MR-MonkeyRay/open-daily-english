@@ -426,4 +426,47 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('serendipity');
     expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
   });
+
+  it('switches cleanly between grid (月历) and word-list (词单) layers with ARIA keyboard roving and synced selection', async () => {
+    const wrapper = mount(EditionCalendar, {
+      attachTo: document.body,
+      props: {serverDate: '2026-11-29', selectedDate: '2026-11-29'},
+    });
+    await flushPromises();
+
+    const [gridTab, listTab] = wrapper.findAll('.cal-mode-seg [role="tab"]');
+    expect(gridTab!.attributes('aria-selected')).toBe('true');
+    expect(listTab!.attributes('aria-selected')).toBe('false');
+    expect(wrapper.find('.cal-grid-layer').classes()).not.toContain('is-hidden-mode');
+    expect(wrapper.find('.cal-wordlist-layer').classes()).not.toContain('is-active-mode');
+
+    // Switch to 词单 via click
+    await listTab!.trigger('click');
+    await flushPromises();
+    expect(gridTab!.attributes('aria-selected')).toBe('false');
+    expect(listTab!.attributes('aria-selected')).toBe('true');
+    expect(wrapper.find('.cal-grid-layer').classes()).toContain('is-hidden-mode');
+    expect(wrapper.find('.cal-wordlist-layer').classes()).toContain('is-active-mode');
+
+    // Word list shows stored editions newest-first and updates right-pane details on click
+    const rows = wrapper.findAll('.cal-wordlist-row');
+    expect(rows.map((r) => r.find('.cal-wordlist-word').text())).toEqual([
+      'serendipity',
+      'pragmatic',
+      'ephemeral',
+    ]);
+    await rows[2]!.trigger('click');
+    await flushPromises();
+    expect(rows[2]!.classes()).toContain('is-previewed');
+    expect(wrapper.find('.tearoff-word').text()).toBe('ephemeral');
+
+    // ArrowLeft switches back to 月历 while keeping ephemeral selected
+    await listTab!.trigger('keydown', {key: 'ArrowLeft'});
+    await flushPromises();
+    expect(gridTab!.attributes('aria-selected')).toBe('true');
+    expect(wrapper.find('.cal-grid-layer').classes()).not.toContain('is-hidden-mode');
+    expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('ephemeral');
+
+    wrapper.unmount();
+  });
 });

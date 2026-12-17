@@ -24,7 +24,9 @@
             class="seg-btn"
             :class="{'is-active': viewMode === 'grid'}"
             :aria-selected="viewMode === 'grid'"
+            :tabindex="viewMode === 'grid' ? 0 : -1"
             @click="setViewMode('grid')"
+            @keydown="onModeTabKeydown"
           >
             {{ t('calendar.modeGrid') }}
           </button>
@@ -35,7 +37,9 @@
             class="seg-btn"
             :class="{'is-active': viewMode === 'list'}"
             :aria-selected="viewMode === 'list'"
+            :tabindex="viewMode === 'list' ? 0 : -1"
             @click="setViewMode('list')"
+            @keydown="onModeTabKeydown"
           >
             {{ t('calendar.modeList') }}
           </button>
@@ -97,9 +101,14 @@
         <span class="cal-progress" aria-hidden="true" />
 
         <div v-if="monthData" class="cal-dual-stage">
-          <!-- Left Pane: 56px Jewel Stamp Matrix OR Scrollable Word List -->
+          <!-- Left Pane: Zero-Jump Dual-Layer Jewel Stamp Matrix & Scrollable Word List -->
           <div class="cal-matrix-pane">
-            <template v-if="viewMode === 'grid'">
+            <div
+              class="cal-grid-layer"
+              :class="{'is-hidden-mode': viewMode !== 'grid'}"
+              :inert="viewMode !== 'grid' || undefined"
+              :aria-hidden="viewMode !== 'grid' ? 'true' : undefined"
+            >
               <div class="cal-weekdays" aria-hidden="true">
                 <span
                   v-for="wd in weekdays"
@@ -154,30 +163,41 @@
                   </li>
                 </ol>
               </Transition>
-            </template>
+            </div>
 
-            <div v-else class="cal-wordlist-pane">
-              <button
-                v-for="item in sortedStoredDays"
-                :key="item.date"
-                type="button"
-                class="cal-wordlist-row"
-                :class="{'is-previewed': item.date === activePreviewDate}"
-                @click="onStampClick(item.date)"
-              >
-                <span class="cal-wordlist-date tabular-nums">{{ item.date.slice(5) }}</span>
-                <span>
-                  <span class="cal-wordlist-word">{{ item.word }}</span>
-                  <span v-if="item.zh" class="cal-wordlist-gloss" lang="zh-CN">{{ item.zh }}</span>
-                </span>
-                <span
-                  v-if="item.cefr"
-                  class="meta-badge meta-badge-cefr"
-                  :data-cefr="item.cefr"
-                >
-                  {{ item.cefr }}
-                </span>
-              </button>
+            <div
+              ref="wordListLayerRef"
+              class="cal-wordlist-layer"
+              :class="{'is-active-mode': viewMode === 'list'}"
+              :inert="viewMode !== 'list' || undefined"
+              :aria-hidden="viewMode !== 'list' ? 'true' : undefined"
+            >
+              <Transition :name="`cal-slide-${direction}`" mode="out-in">
+                <div :key="monthData.month" class="cal-wordlist-pane">
+                  <button
+                    v-for="item in sortedStoredDays"
+                    :key="item.date"
+                    type="button"
+                    class="cal-wordlist-row"
+                    :class="{'is-previewed': item.date === activePreviewDate}"
+                    :data-list-date="item.date"
+                    @click="onStampClick(item.date)"
+                  >
+                    <span class="cal-wordlist-date tabular-nums">{{ item.date.slice(5) }}</span>
+                    <span class="cal-wordlist-main">
+                      <span class="cal-wordlist-word">{{ item.word }}</span>
+                      <span v-if="item.zh" class="cal-wordlist-gloss" lang="zh-CN">{{ item.zh }}</span>
+                    </span>
+                    <span
+                      v-if="item.cefr"
+                      class="meta-badge meta-badge-cefr"
+                      :data-cefr="item.cefr"
+                    >
+                      {{ item.cefr }}
+                    </span>
+                  </button>
+                </div>
+              </Transition>
             </div>
           </div>
 
@@ -384,6 +404,7 @@ const modeTrackRef = ref<HTMLElement | null>(null);
 const modeGliderRef = ref<HTMLElement | null>(null);
 const gridModeBtnRef = ref<HTMLButtonElement | null>(null);
 const listModeBtnRef = ref<HTMLButtonElement | null>(null);
+const wordListLayerRef = ref<HTMLElement | null>(null);
 
 const viewMode = ref<'grid' | 'list'>('grid');
 const previewDate = ref<string>('');
@@ -428,7 +449,39 @@ function setViewMode(nextMode: 'grid' | 'list'): void {
     return;
   }
   viewMode.value = nextMode;
-  void nextTick(() => syncModeGlider(true));
+  void nextTick(() => {
+    syncModeGlider(true);
+    if (nextMode === 'list' && wordListLayerRef.value && activePreviewDate.value) {
+      const activeRow = wordListLayerRef.value.querySelector<HTMLElement>(
+        `[data-list-date="${activePreviewDate.value}"]`,
+      );
+      if (activeRow && typeof activeRow.scrollIntoView === 'function') {
+        activeRow.scrollIntoView({block: 'nearest'});
+      }
+    }
+  });
+}
+
+function onModeTabKeydown(event: KeyboardEvent): void {
+  if (
+    event.key !== 'ArrowLeft' &&
+    event.key !== 'ArrowRight' &&
+    event.key !== 'Home' &&
+    event.key !== 'End'
+  ) {
+    return;
+  }
+  event.preventDefault();
+  const nextMode: 'grid' | 'list' =
+    event.key === 'Home'
+      ? 'grid'
+      : event.key === 'End'
+        ? 'list'
+        : viewMode.value === 'grid'
+          ? 'list'
+          : 'grid';
+  setViewMode(nextMode);
+  (nextMode === 'grid' ? gridModeBtnRef.value : listModeBtnRef.value)?.focus();
 }
 
 function monthOf(isoDate: string): string {
