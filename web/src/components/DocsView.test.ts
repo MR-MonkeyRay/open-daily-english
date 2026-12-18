@@ -214,8 +214,8 @@ describe('DocsView.vue', () => {
 
     setLocale('zh-CN');
     await flushPromises();
-    expect(wrapper.find('#ep-stats').text()).toContain('公开统计（缓存 5 分钟）');
-    expect(wrapper.find('#ep-stats').text()).toContain('仅接受 range 与 format；缓存 5 分钟并支持 ETag/304，自身不计入统计。');
+    expect(wrapper.find('#ep-stats').text()).toContain('缓存 5 分钟');
+    expect(wrapper.find('#ep-stats').text()).toContain('只收 range 和 format 两个参数；结果缓存 5 分钟（支持 ETag/304）');
 
     wrapper.unmount();
   });
@@ -322,8 +322,8 @@ describe('DocsView.vue', () => {
     expect(err409.status).toBe(409);
     expect(err409.title).toBe('Quiz Revision Changed');
 
-    // Switch to Protocol, Limits & Errors pane and verify 400 and 409 rows in both locales
-    await wrapper.find('#nav-protocol').trigger('click');
+    // Switch to split Error Codes pane and verify 400, 405, and 409 rows in both locales
+    await wrapper.find('#nav-errors').trigger('click');
     await flushPromises();
 
     const row400 = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '400');
@@ -331,6 +331,11 @@ describe('DocsView.vue', () => {
     expect(row400!.text()).toContain('Invalid Diff Parameter');
     expect(row400!.text()).toContain('Invalid Count Parameter');
     expect(row400!.text()).toContain('Unsupported Format');
+
+    const row405 = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '405');
+    expect(row405).toBeDefined();
+    expect(row405!.text()).not.toContain('只读');
+    expect(row405!.text()).toContain('GET');
 
     const row409 = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '409');
     expect(row409).toBeDefined();
@@ -340,6 +345,7 @@ describe('DocsView.vue', () => {
 
     setLocale('en');
     await flushPromises();
+    expect(row405!.text().toLowerCase()).not.toContain('read-only');
     expect(row409!.text()).toContain('Quiz Revision Changed');
     expect(row409!.text()).toContain('restart the deck with a new seed from offset=0 and no revision');
     expect(row409!.text()).toContain('resend the same words without revision');
@@ -347,25 +353,30 @@ describe('DocsView.vue', () => {
     wrapper.unmount();
   });
 
-  it('documents both gateway rate-limit tiers, RFC 9457 429 sample, and all 503 problem titles in zh-CN and en', async () => {
+  it('documents both rate-limit tiers on the dedicated Rate Limits pane and 503 problem titles on the Error Codes pane in zh-CN and en', async () => {
     const wrapper = mount(DocsView);
-    await wrapper.find('#nav-protocol').trigger('click');
+    await wrapper.find('#nav-limits').trigger('click');
     await flushPromises();
 
+    expect(wrapper.find('#errors').exists()).toBe(false);
+    expect(wrapper.find('#quickstart').exists()).toBe(false);
+
     const limits = wrapper.find('#limits');
+    expect(limits.exists()).toBe(true);
     const cardPairs = () =>
       limits.findAll('.limit-metric').map((tile) => [tile.find('dt').text(), tile.find('dd').text()]);
 
     expect(cardPairs()).toEqual([
-      ['常规速率 · 突发', '25/s · 50'],
-      ['搜索速率 · 突发', '5/s · 10'],
+      ['常规接口 · 突发', '25/s · 50'],
+      ['模糊搜索 · 突发', '5/s · 10'],
       ['超限状态码', 'HTTP 429'],
       ['重试等待头', 'Retry-After'],
     ]);
     const desc = limits.find('.limit-card-desc');
-    expect(desc.text()).toBe(
-      '搜索限速只用于 /api/v1/dictionary；查词 /api/v1/dictionary/{word}、其他接口和探针按常规限速。超限返回 429，带 Retry-After 与 X-Request-ID。',
-    );
+    expect(desc.text()).toContain('/api/v1/dictionary');
+    expect(desc.text()).toContain('/api/v1/dictionary/{word}');
+    expect(desc.text()).toContain('Retry-After');
+    expect(desc.text()).toContain('X-Request-ID');
 
     const sample429 = limits.find('.code-viewer-card code.hljs').text();
     expect(sample429).toContain('HTTP/1.1 429 Too Many Requests');
@@ -374,23 +385,32 @@ describe('DocsView.vue', () => {
     expect(sample429).toContain('"status": 429');
     expect(sample429).toContain('"title": "Too Many Requests"');
 
-    const row503 = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '503');
-    expect(row503).toBeDefined();
-    expect(row503!.text()).toContain('Database Unavailable / Dataset Not Ready / Snapshot Not Ready');
-    expect(row503!.text()).toContain('数据库不可用、词库尚未就绪或快照尚未加载');
-
     setLocale('en');
     await flushPromises();
     expect(cardPairs()).toEqual([
-      ['API rate · burst', '25/s · 50'],
-      ['Search rate · burst', '5/s · 10'],
-      ['Exceeded status', 'HTTP 429'],
-      ['Backoff header', 'Retry-After'],
+      ['Standard · burst', '25/s · 50'],
+      ['Fuzzy search · burst', '5/s · 10'],
+      ['Status code', 'HTTP 429'],
+      ['Wait header', 'Retry-After'],
     ]);
-    expect(desc.text()).toBe(
-      'The search limit applies only to /api/v1/dictionary; lookups (/api/v1/dictionary/{word}), other endpoints and probes use the standard limit. Over the limit you get 429 with Retry-After and X-Request-ID.',
-    );
-    expect(row503!.text()).toContain('Database unavailable, dataset not ready, or snapshot not loaded');
+    expect(desc.text()).toContain('/api/v1/dictionary');
+    expect(desc.text()).toContain('/api/v1/dictionary/{word}');
+    expect(desc.text()).toContain('Retry-After');
+    expect(desc.text()).toContain('X-Request-ID');
+
+    // Switch to Error Codes pane and verify 503 row in both locales
+    await wrapper.find('#nav-errors').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('#limits').exists()).toBe(false);
+    const row503En = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '503');
+    expect(row503En).toBeDefined();
+    expect(row503En!.text()).toContain('Database Unavailable / Dataset Not Ready / Snapshot Not Ready');
+    expect(row503En!.text()).toContain('Database unavailable, dataset not ready, or snapshot not loaded');
+
+    setLocale('zh-CN');
+    await flushPromises();
+    const row503Zh = wrapper.findAll('#errors tbody tr').find((row) => row.find('.http-code-badge').text() === '503');
+    expect(row503Zh!.text()).toContain('数据库暂不可用，或词库快照还在加载中');
 
     expect(wrapper.text()).not.toContain('/livez');
     expect(wrapper.text()).not.toContain('/readyz');
@@ -440,8 +460,8 @@ describe('DocsView.vue', () => {
     expect(reqTab.attributes('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(reqTab.element);
 
-    // Quickstart tabs on Protocol pane also implement roving ARIA tabpanel
-    await wrapper.find('#nav-protocol').trigger('click');
+    // Quickstart tabs on Quickstart pane also implement roving ARIA tabpanel
+    await wrapper.find('#nav-quickstart').trigger('click');
     await flushPromises();
     const quickTablist = wrapper.find('.code-tabs[role="tablist"]');
     const quickCurlTab = quickTablist.find('#quickstart-tab-curl');
@@ -508,5 +528,129 @@ describe('DocsView.vue', () => {
 
     w1.unmount();
     w2.unmount();
+  });
+
+  it('splits guide navigation into Quickstart, Rate Limits, and Error Codes, groups 10 endpoints into 4 categories, and omits all subtitles and auth/CORS/read-only labels', async () => {
+    const wrapper = mount(DocsView);
+
+    // Bundled #nav-protocol is replaced by 3 focused guide buttons
+    expect(wrapper.find('#nav-protocol').exists()).toBe(false);
+    const guideBtns = wrapper.findAll('.api-route-btn[data-guide-id]');
+    expect(guideBtns.map((b) => [b.attributes('data-guide-id'), b.text()])).toEqual([
+      ['quickstart', '快速上手'],
+      ['limits', '请求限流'],
+      ['errors', '错误状态码'],
+    ]);
+
+    // Zero subtitles (.doc-lead) and zero auth/CORS/read-only wording across all guide panes
+    const assertZeroFluffZh = () => {
+      expect(wrapper.findAll('.doc-lead')).toHaveLength(0);
+      const txt = wrapper.text();
+      expect(txt).not.toContain('免鉴权');
+      expect(txt).not.toContain('无需鉴权');
+      expect(txt).not.toContain('鉴权');
+      expect(txt).not.toContain('CORS');
+      expect(txt).not.toContain('只读');
+    };
+
+    assertZeroFluffZh();
+    for (const guideId of ['quickstart', 'limits', 'errors']) {
+      await wrapper.find(`#nav-${guideId}`).trigger('click');
+      await flushPromises();
+      assertZeroFluffZh();
+    }
+
+    // Sidebar displays 4 domain categories with exact counts (3 + 3 + 2 + 2 = 10)
+    const getCategoryPairs = () =>
+      wrapper.findAll('.api-cat-heading').map((h) => [
+        h.attributes('data-category'),
+        h.find('.api-cat-title').text(),
+        h.find('.api-cat-count').text(),
+      ]);
+
+    expect(getCategoryPairs()).toEqual([
+      ['daily', '每日刊期', '3'],
+      ['practice', '抽样与测验', '3'],
+      ['dictionary', '词典检索', '2'],
+      ['system', '元数据与统计', '2'],
+    ]);
+
+    await wrapper.find('#nav-ep-daily').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('#ep-daily .api-cat-badge').text()).toBe('每日刊期');
+
+    // Filtering by category title narrows sidebar to matching category only and hides non-matching guides
+    const filterInput = wrapper.find('.api-filter-input');
+    await filterInput.setValue('词典检索');
+    await flushPromises();
+    expect(wrapper.findAll('.api-route-btn[data-guide-id]')).toHaveLength(0);
+    expect(getCategoryPairs()).toEqual([['dictionary', '词典检索', '2']]);
+    expect(
+      wrapper.findAll('.api-route-btn[data-route-id]').map((b) => b.attributes('data-route-id')),
+    ).toEqual(['ep-dictionary-search', 'ep-dictionary']);
+
+    await filterInput.setValue('');
+    await flushPromises();
+    expect(wrapper.findAll('.api-route-btn[data-guide-id]')).toHaveLength(3);
+    expect(getCategoryPairs()).toHaveLength(4);
+
+    // Switch to English and check Quickstart categorized directory (#catalog) + zero auth/CORS/read-only wording
+    setLocale('en');
+    await flushPromises();
+    expect(
+      wrapper.findAll('.api-route-btn[data-guide-id]').map((b) => [b.attributes('data-guide-id'), b.text()]),
+    ).toEqual([
+      ['quickstart', 'Quickstart'],
+      ['limits', 'Rate Limits'],
+      ['errors', 'Error Codes'],
+    ]);
+    expect(getCategoryPairs()).toEqual([
+      ['daily', 'Daily Editions', '3'],
+      ['practice', 'Sampling & Quiz', '3'],
+      ['dictionary', 'Dictionary', '2'],
+      ['system', 'Metadata & Stats', '2'],
+    ]);
+
+    const assertZeroFluffEn = () => {
+      expect(wrapper.findAll('.doc-lead')).toHaveLength(0);
+      const lower = wrapper.text().toLowerCase();
+      expect(lower).not.toContain('no auth');
+      expect(lower).not.toContain('cors');
+      expect(lower).not.toContain('read-only');
+    };
+
+    for (const guideId of ['limits', 'errors', 'quickstart']) {
+      await wrapper.find(`#nav-${guideId}`).trigger('click');
+      await flushPromises();
+      assertZeroFluffEn();
+    }
+
+    // Quickstart overview keeps only OpenAPI 3.1 pill link
+    expect(wrapper.find('#overview .doc-pills').text()).toBe('OpenAPI 3.1');
+
+    const catalogCards = wrapper.findAll('#catalog .api-catalog-card');
+    expect(catalogCards).toHaveLength(4);
+    expect(catalogCards.map((c) => c.find('.api-catalog-card-title').text())).toEqual([
+      'Daily Editions',
+      'Sampling & Quiz',
+      'Dictionary',
+      'Metadata & Stats',
+    ]);
+
+    // Clicking a route inside the categorized catalog jumps straight to that endpoint studio
+    // and resets any scrolled window offset cleanly without vertical shift
+    const scrollSpy = vi.fn();
+    Object.defineProperty(window, 'scrollY', {configurable: true, value: 240});
+    Object.defineProperty(window, 'scrollTo', {configurable: true, value: scrollSpy});
+
+    await wrapper.find('#catalog [data-catalog-route="ep-stats"]').trigger('click');
+    await flushPromises();
+    expect(scrollSpy).toHaveBeenCalledWith({top: 0, behavior: 'instant'});
+    expect(wrapper.find('#ep-stats').exists()).toBe(true);
+    expect(wrapper.find('#ep-stats').classes()).toContain('api-pane-endpoint');
+    expect(wrapper.find('#ep-stats .api-cat-badge').text()).toBe('Metadata & Stats');
+
+    Object.defineProperty(window, 'scrollY', {configurable: true, value: 0});
+    wrapper.unmount();
   });
 });

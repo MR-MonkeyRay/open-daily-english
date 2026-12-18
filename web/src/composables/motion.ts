@@ -1,10 +1,14 @@
 /**
  * @fileoverview Purposeful motion primitives, cancelable WAAPI helpers,
- * persistent FLIP spring gliders, action-verb icon kinetics, numeric counter
+ * sub-pixel-accurate FLIP gliders, action-verb icon kinetics, numeric counter
  * rolls, and reduced-motion-aware scrolling.
  */
 
 const activeElementAnimations = new WeakMap<Element, Animation>();
+
+function roundSubpixel(value: number): number {
+  return Math.round(value * 100) / 100;
+}
 
 /**
  * Returns true when `prefers-reduced-motion: reduce` currently matches.
@@ -89,10 +93,13 @@ export function playWAAPI(
 }
 
 /**
- * Positions a persistent FLIP glider pill (`gliderEl`) over `activeEl` inside
- * `trackEl` along horizontal (`'x'`) or vertical (`'y'`) axis using CSSOM properties.
+ * Positions a persistent glider pill (`gliderEl`) over `activeEl` inside
+ * `trackEl` along horizontal (`'x'`) or vertical (`'y'`) axis using sub-pixel
+ * bounding-box geometry (with `offsetLeft`/`offsetWidth` fallback for headless tests).
  * Snaps without transition on initial mount (`data-glider-ready !== '1'`) or under
- * `prefers-reduced-motion`, and glides via CSS spring on subsequent selections.
+ * `prefers-reduced-motion`, skips redundant writes when target geometry is unchanged
+ * (so `ResizeObserver` callbacks never interrupt an in-flight glide), and glides
+ * smoothly with zero overshoot on subsequent user selections.
  */
 export function syncGliderTrack(
   trackEl: HTMLElement | null | undefined,
@@ -105,10 +112,70 @@ export function syncGliderTrack(
     return;
   }
   if (!activeEl) {
+    delete trackEl.dataset.gliderTarget;
     gliderEl.style.opacity = '0';
     return;
   }
+
+  const trackRect =
+    typeof trackEl.getBoundingClientRect === 'function'
+      ? trackEl.getBoundingClientRect()
+      : null;
+  const activeRect =
+    typeof activeEl.getBoundingClientRect === 'function'
+      ? activeEl.getBoundingClientRect()
+      : null;
+
+  let coord = 0;
+  let extent = 0;
+  if (axis === 'x') {
+    const hasSubpixelLayout =
+      trackRect !== null &&
+      activeRect !== null &&
+      trackRect.width > 0 &&
+      activeRect.width > 0;
+    const scaleX =
+      hasSubpixelLayout && trackEl.offsetWidth > 0
+        ? trackRect.width / trackEl.offsetWidth
+        : 1;
+    coord = hasSubpixelLayout
+      ? roundSubpixel(
+          (activeRect.left - trackRect.left) / scaleX - trackEl.clientLeft + trackEl.scrollLeft,
+        )
+      : activeEl.offsetLeft;
+    extent = hasSubpixelLayout
+      ? roundSubpixel(activeRect.width / scaleX)
+      : activeEl.offsetWidth;
+  } else {
+    const hasSubpixelLayout =
+      trackRect !== null &&
+      activeRect !== null &&
+      trackRect.height > 0 &&
+      activeRect.height > 0;
+    const scaleY =
+      hasSubpixelLayout && trackEl.offsetHeight > 0
+        ? trackRect.height / trackEl.offsetHeight
+        : 1;
+    coord = hasSubpixelLayout
+      ? roundSubpixel(
+          (activeRect.top - trackRect.top) / scaleY - trackEl.clientTop + trackEl.scrollTop,
+        )
+      : activeEl.offsetTop;
+    extent = hasSubpixelLayout
+      ? roundSubpixel(activeRect.height / scaleY)
+      : activeEl.offsetHeight;
+  }
+
   const isReady = trackEl.dataset.gliderReady === '1';
+  const targetKey = `${axis}:${coord}:${extent}`;
+  if (
+    isReady &&
+    trackEl.dataset.gliderTarget === targetKey &&
+    gliderEl.style.opacity === '1'
+  ) {
+    return;
+  }
+
   const shouldAnimate =
     isReady && options.animate !== false && !prefersReducedMotion();
 
@@ -119,21 +186,18 @@ export function syncGliderTrack(
   }
 
   if (axis === 'x') {
-    const x = activeEl.offsetLeft;
-    const w = activeEl.offsetWidth;
-    gliderEl.style.width = `${w}px`;
-    gliderEl.style.transform = `translate3d(${x}px, 0, 0)`;
+    gliderEl.style.width = `${extent}px`;
+    gliderEl.style.transform = `translate3d(${coord}px, 0, 0)`;
   } else {
-    const y = activeEl.offsetTop;
-    const h = activeEl.offsetHeight;
-    gliderEl.style.height = `${h}px`;
-    gliderEl.style.transform = `translate3d(0, ${y}px, 0)`;
+    gliderEl.style.height = `${extent}px`;
+    gliderEl.style.transform = `translate3d(0, ${coord}px, 0)`;
   }
   gliderEl.style.opacity = '1';
   trackEl.dataset.gliderReady = '1';
+  trackEl.dataset.gliderTarget = targetKey;
 
   if (!shouldAnimate) {
-    // Flush layout if needed so the next user-driven move animates cleanly.
+    // Flush layout so the next user-driven move animates cleanly.
     void gliderEl.offsetWidth;
     gliderEl.classList.remove('is-instant');
   }

@@ -415,6 +415,25 @@ function syncExpandedOptionIds(): void {
   expandedOptionIds.value = defaults;
 }
 
+function resetWindowScrollIfNeeded(): void {
+  if (
+    typeof window !== 'undefined' &&
+    window.scrollY > 0 &&
+    typeof window.scrollTo === 'function'
+  ) {
+    window.scrollTo({top: 0, behavior: 'instant'});
+  }
+}
+
+watch(
+  [() => engine.phase.value, activeQuestionKey],
+  ([phase], [prevPhase]) => {
+    if (phase === 'summary' || phase === 'idle' || (phase === 'answering' && prevPhase !== 'answering')) {
+      resetWindowScrollIfNeeded();
+    }
+  },
+);
+
 watch(
   [() => engine.phase.value, activeQuestionKey, () => engine.currentAnswer.value?.selectedOptionId],
   () => {

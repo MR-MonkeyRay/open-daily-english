@@ -167,4 +167,42 @@ describe('WordCard.vue', () => {
     expect(badge.find('.sr-only').exists()).toBe(false);
     wrapper.unmount();
   });
+
+  it('clamps HelpTip provenance popover horizontally within narrow mobile viewports', async () => {
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', {configurable: true, value: 360});
+    const offsetWidthSpy = vi
+      .spyOn(HTMLElement.prototype, 'offsetWidth', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains('help-tip-popover') ? 220 : 20;
+      });
+    try {
+      const wrapper = mount(WordCard, {
+        attachTo: document.body,
+        props: {word: makeWord({cefr: 'B2', cefr_source: 'curated'})},
+      });
+      const wrapEl = wrapper.find('.help-tip-wrap').element as HTMLElement;
+      const btnEl = wrapper.find('.help-tip-btn').element as HTMLElement;
+      vi.spyOn(wrapEl, 'getBoundingClientRect').mockReturnValue({
+        x: 260, y: 80, left: 260, right: 280, top: 80, bottom: 100, width: 20, height: 20,
+        toJSON: () => ({}),
+      });
+      vi.spyOn(btnEl, 'getBoundingClientRect').mockReturnValue({
+        x: 260, y: 80, left: 260, right: 280, top: 80, bottom: 100, width: 20, height: 20,
+        toJSON: () => ({}),
+      });
+
+      await wrapper.find('.help-tip-btn').trigger('click');
+      await wrapper.vm.$nextTick();
+
+      const openedPop = wrapper.find('.help-tip-popover').element as HTMLElement;
+      // 260 + 220 = 480 > 360 - 12 (348), so shiftX should be -132px
+      expect(openedPop.style.getPropertyValue('--help-shift-x')).toBe('-132px');
+      expect(openedPop.style.transformOrigin).toBe('142px top');
+      wrapper.unmount();
+    } finally {
+      offsetWidthSpy.mockRestore();
+      Object.defineProperty(window, 'innerWidth', {configurable: true, value: origInnerWidth});
+    }
+  });
 });

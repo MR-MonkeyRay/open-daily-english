@@ -145,4 +145,79 @@ describe('motion composable', () => {
     expect(values).toEqual([1240]);
     expect(() => cancel()).not.toThrow();
   });
+
+  it('uses sub-pixel bounding rects when available and avoids snapping in-flight glides on unchanged targets', () => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => ({matches: false})),
+    });
+    const track = document.createElement('nav');
+    const glider = document.createElement('span');
+    const firstBtn = document.createElement('button');
+    const secondBtn = document.createElement('button');
+
+    Object.defineProperty(track, 'clientLeft', {configurable: true, value: 1});
+    Object.defineProperty(track, 'scrollLeft', {configurable: true, value: 0});
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue({
+      left: 100.25,
+      top: 12,
+      width: 420,
+      height: 38,
+    } as DOMRect);
+    vi.spyOn(firstBtn, 'getBoundingClientRect').mockReturnValue({
+      left: 104.25,
+      top: 15,
+      width: 74.38,
+      height: 32,
+    } as DOMRect);
+    vi.spyOn(secondBtn, 'getBoundingClientRect').mockReturnValue({
+      left: 181.63,
+      top: 15,
+      width: 82.64,
+      height: 32,
+    } as DOMRect);
+
+    // Initial sync snaps cleanly without leaving .is-instant behind.
+    syncGliderTrack(track, glider, firstBtn, 'x', {animate: false});
+    expect(glider.style.width).toBe('74.38px');
+    expect(glider.style.transform).toMatch(/^translate3d\(3px,\s*0(?:px)?,\s*0(?:px)?\)$/);
+
+    // Subsequent selection animates smoothly to fractional sub-pixel target.
+    syncGliderTrack(track, glider, secondBtn, 'x', {animate: true});
+    expect(glider.style.width).toBe('82.64px');
+    expect(glider.style.transform).toMatch(/^translate3d\(80\.38px,\s*0(?:px)?,\s*0(?:px)?\)$/);
+
+    // Redundant ResizeObserver sync with unchanged coordinates must not toggle .is-instant.
+    const addSpy = vi.spyOn(glider.classList, 'add');
+    syncGliderTrack(track, glider, secondBtn, 'x', {animate: false});
+    expect(addSpy).not.toHaveBeenCalledWith('is-instant');
+  });
+
+  it('normalizes bounding-rect coordinates against ancestor CSS scale transforms (e.g. modal enter scale 0.975)', () => {
+    const track = document.createElement('div');
+    const glider = document.createElement('span');
+    const btn = document.createElement('button');
+
+    const scale = 0.975;
+    Object.defineProperty(track, 'clientLeft', {configurable: true, value: 1});
+    Object.defineProperty(track, 'scrollLeft', {configurable: true, value: 0});
+    Object.defineProperty(track, 'offsetWidth', {configurable: true, value: 108});
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue({
+      left: 200,
+      top: 50,
+      width: 108 * scale,
+      height: 36 * scale,
+    } as DOMRect);
+    vi.spyOn(btn, 'getBoundingClientRect').mockReturnValue({
+      left: 200 + 4 * scale,
+      top: 50 + 4 * scale,
+      width: 50 * scale,
+      height: 28 * scale,
+    } as DOMRect);
+
+    syncGliderTrack(track, glider, btn, 'x', {animate: false});
+    expect(glider.style.width).toBe('50px');
+    expect(glider.style.transform).toMatch(/^translate3d\(3px,\s*0(?:px)?,\s*0(?:px)?\)$/);
+  });
 });
