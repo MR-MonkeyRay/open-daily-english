@@ -48,7 +48,6 @@
             ref="calendarTriggerRef"
             type="button"
             class="icon-btn cal-dock-btn"
-            :class="{'is-history-date': today.isViewingHistoryDate.value}"
             :aria-label="t('topbar.calendarAria')"
             :aria-expanded="calendarModalOpen"
             aria-haspopup="dialog"
@@ -56,11 +55,6 @@
             @click="toggleCalendarModal"
           >
             <AppIcon name="calendar" :size="16" />
-            <span
-              v-if="today.isViewingHistoryDate.value"
-              class="cal-dock-dot"
-              aria-hidden="true"
-            />
           </button>
           <button
             ref="localeBtnRef"
@@ -93,7 +87,7 @@
       </div>
     </header>
 
-    <main ref="mainStageRef" class="page-container">
+    <main class="page-container">
       <h1 class="sr-only">{{ pageHeading }}</h1>
       <div
         v-if="showPreloadErrorBanner"
@@ -185,9 +179,9 @@
             ref="calendarModalRef"
             :server-date="today.maxSelectableDate.value"
             :selected-date="today.activeEditionDate.value"
+            :seed-word="today.dailyEdition.value?.word ?? null"
             :closable="true"
-            @select="onCalendarSelect"
-            @open-edition="onCalendarOpenEdition"
+            @lookup-word="onCalendarLookupWord"
             @close="closeCalendarModal(true)"
           />
         </div>
@@ -257,7 +251,7 @@ import {
 } from './composables/async_view';
 import {useExploreDeck} from './composables/explore_deck';
 import {translateThemeLabel, useI18n, type MessageKey} from './composables/i18n';
-import {playWAAPI, pulseVerbIcon, syncGliderTrack} from './composables/motion';
+import {pulseVerbIcon, syncGliderTrack} from './composables/motion';
 import {useQuizStorage} from './composables/quiz_storage';
 import {useTheme} from './composables/theme';
 import {isValidIsoDate, useTodayEdition} from './composables/today_edition';
@@ -281,14 +275,6 @@ const NAV_TABS: readonly {id: ActiveView; labelKey: MessageKey; icon: IconName}[
   {id: 'stats', labelKey: 'nav.stats', icon: 'chart-column'},
   {id: 'docs', labelKey: 'nav.docs', icon: 'file-code'},
 ];
-
-const VIEW_INDEX: Record<ActiveView, number> = {
-  today: 0,
-  explore: 1,
-  quiz: 2,
-  stats: 3,
-  docs: 4,
-};
 
 const VALID_STATS_RANGES: ReadonlySet<string> = new Set<string>(STATS_RANGES);
 const JSON_HEADERS = {Accept: 'application/json'} as const;
@@ -432,7 +418,6 @@ const calendarModalOpen = ref<boolean>(false);
 
 const primaryNavRef = ref<HTMLElement | null>(null);
 const primaryGliderRef = ref<HTMLElement | null>(null);
-const mainStageRef = ref<HTMLElement | null>(null);
 const calendarTriggerRef = ref<HTMLButtonElement | null>(null);
 const localeBtnRef = ref<HTMLButtonElement | null>(null);
 const calendarModalRef = ref<InstanceType<typeof EditionCalendar> | null>(null);
@@ -531,15 +516,6 @@ watch(activeView, (next, prev) => {
       asyncViews.clearViewError(prev);
     }
     void nextTick(() => syncPrimaryNavGlider(true));
-    const dir = VIEW_INDEX[next] >= VIEW_INDEX[prev] ? 1 : -1;
-    playWAAPI(
-      mainStageRef.value,
-      [
-        {transform: `translate3d(${dir * 12}px, 0, 0)`, opacity: 0.76},
-        {transform: 'translate3d(0, 0, 0)', opacity: 1},
-      ],
-      {duration: 195, easing: 'cubic-bezier(0.23, 1, 0.32, 1)'},
-    );
   }
 });
 
@@ -679,22 +655,15 @@ function closeCalendarModal(restoreFocus = false): void {
   }
 }
 
-function onCalendarSelect(dateStr: string): void {
-  const alreadyShown =
-    dateStr === today.activeEditionDate.value &&
-    today.dailyEdition.value?.date === dateStr &&
-    !today.dailyError.value;
-  if (!alreadyShown) {
-    today.selectHistoryDate(dateStr);
+function onCalendarLookupWord(word: string): void {
+  const trimmed = word.trim();
+  if (!trimmed) {
+    return;
   }
-  if (activeView.value !== 'today') {
-    setView('today');
-  }
-}
-
-function onCalendarOpenEdition(dateStr: string): void {
-  onCalendarSelect(dateStr);
   closeCalendarModal(false);
+  explore.openFromStatsWord(trimmed, (targetWord) =>
+    setView('explore', {skipExploreWords: true, word: targetWord}),
+  );
 }
 
 function normalizeRouteUrl(route: InitialRouteState, dateInfo: InitialDateState): void {
@@ -958,8 +927,24 @@ onMounted(() => {
 
   today.startClock();
   void nextTick(() => syncPrimaryNavGlider(false));
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    void document.fonts.ready.then(() => {
+      if (primaryNavRef.value) {
+        syncPrimaryNavGlider(false);
+      }
+    });
+  }
   if (typeof ResizeObserver === 'function' && primaryNavRef.value) {
-    navResizeObserver = new ResizeObserver(() => syncPrimaryNavGlider(false));
+    let lastNavWidth = Math.round(primaryNavRef.value.getBoundingClientRect().width);
+    navResizeObserver = new ResizeObserver((entries) => {
+      const nextWidth = Math.round(
+        entries[0]?.contentRect.width ?? primaryNavRef.value?.getBoundingClientRect().width ?? 0,
+      );
+      if (nextWidth !== lastNavWidth) {
+        lastNavWidth = nextWidth;
+        syncPrimaryNavGlider(false);
+      }
+    });
     navResizeObserver.observe(primaryNavRef.value);
   }
   window.addEventListener('popstate', handlePopState);

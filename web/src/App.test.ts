@@ -572,14 +572,33 @@ describe('App.vue integration', () => {
     await flushPromises();
     expect(wrapper.find('.notice-banner-inline').text()).toContain('未找到 “unknownword”');
 
-    // Switch to Docs view & verify two-pane Developer API Workbench + Protocol/Rate-Limits pane
+    // Switch to Docs view & verify two-pane Developer API Workbench + split Quickstart / Rate-Limits / Errors panes
     await switchView(wrapper, '文档');
     expect(window.location.search).toBe('?view=docs');
     expect(wrapper.find('#ep-daily').exists()).toBe(true);
-    await wrapper.find('#nav-protocol').trigger('click');
+    expect(wrapper.find('#nav-protocol').exists()).toBe(false);
+    expect(wrapper.findAll('.doc-lead')).toHaveLength(0);
+
+    await wrapper.find('#nav-quickstart').trigger('click');
     await flushPromises();
-    expect(wrapper.text()).toContain('API 快速上手');
-    expect(wrapper.text()).toContain('速率限制');
+    expect(wrapper.find('#quickstart').exists()).toBe(true);
+    expect(wrapper.text()).toContain('快速上手');
+    expect(wrapper.text()).not.toContain('免鉴权');
+    expect(wrapper.text()).not.toContain('无需鉴权');
+    expect(wrapper.text()).not.toContain('CORS');
+    expect(wrapper.text()).not.toContain('只读');
+
+    // Copy Base URL works via CopyMorphButton on Quickstart pane
+    const copyBaseBtn = wrapper.find('.baseurl-bar .copy-btn');
+    await copyBaseBtn.trigger('click');
+    await flushPromises();
+    expect(writeTextSpy).toHaveBeenCalledTimes(1);
+    expect(copyBaseBtn.text()).toBe('已复制');
+
+    await wrapper.find('#nav-limits').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('#limits').exists()).toBe(true);
+    expect(wrapper.text()).toContain('请求限流');
     expect(wrapper.text()).toContain('25/s · 50');
     expect(wrapper.text()).toContain('5/s · 10');
     expect(wrapper.text()).toContain('Retry-After');
@@ -594,19 +613,13 @@ describe('App.vue integration', () => {
     expect(wrapper.find('#playground').exists()).toBe(false);
     expect(wrapper.find('#embed').exists()).toBe(false);
 
-    // Copy Base URL works via CopyMorphButton
-    const copyBaseBtn = wrapper.find('.baseurl-bar .copy-btn');
-    await copyBaseBtn.trigger('click');
-    await flushPromises();
-    expect(writeTextSpy).toHaveBeenCalledTimes(1);
-    expect(copyBaseBtn.text()).toBe('已复制');
-
     wrapper.unmount();
   });
 
-  it('navigates dates via top-dock Jewel Calendar modal, Tear-Off Almanac preview, and back-to-today pill', async () => {
+  it('previews word, IPA, POS, and translation on calendar date click without mutating Today, and jumps to Explore via 查看详情', async () => {
     const wrapper = mount(App);
     await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('serendipity');
 
     // Open floating Jewel Calendar modal from the Top Capsule Dock
     expect(wrapper.find('input[type="date"]').exists()).toBe(false);
@@ -616,24 +629,27 @@ describe('App.vue integration', () => {
     expect(calendar.exists()).toBe(true);
     expect(calendar.text()).toContain('pragmatic');
 
+    // Clicking a date displays word, IPA, POS, and translation on the right pane WITHOUT changing Today behind it
     const pragmaticStamp = calendar
       .findAll('.cal-cell.has-edition button')
       .find((b) => b.text().includes('pragmatic'))!;
     await pragmaticStamp.trigger('click');
     await flushPromises();
     expect(calendar.find('.tearoff-word').text()).toBe('pragmatic');
-    expect(wrapper.find('.headword').text()).toBe('pragmatic');
+    expect(calendar.find('.tearoff-ipa-row').exists()).toBe(true);
+    expect(calendar.find('.tearoff-sense-list').text()).toContain('n.');
+    expect(wrapper.find('main .headword').text()).toBe('serendipity');
+    expect(window.location.search).toBe('');
+    expect(wrapper.find('.edition-today-pill').exists()).toBe(false);
 
-    // Clicking "阅读本期" closes the modal while keeping the selected historical edition
+    // Clicking "查看详情" closes the modal and switches to Explore lookup for that exact word
+    expect(calendar.find('.cal-summary').exists()).toBe(false);
+    expect(calendar.find('.tearoff-open-btn').text()).toContain('查看详情');
     await calendar.find('.tearoff-open-btn').trigger('click');
     await flushPromises();
     expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
-    expect(wrapper.find('.edition-today-pill').text()).toBe('回今日');
-
-    // Reset back to today
-    await wrapper.find('.edition-today-pill').trigger('click');
-    await flushPromises();
-    expect(wrapper.find('.headword').text()).toBe('serendipity');
+    expect(window.location.search).toBe('?view=explore&word=pragmatic');
+    expect(wrapper.find('main .headword').text()).toBe('pragmatic');
     expect(wrapper.find('.edition-today-pill').exists()).toBe(false);
 
     // Switch to Explore, open filter drawer, apply filter, and remove via active chip
@@ -911,11 +927,10 @@ describe('App.vue integration', () => {
       .find((b) => b.text().includes('pragmatic'))!;
     await stamp.trigger('click');
     await flushPromises();
-    expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
-
-    await wrapper3.find('.edition-today-pill').trigger('click');
-    await flushPromises();
+    // Selecting a date inside the calendar previews it on the right without mutating the background URL or showing "回今日"
     expect(window.location.search).toBe('?ref=nav');
+    expect(wrapper3.find('.edition-today-pill').exists()).toBe(false);
+    expect(wrapper3.find('main .headword').text()).toBe('serendipity');
     wrapper3.unmount();
   });
 
@@ -1043,21 +1058,23 @@ describe('App.vue integration', () => {
         .find((b) => b.text().includes('pragmatic'))!;
       await pragmaticBtn.trigger('click');
       await flushPromises();
-      expect(wrapper.find('.headword').text()).toBe('pragmatic');
-      expect(window.location.search).toBe('?date=2026-11-28');
-      expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('pragmatic');
-      expect(wrapper.find('.edition-today-pill').exists()).toBe(true);
+      // Background Today view remains untouched on serendipity; right card shows pragmatic details
+      expect(wrapper.find('main .headword').text()).toBe('serendipity');
+      expect(window.location.search).toBe('');
+      expect(calendar.find('.cal-cell.is-selected .cal-word').text()).toBe('pragmatic');
+      expect(calendar.find('.tearoff-word').text()).toBe('pragmatic');
+      expect(calendar.find('.tearoff-ipa-row').exists()).toBe(true);
+      expect(wrapper.find('.edition-today-pill').exists()).toBe(false);
 
-      // Picking the edition already shown does not reload it.
-      const dailyCalls = fetchedUrls().filter((u) => u.startsWith('/api/v1/daily?')).length;
-      await wrapper.find('.cal-cell.is-selected button').trigger('click');
-      await flushPromises();
-      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily?'))).toHaveLength(dailyCalls);
+      // Clicking dates in the calendar never triggers /api/v1/daily?date=...
+      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily?'))).toHaveLength(0);
 
-      // Back to today follows the calendar selection too.
-      await wrapper.find('.edition-today-pill').trigger('click');
+      // Clicking "查看详情" closes the calendar and switches to Explore exact lookup
+      await calendar.find('.tearoff-open-btn').trigger('click');
       await flushPromises();
-      expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('serendipity');
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+      expect(window.location.search).toBe('?view=explore&word=pragmatic');
+      expect(wrapper.find('main .headword').text()).toBe('pragmatic');
       wrapper.unmount();
     });
 
@@ -1178,16 +1195,8 @@ describe('App.vue integration', () => {
       expect(wGap.find('.notice-banner').text()).toContain('2026-09-28');
       wGap.unmount();
 
-      window.history.replaceState(null, '', '/');
+      window.history.replaceState(null, '', '/?date=2026-11-28');
       const wrapper = mount(App);
-      await flushPromises();
-      await wrapper.find('#top-calendar-btn').trigger('click');
-      await flushPromises();
-      const pragmaticBtn = wrapper
-        .findAll('.cal-cell.has-edition button')
-        .find((b) => b.text().includes('pragmatic'))!;
-      await pragmaticBtn.trigger('click');
-      await wrapper.find('.cal-close-btn').trigger('click');
       await flushPromises();
 
       expect(wrapper.find('.alert-banner').text()).toContain('加载失败 (HTTP 502)');
@@ -1315,7 +1324,8 @@ describe('App.vue integration', () => {
       try {
         await flushPromises();
         expect(wrapper.get('.headword').text()).toBe('pragmatic');
-        await wrapper.get('.edition-today-pill').trigger('click');
+        window.history.pushState(null, '', '/');
+        window.dispatchEvent(new PopStateEvent('popstate'));
         await flushPromises();
         expect(wrapper.get('.alert-banner').text()).toContain('Temporary outage');
         expect(wrapper.find('.headword').exists()).toBe(false);
@@ -1331,7 +1341,7 @@ describe('App.vue integration', () => {
       }
     });
 
-    it('uses the live today fetch path when selecting today from the Top-Dock calendar modal and aborts superseded fetches', async () => {
+    it('uses the live today fetch path on popstate back to root and aborts superseded historical fetches', async () => {
       let resolveSlowDaily: ((resp: Response) => void) | null = null;
       let slowSignal: AbortSignal | null | undefined;
       let defer28 = false;
@@ -1349,13 +1359,9 @@ describe('App.vue integration', () => {
       await flushPromises();
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
 
-      await wrapper.find('#top-calendar-btn').trigger('click');
-      await flushPromises();
       vi.mocked(fetch).mockClear();
-      const calTodayBtn = wrapper
-        .findAll('.edition-calendar .cal-cell.has-edition button')
-        .find((b) => b.text().includes('serendipity'))!;
-      await calTodayBtn.trigger('click');
+      window.history.pushState(null, '', '/');
+      window.dispatchEvent(new PopStateEvent('popstate'));
       await flushPromises();
       expect(window.location.search).toBe('');
       expect(wrapper.find('.headword').text()).toBe('serendipity');
@@ -1366,16 +1372,14 @@ describe('App.vue integration', () => {
       expect(String(calDailyCalls[0]![0])).toBe('/api/v1/daily');
       expect(calDailyCalls[0]![1]?.cache).toBe('no-cache');
 
-      // Now defer 2026-11-28 and abort it via back-to-today
+      // Now defer 2026-11-28 via popstate and abort it by navigating back to today
       defer28 = true;
-      const pragmaticBtn = wrapper
-        .findAll('.edition-calendar .cal-cell.has-edition button')
-        .find((b) => b.text().includes('pragmatic'))!;
-      await pragmaticBtn.trigger('click');
-      await wrapper.find('.cal-close-btn').trigger('click');
+      window.history.pushState(null, '', '/?date=2026-11-28');
+      window.dispatchEvent(new PopStateEvent('popstate'));
       expect(slowSignal?.aborted).toBe(false);
 
-      await wrapper.find('.edition-today-pill').trigger('click');
+      window.history.pushState(null, '', '/');
+      window.dispatchEvent(new PopStateEvent('popstate'));
       expect(slowSignal?.aborted).toBe(true);
       await flushPromises();
       (resolveSlowDaily as unknown as (resp: Response) => void)(
@@ -1429,15 +1433,9 @@ describe('App.vue integration', () => {
         return undefined;
       });
 
-      window.history.replaceState(null, '', '/?ref=nav#top');
+      window.history.replaceState(null, '', '/?ref=nav&date=2026-11-28#top');
       const wrapper = mount(App);
-      await settle();
-      await wrapper.find('#top-calendar-btn').trigger('click');
       await flushPromises();
-      const pragmaticBtn = wrapper
-        .findAll('.cal-cell.has-edition button')
-        .find((b) => b.text().includes('pragmatic'))!;
-      await pragmaticBtn.trigger('click');
       expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
 
       await switchView(wrapper, '统计');
@@ -2131,25 +2129,23 @@ describe('App.vue integration', () => {
         const wrapper = mount(App);
         await settle();
 
-        // 1. Date selection inside Today via Top-Dock Calendar uses replaceState (not pushState).
+        // 1. Date preview click inside Top-Dock Calendar does not mutate history or Today;
+        //    clicking "查看详情" uses pushState to jump to Explore word lookup.
         await wrapper.find('#top-calendar-btn').trigger('click');
         await flushPromises();
         const pragmaticBtn = wrapper
           .findAll('.cal-cell.has-edition button')
           .find((b) => b.text().includes('pragmatic'))!;
         await pragmaticBtn.trigger('click');
-        await wrapper.find('.cal-close-btn').trigger('click');
-        await flushPromises();
-        expect(window.location.search).toBe('?date=2026-11-28');
-        expect(pushSpy).not.toHaveBeenCalled();
-        expect(replaceSpy).toHaveBeenCalled();
-
-        // Reset back to today uses replaceState.
-        replaceSpy.mockClear();
-        await wrapper.find('.edition-today-pill').trigger('click');
         await flushPromises();
         expect(window.location.search).toBe('');
         expect(pushSpy).not.toHaveBeenCalled();
+        expect(replaceSpy).not.toHaveBeenCalled();
+
+        await wrapper.find('.tearoff-open-btn').trigger('click');
+        await settle();
+        expect(window.location.search).toBe('?view=explore&word=pragmatic');
+        expect(pushSpy).toHaveBeenCalledTimes(1);
 
         // 2. Top-nav view switch to Stats uses pushState.
         pushSpy.mockClear();
@@ -3398,6 +3394,44 @@ describe('App.vue integration', () => {
       await settle();
       expect(wrapper.find('.quiz-stage').exists()).toBe(true);
       expect(wrapper.find('.quiz-skeleton').exists()).toBe(false);
+      wrapper.unmount();
+    });
+  });
+
+  describe('explore flashcard 3d flip targets', () => {
+    it('flips on front headword and back headword clicks while keeping ipa and queue buttons isolated', async () => {
+      const wrapper = mount(App);
+      await settle();
+
+      await switchView(wrapper, '词库');
+      const modeBtns = wrapper.findAll('.explore-mode-seg .seg-btn');
+      expect(modeBtns).toHaveLength(2);
+      await modeBtns[1]!.trigger('click');
+      await settle();
+
+      const card = wrapper.find('.flashcard-3d-body');
+      expect(card.exists()).toBe(true);
+      expect(card.classes()).not.toContain('is-flipped');
+
+      // Clicking IPA pronunciation button does NOT flip the card
+      const ipaBtn = wrapper.find('.flashcard-face-front .ipa-btn');
+      if (ipaBtn.exists()) {
+        await ipaBtn.trigger('click');
+        expect(card.classes()).not.toContain('is-flipped');
+      }
+
+      // Clicking front ipa-row container or headword flips to back
+      await wrapper.find('.flashcard-face-front .flashcard-headword').trigger('click');
+      expect(card.classes()).toContain('is-flipped');
+
+      // Clicking QueueToggleButton on the back face does NOT flip back
+      await wrapper.find('.flashcard-face-back .btn-queue-morph').trigger('click');
+      expect(card.classes()).toContain('is-flipped');
+
+      // Clicking back-face headword flips cleanly back to front
+      await wrapper.find('.flashcard-face-back .headword').trigger('click');
+      expect(card.classes()).not.toContain('is-flipped');
+
       wrapper.unmount();
     });
   });

@@ -82,7 +82,6 @@ export interface TodayEditionController {
   serverTimezoneLabel: ComputedRef<string>;
   maxSelectableDate: ComputedRef<string>;
   activeEditionDate: ComputedRef<string>;
-  isViewingHistoryDate: ComputedRef<boolean>;
   getUrlDateParam: () => string | null;
   ensureLoaded: (options?: {
     skipEdition?: boolean;
@@ -95,8 +94,6 @@ export interface TodayEditionController {
   ) => void;
   retryDailyEdition: () => void;
   stepEditionDate: (delta: number, onValidStep?: () => void) => void;
-  selectHistoryDate: (dateStr: string) => void;
-  resetToToday: () => void;
   startClock: () => void;
 }
 
@@ -157,13 +154,6 @@ export function useTodayEdition(
 
   const activeEditionDate = computed<string>(
     () => selectedDate.value || maxSelectableDate.value,
-  );
-
-  const isViewingHistoryDate = computed<boolean>(
-    () =>
-      Boolean(selectedDate.value) &&
-      Boolean(maxSelectableDate.value) &&
-      selectedDate.value !== maxSelectableDate.value,
   );
 
   const dailyErrorText = computed<string>(() => renderUiMessage(dailyError.value));
@@ -454,22 +444,6 @@ export function useTodayEdition(
     void loadDailyEdition(isConfirmedToday(target) ? '' : target);
   }
 
-  function selectHistoryDate(dateStr: string): void {
-    if (selectedDate.value && dateStr !== selectedDate.value) {
-      dailyTransitionName.value = dateStr < selectedDate.value ? 'word-prev' : 'word-next';
-    } else {
-      dailyTransitionName.value = 'card-fade';
-    }
-    selectedDate.value = dateStr;
-    void loadDailyEdition(isConfirmedToday(dateStr) ? '' : dateStr);
-  }
-
-  function resetToToday(): void {
-    dailyTransitionName.value = 'word-next';
-    selectedDate.value = maxSelectableDate.value;
-    void loadDailyEdition('');
-  }
-
   function triggerRolloverRefresh(): void {
     if (rolloverRefreshInFlight) {
       return;
@@ -556,14 +530,11 @@ export function useTodayEdition(
     serverTimezoneLabel,
     maxSelectableDate,
     activeEditionDate,
-    isViewingHistoryDate,
     getUrlDateParam,
     ensureLoaded,
     handlePopState,
     retryDailyEdition,
     stepEditionDate,
-    selectHistoryDate,
-    resetToToday,
     startClock,
   };
 }

@@ -36,8 +36,40 @@ function calendarResponse(month: string, serverDate = '2026-11-29'): Response {
   });
 }
 
+const WORD_FIXTURES: Record<string, {ipa: {uk: string; us: string}; senses: Array<{pos: string; zh: string; en: string}>}> = {
+  ephemeral: {
+    ipa: {uk: '/ɪˈfem.ər.əl/', us: '/ɪˈfem.ɚ.əl/'},
+    senses: [{pos: 'adj', zh: '短暂的；朝生暮死的', en: 'lasting for a very short time'}],
+  },
+  pragmatic: {
+    ipa: {uk: '/præɡˈmæt.ɪk/', us: '/præɡˈmæt̬.ɪk/'},
+    senses: [{pos: 'adj', zh: '务实的；实用主义的', en: 'dealing with things sensibly and realistically'}],
+  },
+  serendipity: {
+    ipa: {uk: '/ˌser.ənˈdɪp.ə.ti/', us: '/ˌser.ənˈdɪp.ə.t̬i/'},
+    senses: [{pos: 'n', zh: '机缘巧合', en: 'the occurrence of events by chance in a happy way'}],
+  },
+  nostalgia: {
+    ipa: {uk: '/nɒˈstæl.dʒə/', us: '/nɑːˈstæl.dʒə/'},
+    senses: [{pos: 'n', zh: '怀旧；乡愁', en: 'a sentimental longing for the past'}],
+  },
+};
+
 const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async (input) => {
-  const month = new URL(String(input), 'http://localhost').searchParams.get('month') ?? '2026-11';
+  const rawUrl = String(input);
+  if (rawUrl.startsWith('/api/v1/dictionary/')) {
+    const seg = decodeURIComponent(rawUrl.slice('/api/v1/dictionary/'.length).split('?')[0] ?? '');
+    const word = seg.endsWith('.json') ? seg.slice(0, -'.json'.length) : seg;
+    const entry = WORD_FIXTURES[word.toLowerCase()];
+    if (!entry) {
+      return new Response(JSON.stringify({detail: 'not found'}), {status: 404});
+    }
+    return new Response(
+      JSON.stringify({data: {id: 1, word, ipa: entry.ipa, senses: entry.senses}, meta: {server_date: '2026-11-29'}}),
+      {status: 200, headers: {'content-type': 'application/json'}},
+    );
+  }
+  const month = new URL(rawUrl, 'http://localhost').searchParams.get('month') ?? '2026-11';
   if (month > '2026-11') {
     return new Response(JSON.stringify({detail: 'month must be YYYY-MM not exceeding server local month'}), {
       status: 400,
@@ -47,7 +79,7 @@ const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => P
 });
 
 function calendarUrls(): string[] {
-  return fetchMock.mock.calls.map(([u]) => String(u));
+  return fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith('/api/v1/daily/calendar'));
 }
 
 function mountCalendar(props: {serverDate?: string; selectedDate?: string} = {}): VueWrapper {
@@ -86,7 +118,7 @@ describe('EditionCalendar.vue', () => {
     expect(calendarUrls()).toEqual(['/api/v1/daily/calendar?month=2026-11']);
     expect(wrapper.find('section.edition-calendar').attributes('aria-label')).toBe('日历');
     expect(wrapper.find('#edition-calendar-heading').text()).toBe('2026年11月');
-    expect(wrapper.find('.cal-summary').text()).toBe('本月 3 词');
+    expect(wrapper.find('.cal-summary').exists()).toBe(false);
     expect(wrapper.findAll('.cal-weekday').map((w) => w.text())).toEqual(['一', '二', '三', '四', '五', '六', '日']);
 
     // 2026-11-01 is a Sunday: six leading pads, then 30 days, padded to six weeks.
@@ -118,8 +150,32 @@ describe('EditionCalendar.vue', () => {
     // Days without an edition are not buttons.
     expect(wrapper.findAll('button.cal-day')).toHaveLength(3);
 
+    // Hovering over another date must NOT change the right-pane preview (selection is click-only)
+    expect(wrapper.find('.tearoff-word').text()).toBe('pragmatic');
+    expect(wrapper.find('.tearoff-ipa-row').text()).toContain('/præɡˈmæt.ɪk/');
+    expect(wrapper.find('.tearoff-sense-list').text()).toContain('adj.');
+    expect(wrapper.find('.tearoff-sense-list').text()).toContain('务实的；实用主义的');
+
+    await stored[0]!.find('button').trigger('mouseenter');
+    await flushPromises();
+    expect(wrapper.find('.tearoff-word').text()).toBe('pragmatic');
+
+    // Clicking a date updates the right pane with its word, IPA, POS, and translation
     await stored[0]!.find('button').trigger('click');
+    await flushPromises();
     expect(wrapper.emitted('select')).toEqual([['2026-11-27']]);
+    expect(wrapper.find('.tearoff-word').text()).toBe('ephemeral');
+    expect(wrapper.find('.tearoff-ipa-row').text()).toContain('/ɪˈfem.ər.əl/');
+    expect(wrapper.find('.tearoff-sense-list').text()).toContain('adj.');
+    expect(wrapper.find('.tearoff-sense-list').text()).toContain('短暂的；朝生暮死的');
+
+    // CTA reads "查看详情" (not "阅读本期" or "查询单词") and emits lookup-word with the selected headword
+    const lookupBtn = wrapper.find('.tearoff-open-btn');
+    expect(lookupBtn.text()).toContain('查看详情');
+    expect(lookupBtn.text()).not.toContain('查询单词');
+    expect(lookupBtn.text()).not.toContain('阅读本期');
+    await lookupBtn.trigger('click');
+    expect(wrapper.emitted('lookup-word')).toEqual([['ephemeral']]);
   });
 
   it('uses Sunday-first weeks and English labels in English', async () => {
@@ -136,7 +192,8 @@ describe('EditionCalendar.vue', () => {
     ]);
     expect(wrapper.findAll('.cal-cell')).toHaveLength(35);
     expect(wrapper.findAll('.cal-cell')[0]!.text()).toBe('1');
-    expect(wrapper.find('.cal-summary').text()).toBe('3 words this month');
+    expect(wrapper.find('.cal-summary').exists()).toBe(false);
+    expect(wrapper.find('.tearoff-open-btn').text()).toContain('View details');
     expect(wrapper.find('.cal-cell.is-today .cal-day').attributes('aria-label')).toBe(
       'Sunday, November 29, 2026: serendipity (C1), today, now viewing',
     );
@@ -156,7 +213,7 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.findAll('.cal-cell.has-edition').map((c) => c.find('.cal-word').text())).toEqual(['nostalgia']);
     expect(prev!.attributes('disabled')).toBeDefined();
     expect(next!.attributes('disabled')).toBeUndefined();
-    expect(wrapper.find('.cal-summary').text()).toBe('本月 1 词');
+    expect(wrapper.find('.cal-summary').exists()).toBe(false);
 
     await current!.trigger('click');
     await flushPromises();
@@ -239,7 +296,7 @@ describe('EditionCalendar.vue', () => {
     const empty = mountCalendar();
     await flushPromises();
     expect(empty.find('.cal-empty-note').text()).toBe('暂无内容');
-    expect(empty.find('.cal-summary').text()).toBe('本月暂无');
+    expect(empty.find('.cal-summary').exists()).toBe(false);
   });
 
   it('shows a retryable error, keeping a loaded grid in place when a later month fails', async () => {
@@ -368,5 +425,48 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.find('.cal-cell.is-today .cal-word').text()).toBe('serendipity');
     expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('serendipity');
     expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+  });
+
+  it('switches cleanly between grid (月历) and word-list (词单) layers with ARIA keyboard roving and synced selection', async () => {
+    const wrapper = mount(EditionCalendar, {
+      attachTo: document.body,
+      props: {serverDate: '2026-11-29', selectedDate: '2026-11-29'},
+    });
+    await flushPromises();
+
+    const [gridTab, listTab] = wrapper.findAll('.cal-mode-seg [role="tab"]');
+    expect(gridTab!.attributes('aria-selected')).toBe('true');
+    expect(listTab!.attributes('aria-selected')).toBe('false');
+    expect(wrapper.find('.cal-grid-layer').classes()).not.toContain('is-hidden-mode');
+    expect(wrapper.find('.cal-wordlist-layer').classes()).not.toContain('is-active-mode');
+
+    // Switch to 词单 via click
+    await listTab!.trigger('click');
+    await flushPromises();
+    expect(gridTab!.attributes('aria-selected')).toBe('false');
+    expect(listTab!.attributes('aria-selected')).toBe('true');
+    expect(wrapper.find('.cal-grid-layer').classes()).toContain('is-hidden-mode');
+    expect(wrapper.find('.cal-wordlist-layer').classes()).toContain('is-active-mode');
+
+    // Word list shows stored editions newest-first and updates right-pane details on click
+    const rows = wrapper.findAll('.cal-wordlist-row');
+    expect(rows.map((r) => r.find('.cal-wordlist-word').text())).toEqual([
+      'serendipity',
+      'pragmatic',
+      'ephemeral',
+    ]);
+    await rows[2]!.trigger('click');
+    await flushPromises();
+    expect(rows[2]!.classes()).toContain('is-previewed');
+    expect(wrapper.find('.tearoff-word').text()).toBe('ephemeral');
+
+    // ArrowLeft switches back to 月历 while keeping ephemeral selected
+    await listTab!.trigger('keydown', {key: 'ArrowLeft'});
+    await flushPromises();
+    expect(gridTab!.attributes('aria-selected')).toBe('true');
+    expect(wrapper.find('.cal-grid-layer').classes()).not.toContain('is-hidden-mode');
+    expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('ephemeral');
+
+    wrapper.unmount();
   });
 });

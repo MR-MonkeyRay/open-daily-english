@@ -3,16 +3,6 @@
     class="reading-stage"
     :aria-label="t('today.stageAria')"
   >
-    <div v-if="today.isViewingHistoryDate.value" class="today-history-chip-bar">
-      <button
-        type="button"
-        class="edition-today-pill"
-        @click="today.resetToToday()"
-      >
-        {{ t('today.backToToday') }}
-      </button>
-    </div>
-
     <div v-if="today.dailyErrorText.value" class="alert-banner" role="alert">
       <AppIcon name="alert" :size="15" />
       <span>{{ today.dailyErrorText.value }}</span>

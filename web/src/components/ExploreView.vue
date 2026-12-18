@@ -329,7 +329,6 @@
                     <div
                       v-if="explore.displayedRandomWord.value.ipa?.uk || explore.displayedRandomWord.value.ipa?.us"
                       class="ipa-row"
-                      @click.stop
                     >
                       <button
                         v-if="explore.displayedRandomWord.value.ipa?.uk"
@@ -361,12 +360,14 @@
 
                   <!-- Back Face: Bilingual Senses + Example + Queue Bookmark -->
                   <div class="flashcard-face flashcard-face-back">
-                    <div class="word-header-top" @click.stop>
+                    <div class="word-header-top">
                       <h3 class="headword">{{ explore.displayedRandomWord.value.word }}</h3>
-                      <QueueToggleButton
-                        :word="explore.displayedRandomWord.value"
-                        :dataset-version="datasetVersion"
-                      />
+                      <span class="flashcard-queue-action" @click.stop>
+                        <QueueToggleButton
+                          :word="explore.displayedRandomWord.value"
+                          :dataset-version="datasetVersion"
+                        />
+                      </span>
                     </div>
                     <ol v-if="explore.displayedRandomWord.value.senses?.length" class="sense-list">
                       <li
@@ -746,6 +747,17 @@ watch(
     }
   },
   {flush: 'post'},
+);
+
+watch(
+  () => props.explore.lookupQuery.value,
+  (q) => {
+    if (q && exploreMode.value !== 'lookup') {
+      exploreMode.value = 'lookup';
+      isFlashcardFlipped.value = false;
+      void nextTick(() => syncExploreModeGlider(false));
+    }
+  },
 );
 
 watch(

@@ -7,7 +7,6 @@
             <span :key="displayMonth || 'pending'" class="cal-title-text">{{ monthTitle }}</span>
           </Transition>
         </h2>
-        <p v-if="summaryText" class="cal-summary cal-count-pill tabular-nums">{{ summaryText }}</p>
       </div>
 
       <div class="cal-head-right">
@@ -25,7 +24,9 @@
             class="seg-btn"
             :class="{'is-active': viewMode === 'grid'}"
             :aria-selected="viewMode === 'grid'"
+            :tabindex="viewMode === 'grid' ? 0 : -1"
             @click="setViewMode('grid')"
+            @keydown="onModeTabKeydown"
           >
             {{ t('calendar.modeGrid') }}
           </button>
@@ -36,7 +37,9 @@
             class="seg-btn"
             :class="{'is-active': viewMode === 'list'}"
             :aria-selected="viewMode === 'list'"
+            :tabindex="viewMode === 'list' ? 0 : -1"
             @click="setViewMode('list')"
+            @keydown="onModeTabKeydown"
           >
             {{ t('calendar.modeList') }}
           </button>
@@ -98,9 +101,14 @@
         <span class="cal-progress" aria-hidden="true" />
 
         <div v-if="monthData" class="cal-dual-stage">
-          <!-- Left Pane: 56px Jewel Stamp Matrix OR Scrollable Word List -->
+          <!-- Left Pane: Zero-Jump Dual-Layer Jewel Stamp Matrix & Scrollable Word List -->
           <div class="cal-matrix-pane">
-            <template v-if="viewMode === 'grid'">
+            <div
+              class="cal-grid-layer"
+              :class="{'is-hidden-mode': viewMode !== 'grid'}"
+              :inert="viewMode !== 'grid' || undefined"
+              :aria-hidden="viewMode !== 'grid' ? 'true' : undefined"
+            >
               <div class="cal-weekdays" aria-hidden="true">
                 <span
                   v-for="wd in weekdays"
@@ -142,8 +150,6 @@
                       :aria-label="dayAriaLabel(cell)"
                       :aria-current="cell.isToday ? 'date' : undefined"
                       :title="cell.day.zh ? `${cell.day.word} · ${cell.day.zh}` : cell.day.word"
-                      @mouseenter="onPreviewDay(cell.iso)"
-                      @focus="onPreviewDay(cell.iso)"
                       @click="onStampClick(cell.iso)"
                     >
                       <span class="cal-stamp-num tabular-nums">{{ pad2(cell.dayNum) }}</span>
@@ -157,32 +163,41 @@
                   </li>
                 </ol>
               </Transition>
-            </template>
+            </div>
 
-            <div v-else class="cal-wordlist-pane">
-              <button
-                v-for="item in sortedStoredDays"
-                :key="item.date"
-                type="button"
-                class="cal-wordlist-row"
-                :class="{'is-previewed': item.date === activePreviewDate}"
-                @mouseenter="onPreviewDay(item.date)"
-                @focus="onPreviewDay(item.date)"
-                @click="onStampClick(item.date)"
-              >
-                <span class="cal-wordlist-date tabular-nums">{{ item.date.slice(5) }}</span>
-                <span>
-                  <span class="cal-wordlist-word">{{ item.word }}</span>
-                  <span v-if="item.zh" class="cal-wordlist-gloss" lang="zh-CN">{{ item.zh }}</span>
-                </span>
-                <span
-                  v-if="item.cefr"
-                  class="meta-badge meta-badge-cefr"
-                  :data-cefr="item.cefr"
-                >
-                  {{ item.cefr }}
-                </span>
-              </button>
+            <div
+              ref="wordListLayerRef"
+              class="cal-wordlist-layer"
+              :class="{'is-active-mode': viewMode === 'list'}"
+              :inert="viewMode !== 'list' || undefined"
+              :aria-hidden="viewMode !== 'list' ? 'true' : undefined"
+            >
+              <Transition :name="`cal-slide-${direction}`" mode="out-in">
+                <div :key="monthData.month" class="cal-wordlist-pane">
+                  <button
+                    v-for="item in sortedStoredDays"
+                    :key="item.date"
+                    type="button"
+                    class="cal-wordlist-row"
+                    :class="{'is-previewed': item.date === activePreviewDate}"
+                    :data-list-date="item.date"
+                    @click="onStampClick(item.date)"
+                  >
+                    <span class="cal-wordlist-date tabular-nums">{{ item.date.slice(5) }}</span>
+                    <span class="cal-wordlist-main">
+                      <span class="cal-wordlist-word">{{ item.word }}</span>
+                      <span v-if="item.zh" class="cal-wordlist-gloss" lang="zh-CN">{{ item.zh }}</span>
+                    </span>
+                    <span
+                      v-if="item.cefr"
+                      class="meta-badge meta-badge-cefr"
+                      :data-cefr="item.cefr"
+                    >
+                      {{ item.cefr }}
+                    </span>
+                  </button>
+                </div>
+              </Transition>
             </div>
           </div>
 
@@ -212,7 +227,54 @@
                     {{ activePreviewDay.date.slice(8, 10) }}
                   </span>
                   <h3 class="tearoff-word">{{ activePreviewDay.word }}</h3>
-                  <p v-if="activePreviewDay.zh" class="tearoff-gloss" lang="zh-CN">
+
+                  <div
+                    v-if="activeWordDetail?.ipa?.uk || activeWordDetail?.ipa?.us"
+                    class="tearoff-ipa-row"
+                  >
+                    <button
+                      v-if="activeWordDetail?.ipa?.uk"
+                      type="button"
+                      class="ipa-btn tearoff-ipa-btn"
+                      :class="{'is-speaking': speakingAccent === 'en-GB'}"
+                      :aria-label="t('word.pronounceUkAria', {word: activePreviewDay.word})"
+                      @click="speakWord(activePreviewDay.word, 'en-GB')"
+                    >
+                      <span class="ipa-region">UK</span>
+                      <span class="ipa-phonetic">{{ activeWordDetail.ipa.uk }}</span>
+                    </button>
+                    <button
+                      v-if="activeWordDetail?.ipa?.us"
+                      type="button"
+                      class="ipa-btn tearoff-ipa-btn"
+                      :class="{'is-speaking': speakingAccent === 'en-US'}"
+                      :aria-label="t('word.pronounceUsAria', {word: activePreviewDay.word})"
+                      @click="speakWord(activePreviewDay.word, 'en-US')"
+                    >
+                      <span class="ipa-region">US</span>
+                      <span class="ipa-phonetic">{{ activeWordDetail.ipa.us }}</span>
+                    </button>
+                  </div>
+
+                  <ul
+                    v-if="activeWordDetail?.senses && activeWordDetail.senses.length > 0"
+                    class="tearoff-sense-list"
+                  >
+                    <li
+                      v-for="(sense, sIdx) in activeWordDetail.senses.slice(0, 4)"
+                      :key="sIdx"
+                      class="tearoff-sense-item"
+                    >
+                      <span v-if="sense.pos" class="sense-pos tearoff-pos">{{ formatPos(sense.pos) }}</span>
+                      <div class="tearoff-sense-body">
+                        <p v-if="sense.zh" class="tearoff-sense-zh" lang="zh-CN">{{ sense.zh }}</p>
+                        <p v-if="sense.en && (!sense.zh || activeWordDetail.senses.length <= 2)" class="tearoff-sense-en">
+                          {{ sense.en }}
+                        </p>
+                      </div>
+                    </li>
+                  </ul>
+                  <p v-else-if="activePreviewDay.zh" class="tearoff-gloss" lang="zh-CN">
                     {{ activePreviewDay.zh }}
                   </p>
                 </div>
@@ -225,9 +287,9 @@
                 <button
                   type="button"
                   class="btn btn-primary btn-sm tearoff-open-btn"
-                  @click="onOpenEdition(activePreviewDay.date)"
+                  @click="onLookupWord(activePreviewDay.word)"
                 >
-                  <span>{{ t('calendar.readEdition') }}</span>
+                  <span>{{ t('calendar.viewDetails') }}</span>
                   <span class="cta-icon-arrow" aria-hidden="true">
                     <AppIcon name="arrow-right" :size="14" />
                   </span>
@@ -279,13 +341,14 @@
 import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
 import {useI18n} from '../composables/i18n';
 import {scrollElementIntoView, syncGliderTrack} from '../composables/motion';
+import {useSpeech} from '../composables/speech';
 import {
   keyedMessage,
   rawMessage,
   renderUiMessage,
   type UiMessage,
 } from '../composables/ui_message';
-import type {CalendarDay, DailyCalendar} from '../types';
+import type {CalendarDay, DailyCalendar, IpaTranscription, LexicalWord, WordSense} from '../types';
 import AppIcon from './AppIcon.vue';
 
 interface CalendarCell {
@@ -306,19 +369,22 @@ const props = withDefaults(
   defineProps<{
     /** The server's local date (`YYYY-MM-DD`), or empty while unknown. */
     serverDate: string;
-    /** The edition date being viewed; the calendar follows it across months. */
+    /** Initial edition date highlighted when the calendar mounts. */
     selectedDate: string;
+    /** Optional preloaded word so the initial day displays IPA & POS without an extra fetch. */
+    seedWord?: LexicalWord | null;
     /** Shows a modal close button in the top-right header when true. */
     closable?: boolean;
   }>(),
   {
+    seedWord: null,
     closable: false,
   },
 );
 
 const emit = defineEmits<{
   select: [date: string];
-  'open-edition': [date: string];
+  'lookup-word': [word: string];
   close: [];
 }>();
 
@@ -330,6 +396,7 @@ const JEWEL_LEGEND_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
 
 const i18n = useI18n();
 const {t} = i18n;
+const {speakingAccent, speak: speakWord} = useSpeech();
 
 const rootRef = ref<HTMLElement | null>(null);
 const headingRef = ref<HTMLElement | null>(null);
@@ -337,10 +404,22 @@ const modeTrackRef = ref<HTMLElement | null>(null);
 const modeGliderRef = ref<HTMLElement | null>(null);
 const gridModeBtnRef = ref<HTMLButtonElement | null>(null);
 const listModeBtnRef = ref<HTMLButtonElement | null>(null);
+const wordListLayerRef = ref<HTMLElement | null>(null);
 
 const viewMode = ref<'grid' | 'list'>('grid');
 const previewDate = ref<string>('');
+const selectedIso = ref<string>(props.selectedDate);
 const almanacSlideName = ref<'almanac-leaf-next' | 'almanac-leaf-prev'>('almanac-leaf-next');
+
+interface CalendarWordSummary {
+  word: string;
+  ipa?: IpaTranscription;
+  senses: WordSense[];
+}
+
+const wordDetails = ref<Record<string, CalendarWordSummary>>({});
+let wordDetailSeq = 0;
+let wordDetailAbort: AbortController | null = null;
 
 /** Fetched months by `YYYY-MM`. */
 const months = ref<Record<string, DailyCalendar>>({});
@@ -370,7 +449,39 @@ function setViewMode(nextMode: 'grid' | 'list'): void {
     return;
   }
   viewMode.value = nextMode;
-  void nextTick(() => syncModeGlider(true));
+  void nextTick(() => {
+    syncModeGlider(true);
+    if (nextMode === 'list' && wordListLayerRef.value && activePreviewDate.value) {
+      const activeRow = wordListLayerRef.value.querySelector<HTMLElement>(
+        `[data-list-date="${activePreviewDate.value}"]`,
+      );
+      if (activeRow && typeof activeRow.scrollIntoView === 'function') {
+        activeRow.scrollIntoView({block: 'nearest'});
+      }
+    }
+  });
+}
+
+function onModeTabKeydown(event: KeyboardEvent): void {
+  if (
+    event.key !== 'ArrowLeft' &&
+    event.key !== 'ArrowRight' &&
+    event.key !== 'Home' &&
+    event.key !== 'End'
+  ) {
+    return;
+  }
+  event.preventDefault();
+  const nextMode: 'grid' | 'list' =
+    event.key === 'Home'
+      ? 'grid'
+      : event.key === 'End'
+        ? 'list'
+        : viewMode.value === 'grid'
+          ? 'list'
+          : 'grid';
+  setViewMode(nextMode);
+  (nextMode === 'grid' ? gridModeBtnRef.value : listModeBtnRef.value)?.focus();
 }
 
 function monthOf(isoDate: string): string {
@@ -456,6 +567,9 @@ const activePreviewDate = computed<string>(() => {
   if (previewDate.value && data.days.some((d) => d.date === previewDate.value)) {
     return previewDate.value;
   }
+  if (selectedIso.value && data.days.some((d) => d.date === selectedIso.value)) {
+    return selectedIso.value;
+  }
   if (props.selectedDate && data.days.some((d) => d.date === props.selectedDate)) {
     return props.selectedDate;
   }
@@ -471,23 +585,117 @@ const activePreviewDay = computed<CalendarDay | null>(() => {
   return data.days.find((d) => d.date === target) ?? null;
 });
 
-function onPreviewDay(iso: string): void {
-  const prev = activePreviewDate.value;
-  if (!iso || iso === prev) {
+const activeWordDetail = computed<CalendarWordSummary | null>(() => {
+  const word = activePreviewDay.value?.word;
+  if (!word) {
+    return null;
+  }
+  return wordDetails.value[word.toLowerCase()] ?? null;
+});
+
+function formatPos(pos: string): string {
+  const clean = pos.trim();
+  if (!clean) {
+    return '';
+  }
+  return clean.endsWith('.') ? clean : `${clean}.`;
+}
+
+function cacheLexicalWord(item: {word?: unknown; ipa?: unknown; senses?: unknown} | null | undefined): void {
+  if (!item || typeof item.word !== 'string' || !item.word.trim()) {
     return;
   }
-  almanacSlideName.value = prev && iso < prev ? 'almanac-leaf-prev' : 'almanac-leaf-next';
-  previewDate.value = iso;
+  const key = item.word.trim().toLowerCase();
+  let ipa: IpaTranscription | undefined;
+  if (typeof item.ipa === 'object' && item.ipa !== null && !Array.isArray(item.ipa)) {
+    const rawIpa = item.ipa as Record<string, unknown>;
+    const uk = typeof rawIpa.uk === 'string' && rawIpa.uk.trim() ? rawIpa.uk.trim() : undefined;
+    const us = typeof rawIpa.us === 'string' && rawIpa.us.trim() ? rawIpa.us.trim() : undefined;
+    if (uk || us) {
+      ipa = {uk, us};
+    }
+  }
+  const senses: WordSense[] = [];
+  if (Array.isArray(item.senses)) {
+    for (const s of item.senses as unknown[]) {
+      if (typeof s !== 'object' || s === null) {
+        continue;
+      }
+      const rec = s as Record<string, unknown>;
+      const pos = typeof rec.pos === 'string' ? rec.pos.trim() : '';
+      const zh = typeof rec.zh === 'string' && rec.zh.trim() ? rec.zh.trim() : undefined;
+      const en = typeof rec.en === 'string' && rec.en.trim() ? rec.en.trim() : undefined;
+      if (pos || zh || en) {
+        senses.push({pos, zh, en});
+      }
+    }
+  }
+  if (!ipa && senses.length === 0) {
+    return;
+  }
+  wordDetails.value = {
+    ...wordDetails.value,
+    [key]: {word: item.word.trim(), ipa, senses},
+  };
+}
+
+function cancelWordDetailRequest(): void {
+  wordDetailSeq += 1;
+  wordDetailAbort?.abort();
+  wordDetailAbort = null;
+}
+
+async function ensureWordDetail(word: string): Promise<void> {
+  const trimmed = word.trim();
+  if (!trimmed) {
+    return;
+  }
+  const key = trimmed.toLowerCase();
+  if (wordDetails.value[key]) {
+    return;
+  }
+  const reqSeq = ++wordDetailSeq;
+  wordDetailAbort?.abort();
+  const controller = new AbortController();
+  wordDetailAbort = controller;
+  try {
+    const resp = await fetch(`/api/v1/dictionary/${encodeURIComponent(trimmed)}.json?examples=0`, {
+      headers: JSON_HEADERS,
+      signal: controller.signal,
+    });
+    if (reqSeq !== wordDetailSeq || !resp.ok) {
+      return;
+    }
+    const env = (await resp.json().catch(() => null)) as {data?: unknown} | null;
+    if (reqSeq !== wordDetailSeq || typeof env?.data !== 'object' || env.data === null) {
+      return;
+    }
+    cacheLexicalWord(env.data as {word?: unknown; ipa?: unknown; senses?: unknown});
+  } catch {
+    // Gracefully fall back to CalendarDay's built-in zh gloss.
+  } finally {
+    if (reqSeq === wordDetailSeq) {
+      wordDetailAbort = null;
+    }
+  }
 }
 
 function onStampClick(iso: string): void {
-  onPreviewDay(iso);
+  const prev = activePreviewDate.value;
+  if (iso && iso !== prev) {
+    almanacSlideName.value = prev && iso < prev ? 'almanac-leaf-prev' : 'almanac-leaf-next';
+  }
+  selectedIso.value = iso;
+  previewDate.value = iso;
   emit('select', iso);
 }
 
-function onOpenEdition(iso: string): void {
-  emit('select', iso);
-  emit('open-edition', iso);
+function onLookupWord(word: string): void {
+  const trimmed = word.trim();
+  if (!trimmed) {
+    return;
+  }
+  emit('lookup-word', trimmed);
 }
 
 const canPrev = computed<boolean>(
@@ -537,18 +745,6 @@ const monthTitle = computed<string>(() => {
   return formatDate(`${month}-01`, {month: 'long', year: 'numeric'});
 });
 
-const summaryText = computed<string>(() => {
-  const data = monthData.value;
-  if (!data) {
-    return '';
-  }
-  const count = data.days.length;
-  if (count === 0) {
-    return t('calendar.monthEmpty');
-  }
-  return count === 1 ? t('calendar.monthCountOne') : t('calendar.monthCount', {n: count});
-});
-
 const errorText = computed<string>(() => renderUiMessage(loadError.value));
 
 const emptyNoteText = computed<string>(() => {
@@ -583,7 +779,7 @@ const cells = computed<CalendarCell[]>(() => {
       day: inMonth ? byDate.get(iso) ?? null : null,
       order: i,
       isToday: inMonth && iso === today.value,
-      isSelected: inMonth && iso === props.selectedDate,
+      isSelected: inMonth && iso === (selectedIso.value || props.selectedDate),
       isFuture: inMonth && Boolean(today.value) && iso > today.value,
       isWeekend: weekday === 0 || weekday === 6,
     });
@@ -724,8 +920,29 @@ function reveal(): void {
 defineExpose({reveal});
 
 watch(
+  () => props.seedWord,
+  (w) => {
+    if (w) {
+      cacheLexicalWord(w);
+    }
+  },
+  {immediate: true},
+);
+
+watch(
+  () => activePreviewDay.value?.word ?? '',
+  (word) => {
+    if (word) {
+      void ensureWordDetail(word);
+    }
+  },
+  {immediate: true},
+);
+
+watch(
   () => props.selectedDate,
   (iso) => {
+    selectedIso.value = iso;
     if (ISO_DATE_RE.test(iso)) {
       previewDate.value = iso;
     }
@@ -768,5 +985,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   cancelRequest();
+  cancelWordDetailRequest();
 });
 </script>

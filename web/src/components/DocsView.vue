@@ -26,44 +26,65 @@
       <nav ref="routeTrackRef" class="toc-nav api-route-track">
         <span ref="routeGliderRef" class="fx-rail-glider" aria-hidden="true" />
 
-        <button
-          id="nav-protocol"
-          :ref="(el) => setRouteBtnRef('protocol', el)"
-          type="button"
-          class="api-route-btn"
-          :class="{'is-active': activePane === 'protocol'}"
-          :aria-current="activePane === 'protocol' ? 'page' : undefined"
-          @click="selectPane('protocol')"
-        >
-          <ShieldCheck class="app-icon" :size="14" :stroke-width="1.85" aria-hidden="true" />
-          <span class="api-route-path">{{ t('docs.navProtocol') }}</span>
-        </button>
+        <template v-if="filteredGuideItems.length > 0">
+          <div class="api-guide-heading">
+            <span class="api-cat-title">{{ t('docs.navGuideGroup') }}</span>
+            <span class="api-cat-count tabular-nums">{{ filteredGuideItems.length }}</span>
+          </div>
 
-        <p class="toc-heading">{{ t('docs.navEndpointsGroup') }}</p>
+          <button
+            v-for="guide in filteredGuideItems"
+            :id="`nav-${guide.id}`"
+            :key="guide.id"
+            :ref="(el) => setRouteBtnRef(guide.id, el)"
+            type="button"
+            class="api-route-btn"
+            :class="{'is-active': activePane === guide.id}"
+            :data-guide-id="guide.id"
+            :aria-current="activePane === guide.id ? 'page' : undefined"
+            @click="selectPane(guide.id)"
+          >
+            <component
+              :is="guide.icon"
+              class="app-icon"
+              :size="14"
+              :stroke-width="1.85"
+              aria-hidden="true"
+            />
+            <span class="api-route-label">{{ t(guide.labelKey) }}</span>
+          </button>
+        </template>
 
-        <button
-          v-for="ep in filteredEndpoints"
-          :id="`nav-${ep.id}`"
-          :key="ep.id"
-          :ref="(el) => setRouteBtnRef(ep.id, el)"
-          type="button"
-          class="api-route-btn"
-          :class="{'is-active': activePane === ep.id}"
-          :data-route-id="ep.id"
-          :aria-current="activePane === ep.id ? 'page' : undefined"
-          @click="selectPane(ep.id)"
-        >
-          <span class="api-route-method">GET</span>
-          <span class="api-route-path">{{ shortRoutePath(ep.path) }}</span>
-        </button>
+        <template v-for="group in filteredEndpointGroups" :key="group.id">
+          <div class="api-cat-heading" :data-category="group.id">
+            <span class="api-cat-title">{{ t(group.labelKey) }}</span>
+            <span class="api-cat-count tabular-nums">{{ group.endpoints.length }}</span>
+          </div>
 
-        <p v-if="filteredEndpoints.length === 0" class="endpoint-note">
+          <button
+            v-for="ep in group.endpoints"
+            :id="`nav-${ep.id}`"
+            :key="ep.id"
+            :ref="(el) => setRouteBtnRef(ep.id, el)"
+            type="button"
+            class="api-route-btn"
+            :class="{'is-active': activePane === ep.id}"
+            :data-route-id="ep.id"
+            :data-route-category="ep.category"
+            :aria-current="activePane === ep.id ? 'page' : undefined"
+            @click="selectPane(ep.id)"
+          >
+            <span class="api-route-method">GET</span>
+            <span class="api-route-path">{{ shortRoutePath(ep.path) }}</span>
+          </button>
+        </template>
+
+        <p v-if="filteredEndpoints.length === 0 && filteredGuideItems.length === 0" class="endpoint-note api-filter-empty">
           {{ t('docs.filterEmpty') }}
         </p>
       </nav>
 
       <div class="api-sidebar-foot">
-        <span class="endpoint-toggle-hint">{{ t('docs.pill.noAuth') }} · {{ t('docs.pill.cors') }}</span>
         <a
           class="toc-spec-link"
           href="/openapi.yaml"
@@ -71,22 +92,32 @@
           rel="noopener noreferrer"
           :title="t('docs.openapiLink')"
         >
-          <AppIcon name="file-code" :size="13" />
-          <span>OpenAPI 3.1</span>
-          <ExternalLink class="app-icon" :size="11" :stroke-width="1.85" aria-hidden="true" />
+          <span class="toc-spec-link-label">
+            <AppIcon name="file-code" :size="13" />
+            <span>OpenAPI 3.1</span>
+          </span>
+          <span class="toc-spec-link-meta">
+            <span class="toc-spec-ext">YAML</span>
+            <ExternalLink class="app-icon" :size="11" :stroke-width="1.85" aria-hidden="true" />
+          </span>
         </a>
       </div>
     </aside>
 
     <!-- Right Pane: Single-Focus Developer Workbench with 155ms Optical Cross-Fade -->
     <div class="docs-main api-pane">
-      <Transition name="api-optical-fade" mode="out-in">
+      <Transition
+        name="api-optical-fade"
+        mode="out-in"
+        @after-leave="onPaneAfterLeave"
+        @enter="onPaneEnter"
+      >
         <!-- Mode A: Focused Endpoint Studio -->
         <article
           v-if="activeEndpoint"
           :id="activeEndpoint.id"
           :key="activeEndpoint.id"
-          class="api-pane"
+          class="api-pane api-pane-endpoint"
         >
           <!-- Command Bar: Method + Highlighted Path + RPS Quota Pill + Copyable URL -->
           <header class="api-cmd-card">
@@ -101,6 +132,7 @@
                 <p class="endpoint-summary">{{ t(activeEndpoint.summaryKey) }}</p>
               </div>
               <div class="endpoint-head-meta">
+                <span class="api-cat-badge">{{ getCategoryLabel(activeEndpoint.category) }}</span>
                 <span class="api-quota-pill tabular-nums">
                   <AppIcon name="clock" :size="12" />
                   <span>{{ endpointQuotaText(activeEndpoint) }}</span>
@@ -131,8 +163,9 @@
 
           <!-- Untruncated Parameter Schema Cards -->
           <section class="api-cmd-card" :aria-label="t('docs.ref.colParam')">
-            <div class="doc-section-head">
-              <span class="filter-field-label">{{ t('docs.ref.colParam') }} · {{ t('docs.ref.whitelistNote') }}</span>
+            <div class="doc-section-head param-card-head">
+              <span class="filter-field-label">{{ t('docs.ref.colParam') }}</span>
+              <span class="param-whitelist-hint">{{ t('docs.ref.whitelistNote') }}</span>
             </div>
 
             <div class="api-param-list">
@@ -316,23 +349,17 @@
           </section>
         </article>
 
-        <!-- Mode B: Protocol, Quickstart, Rate Limiting & RFC 9457 Error Reference -->
-        <div v-else key="protocol" class="api-pane">
+        <!-- Mode B1: Quickstart & Categorized API Directory -->
+        <div
+          v-else-if="activePane === 'quickstart'"
+          id="quickstart"
+          key="quickstart"
+          class="api-pane api-pane-guide"
+        >
           <section id="overview" class="api-cmd-card" aria-labelledby="doc-overview-title">
             <div class="doc-section-head">
-              <div>
-                <h2 id="doc-overview-title" class="doc-section-title">{{ t('docs.overview.title') }}</h2>
-                <p class="doc-lead">{{ t('docs.overview.lead') }}</p>
-              </div>
+              <h2 id="doc-overview-title" class="doc-section-title">{{ t('docs.overview.title') }}</h2>
               <div class="doc-pills">
-                <span class="doc-pill">
-                  <ShieldCheck class="app-icon" :size="12" :stroke-width="1.85" aria-hidden="true" />
-                  <span>{{ t('docs.pill.noAuth') }}</span>
-                </span>
-                <span class="doc-pill">
-                  <AppIcon name="compass" :size="12" />
-                  <span>{{ t('docs.pill.cors') }}</span>
-                </span>
                 <a
                   class="doc-pill doc-pill-link"
                   href="/openapi.yaml"
@@ -411,13 +438,54 @@
             </div>
           </section>
 
-          <!-- Rate Limiting -->
-          <section id="limits" class="api-cmd-card" aria-labelledby="doc-limits-title">
+          <section id="catalog" class="api-cmd-card guide-fill-card" aria-labelledby="doc-catalog-title">
             <div class="doc-section-head">
-              <div>
-                <h2 id="doc-limits-title" class="doc-section-title">{{ t('docs.limits.title') }}</h2>
-                <p class="doc-lead">{{ t('docs.limits.lead') }}</p>
+              <h2 id="doc-catalog-title" class="doc-section-title">{{ t('docs.catalog.title') }}</h2>
+            </div>
+
+            <div class="api-catalog-grid">
+              <div
+                v-for="group in allEndpointGroups"
+                :key="group.id"
+                class="api-catalog-card"
+                :data-catalog-group="group.id"
+              >
+                <div class="api-catalog-card-head">
+                  <span class="api-catalog-card-title">{{ t(group.labelKey) }}</span>
+                  <span class="api-cat-count tabular-nums">{{ group.endpoints.length }}</span>
+                </div>
+                <div class="api-catalog-list">
+                  <button
+                    v-for="ep in group.endpoints"
+                    :key="ep.id"
+                    type="button"
+                    class="api-catalog-item"
+                    :data-catalog-route="ep.id"
+                    @click="selectPane(ep.id)"
+                  >
+                    <span class="api-catalog-item-route">
+                      <span class="api-route-method">GET</span>
+                      <code class="api-catalog-path">{{ shortRoutePath(ep.path) }}</code>
+                    </span>
+                    <span class="api-catalog-desc">{{ t(ep.summaryKey) }}</span>
+                  </button>
+                </div>
               </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Mode B2: Rate Limiting -->
+        <section
+          v-else-if="activePane === 'limits'"
+          id="limits"
+          key="limits"
+          class="api-pane api-pane-guide"
+          aria-labelledby="doc-limits-title"
+        >
+          <div class="api-cmd-card">
+            <div class="doc-section-head">
+              <h2 id="doc-limits-title" class="doc-section-title">{{ t('docs.limits.title') }}</h2>
             </div>
 
             <dl class="limit-metrics limit-metrics-four">
@@ -439,47 +507,40 @@
               </div>
             </dl>
             <p class="limit-card-desc">{{ t('docs.limits.desc') }}</p>
+          </div>
 
-            <div class="api-ide-card">
-              <div class="api-ide-head">
-                <span class="code-card-label">HTTP/1.1 429 Too Many Requests</span>
-                <CopyMorphButton
-                  class="btn-code-copy"
-                  :status="copyStatus('429')"
-                  :aria-label="copyAriaLabel('429', 'code')"
-                  :idle-text="t('docs.copy')"
-                  :copied-text="t('docs.copied')"
-                  :failed-text="t('docs.copyFailed')"
-                  @copy="copyText('429', RATE_LIMIT_429_SAMPLE)"
-                />
-              </div>
-              <CodeBlock :code="RATE_LIMIT_429_SAMPLE" language="http" viewer-class="code-viewer-card" />
+          <div class="api-ide-card guide-code-card">
+            <div class="api-ide-head">
+              <span class="code-card-label">HTTP/1.1 429 Too Many Requests</span>
+              <CopyMorphButton
+                class="btn-code-copy"
+                :status="copyStatus('429')"
+                :aria-label="copyAriaLabel('429', 'code')"
+                :idle-text="t('docs.copy')"
+                :copied-text="t('docs.copied')"
+                :failed-text="t('docs.copyFailed')"
+                @copy="copyText('429', RATE_LIMIT_429_SAMPLE)"
+              />
             </div>
-          </section>
+            <CodeBlock
+              :code="RATE_LIMIT_429_SAMPLE"
+              language="http"
+              viewer-class="code-viewer-card guide-code-viewer"
+            />
+          </div>
+        </section>
 
-          <!-- Errors & Status Codes -->
-          <section id="errors" class="api-cmd-card" aria-labelledby="doc-errors-title">
+        <!-- Mode B3: Error Status Codes -->
+        <section
+          v-else
+          id="errors"
+          key="errors"
+          class="api-pane api-pane-guide"
+          aria-labelledby="doc-errors-title"
+        >
+          <div class="api-cmd-card">
             <div class="doc-section-head">
-              <div>
-                <h2 id="doc-errors-title" class="doc-section-title">{{ t('docs.errors.title') }}</h2>
-                <p class="doc-lead">{{ t('docs.errors.lead') }}</p>
-              </div>
-            </div>
-
-            <div class="api-ide-card">
-              <div class="api-ide-head">
-                <span class="code-card-label">{{ t('docs.errors.sampleLabel') }}</span>
-                <CopyMorphButton
-                  class="btn-code-copy"
-                  :status="copyStatus('err400')"
-                  :aria-label="copyAriaLabel('err400', 'code')"
-                  :idle-text="t('docs.copy')"
-                  :copied-text="t('docs.copied')"
-                  :failed-text="t('docs.copyFailed')"
-                  @copy="copyText('err400', PROBLEM_DETAILS_SAMPLE)"
-                />
-              </div>
-              <CodeBlock :code="PROBLEM_DETAILS_SAMPLE" language="json" viewer-class="code-viewer-card" />
+              <h2 id="doc-errors-title" class="doc-section-title">{{ t('docs.errors.title') }}</h2>
             </div>
 
             <div class="table-wrap">
@@ -506,8 +567,28 @@
                 </tbody>
               </table>
             </div>
-          </section>
-        </div>
+          </div>
+
+          <div class="api-ide-card guide-code-card">
+            <div class="api-ide-head">
+              <span class="code-card-label">{{ t('docs.errors.sampleLabel') }}</span>
+              <CopyMorphButton
+                class="btn-code-copy"
+                :status="copyStatus('err400')"
+                :aria-label="copyAriaLabel('err400', 'code')"
+                :idle-text="t('docs.copy')"
+                :copied-text="t('docs.copied')"
+                :failed-text="t('docs.copyFailed')"
+                @copy="copyText('err400', PROBLEM_DETAILS_SAMPLE)"
+              />
+            </div>
+            <CodeBlock
+              :code="PROBLEM_DETAILS_SAMPLE"
+              language="json"
+              viewer-class="code-viewer-card guide-code-viewer"
+            />
+          </div>
+        </section>
       </Transition>
     </div>
   </div>
@@ -515,10 +596,12 @@
 
 <script setup lang="ts">
 import {
+  AlertCircle,
   Braces,
   ExternalLink,
+  Gauge,
   Send,
-  ShieldCheck,
+  Terminal,
 } from '@lucide/vue';
 import {
   computed,
@@ -528,6 +611,7 @@ import {
   reactive,
   ref,
   watch,
+  type Component,
   type ComponentPublicInstance,
 } from 'vue';
 import {useI18n, type MessageKey} from '../composables/i18n';
@@ -566,8 +650,66 @@ type QuickLang = (typeof CODE_LANG_TABS)[number]['id'];
 const SAMPLE_TABS = ['request', 'response'] as const;
 type SampleTab = (typeof SAMPLE_TABS)[number];
 
+type GuidePaneId = 'quickstart' | 'limits' | 'errors';
+
+interface GuideNavSpec {
+  id: GuidePaneId;
+  labelKey: MessageKey;
+  icon: Component;
+  keywords: readonly string[];
+}
+
+const GUIDE_ITEMS: readonly GuideNavSpec[] = [
+  {
+    id: 'quickstart',
+    labelKey: 'docs.navQuickstart',
+    icon: Terminal,
+    keywords: ['quickstart', 'overview', 'base url', 'curl', 'fetch', 'python', 'go', '快速上手', '概览'],
+  },
+  {
+    id: 'limits',
+    labelKey: 'docs.navLimits',
+    icon: Gauge,
+    keywords: ['rate', 'limit', '429', 'retry-after', 'quota', '限流', '限速', '频率'],
+  },
+  {
+    id: 'errors',
+    labelKey: 'docs.navErrors',
+    icon: AlertCircle,
+    keywords: ['error', 'status', '400', '404', '405', '406', '409', '500', '503', '错误', '状态码', '报错'],
+  },
+];
+
+const GUIDE_PANE_IDS = new Set<string>(GUIDE_ITEMS.map((g) => g.id));
+
+type EndpointCategoryId = 'daily' | 'practice' | 'dictionary' | 'system';
+
+interface EndpointCategorySpec {
+  id: EndpointCategoryId;
+  labelKey: MessageKey;
+}
+
+interface EndpointCategoryGroup extends EndpointCategorySpec {
+  endpoints: readonly EndpointSpec[];
+}
+
+const ENDPOINT_CATEGORIES: readonly EndpointCategorySpec[] = [
+  {id: 'daily', labelKey: 'docs.cat.daily'},
+  {id: 'practice', labelKey: 'docs.cat.practice'},
+  {id: 'dictionary', labelKey: 'docs.cat.dictionary'},
+  {id: 'system', labelKey: 'docs.cat.system'},
+];
+
+const CATEGORY_LABEL_MAP: Readonly<Record<EndpointCategoryId, MessageKey>> = {
+  daily: 'docs.cat.daily',
+  practice: 'docs.cat.practice',
+  dictionary: 'docs.cat.dictionary',
+  system: 'docs.cat.system',
+};
+
 interface EndpointSpec {
   id: string;
+  category: EndpointCategoryId;
   path: string;
   sampleUrlPath: string;
   summaryKey: MessageKey;
@@ -626,6 +768,7 @@ const SHARED_SELECT_PARAM: ParamSpec = {
 const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   {
     id: 'ep-daily',
+    category: 'daily',
     path: '/api/v1/daily',
     sampleUrlPath: '/api/v1/daily',
     summaryKey: 'docs.ep.daily',
@@ -683,6 +826,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-history',
+    category: 'daily',
     path: '/api/v1/daily/history',
     sampleUrlPath: '/api/v1/daily/history?days=7',
     summaryKey: 'docs.ep.history',
@@ -720,6 +864,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-calendar',
+    category: 'daily',
     path: '/api/v1/daily/calendar',
     sampleUrlPath: '/api/v1/daily/calendar?month=2026-12',
     summaryKey: 'docs.ep.calendar',
@@ -746,6 +891,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-words-random',
+    category: 'practice',
     path: '/api/v1/words/random',
     sampleUrlPath: '/api/v1/words/random?count=1&cefr=C1,C2&pos=n,adj&tag=ielts&seed=study-01',
     summaryKey: 'docs.ep.randomWords',
@@ -790,6 +936,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-quiz',
+    category: 'practice',
     path: '/api/v1/quiz',
     sampleUrlPath: '/api/v1/quiz?seed=0123456789abcdef0123456789abcdef&diff=3&tag=cet4,cet6&count=3',
     summaryKey: 'docs.ep.quiz',
@@ -937,6 +1084,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-quotes-random',
+    category: 'practice',
     path: '/api/v1/quotes/random',
     sampleUrlPath: '/api/v1/quotes/random?count=1&category=quote',
     summaryKey: 'docs.ep.randomQuotes',
@@ -973,6 +1121,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-dictionary-search',
+    category: 'dictionary',
     path: '/api/v1/dictionary',
     sampleUrlPath: '/api/v1/dictionary?q=ser&limit=5',
     summaryKey: 'docs.ep.dictionarySearch',
@@ -1009,6 +1158,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-dictionary',
+    category: 'dictionary',
     path: '/api/v1/dictionary/{word}',
     sampleUrlPath: '/api/v1/dictionary/serendipity',
     summaryKey: 'docs.ep.dictionary',
@@ -1044,6 +1194,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-meta',
+    category: 'system',
     path: '/api/v1/meta',
     sampleUrlPath: '/api/v1/meta',
     summaryKey: 'docs.ep.meta',
@@ -1057,7 +1208,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     responseJson: `{
   "data": {
     "service": "open-daily-english",
-    "version": "v0.2.3",
+    "version": "v0.2.4",
     "dataset_version": 1,
     "word_count": 3240,
     "example_count": 6480,
@@ -1089,6 +1240,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   {
     id: 'ep-stats',
+    category: 'system',
     path: '/api/v1/stats',
     sampleUrlPath: '/api/v1/stats?range=7d',
     summaryKey: 'docs.ep.stats',
@@ -1242,7 +1394,7 @@ const PROBLEM_503_SAMPLE = `{
 }`;
 
 const apiOrigin = computed<string>(() =>
-  typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null'
+  typeof window !== 'undefined' && /^https?:\/\//.test(window.location.origin)
     ? window.location.origin
     : 'http://localhost:10620',
 );
@@ -1269,6 +1421,30 @@ const ideLangBtnMap = new Map<QuickLang, HTMLButtonElement>();
 const quickTabButtons = new Map<QuickLang, HTMLButtonElement>();
 const sampleTabButtons = new Map<string, HTMLButtonElement>();
 let copyTimer: number | null = null;
+let routeResizeObserver: ResizeObserver | null = null;
+
+function getCategoryLabel(category: EndpointCategoryId): string {
+  return t(CATEGORY_LABEL_MAP[category]);
+}
+
+function groupEndpointsByCategory(endpoints: readonly EndpointSpec[]): EndpointCategoryGroup[] {
+  const groups: EndpointCategoryGroup[] = [];
+  for (const cat of ENDPOINT_CATEGORIES) {
+    const matched = endpoints.filter((ep) => ep.category === cat.id);
+    if (matched.length > 0) {
+      groups.push({
+        id: cat.id,
+        labelKey: cat.labelKey,
+        endpoints: matched,
+      });
+    }
+  }
+  return groups;
+}
+
+const allEndpointGroups = computed<readonly EndpointCategoryGroup[]>(() =>
+  groupEndpointsByCategory(ENDPOINT_SPECS),
+);
 
 const filteredEndpoints = computed<readonly EndpointSpec[]>(() => {
   const q = routeFilterQuery.value.trim().toLowerCase();
@@ -1276,15 +1452,35 @@ const filteredEndpoints = computed<readonly EndpointSpec[]>(() => {
     return ENDPOINT_SPECS;
   }
   return ENDPOINT_SPECS.filter((ep) => {
-    if (ep.path.toLowerCase().includes(q) || t(ep.summaryKey).toLowerCase().includes(q)) {
+    if (
+      ep.path.toLowerCase().includes(q) ||
+      t(ep.summaryKey).toLowerCase().includes(q) ||
+      getCategoryLabel(ep.category).toLowerCase().includes(q)
+    ) {
       return true;
     }
     return [...ep.params, ...ep.commonParams].some((p) => p.name.toLowerCase().includes(q));
   });
 });
 
+const filteredGuideItems = computed<readonly GuideNavSpec[]>(() => {
+  const q = routeFilterQuery.value.trim().toLowerCase();
+  if (!q) {
+    return GUIDE_ITEMS;
+  }
+  return GUIDE_ITEMS.filter(
+    (g) =>
+      t(g.labelKey).toLowerCase().includes(q) ||
+      g.keywords.some((kw) => kw.includes(q)),
+  );
+});
+
+const filteredEndpointGroups = computed<readonly EndpointCategoryGroup[]>(() =>
+  groupEndpointsByCategory(filteredEndpoints.value),
+);
+
 const activeEndpoint = computed<EndpointSpec | null>(() => {
-  if (activePane.value === 'protocol') {
+  if (GUIDE_PANE_IDS.has(activePane.value)) {
     return null;
   }
   return ENDPOINT_SPECS.find((ep) => ep.id === activePane.value) ?? null;
@@ -1329,20 +1525,57 @@ function syncIdeLangGlider(animate = true): void {
 }
 
 function syncQuickGlider(animate = true): void {
-  if (activePane.value !== 'protocol') {
+  if (activePane.value !== 'quickstart') {
     return;
   }
   const activeBtn = quickTabButtons.get(quickLang.value) ?? null;
   syncGliderTrack(quickTrackRef.value, quickGliderRef.value, activeBtn, 'x', {animate});
 }
 
+function resetWindowScrollIfNeeded(): void {
+  if (
+    typeof window !== 'undefined' &&
+    window.scrollY > 0 &&
+    typeof window.scrollTo === 'function'
+  ) {
+    window.scrollTo({top: 0, behavior: 'instant'});
+  }
+}
+
+function onPaneAfterLeave(): void {
+  resetWindowScrollIfNeeded();
+}
+
+function onPaneEnter(): void {
+  void nextTick(() => {
+    syncIdeLangGlider(false);
+    syncQuickGlider(false);
+  });
+}
+
+function scrollActiveRoutePillIntoTrack(): void {
+  const track = routeTrackRef.value;
+  if (!track || track.scrollWidth <= track.clientWidth + 2) {
+    return;
+  }
+  const activeBtn = track.querySelector<HTMLElement>('.api-route-btn.is-active');
+  if (!activeBtn) {
+    return;
+  }
+  const targetLeft =
+    activeBtn.offsetLeft - Math.max(0, (track.clientWidth - activeBtn.offsetWidth) / 2);
+  track.scrollTo({left: Math.max(0, targetLeft), behavior: 'smooth'});
+}
+
 function selectPane(paneId: string): void {
   if (activePane.value === paneId) {
     return;
   }
+  resetWindowScrollIfNeeded();
   activePane.value = paneId;
   void nextTick(() => {
     syncRouteRailGlider(true);
+    scrollActiveRoutePillIntoTrack();
     syncIdeLangGlider(false);
     syncQuickGlider(false);
   });
@@ -1653,10 +1886,25 @@ onMounted(() => {
   void nextTick(() => {
     syncRouteRailGlider(false);
     syncIdeLangGlider(false);
+    if (typeof ResizeObserver === 'function' && routeTrackRef.value) {
+      let lastHeight = Math.round(routeTrackRef.value.getBoundingClientRect().height);
+      routeResizeObserver = new ResizeObserver((entries) => {
+        const nextHeight = Math.round(
+          entries[0]?.contentRect.height ?? routeTrackRef.value?.getBoundingClientRect().height ?? 0,
+        );
+        if (nextHeight !== lastHeight) {
+          lastHeight = nextHeight;
+          syncRouteRailGlider(false);
+        }
+      });
+      routeResizeObserver.observe(routeTrackRef.value);
+    }
   });
 });
 
 onUnmounted(() => {
+  routeResizeObserver?.disconnect();
+  routeResizeObserver = null;
   if (copyTimer !== null) {
     window.clearTimeout(copyTimer);
   }
