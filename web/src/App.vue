@@ -133,7 +133,7 @@
           key="today"
           :today="today"
           :dataset-version="serviceMeta?.dataset_version ?? null"
-          @start-quiz="setView('quiz')"
+          @start-quiz="startQuizFromWordCard"
           @return-to-today="onReturnToToday"
         />
 
@@ -145,7 +145,7 @@
           :explore="explore"
           :available-tags="availableTags"
           :dataset-version="serviceMeta?.dataset_version ?? null"
-          @start-quiz="setView('quiz')"
+          @start-quiz="startQuizFromWordCard"
         />
 
         <!-- View 3: Vocabulary Quiz -->
@@ -255,6 +255,7 @@ import AsyncViewError from './components/AsyncViewError.vue';
 import DocsSkeleton from './components/DocsSkeleton.vue';
 import EditionCalendar from './components/EditionCalendar.vue';
 import ExploreView from './components/ExploreView.vue';
+import {closeAllHelpTips} from './components/HelpTip.vue';
 import QuizSkeleton from './components/QuizSkeleton.vue';
 import StatsSkeleton from './components/stats/StatsSkeleton.vue';
 import TodayView from './components/TodayView.vue';
@@ -743,6 +744,7 @@ function toggleCalendarModal(source: 'trigger' | 'shortcut' = 'trigger'): void {
       calendarReturnFocus =
         activeEl && activeEl !== document.body ? activeEl : calendarTriggerRef.value;
     }
+    closeAllHelpTips();
     today.ensureLoaded();
     calendarModalOpen.value = true;
     void nextTick(() => calendarModalRef.value?.reveal());
@@ -939,6 +941,11 @@ function handlePopState(): void {
   setView(route.view, {historyMode: 'none'});
 }
 
+function startQuizFromWordCard(): void {
+  quizTab.value = DEFAULT_QUIZ_TAB;
+  setView('quiz');
+}
+
 function onQuizTabChange(nextTab: QuizTab): void {
   quizTab.value = nextTab;
   syncQuizTabQueryParam(nextTab);
@@ -1012,9 +1019,38 @@ async function loadServiceMeta(): Promise<void> {
   }
 }
 
+const ARROW_KEY_WIDGET_SELECTOR = [
+  '[role="tab"]',
+  '[role="tablist"]',
+  '[role="slider"]',
+  '[role="spinbutton"]',
+  '[role="radio"]',
+  '[role="radiogroup"]',
+  '[role="listbox"]',
+  '[role="option"]',
+  '[role="combobox"]',
+  '[role="menu"]',
+  '[role="menubar"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="tree"]',
+  '[role="treeitem"]',
+  '[role="grid"]',
+  '[role="treegrid"]',
+  '[role="toolbar"]',
+].join(', ');
+
+function isComposingKeyEvent(event: KeyboardEvent): boolean {
+  return event.isComposing || event.key === 'Process' || event.keyCode === 229;
+}
+
 function handleGlobalKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || isComposingKeyEvent(event)) {
+    return;
+  }
   if (calendarModalOpen.value) {
-    if (event.key === 'Escape' && !event.isComposing) {
+    if (event.key === 'Escape' && !event.repeat) {
       event.preventDefault();
       closeCalendarModal('restore');
       return;
@@ -1024,16 +1060,23 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
       return;
     }
   }
-  if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) {
+  if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
     return;
   }
-  const target = event.target as HTMLElement | null;
-  const tagName = target?.tagName;
+  const targetEl =
+    event.target instanceof Element
+      ? event.target
+      : typeof document !== 'undefined' && document.activeElement instanceof Element
+        ? document.activeElement
+        : null;
+  const targetHtml = targetEl instanceof HTMLElement ? targetEl : null;
+  const tagName = targetEl?.tagName;
   const isTyping =
     tagName === 'INPUT' ||
     tagName === 'TEXTAREA' ||
     tagName === 'SELECT' ||
-    target?.isContentEditable;
+    Boolean(targetHtml?.isContentEditable) ||
+    Boolean(targetEl?.closest('[contenteditable]:not([contenteditable="false"])'));
   if (isTyping) {
     return;
   }
@@ -1053,7 +1096,12 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
     focusQuickSearch();
     return;
   }
-  if (activeView.value === 'explore') {
+  const arrowWidget = targetEl?.closest(ARROW_KEY_WIDGET_SELECTOR);
+  if (
+    activeView.value === 'explore' &&
+    !event.shiftKey &&
+    (!arrowWidget || arrowWidget.closest('[data-pointer-focus]'))
+  ) {
     if (event.key === 'ArrowRight' && explore.canGoNextRandom.value) {
       event.preventDefault();
       void explore.showNextRandomWord();

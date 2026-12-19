@@ -9,6 +9,11 @@
         class="seg-track explore-mode-seg"
         role="tablist"
         :aria-label="t('explore.modeAria')"
+        :data-pointer-focus="modeTabPointerFocused ? '' : undefined"
+        @pointerdown="onModeTabsPointerDown"
+        @mousedown="onModeTabsPointerDown"
+        @focusin="onModeTabsFocusIn"
+        @focusout="onModeTabsFocusOut"
       >
         <span ref="modeGliderRef" class="fx-glider" aria-hidden="true" />
         <button
@@ -18,7 +23,9 @@
           class="seg-btn"
           :class="{'is-active': exploreMode === 'lookup'}"
           :aria-selected="exploreMode === 'lookup'"
-          @click="setExploreMode('lookup')"
+          :tabindex="exploreMode === 'lookup' ? 0 : -1"
+          @click="onModeTabClick('lookup', $event)"
+          @keydown="onModeTabKeydown"
         >
           <AppIcon name="search" :size="13" />
           <span>{{ t('explore.modeLookup') }}</span>
@@ -30,7 +37,9 @@
           class="seg-btn"
           :class="{'is-active': exploreMode === 'flashcard'}"
           :aria-selected="exploreMode === 'flashcard'"
-          @click="setExploreMode('flashcard')"
+          :tabindex="exploreMode === 'flashcard' ? 0 : -1"
+          @click="onModeTabClick('flashcard', $event)"
+          @keydown="onModeTabKeydown"
         >
           <AppIcon name="layers" :size="13" />
           <span>{{ t('explore.modeFlashcard') }}</span>
@@ -39,8 +48,8 @@
     </div>
 
     <div v-show="exploreMode === 'lookup'" class="explorer-toolbar">
-      <form class="search-form" @submit.prevent="explore.lookupExactWord">
-        <div ref="searchBoxRef" class="search-field">
+      <form class="search-form" @submit.prevent="onSearchSubmit">
+        <div ref="searchBoxRef" class="search-field" @focusout="onSearchFocusOut">
           <AppIcon name="search" :size="16" class="search-leading-icon" />
           <input
             ref="lookupInputRef"
@@ -50,13 +59,15 @@
             autocomplete="off"
             role="combobox"
             :aria-expanded="explore.suggestionsListVisible.value"
-            aria-controls="explore-search-suggestions"
+            :aria-controls="explore.suggestionsListVisible.value ? 'explore-search-suggestions' : undefined"
             aria-autocomplete="list"
             :aria-activedescendant="activeSuggestionId"
             :placeholder="t('explore.searchPlaceholder')"
             :aria-label="t('explore.searchAria')"
             @input="explore.onLookupInput"
             @focus="explore.onLookupFocus"
+            @compositionstart="isLookupComposing = true"
+            @compositionend="isLookupComposing = false"
             @keydown="onLookupKeydown"
           >
           <kbd v-if="!lookupQuery" class="search-kbd" aria-hidden="true">/</kbd>
@@ -65,18 +76,19 @@
             type="button"
             class="search-clear-btn"
             :aria-label="t('explore.clearSearchAria')"
-            @click="explore.clearLookup"
+            @click="onClearLookup"
           >
             <AppIcon name="x" :size="14" />
           </button>
 
           <Transition name="popover-fade">
             <div
-              v-if="explore.suggestionsOpen.value && (explore.searchSuggestions.value.length > 0 || explore.isSearchingSuggestions.value)"
+              v-if="explore.suggestionsPopoverVisible.value"
+              ref="suggestionsRef"
               class="search-suggestions"
             >
               <div
-                v-if="explore.isSearchingSuggestions.value && explore.searchSuggestions.value.length === 0"
+                v-if="explore.isSearchingSuggestions.value && !explore.suggestionsListVisible.value"
                 class="search-suggestion-status"
                 role="status"
               >
@@ -128,11 +140,12 @@
       </form>
 
       <button
+        ref="filterToggleBtnRef"
         type="button"
         class="btn btn-secondary filter-toggle-btn"
         :class="{'is-active': explore.filterDrawerOpen.value || explore.activeFilterCount.value > 0}"
         :aria-expanded="explore.filterDrawerOpen.value"
-        aria-controls="explore-filter-drawer"
+        :aria-controls="exploreMode === 'lookup' && explore.filterDrawerOpen.value ? 'explore-filter-drawer' : undefined"
         @click="explore.toggleFilterDrawer"
       >
         <AppIcon name="sliders" :size="15" />
@@ -145,6 +158,7 @@
 
     <div class="cefr-rail explore-cefr-rail" role="group" :aria-label="t('explore.cefrAria')">
       <button
+        ref="cefrAllBtnRef"
         type="button"
         class="cefr-pill"
         :class="{'is-active': explore.filters.cefr === ''}"
@@ -170,7 +184,7 @@
 
     <Transition name="drawer-slide">
       <div
-        v-if="explore.filterDrawerOpen.value"
+        v-if="exploreMode === 'lookup' && explore.filterDrawerOpen.value"
         id="explore-filter-drawer"
         class="filter-drawer"
         role="region"
@@ -181,6 +195,7 @@
             <span class="filter-field-label">{{ t('explore.cefrLabel') }}</span>
             <select
               id="filter-cefr"
+              ref="filterCefrRef"
               v-model="cefrFilter"
               class="control-select"
               @change="explore.applyRandomFilters"
@@ -250,7 +265,7 @@
             ref="resetFilterBtnRef"
             type="button"
             class="btn-link filter-reset-btn"
-            @click="onResetAllFilters"
+            @click="onResetAllFilters('drawer', $event)"
           >
             <AppIcon name="rotate-ccw" :size="13" />
             <span>{{ t('explore.resetFilters') }}</span>
@@ -259,14 +274,18 @@
       </div>
     </Transition>
 
-    <div v-if="explore.activeFilterChips.value.length > 0" class="active-filters-bar">
+    <div
+      v-if="explore.activeFilterChips.value.length > 0"
+      ref="activeFiltersBarRef"
+      class="active-filters-bar"
+    >
       <button
-        v-for="chip in explore.activeFilterChips.value"
+        v-for="(chip, idx) in explore.activeFilterChips.value"
         :key="chip.key"
         type="button"
         class="filter-chip"
         :aria-label="t('explore.removeFilterAria', {label: filterChipLabel(chip)})"
-        @click="explore.removeFilter(chip.key)"
+        @click="onRemoveFilterChip(chip.key, idx, $event)"
       >
         <span>{{ filterChipLabel(chip) }}</span>
         <AppIcon name="x" :size="12" />
@@ -279,7 +298,7 @@
       role="status"
     >
       <span>{{ explore.lookupNotFoundText.value }}</span>
-      <button type="button" class="btn-link" @click="explore.clearLookup">
+      <button type="button" class="btn-link" @click="onClearLookup">
         {{ t('explore.clearLookupBtn') }}
       </button>
     </div>
@@ -310,8 +329,7 @@
                   class="flashcard-3d-body"
                   :class="{'is-flipped': isFlashcardFlipped}"
                   :aria-label="explore.displayedRandomWord.value.word"
-                  @click="onFlashcardClick"
-                  @keydown="onFlashcardKeydown"
+                  @click="toggleFlashcardFlip"
                 >
                   <!-- Front Face: Headword + CEFR + Acoustic IPA -->
                   <div
@@ -467,7 +485,7 @@
               v-if="explore.activeFilterCount.value > 0"
               type="button"
               class="btn btn-primary"
-              @click="onResetAllFilters"
+              @click="onResetAllFilters('empty', $event)"
             >
               {{ t('explore.resetFilters') }}
             </button>
@@ -476,6 +494,7 @@
 
         <div class="explore-action-bar deck-bar">
           <button
+            ref="prevDeckBtnRef"
             type="button"
             class="btn btn-secondary deck-btn"
             :disabled="!explore.canGoBackRandom.value"
@@ -527,6 +546,30 @@
               </button>
             </template>
           </QuoteBox>
+          <div
+            v-else-if="explore.quoteLoadFailed.value"
+            key="quote-retry"
+            class="editorial-quote bookplate quote-empty-card"
+            role="status"
+          >
+            <div class="bookplate-frame">
+              <p class="quote-empty-text">{{ t('explore.quoteLoadFailed') }}</p>
+              <button
+                ref="quoteRetryBtnRef"
+                type="button"
+                class="btn btn-ghost btn-sm quote-refresh-btn"
+                :disabled="explore.isLoadingQuote.value"
+                @click="onRetryQuote"
+              >
+                <AppIcon
+                  name="refresh"
+                  :size="14"
+                  :class="{'icon-spin': explore.isLoadingQuote.value}"
+                />
+                <span>{{ t('today.retry') }}</span>
+              </button>
+            </div>
+          </div>
         </Transition>
       </aside>
     </div>
@@ -536,7 +579,7 @@
 <script setup lang="ts">
 import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
 import {examTagCodeSuffix, examTagLabel} from '../composables/exam_tags';
-import {CEFR_LEVELS, type ExploreDeckController} from '../composables/explore_deck';
+import {CEFR_LEVELS, type ExploreDeckController, type FilterKey} from '../composables/explore_deck';
 import {useI18n} from '../composables/i18n';
 import {pulseVerbIcon, syncGliderTrack} from '../composables/motion';
 import {useSpeech} from '../composables/speech';
@@ -564,10 +607,17 @@ const emit = defineEmits<{
 
 const i18n = useI18n();
 const {t} = i18n;
-const {speakingAccent, speak: speakWord} = useSpeech();
+const {
+  speaking: isSpeakingWord,
+  speakingAccent,
+  speak: speakWord,
+  cancel: cancelSpeech,
+} = useSpeech();
 
 const exploreMode = ref<'lookup' | 'flashcard'>('lookup');
 const isFlashcardFlipped = ref<boolean>(false);
+const modeTabPointerFocused = ref<boolean>(false);
+let awaitingModeTabPointerClick = false;
 
 const hasPrimaryCard = computed<boolean>(() =>
   Boolean(
@@ -583,26 +633,28 @@ const modeTrackRef = ref<HTMLElement | null>(null);
 const modeGliderRef = ref<HTMLElement | null>(null);
 const lookupModeBtnRef = ref<HTMLButtonElement | null>(null);
 const flashModeBtnRef = ref<HTMLButtonElement | null>(null);
+const filterToggleBtnRef = ref<HTMLButtonElement | null>(null);
+const cefrAllBtnRef = ref<HTMLButtonElement | null>(null);
+const filterCefrRef = ref<HTMLSelectElement | null>(null);
+const activeFiltersBarRef = ref<HTMLElement | null>(null);
+const prevDeckBtnRef = ref<HTMLButtonElement | null>(null);
 const nextDeckBtnRef = ref<HTMLButtonElement | null>(null);
 const refreshQuoteBtnRef = ref<HTMLButtonElement | null>(null);
+const quoteRetryBtnRef = ref<HTMLButtonElement | null>(null);
 const resetFilterBtnRef = ref<HTMLButtonElement | null>(null);
 const flashcardFrontRef = ref<HTMLElement | null>(null);
 const flashcardBackRef = ref<HTMLElement | null>(null);
 const flashcardFrontFlipBtnRef = ref<HTMLButtonElement | null>(null);
 const flashcardBackFlipBtnRef = ref<HTMLButtonElement | null>(null);
+let pendingFlashcardFocus = false;
+let pendingQuoteRefreshFocus = false;
 
-const FLASHCARD_INTERACTIVE_SELECTOR =
-  'button, a[href], input, select, textarea, summary, [role="button"], [role="link"]';
-
-function isInteractiveFlashcardChild(
-  target: EventTarget | null,
-  container: EventTarget | null,
-): boolean {
-  if (!(target instanceof Element) || !(container instanceof Element)) {
-    return false;
-  }
-  const interactive = target.closest(FLASHCARD_INTERACTIVE_SELECTOR);
-  return Boolean(interactive && interactive !== container && container.contains(interactive));
+function isFocusInsideFlashcard(): boolean {
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  return Boolean(
+    activeEl &&
+      (flashcardFrontRef.value?.contains(activeEl) || flashcardBackRef.value?.contains(activeEl)),
+  );
 }
 
 function syncExploreModeGlider(animate = true): void {
@@ -617,7 +669,78 @@ function setExploreMode(nextMode: 'lookup' | 'flashcard'): void {
   }
   exploreMode.value = nextMode;
   isFlashcardFlipped.value = false;
+  pendingFlashcardFocus = false;
   void nextTick(() => syncExploreModeGlider(true));
+}
+
+function onModeTabsPointerDown(event: Event): void {
+  if (!(event.target instanceof Element) || !event.target.closest('[role="tab"]')) {
+    return;
+  }
+  modeTabPointerFocused.value = true;
+  awaitingModeTabPointerClick = true;
+}
+
+function onModeTabsFocusIn(): void {
+  if (!awaitingModeTabPointerClick) {
+    modeTabPointerFocused.value = false;
+  }
+}
+
+function onModeTabsFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget as Node | null;
+  if (!next || !modeTrackRef.value?.contains(next)) {
+    modeTabPointerFocused.value = false;
+    awaitingModeTabPointerClick = false;
+  }
+}
+
+function onModeTabClick(nextMode: 'lookup' | 'flashcard', event: MouseEvent): void {
+  const fromPointer = awaitingModeTabPointerClick || event.detail > 0;
+  awaitingModeTabPointerClick = false;
+  modeTabPointerFocused.value = fromPointer;
+  setExploreMode(nextMode);
+}
+
+function onModeTabKeydown(event: KeyboardEvent): void {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  ) {
+    return;
+  }
+  if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+    modeTabPointerFocused.value = false;
+    awaitingModeTabPointerClick = false;
+    return;
+  }
+  if (modeTabPointerFocused.value) {
+    // Let global ArrowLeft/ArrowRight turn the word when focus came from a pointer click.
+    return;
+  }
+  if (
+    event.key !== 'ArrowLeft' &&
+    event.key !== 'ArrowRight' &&
+    event.key !== 'Home' &&
+    event.key !== 'End'
+  ) {
+    return;
+  }
+  event.preventDefault();
+  const nextMode: 'lookup' | 'flashcard' =
+    event.key === 'Home'
+      ? 'lookup'
+      : event.key === 'End'
+        ? 'flashcard'
+        : exploreMode.value === 'lookup'
+          ? 'flashcard'
+          : 'lookup';
+  setExploreMode(nextMode);
+  (nextMode === 'lookup' ? lookupModeBtnRef.value : flashModeBtnRef.value)?.focus();
 }
 
 function toggleFlashcardFlip(): void {
@@ -644,36 +767,6 @@ function toggleFlashcardFlip(): void {
   }
 }
 
-function onFlashcardClick(event: MouseEvent): void {
-  if (isInteractiveFlashcardChild(event.target, event.currentTarget)) {
-    return;
-  }
-  toggleFlashcardFlip();
-}
-
-function onFlashcardKeydown(event: KeyboardEvent): void {
-  if (
-    event.defaultPrevented ||
-    event.isComposing ||
-    event.repeat ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.altKey ||
-    event.shiftKey
-  ) {
-    return;
-  }
-  if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') {
-    return;
-  }
-  // Let inner buttons handle Enter/Space natively without flipping the card.
-  if (isInteractiveFlashcardChild(event.target, event.currentTarget)) {
-    return;
-  }
-  event.preventDefault();
-  toggleFlashcardFlip();
-}
-
 function onSelectQuickCefr(level: string): void {
   isFlashcardFlipped.value = false;
   props.explore.selectQuickCefr(level);
@@ -695,10 +788,60 @@ function onRefreshQuote(): void {
   void props.explore.loadRandomQuote();
 }
 
-function onResetAllFilters(): void {
+function onRetryQuote(): void {
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  pendingQuoteRefreshFocus = Boolean(quoteRetryBtnRef.value && activeEl === quoteRetryBtnRef.value);
+  pulseVerbIcon(quoteRetryBtnRef.value, 'spin-cw');
+  void props.explore.loadRandomQuote();
+}
+
+function onClearLookup(): void {
+  props.explore.clearLookup();
+  void nextTick(() => {
+    lookupInputRef.value?.focus({preventScroll: true});
+  });
+}
+
+function onRemoveFilterChip(key: FilterKey, index: number, event: MouseEvent): void {
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  const hadFocus = Boolean(event.currentTarget && activeEl === event.currentTarget);
+  props.explore.removeFilter(key);
+  if (!hadFocus) {
+    return;
+  }
+  void nextTick(() => {
+    const remaining = activeFiltersBarRef.value?.querySelectorAll<HTMLButtonElement>('.filter-chip');
+    if (remaining && remaining.length > 0) {
+      remaining[Math.min(index, remaining.length - 1)]?.focus({preventScroll: true});
+      return;
+    }
+    const fallback =
+      (exploreMode.value === 'lookup' ? filterToggleBtnRef.value : null) ?? cefrAllBtnRef.value;
+    fallback?.focus({preventScroll: true});
+  });
+}
+
+function onResetAllFilters(source: 'drawer' | 'empty' = 'drawer', event?: MouseEvent): void {
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  const triggerEl =
+    event?.currentTarget instanceof HTMLElement ? event.currentTarget : resetFilterBtnRef.value;
+  const hadFocus = Boolean(triggerEl && activeEl === triggerEl);
   isFlashcardFlipped.value = false;
   pulseVerbIcon(resetFilterBtnRef.value, 'spin-ccw');
   props.explore.resetAllFilters();
+  if (!hadFocus) {
+    return;
+  }
+  void nextTick(() => {
+    const fallback =
+      (source === 'drawer' ? filterCefrRef.value : null) ??
+      (exploreMode.value === 'lookup' && props.explore.filterDrawerOpen.value
+        ? filterCefrRef.value
+        : null) ??
+      cefrAllBtnRef.value ??
+      filterToggleBtnRef.value;
+    fallback?.focus({preventScroll: true});
+  });
 }
 
 const codeSuffix = computed(() => examTagCodeSuffix(props.availableTags.map(({name}) => name)));
@@ -713,6 +856,8 @@ function filterChipLabel(chip: {key: string; label: string}): string {
 
 const lookupInputRef = ref<HTMLInputElement | null>(null);
 const searchBoxRef = ref<HTMLElement | null>(null);
+const suggestionsRef = ref<HTMLElement | null>(null);
+let isLookupComposing = false;
 
 const lookupQuery = computed<string>({
   get: () => props.explore.lookupQuery.value,
@@ -801,8 +946,43 @@ function moveActiveSuggestion(nextIndex: number): void {
   });
 }
 
+function onSearchSubmit(): void {
+  if (isLookupComposing) {
+    return;
+  }
+  void props.explore.lookupExactWord();
+}
+
+function onSearchFocusOut(event: FocusEvent): void {
+  isLookupComposing = false;
+  const next = event.relatedTarget as Node | null;
+  // Keep open when focus moves into a suggestion row (touch/pointer); close (and cancel debounce) otherwise.
+  if (next && next !== lookupInputRef.value && !suggestionsRef.value?.contains(next)) {
+    props.explore.closeSuggestions();
+  }
+}
+
 function onLookupKeydown(event: KeyboardEvent): void {
+  if (
+    event.defaultPrevented ||
+    isLookupComposing ||
+    event.isComposing ||
+    event.key === 'Process' ||
+    event.keyCode === 229
+  ) {
+    return;
+  }
+  if (event.key === 'Escape') {
+    if (props.explore.suggestionsPopoverVisible.value) {
+      event.preventDefault();
+    }
+    props.explore.closeSuggestions();
+    return;
+  }
   if (!props.explore.suggestionsListVisible.value) {
+    return;
+  }
+  if (event.altKey || event.ctrlKey || event.metaKey) {
     return;
   }
   const total = props.explore.searchSuggestions.value.length;
@@ -811,10 +991,8 @@ function onLookupKeydown(event: KeyboardEvent): void {
     moveActiveSuggestion((props.explore.activeSuggestionIndex.value + 1) % total);
   } else if (event.key === 'ArrowUp') {
     event.preventDefault();
-    moveActiveSuggestion((props.explore.activeSuggestionIndex.value - 1 + total) % total);
-  } else if (event.key === 'Escape') {
-    event.preventDefault();
-    props.explore.closeSuggestions();
+    const current = props.explore.activeSuggestionIndex.value;
+    moveActiveSuggestion(current <= 0 ? total - 1 : current - 1);
   } else if (event.key === 'Enter' && props.explore.activeSuggestionIndex.value >= 0) {
     const picked = props.explore.searchSuggestions.value[props.explore.activeSuggestionIndex.value];
     if (picked) {
@@ -865,9 +1043,78 @@ watch(
     () => props.explore.displayedRandomWord.value?.word,
   ],
   () => {
+    if (isSpeakingWord.value) {
+      cancelSpeech();
+    }
+    if (exploreMode.value === 'flashcard') {
+      if (isFocusInsideFlashcard()) {
+        pendingFlashcardFocus = true;
+      } else {
+        const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+        if (activeEl && activeEl !== document.body) {
+          pendingFlashcardFocus = false;
+        }
+      }
+    } else {
+      pendingFlashcardFocus = false;
+    }
     isFlashcardFlipped.value = false;
   },
 );
+
+watch(
+  flashcardFrontFlipBtnRef,
+  (el) => {
+    if (!el || !pendingFlashcardFocus || exploreMode.value !== 'flashcard') {
+      return;
+    }
+    pendingFlashcardFocus = false;
+    // Move focus once the new keyed card mounts (including after an out-in transition).
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (!activeEl || activeEl === document.body || isFocusInsideFlashcard()) {
+      el.focus({preventScroll: true});
+    }
+  },
+  {flush: 'post'},
+);
+
+watch(
+  refreshQuoteBtnRef,
+  (el) => {
+    if (!el || !pendingQuoteRefreshFocus) {
+      return;
+    }
+    pendingQuoteRefreshFocus = false;
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (!activeEl || activeEl === document.body) {
+      el.focus({preventScroll: true});
+    }
+  },
+  {flush: 'post'},
+);
+
+watch(
+  () => props.explore.canGoBackRandom.value,
+  (canGoBack) => {
+    if (canGoBack) {
+      return;
+    }
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (prevDeckBtnRef.value && activeEl === prevDeckBtnRef.value) {
+      void nextTick(() => {
+        if (nextDeckBtnRef.value && !nextDeckBtnRef.value.disabled) {
+          nextDeckBtnRef.value.focus({preventScroll: true});
+        }
+      });
+    }
+  },
+);
+
+watch(exploreMode, () => {
+  if (isSpeakingWord.value) {
+    cancelSpeech();
+  }
+});
 
 watch(
   () => i18n.locale.value,
@@ -878,12 +1125,7 @@ watch(
 
 function handleOutsidePointerDown(event: PointerEvent): void {
   const target = event.target as Node | null;
-  if (
-    props.explore.suggestionsOpen.value &&
-    searchBoxRef.value &&
-    target &&
-    !searchBoxRef.value.contains(target)
-  ) {
+  if (searchBoxRef.value && target && !searchBoxRef.value.contains(target)) {
     props.explore.closeSuggestions();
   }
 }

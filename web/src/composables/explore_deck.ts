@@ -82,6 +82,7 @@ export interface ExploreDeckController {
   randomTransitionName: Ref<'card-fade' | 'word-next' | 'word-prev'>;
   randomQuote: Ref<BilingualQuote | null>;
   isLoadingQuote: Ref<boolean>;
+  quoteLoadFailed: Ref<boolean>;
   activeFilterChips: ComputedRef<Array<{key: FilterKey; label: string}>>;
   activeFilterCount: ComputedRef<number>;
   displayedRandomWord: ComputedRef<LexicalWord | null>;
@@ -89,6 +90,7 @@ export interface ExploreDeckController {
   canGoNextRandom: ComputedRef<boolean>;
   exploreAlertText: ComputedRef<string>;
   suggestionsListVisible: ComputedRef<boolean>;
+  suggestionsPopoverVisible: ComputedRef<boolean>;
   getUrlWordParam: () => string | null;
   ensureLoaded: (options?: {skipWords?: boolean; word?: string}) => void;
   handlePopState: (
@@ -141,6 +143,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
 
   const filterDrawerOpen = ref<boolean>(false);
   const searchSuggestions = ref<LexicalWord[]>([]);
+  const suggestionsQuery = ref<string>('');
   const suggestionsOpen = ref<boolean>(false);
   const isSearchingSuggestions = ref<boolean>(false);
   const activeSuggestionIndex = ref<number>(-1);
@@ -154,6 +157,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
   const isLookingUp = ref<boolean>(false);
   const randomQuote = ref<BilingualQuote | null>(null);
   const isLoadingQuote = ref<boolean>(false);
+  const quoteLoadFailed = ref<boolean>(false);
 
   let lookupSeq = 0;
   let lookupAbort: AbortController | null = null;
@@ -215,8 +219,19 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
       (displayedRandomWord.value !== null ? prefetch.errorMessage.value : ''),
   );
 
+  const suggestionsMatchQuery = computed<boolean>(
+    () => suggestionsQuery.value !== '' && suggestionsQuery.value === lookupQuery.value.trim(),
+  );
+
   const suggestionsListVisible = computed<boolean>(
-    () => suggestionsOpen.value && searchSuggestions.value.length > 0,
+    () =>
+      suggestionsOpen.value &&
+      searchSuggestions.value.length > 0 &&
+      suggestionsMatchQuery.value,
+  );
+
+  const suggestionsPopoverVisible = computed<boolean>(
+    () => suggestionsListVisible.value || (suggestionsOpen.value && isSearchingSuggestions.value),
   );
 
   function getUrlWordParam(): string | null {
@@ -238,6 +253,10 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
   }
 
   function closeSuggestions(): void {
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
     suggestionsOpen.value = false;
     activeSuggestionIndex.value = -1;
   }
@@ -278,6 +297,9 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
 
   function setLookupQuery(query: string): void {
     lookupQuery.value = query;
+    if (query.trim() !== suggestionsQuery.value) {
+      activeSuggestionIndex.value = -1;
+    }
   }
 
   function toggleFilterDrawer(): void {
@@ -285,7 +307,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
   }
 
   function setActiveSuggestionIndex(index: number): void {
-    activeSuggestionIndex.value = index;
+    activeSuggestionIndex.value = suggestionsMatchQuery.value ? index : -1;
   }
 
   function setFilter<K extends FilterKey>(key: K, value: RandomFilterOptions[K]): void {
@@ -336,6 +358,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     resolvedLookupWord = '';
     syncWordQueryParam?.(null, 'replace');
     if (lookedUpWord.value !== null && prefetch.currentWord.value !== null) {
+      prefetch.cancelPendingNext();
       lookedUpWord.value = null;
       return;
     }
@@ -379,20 +402,26 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
       }
       if (!resp.ok) {
         searchSuggestions.value = [];
+        suggestionsQuery.value = '';
         closeSuggestions();
         return;
       }
       const parsed = (await resp.json().catch(() => null)) as {data?: unknown} | null;
-      if (reqSeq !== searchSuggestSeq) {
+      if (reqSeq !== searchSuggestSeq || query !== lookupQuery.value.trim()) {
         return;
       }
       const items = Array.isArray(parsed?.data) ? parsed.data.filter(isLexicalWord) : [];
       searchSuggestions.value = items;
-      suggestionsOpen.value = items.length > 0;
+      suggestionsQuery.value = items.length > 0 ? query : '';
       activeSuggestionIndex.value = -1;
+      // Stay closed if the reader already dismissed the popover while it was loading.
+      if (suggestionsOpen.value) {
+        suggestionsOpen.value = items.length > 0;
+      }
     } catch {
       if (reqSeq === searchSuggestSeq) {
         searchSuggestions.value = [];
+        suggestionsQuery.value = '';
         closeSuggestions();
       }
     } finally {
@@ -404,23 +433,32 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
   }
 
   function onLookupInput(): void {
+    const hadFeedback = Boolean(lookupError.value || lookupNotFoundQuery.value);
     clearLookupFeedback();
     if (!lookupQuery.value) {
       clearLookup();
       return;
     }
-    // The in-flight result would answer a query the reader has already changed.
-    if (pendingLookupWord !== null) {
-      activeLookupWord = resolvedLookupWord;
+    // Keep the address bar in step with the card on screen when typing abandons a lookup.
+    if (pendingLookupWord !== null || hadFeedback) {
+      activeLookupWord = resolvedLookupWord || lookedUpWord.value?.word || '';
+      syncWordQueryParam?.(activeLookupWord || null, 'replace');
     }
     cancelLookupRequest();
     cancelPendingSuggestionSearch();
+    const snapshotQuery = lookupQuery.value.trim();
+    if (snapshotQuery !== suggestionsQuery.value) {
+      // Suggestions and any highlight only belong to the query they were fetched for.
+      searchSuggestions.value = [];
+      suggestionsQuery.value = '';
+      closeSuggestions();
+    }
     if (!isEligibleSuggestionQuery(lookupQuery.value)) {
       searchSuggestions.value = [];
+      suggestionsQuery.value = '';
       closeSuggestions();
       return;
     }
-    const snapshotQuery = lookupQuery.value.trim();
     searchDebounceTimer = window.setTimeout(() => {
       searchDebounceTimer = null;
       void fetchFuzzySuggestions(snapshotQuery);
@@ -428,7 +466,11 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
   }
 
   function onLookupFocus(): void {
-    if (isEligibleSuggestionQuery(lookupQuery.value) && searchSuggestions.value.length > 0) {
+    if (
+      isEligibleSuggestionQuery(lookupQuery.value) &&
+      searchSuggestions.value.length > 0 &&
+      suggestionsMatchQuery.value
+    ) {
       suggestionsOpen.value = true;
     }
   }
@@ -437,6 +479,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     cancelPendingSuggestionSearch();
     cancelLookupRequest();
     searchSuggestions.value = [];
+    suggestionsQuery.value = '';
     closeSuggestions();
     lookupQuery.value = '';
     clearLookupFeedback();
@@ -472,6 +515,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     cancelPendingSuggestionSearch();
     lookupQuery.value = item.word;
     searchSuggestions.value = [];
+    suggestionsQuery.value = '';
     closeSuggestions();
     // Show the suggestion immediately; the exact lookup then adds examples.
     lookedUpWord.value = item;
@@ -487,6 +531,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     rawQuery: string,
     historyMode: 'push' | 'replace' | 'none',
   ): Promise<void> {
+    prefetch.cancelPendingNext();
     cancelPendingSuggestionSearch();
     closeSuggestions();
     cancelLookupRequest();
@@ -572,12 +617,24 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     try {
       const resp = await fetch('/api/v1/quotes/random?count=1', {headers: JSON_HEADERS});
       if (!resp.ok) {
+        if (randomQuote.value === null) {
+          quoteLoadFailed.value = true;
+        }
         return;
       }
-      const env = (await resp.json()) as ApiEnvelope<BilingualQuote[]>;
-      randomQuote.value = env.data[0] ?? null;
+      const env = (await resp.json().catch(() => null)) as ApiEnvelope<BilingualQuote[]> | null;
+      const nextQuote = Array.isArray(env?.data) ? (env.data[0] ?? null) : null;
+      if (nextQuote) {
+        randomQuote.value = nextQuote;
+        quoteLoadFailed.value = false;
+      } else if (randomQuote.value === null) {
+        quoteLoadFailed.value = true;
+      }
     } catch {
-      // Keep existing quote if transient network error occurs.
+      // Keep existing quote if transient network error occurs; surface retry when empty.
+      if (randomQuote.value === null) {
+        quoteLoadFailed.value = true;
+      }
     } finally {
       isLoadingQuote.value = false;
     }
@@ -585,6 +642,9 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
 
   function ensureLoaded(initOptions: {skipWords?: boolean; word?: string} = {}): void {
     if (exploreInitialized) {
+      if (randomQuote.value === null && !isLoadingQuote.value) {
+        void loadRandomQuote();
+      }
       return;
     }
     exploreInitialized = true;
@@ -686,6 +746,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     randomTransitionName,
     randomQuote,
     isLoadingQuote,
+    quoteLoadFailed,
     activeFilterChips,
     activeFilterCount,
     displayedRandomWord,
@@ -693,6 +754,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     canGoNextRandom,
     exploreAlertText,
     suggestionsListVisible,
+    suggestionsPopoverVisible,
     getUrlWordParam,
     ensureLoaded,
     handlePopState,

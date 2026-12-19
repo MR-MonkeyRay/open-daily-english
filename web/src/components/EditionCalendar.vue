@@ -47,6 +47,7 @@
 
         <div class="cal-nav" role="group" :aria-label="t('calendar.navAria')">
           <button
+            ref="prevMonthBtnRef"
             type="button"
             class="cal-nav-btn"
             :disabled="!canPrev"
@@ -57,6 +58,7 @@
             <AppIcon name="chevron-left" :size="15" />
           </button>
           <button
+            ref="thisMonthBtnRef"
             type="button"
             class="cal-nav-current"
             :disabled="!canGoCurrent"
@@ -65,6 +67,7 @@
             {{ t('calendar.thisMonth') }}
           </button>
           <button
+            ref="nextMonthBtnRef"
             type="button"
             class="cal-nav-btn"
             :disabled="!canNext"
@@ -78,6 +81,7 @@
 
         <button
           v-if="closable"
+          ref="closeBtnRef"
           type="button"
           class="cal-close-btn"
           :aria-label="t('calendar.closeAria')"
@@ -398,7 +402,12 @@ const JEWEL_LEGEND_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
 
 const i18n = useI18n();
 const {t} = i18n;
-const {speakingAccent, speak: speakWord} = useSpeech();
+const {
+  speaking: isSpeakingWord,
+  speakingAccent,
+  speak: speakWord,
+  cancel: cancelSpeech,
+} = useSpeech();
 
 const rootRef = ref<HTMLElement | null>(null);
 const headingRef = ref<HTMLElement | null>(null);
@@ -406,6 +415,10 @@ const modeTrackRef = ref<HTMLElement | null>(null);
 const modeGliderRef = ref<HTMLElement | null>(null);
 const gridModeBtnRef = ref<HTMLButtonElement | null>(null);
 const listModeBtnRef = ref<HTMLButtonElement | null>(null);
+const prevMonthBtnRef = ref<HTMLButtonElement | null>(null);
+const thisMonthBtnRef = ref<HTMLButtonElement | null>(null);
+const nextMonthBtnRef = ref<HTMLButtonElement | null>(null);
+const closeBtnRef = ref<HTMLButtonElement | null>(null);
 const wordListLayerRef = ref<HTMLElement | null>(null);
 
 const viewMode = ref<'grid' | 'list'>('grid');
@@ -465,6 +478,16 @@ function setViewMode(nextMode: 'grid' | 'list'): void {
 }
 
 function onModeTabKeydown(event: KeyboardEvent): void {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  ) {
+    return;
+  }
   if (
     event.key !== 'ArrowLeft' &&
     event.key !== 'ArrowRight' &&
@@ -864,6 +887,18 @@ async function loadMonth(month: string, revalidate = false): Promise<void> {
       await loadMonth(currentMonth.value, true);
       return;
     }
+    // Revalidate once if the HTTP cache served a previous day's copy for an affected month.
+    if (
+      !revalidate &&
+      typeof serverDate === 'string' &&
+      ISO_DATE_RE.test(serverDate) &&
+      today.value &&
+      serverDate < today.value &&
+      (data.month === currentMonth.value || data.month === monthOf(serverDate))
+    ) {
+      await loadMonth(month, true);
+      return;
+    }
     months.value = {...months.value, [data.month]: data};
     firstDate.value = data.first_date ?? '';
     displayMonth.value = data.month;
@@ -932,14 +967,57 @@ watch(
 );
 
 watch(
-  () => activePreviewDay.value?.word ?? '',
-  (word) => {
+  [() => activePreviewDay.value?.date ?? '', () => activePreviewDay.value?.word ?? ''],
+  ([, word], prev) => {
+    if (prev !== undefined && isSpeakingWord.value) {
+      cancelSpeech();
+    }
     if (word) {
       void ensureWordDetail(word);
     }
   },
   {immediate: true},
 );
+
+watch([canPrev, canNext, canGoCurrent], ([nextPrev, nextNext, nextCurrent]) => {
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  if (!activeEl) {
+    return;
+  }
+  // Move focus before a nav button disables itself at the first or last month.
+  let fallback: HTMLElement | null = null;
+  if (activeEl === prevMonthBtnRef.value && !nextPrev) {
+    fallback =
+      (nextCurrent ? thisMonthBtnRef.value : null) ??
+      (nextNext ? nextMonthBtnRef.value : null) ??
+      closeBtnRef.value ??
+      headingRef.value;
+  } else if (activeEl === nextMonthBtnRef.value && !nextNext) {
+    fallback =
+      (nextPrev ? prevMonthBtnRef.value : null) ??
+      closeBtnRef.value ??
+      headingRef.value;
+  } else if (activeEl === thisMonthBtnRef.value && !nextCurrent) {
+    fallback =
+      (nextPrev ? prevMonthBtnRef.value : null) ??
+      closeBtnRef.value ??
+      headingRef.value;
+  }
+  if (fallback) {
+    const target = fallback;
+    void nextTick(() => {
+      if (target.isConnected && !target.hasAttribute('disabled')) {
+        target.focus({preventScroll: true});
+      }
+    });
+  }
+});
+
+watch(viewMode, () => {
+  if (isSpeakingWord.value) {
+    cancelSpeech();
+  }
+});
 
 watch(
   () => props.selectedDate,
@@ -966,10 +1044,11 @@ watch(
 watch(
   () => props.serverDate,
   (next, prev) => {
-    if (!prev || !next || next === prev) {
+    const baseline = prev || responseServerDate.value;
+    if (!baseline || !next || next <= baseline) {
       return;
     }
-    const stale = new Set([monthOf(prev), monthOf(next)]);
+    const stale = new Set([monthOf(baseline), monthOf(next)]);
     const target = targetMonth.value;
     months.value = Object.fromEntries(
       Object.entries(months.value).filter(([m]) => !stale.has(m) || m === displayMonth.value),

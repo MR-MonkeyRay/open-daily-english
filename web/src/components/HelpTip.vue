@@ -7,7 +7,8 @@
       :class="{'is-open': isOpen}"
       :aria-label="label"
       :aria-expanded="isOpen"
-      :aria-controls="popoverId"
+      :aria-controls="isOpen ? popoverId : undefined"
+      :aria-describedby="isOpen ? popoverId : undefined"
       @click.stop="toggle"
     >
       <span aria-hidden="true">?</span>
@@ -32,6 +33,14 @@
 
 <script lang="ts">
 let nextHelpTipSeq = 0;
+const openTipClosers = new Set<() => void>();
+
+/** Closes any open HelpTip popovers without moving focus (e.g. before opening a modal). */
+export function closeAllHelpTips(): void {
+  for (const closeTip of Array.from(openTipClosers)) {
+    closeTip();
+  }
+}
 </script>
 
 <script setup lang="ts">
@@ -105,7 +114,12 @@ function syncDynamicOrigin(): void {
   panel.style.transformOrigin = `${Math.round(ox)}px top`;
 }
 
+function closeSilent(): void {
+  close(false);
+}
+
 function close(restoreFocus = false): void {
+  openTipClosers.delete(closeSilent);
   if (!isOpen.value) {
     return;
   }
@@ -119,7 +133,9 @@ function toggle(): void {
   if (isOpen.value) {
     close();
   } else {
+    closeAllHelpTips();
     isOpen.value = true;
+    openTipClosers.add(closeSilent);
     void nextTick(syncDynamicOrigin);
   }
 }
@@ -139,19 +155,29 @@ function onOutsidePointerDown(event: PointerEvent): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && isOpen.value) {
-    event.stopPropagation();
-    close(true);
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.repeat ||
+    event.key !== 'Escape' ||
+    !isOpen.value ||
+    wrapRef.value?.closest('[inert]')
+  ) {
+    return;
   }
+  event.preventDefault();
+  event.stopPropagation();
+  close(true);
 }
 
 onMounted(() => {
   document.addEventListener('pointerdown', onOutsidePointerDown);
-  window.addEventListener('keydown', onKeydown);
+  document.addEventListener('keydown', onKeydown);
 });
 
 onUnmounted(() => {
+  openTipClosers.delete(closeSilent);
   document.removeEventListener('pointerdown', onOutsidePointerDown);
-  window.removeEventListener('keydown', onKeydown);
+  document.removeEventListener('keydown', onKeydown);
 });
 </script>

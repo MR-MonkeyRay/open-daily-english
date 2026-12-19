@@ -469,4 +469,177 @@ describe('EditionCalendar.vue', () => {
 
     wrapper.unmount();
   });
+
+  it('cancels calendar preview pronunciation when the previewed word or view mode changes', async () => {
+    const cancelSpy = vi.fn();
+    const speakSpy = vi.fn();
+    const originalSpeech = Object.getOwnPropertyDescriptor(window, 'speechSynthesis');
+    vi.stubGlobal(
+      'SpeechSynthesisUtterance',
+      class {
+        text: string;
+        lang = '';
+        rate = 1;
+        onend: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      },
+    );
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {speak: speakSpy, cancel: cancelSpy},
+    });
+
+    const wrapper = mountCalendar();
+    try {
+      await flushPromises();
+      await wrapper.find('.tearoff-ipa-btn').trigger('click');
+      expect(wrapper.find('.tearoff-ipa-btn.is-speaking').exists()).toBe(true);
+
+      // Selecting another day cancels the previous word's pronunciation.
+      cancelSpy.mockClear();
+      await wrapper.findAll('.cal-cell.has-edition button')[0]!.trigger('click');
+      await flushPromises();
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('.tearoff-ipa-btn.is-speaking').exists()).toBe(false);
+
+      // Switching between Grid and Words mode also stops active preview pronunciation.
+      await wrapper.find('.tearoff-ipa-btn').trigger('click');
+      expect(wrapper.find('.tearoff-ipa-btn.is-speaking').exists()).toBe(true);
+      cancelSpy.mockClear();
+      await wrapper.findAll('.cal-mode-seg [role="tab"]')[1]!.trigger('click');
+      await flushPromises();
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('.tearoff-ipa-btn.is-speaking').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+      if (originalSpeech) {
+        Object.defineProperty(window, 'speechSynthesis', originalSpeech);
+      } else {
+        Reflect.deleteProperty(window, 'speechSynthesis');
+      }
+    }
+  });
+
+  it('ignores modified Arrow/Home/End keys on Grid/Words tabs (e.g. Alt+ArrowLeft browser back)', async () => {
+    const wrapper = mount(EditionCalendar, {
+      attachTo: document.body,
+      props: {serverDate: '2026-11-29', selectedDate: '2026-11-29'},
+    });
+    try {
+      await flushPromises();
+      const [gridTab, listTab] = wrapper.findAll('.cal-mode-seg [role="tab"]');
+      (gridTab!.element as HTMLButtonElement).focus();
+
+      for (const init of [
+        {key: 'ArrowLeft', altKey: true},
+        {key: 'ArrowRight', altKey: true},
+        {key: 'ArrowRight', ctrlKey: true},
+        {key: 'ArrowRight', metaKey: true},
+        {key: 'ArrowRight', shiftKey: true},
+        {key: 'End', altKey: true},
+      ]) {
+        const ev = new KeyboardEvent('keydown', {...init, bubbles: true, cancelable: true});
+        gridTab!.element.dispatchEvent(ev);
+        expect(ev.defaultPrevented).toBe(false);
+        expect(gridTab!.attributes('aria-selected')).toBe('true');
+        expect(listTab!.attributes('aria-selected')).toBe('false');
+      }
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('revalidates a stale HTTP-cached month on reopen after midnight without bypassing cache on the same day or past months', async () => {
+    const nov30Data: DailyCalendar = {
+      month: '2026-11',
+      first_date: '2026-10-20',
+      last_date: '2026-11-30',
+      days: [
+        ...MONTHS['2026-11']!.days,
+        {date: '2026-11-30', word: 'luminous', cefr: 'C1', zh: '发光的'},
+      ],
+    };
+
+    // 1. Reopened after midnight (serverDate = 2026-11-30): first uncached-flag fetch gets stale 2026-11-29 cache,
+    //    component must revalidate with cache: 'no-cache' and render day 30.
+    fetchMock.mockImplementationOnce(async () => calendarResponse('2026-11', '2026-11-29'));
+    fetchMock.mockImplementationOnce(async () =>
+      new Response(JSON.stringify({data: nov30Data, meta: {server_date: '2026-11-30'}}), {
+        status: 200,
+        headers: {'content-type': 'application/json'},
+      }),
+    );
+
+    const reopened = mountCalendar({serverDate: '2026-11-30', selectedDate: '2026-11-30'});
+    await flushPromises();
+
+    const calCalls = fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/calendar'));
+    expect(calCalls).toHaveLength(2);
+    expect((calCalls[0]![1] as RequestInit | undefined)?.cache).toBeUndefined();
+    expect((calCalls[1]![1] as RequestInit | undefined)?.cache).toBe('no-cache');
+    expect(reopened.findAll('.cal-cell.has-edition')).toHaveLength(4);
+    expect(reopened.find('.cal-cell.is-today .cal-word').text()).toBe('luminous');
+    reopened.unmount();
+
+    // 2. Reopened on the same day: keeps normal HTTP cache (single call, no cache: 'no-cache').
+    fetchMock.mockClear();
+    const sameDay = mountCalendar({serverDate: '2026-11-29', selectedDate: '2026-11-29'});
+    await flushPromises();
+    const sameDayCalls = fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/calendar'));
+    expect(sameDayCalls).toHaveLength(1);
+    expect((sameDayCalls[0]![1] as RequestInit | undefined)?.cache).toBeUndefined();
+    sameDay.unmount();
+
+    // 3. Past historical month (2026-10) cached on 2026-11-29 while today is 2026-11-30: does not revalidate.
+    fetchMock.mockClear();
+    fetchMock.mockImplementationOnce(async () => calendarResponse('2026-10', '2026-11-29'));
+    const pastMonth = mountCalendar({serverDate: '2026-11-30', selectedDate: '2026-10-20'});
+    await flushPromises();
+    const pastCalls = fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/calendar'));
+    expect(pastCalls).toHaveLength(1);
+    expect((pastCalls[0]![1] as RequestInit | undefined)?.cache).toBeUndefined();
+    pastMonth.unmount();
+  });
+
+  it('moves focus to an enabled neighbour when prev, next, or this-month nav buttons become disabled', async () => {
+    const wrapper = mount(EditionCalendar, {
+      attachTo: document.body,
+      props: {serverDate: '2026-11-29', selectedDate: '2026-11-29', closable: true},
+    });
+    try {
+      await flushPromises();
+      const [prevBtn, thisMonthBtn, nextBtn] = wrapper.findAll('.cal-nav button');
+
+      // 1. Stepping to the earliest month disables Prev -> focus moves to This month.
+      (prevBtn!.element as HTMLButtonElement).focus();
+      expect(document.activeElement).toBe(prevBtn!.element);
+      await prevBtn!.trigger('click');
+      await flushPromises();
+      expect((prevBtn!.element as HTMLButtonElement).disabled).toBe(true);
+      expect(document.activeElement).toBe(thisMonthBtn!.element);
+
+      // 2. Stepping to the latest month disables Next (and This month) -> focus moves to Prev.
+      (nextBtn!.element as HTMLButtonElement).focus();
+      expect(document.activeElement).toBe(nextBtn!.element);
+      await nextBtn!.trigger('click');
+      await flushPromises();
+      expect((nextBtn!.element as HTMLButtonElement).disabled).toBe(true);
+      expect(document.activeElement).toBe(prevBtn!.element);
+
+      // 3. Clicking This month from an earlier month disables This month -> focus moves to Prev.
+      await prevBtn!.trigger('click');
+      await flushPromises();
+      (thisMonthBtn!.element as HTMLButtonElement).focus();
+      expect(document.activeElement).toBe(thisMonthBtn!.element);
+      await thisMonthBtn!.trigger('click');
+      await flushPromises();
+      expect((thisMonthBtn!.element as HTMLButtonElement).disabled).toBe(true);
+      expect(document.activeElement).toBe(prevBtn!.element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

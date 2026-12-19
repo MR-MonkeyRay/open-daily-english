@@ -743,6 +743,157 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
+  it('ignores handled, composing, repeat, Shift+Arrow, and arrow-widget events in global shortcuts', async () => {
+    const wrapper = mount(App, {attachTo: document.body});
+    await flushPromises();
+    await switchView(wrapper, '词库');
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+
+    // Already handled (defaultPrevented) events must not trigger global shortcuts.
+    const preventedArrow = new KeyboardEvent('keydown', {key: 'ArrowRight', cancelable: true});
+    preventedArrow.preventDefault();
+    window.dispatchEvent(preventedArrow);
+    const preventedCal = new KeyboardEvent('keydown', {key: 'c', cancelable: true});
+    preventedCal.preventDefault();
+    window.dispatchEvent(preventedCal);
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+    expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+
+    // Composition events (isComposing / keyCode 229) and key repeats must be ignored.
+    const composingArrow = new KeyboardEvent('keydown', {key: 'ArrowRight', cancelable: true});
+    Object.defineProperty(composingArrow, 'isComposing', {value: true});
+    window.dispatchEvent(composingArrow);
+    const ime229Cal = new KeyboardEvent('keydown', {key: 'c', cancelable: true});
+    Object.defineProperty(ime229Cal, 'keyCode', {value: 229});
+    window.dispatchEvent(ime229Cal);
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', repeat: true, cancelable: true}));
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', repeat: true, cancelable: true}));
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+    expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+
+    // Shift+ArrowRight must not advance the word.
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', shiftKey: true, cancelable: true}));
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+
+    // ArrowRight on a tab inside a tablist must not change the word.
+    const firstTab = wrapper.find('.explore-mode-seg [role="tab"]').element as HTMLButtonElement;
+    firstTab.focus();
+    const tabArrow = new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true});
+    firstTab.dispatchEvent(tabArrow);
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+
+    // Shortcuts still work on ordinary buttons outside arrow-consuming widgets.
+    const cefrAllBtn = wrapper.find('.explore-cefr-rail .cefr-pill').element as HTMLButtonElement;
+    cefrAllBtn.focus();
+    cefrAllBtn.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('eloquent');
+
+    // Shift+ArrowLeft must not step back, whereas plain ArrowLeft still does.
+    cefrAllBtn.dispatchEvent(
+      new KeyboardEvent('keydown', {key: 'ArrowLeft', shiftKey: true, bubbles: true, cancelable: true}),
+    );
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('eloquent');
+
+    cefrAllBtn.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+
+    wrapper.unmount();
+  });
+
+  it('lets ArrowLeft/ArrowRight turn words after a pointer click on Explore mode tabs while keeping keyboard tab arrows', async () => {
+    const wrapper = mount(App, {attachTo: document.body});
+    await flushPromises();
+    await switchView(wrapper, '词库');
+    await flushPromises();
+
+    const [lookupTab, flashTab] = wrapper.findAll('.explore-mode-seg [role="tab"]');
+    const lookupEl = lookupTab!.element as HTMLButtonElement;
+    const flashEl = flashTab!.element as HTMLButtonElement;
+    const headword = () => wrapper.find('.headword, .flashcard-headword').text();
+
+    // 1. Mouse click on Flashcards: focus stays on the tab, and ArrowRight / ArrowLeft turn the word.
+    await flashTab!.trigger('pointerdown');
+    await flashTab!.trigger('mousedown');
+    flashEl.focus();
+    await flashTab!.trigger('click', {detail: 1});
+    await flushPromises();
+    expect(flashTab!.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(flashEl);
+
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(flashTab!.attributes('aria-selected')).toBe('true');
+    expect(headword()).toBe('eloquent');
+    expect(document.activeElement).toBe(flashEl);
+
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(flashTab!.attributes('aria-selected')).toBe('true');
+    expect(headword()).toBe('resilience');
+
+    // 2. Mouse click on Lookup: focus stays on Lookup tab, and ArrowRight turns the word.
+    await lookupTab!.trigger('pointerdown');
+    await lookupTab!.trigger('mousedown');
+    lookupEl.focus();
+    await lookupTab!.trigger('click', {detail: 1});
+    await flushPromises();
+    expect(lookupTab!.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(lookupEl);
+
+    lookupEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(lookupTab!.attributes('aria-selected')).toBe('true');
+    expect(headword()).toBe('eloquent');
+    expect(document.activeElement).toBe(lookupEl);
+
+    // 3. Touch tap order (pointerdown -> pointerup -> mousedown -> focus -> click) on Flashcards also lets arrows turn words.
+    await flashTab!.trigger('pointerdown');
+    await flashTab!.trigger('pointerup');
+    await flashTab!.trigger('mousedown');
+    flashEl.focus();
+    await flashTab!.trigger('click', {detail: 1});
+    await flushPromises();
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(flashTab!.attributes('aria-selected')).toBe('true');
+    expect(headword()).toBe('resilience');
+
+    // 4. Pressing Enter or Space on the tab engages keyboard tab mode: arrows now switch tabs without turning the word.
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+    await flashTab!.trigger('click', {detail: 0});
+    await flushPromises();
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(lookupTab!.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(lookupEl);
+    expect(headword()).toBe('resilience');
+
+    // 5. Leaving the tablist and re-entering via keyboard keeps arrow keys switching tabs.
+    await flashTab!.trigger('pointerdown');
+    flashEl.focus();
+    await flashTab!.trigger('click', {detail: 1});
+    await flushPromises();
+    const cefrAll = wrapper.find('.explore-cefr-rail .cefr-pill').element as HTMLButtonElement;
+    cefrAll.focus();
+    flashEl.focus();
+    await flushPromises();
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(lookupTab!.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(lookupEl);
+    expect(headword()).toBe('resilience');
+
+    wrapper.unmount();
+  });
+
   it('automatically refreshes daily edition and history when midnight rollover timer hits zero', async () => {
     let dailyCalls = 0;
     const baseFetch = vi.mocked(fetch);
@@ -1897,7 +2048,7 @@ describe('App.vue integration', () => {
       await flushPromises();
       expect(topGlider.attributes('style')).toBe(topTransformBefore);
 
-      // True two-sided 3D Flashcard flips in-place on click and Space key
+      // True two-sided 3D Flashcard flips in-place via card surface and semantic flip button
       const flashBody = wrapper.find('.flashcard-3d-body');
       expect(flashBody.exists()).toBe(true);
       expect(flashBody.classes()).not.toContain('is-flipped');
@@ -1905,7 +2056,7 @@ describe('App.vue integration', () => {
       await flashBody.trigger('click');
       expect(flashBody.classes()).toContain('is-flipped');
 
-      await flashBody.trigger('keydown', {key: ' '});
+      await wrapper.find('.flashcard-face-back .flashcard-hint-pill').trigger('click');
       expect(flashBody.classes()).not.toContain('is-flipped');
 
       wrapper.unmount();
@@ -2048,6 +2199,210 @@ describe('App.vue integration', () => {
       expect(input.attributes('aria-activedescendant')).toBeUndefined();
       expect(wrapper.find('.headword').text()).toBe('serendipity');
       wrapper.unmount();
+    });
+
+    it('invalidates a highlighted suggestion when the query changes so Enter looks up the typed word', async () => {
+      overrideFetch((url) => {
+        if (url === '/api/v1/dictionary/seriously.json') {
+          return jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 910, word: 'seriously'},
+            meta: MOCK_DAILY.meta,
+          });
+        }
+        if (url === '/api/v1/dictionary/apple.json') {
+          return jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 911, word: 'apple'},
+            meta: MOCK_DAILY.meta,
+          });
+        }
+        return undefined;
+      });
+      const wrapper = mount(App);
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      const input = wrapper.find('.search-input');
+
+      // Highlight "serendipity" for "ser", then append to "seriously" and submit before debounce settles.
+      await input.setValue('ser');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      await input.trigger('keydown', {key: 'ArrowDown'});
+      expect(input.attributes('aria-activedescendant')).toBe('explore-suggestion-0');
+
+      await input.setValue('seriously');
+      expect(input.attributes('aria-activedescendant')).toBeUndefined();
+      const enterAppend = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
+      input.element.dispatchEvent(enterAppend);
+      expect(enterAppend.defaultPrevented).toBe(false);
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('seriously');
+      expect(window.location.search).toBe('?view=explore&word=seriously');
+
+      // Repeat with direct replacement (paste) from "ser" to "apple".
+      await input.setValue('ser');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      await input.trigger('keydown', {key: 'ArrowDown'});
+      expect(input.attributes('aria-activedescendant')).toBe('explore-suggestion-0');
+
+      await input.setValue('apple');
+      expect(input.attributes('aria-activedescendant')).toBeUndefined();
+      const enterPaste = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
+      input.element.dispatchEvent(enterPaste);
+      expect(enterPaste.defaultPrevented).toBe(false);
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('apple');
+      expect(window.location.search).toBe('?view=explore&word=apple');
+      wrapper.unmount();
+    });
+
+    it('keeps dismissed suggestions closed on late responses, closes on focusout and Escape while loading, wraps first ArrowUp to the last entry, ignores IME composition keys, and keeps click/touch selection working', async () => {
+      const suggestionWords = [
+        {...MOCK_DAILY.data.word, id: 920, word: 'serendipity'},
+        {...MOCK_DAILY.data.word, id: 921, word: 'serene'},
+        {...MOCK_DAILY.data.word, id: 922, word: 'serious'},
+      ];
+      let resolveSlowSuggest: ((resp: Response) => void) | null = null;
+      let holdNextSuggest = true;
+      overrideFetch((url) => {
+        if (url.startsWith('/api/v1/dictionary?')) {
+          if (holdNextSuggest) {
+            holdNextSuggest = false;
+            return new Promise<Response>((resolve) => {
+              resolveSlowSuggest = resolve;
+            });
+          }
+          return jsonResponse({data: suggestionWords, meta: {count: suggestionWords.length}});
+        }
+        if (url === '/api/v1/dictionary/serious.json') {
+          return jsonResponse({data: suggestionWords[2], meta: MOCK_DAILY.meta});
+        }
+        if (url === '/api/v1/dictionary/serene.json') {
+          return jsonResponse({data: suggestionWords[1], meta: MOCK_DAILY.meta});
+        }
+        return undefined;
+      });
+
+      const wrapper = mount(App, {attachTo: document.body});
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      const input = wrapper.find('.search-input');
+
+      // 1. Escape closes the loading popover, and the late response must not reopen it.
+      await input.setValue('ser');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      expect(wrapper.find('.search-suggestion-status').exists()).toBe(true);
+
+      const escWhileLoading = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true});
+      input.element.dispatchEvent(escWhileLoading);
+      await flushPromises();
+      expect(escWhileLoading.defaultPrevented).toBe(true);
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      resolveSlowSuggest!(jsonResponse({data: suggestionWords, meta: {count: suggestionWords.length}}));
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      // 2. Re-focusing shows matching suggestions; first ArrowUp selects the last entry (index 2).
+      await input.trigger('focus');
+      await flushPromises();
+      expect(wrapper.findAll('.search-suggestion-row')).toHaveLength(3);
+      await input.trigger('keydown', {key: 'ArrowUp'});
+      expect(input.attributes('aria-activedescendant')).toBe('explore-suggestion-2');
+
+      // 3. IME composition keys (isComposing / keyCode 229 / compositionstart) must not act on the list.
+      for (const key of ['ArrowDown', 'ArrowUp', 'Escape', 'Enter']) {
+        const ev = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true});
+        Object.defineProperty(ev, 'isComposing', {value: true});
+        input.element.dispatchEvent(ev);
+        expect(ev.defaultPrevented).toBe(false);
+      }
+      expect(wrapper.find('.search-suggestions').exists()).toBe(true);
+      expect(input.attributes('aria-activedescendant')).toBe('explore-suggestion-2');
+
+      const ime229Enter = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
+      Object.defineProperty(ime229Enter, 'keyCode', {value: 229});
+      input.element.dispatchEvent(ime229Enter);
+      expect(ime229Enter.defaultPrevented).toBe(false);
+      expect(wrapper.find('.search-suggestions').exists()).toBe(true);
+
+      // 4. Moving focus outside the field (e.g. Tab to submit button) closes the list.
+      const submitBtn = wrapper.find('.search-form button[type="submit"]').element as HTMLButtonElement;
+      await input.trigger('focusout', {relatedTarget: submitBtn});
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      // 5. Touch/pointer selection (focusout to a suggestion row followed by click) still selects the entry.
+      await input.trigger('focus');
+      await flushPromises();
+      const secondRow = wrapper.findAll('.search-suggestion-row')[1]!;
+      await input.trigger('focusout', {relatedTarget: secondRow.element});
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(true);
+      await secondRow.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('serene');
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      wrapper.unmount();
+    });
+
+    it('shows a retry action when the Explore quote fails and retries automatically on return to Explore', async () => {
+      let blockQuote = true;
+      let quoteCalls = 0;
+      overrideFetch((url) => {
+        if (url.startsWith('/api/v1/quotes/random')) {
+          quoteCalls += 1;
+          if (blockQuote) {
+            return Promise.reject(new TypeError('network down'));
+          }
+          return jsonResponse({data: [MOCK_DAILY.data.quote], meta: MOCK_DAILY.meta});
+        }
+        return undefined;
+      });
+
+      const wrapper = mount(App);
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      await flushPromises();
+
+      // Failed first load renders a compact retry card in the companion slot.
+      expect(quoteCalls).toBe(1);
+      expect(wrapper.find('.spread-companion .bookplate').exists()).toBe(true);
+      expect(wrapper.find('.spread-companion .quote-en').exists()).toBe(false);
+      expect(wrapper.find('.spread-companion .quote-refresh-btn').text()).toContain('重试');
+
+      // Leaving Explore and returning retries the missing quote automatically.
+      blockQuote = false;
+      await switchView(wrapper, '今日');
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      await flushPromises();
+
+      expect(quoteCalls).toBe(2);
+      expect(wrapper.find('.spread-companion .quote-en').text()).toContain('Fortune favors the prepared mind.');
+      expect(wrapper.find('.spread-companion .quote-refresh-btn').exists()).toBe(true);
+      wrapper.unmount();
+
+      // Clicking the inline retry action directly also recovers the quote.
+      window.history.replaceState(null, '', '/');
+      blockQuote = true;
+      quoteCalls = 0;
+      const wRetry = mount(App);
+      await flushPromises();
+      await switchView(wRetry, '词库');
+      await flushPromises();
+      expect(wRetry.find('.spread-companion .quote-refresh-btn').exists()).toBe(true);
+
+      blockQuote = false;
+      await wRetry.find('.spread-companion .quote-refresh-btn').trigger('click');
+      await flushPromises();
+      expect(quoteCalls).toBe(2);
+      expect(wRetry.find('.spread-companion .quote-en').text()).toContain('Fortune favors the prepared mind.');
+      wRetry.unmount();
     });
 
     it('guards fuzzy suggestions at 64 trimmed Unicode code points while preserving exact submit', async () => {
@@ -3335,6 +3690,51 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.headword').text()).toBe('beta');
       wrapper.unmount();
     });
+
+    it('keeps the URL in step with the shown card when an in-flight lookup is cancelled by typing', async () => {
+      overrideFetch((url) => {
+        if (url === '/api/v1/dictionary/april.json') {
+          return new Promise<Response>(() => {});
+        }
+        return undefined;
+      });
+
+      // 1. Deep-linked word on screen: cancelling slow "april" restores ?word=alpha.
+      window.history.replaceState(null, '', '/?view=explore&word=alpha');
+      const wWord = mount(App);
+      await settle();
+      expect(wWord.find('.headword').text()).toBe('alpha');
+
+      const input1 = wWord.find('.search-input');
+      await input1.setValue('april');
+      await wWord.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(window.location.search).toBe('?view=explore&word=april');
+
+      await input1.setValue('ap');
+      await flushPromises();
+      expect(wWord.find('.headword').text()).toBe('alpha');
+      expect(window.location.search).toBe('?view=explore&word=alpha');
+      wWord.unmount();
+
+      // 2. Random word on screen: cancelling slow "april" strips ?word=.
+      window.history.replaceState(null, '', '/?view=explore');
+      const wRandom = mount(App);
+      await settle();
+      expect(wRandom.find('.headword').text()).toBe('resilience');
+
+      const input2 = wRandom.find('.search-input');
+      await input2.setValue('april');
+      await wRandom.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(window.location.search).toBe('?view=explore&word=april');
+
+      await input2.setValue('ap');
+      await flushPromises();
+      expect(wRandom.find('.headword').text()).toBe('resilience');
+      expect(window.location.search).toBe('?view=explore');
+      wRandom.unmount();
+    });
   });
 
   describe('quiz view skeleton, routing, and async loading', () => {
@@ -3652,6 +4052,43 @@ describe('App.vue integration', () => {
       }
     });
 
+    it('opens the Quiz start tab from word-card Quiz buttons while top-nav Quiz keeps the last used tab', async () => {
+      window.history.replaceState(null, '', '/?view=quiz&tab=history');
+      const wrapper = mount(App);
+      await settle();
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="history"]').attributes('aria-pressed')).toBe('true');
+
+      // Leaving Quiz and returning via top navigation keeps the last tab (history).
+      await switchView(wrapper, '今日');
+      await settle();
+      await switchView(wrapper, '测验');
+      await settle();
+      expect(window.location.search).toBe('?view=quiz&tab=history');
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="history"]').attributes('aria-pressed')).toBe('true');
+
+      // Clicking the word-card Quiz button on Today opens the Start tab instead.
+      await switchView(wrapper, '今日');
+      await settle();
+      await wrapper.find('.word-quiz-btn').trigger('click');
+      await settle();
+      expect(window.location.search).toBe('?view=quiz');
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="start"]').attributes('aria-pressed')).toBe('true');
+
+      // Same from Explore's word-card Quiz button after visiting wrongbook.
+      await wrapper.find('.quiz-subtab[data-quiz-tab="wrongbook"]').trigger('click');
+      await flushPromises();
+      expect(window.location.search).toBe('?view=quiz&tab=wrongbook');
+
+      await switchView(wrapper, '词库');
+      await settle();
+      await wrapper.find('.word-quiz-btn').trigger('click');
+      await settle();
+      expect(window.location.search).toBe('?view=quiz');
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="start"]').attributes('aria-pressed')).toBe('true');
+
+      wrapper.unmount();
+    });
+
     it('renders QuizSkeleton after delay without leaking attrs, shows localized AsyncViewError on load failure, and recovers on Retry or revisit', async () => {
       const reloadSpy = vi.spyOn(asyncViewRuntime, 'reloadPage').mockImplementation(() => {});
       let resolveQuiz!: (mod: unknown) => void;
@@ -3923,6 +4360,37 @@ describe('App.vue integration', () => {
       expect(window.location.search).toBe('?view=explore&word=serendipity');
       expect(document.activeElement).not.toBe(document.body);
       expect(document.activeElement).toBe(wrapper.find('main h1').element);
+
+      wrapper.unmount();
+    });
+
+    it('closes open help tips when opening the calendar so Escape closes only the dialog without jumping focus to the tip', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      await settle();
+
+      const tipBtn = wrapper.find('.help-tip-btn');
+      expect(tipBtn.exists()).toBe(true);
+      // Closed tip has no dangling aria-controls.
+      expect(tipBtn.attributes('aria-controls')).toBeUndefined();
+
+      await tipBtn.trigger('click');
+      await settle();
+      expect(wrapper.find('.help-tip-popover').exists()).toBe(true);
+
+      // Click the non-focusable popover (activeElement falls to body), then press 'c'.
+      (tipBtn.element as HTMLButtonElement).blur();
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', cancelable: true}));
+      await settle();
+
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(true);
+      expect(wrapper.find('.help-tip-popover').exists()).toBe(false);
+
+      // Escape closes the calendar and restores focus to #top-calendar-btn (not .help-tip-btn).
+      document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+      await settle();
+
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+      expect(document.activeElement).toBe(wrapper.find('#top-calendar-btn').element);
 
       wrapper.unmount();
     });

@@ -138,6 +138,11 @@ describe('ExploreView.vue flashcards', () => {
         }
       }
 
+      // Clicking inner IPA buttons must not flip the card; clicking the card surface does.
+      await ipaButtons[0]!.trigger('click');
+      await nextTick();
+      expect(card.classes()).not.toContain('is-flipped');
+
       // Flip via front face surface click, then check QueueToggleButton on the back face.
       await wrapper.find('.flashcard-face-front .flashcard-headword').trigger('click');
       await nextTick();
@@ -145,6 +150,9 @@ describe('ExploreView.vue flashcards', () => {
 
       const queueBtn = wrapper.find('.flashcard-face-back .btn-queue-morph');
       expect(queueBtn.exists()).toBe(true);
+      await queueBtn.trigger('click');
+      await nextTick();
+      expect(card.classes()).toContain('is-flipped');
       for (const key of ['Enter', ' ']) {
         const ev = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true});
         queueBtn.element.dispatchEvent(ev);
@@ -248,6 +256,298 @@ describe('ExploreView.vue flashcards', () => {
       expect(wrapper.find('.flashcard-face-back').attributes('aria-hidden')).toBe('true');
     } finally {
       cleanup();
+    }
+  });
+
+  it('moves focus to the new card flip button when the word changes while focus is inside the flashcard', async () => {
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      await wrapper.findAll('.explore-mode-seg .seg-btn')[1]!.trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      // Focus an inner button on the front face, then change word as an arrow key shortcut does.
+      const ipaBtn = wrapper.find('.flashcard-face-front .ipa-btn').element as HTMLButtonElement;
+      ipaBtn.focus();
+      expect(document.activeElement).toBe(ipaBtn);
+
+      await explore.showNextRandomWord();
+      await flushPromises();
+      await nextTick();
+
+      expect(wrapper.find('.flashcard-face-front .flashcard-headword').text()).toBe('ephemeral');
+      const newFrontFlipBtn = wrapper.find('.flashcard-face-front button.flashcard-hint-pill').element;
+      expect(document.activeElement).toBe(newFrontFlipBtn);
+
+      // Flip and focus the back-face queue button, then step back -> focus lands on the new card's flip button.
+      await wrapper.find('.flashcard-face-front button.flashcard-hint-pill').trigger('click');
+      await nextTick();
+      const queueBtn = wrapper.find('.flashcard-face-back .btn-queue-morph').element as HTMLButtonElement;
+      queueBtn.focus();
+      expect(document.activeElement).toBe(queueBtn);
+
+      explore.showPreviousRandomWord();
+      await flushPromises();
+      await nextTick();
+
+      expect(wrapper.find('.flashcard-face-front .flashcard-headword').text()).toBe('resilience');
+      const prevFrontFlipBtn = wrapper.find('.flashcard-face-front button.flashcard-hint-pill').element;
+      expect(document.activeElement).toBe(prevFrontFlipBtn);
+
+      // Changing word while focus is outside the card (e.g. on Next button) must keep focus there.
+      const nextBtn = wrapper.find('.deck-next-btn').element as HTMLButtonElement;
+      nextBtn.focus();
+      await wrapper.find('.deck-next-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).toBe(nextBtn);
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+    }
+  });
+
+  it('supports roving tabindex, ArrowLeft/ArrowRight, Home, and End on Lookup/Flashcards tabs while ignoring modified keys', async () => {
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      const [lookupTab, flashTab] = wrapper.findAll('.explore-mode-seg [role="tab"]');
+      expect(lookupTab!.attributes('aria-selected')).toBe('true');
+      expect(lookupTab!.attributes('tabindex')).toBe('0');
+      expect(flashTab!.attributes('aria-selected')).toBe('false');
+      expect(flashTab!.attributes('tabindex')).toBe('-1');
+
+      // Modified arrow keys (e.g. Alt+ArrowLeft browser back) must be ignored.
+      (lookupTab!.element as HTMLButtonElement).focus();
+      const altArrow = new KeyboardEvent('keydown', {
+        key: 'ArrowRight',
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      lookupTab!.element.dispatchEvent(altArrow);
+      await nextTick();
+      expect(altArrow.defaultPrevented).toBe(false);
+      expect(lookupTab!.attributes('aria-selected')).toBe('true');
+
+      // ArrowRight switches to Flashcards and moves focus and tabindex=0 there.
+      const arrowRight = new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true});
+      lookupTab!.element.dispatchEvent(arrowRight);
+      await nextTick();
+      expect(arrowRight.defaultPrevented).toBe(true);
+      expect(flashTab!.attributes('aria-selected')).toBe('true');
+      expect(flashTab!.attributes('tabindex')).toBe('0');
+      expect(lookupTab!.attributes('tabindex')).toBe('-1');
+      expect(document.activeElement).toBe(flashTab!.element);
+
+      // ArrowLeft wraps back to Lookup.
+      const arrowLeft = new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true});
+      flashTab!.element.dispatchEvent(arrowLeft);
+      await nextTick();
+      expect(arrowLeft.defaultPrevented).toBe(true);
+      expect(lookupTab!.attributes('aria-selected')).toBe('true');
+      expect(document.activeElement).toBe(lookupTab!.element);
+
+      // End selects Flashcards; Home selects Lookup.
+      const endEv = new KeyboardEvent('keydown', {key: 'End', bubbles: true, cancelable: true});
+      lookupTab!.element.dispatchEvent(endEv);
+      await nextTick();
+      expect(endEv.defaultPrevented).toBe(true);
+      expect(flashTab!.attributes('aria-selected')).toBe('true');
+      expect(document.activeElement).toBe(flashTab!.element);
+
+      const homeEv = new KeyboardEvent('keydown', {key: 'Home', bubbles: true, cancelable: true});
+      flashTab!.element.dispatchEvent(homeEv);
+      await nextTick();
+      expect(homeEv.defaultPrevented).toBe(true);
+      expect(lookupTab!.attributes('aria-selected')).toBe('true');
+      expect(document.activeElement).toBe(lookupTab!.element);
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+    }
+  });
+
+  it('hides the filter drawer in Flashcards mode while keeping chosen filters active', async () => {
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      await wrapper.find('.filter-toggle-btn').trigger('click');
+      await nextTick();
+      expect(wrapper.find('#explore-filter-drawer').exists()).toBe(true);
+
+      await wrapper.find('#filter-pos').setValue('n');
+      await flushPromises();
+      expect(explore.filters.pos).toBe('n');
+      expect(wrapper.findAll('.filter-chip')).toHaveLength(1);
+
+      // Switching to Flashcards hides the drawer without clearing active filters.
+      await wrapper.findAll('.explore-mode-seg [role="tab"]')[1]!.trigger('click');
+      await nextTick();
+      expect(wrapper.find('#explore-filter-drawer').exists()).toBe(false);
+      expect(explore.filters.pos).toBe('n');
+      expect(wrapper.findAll('.filter-chip')).toHaveLength(1);
+
+      // Returning to Lookup restores the drawer with the chosen filter still active.
+      await wrapper.findAll('.explore-mode-seg [role="tab"]')[0]!.trigger('click');
+      await nextTick();
+      expect(wrapper.find('#explore-filter-drawer').exists()).toBe(true);
+      expect(explore.filters.pos).toBe('n');
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+    }
+  });
+
+  it('cancels flashcard pronunciation when the word or mode changes', async () => {
+    const cancelSpy = vi.fn();
+    const speakSpy = vi.fn();
+    const originalSpeech = Object.getOwnPropertyDescriptor(window, 'speechSynthesis');
+    vi.stubGlobal(
+      'SpeechSynthesisUtterance',
+      class {
+        text: string;
+        lang = '';
+        rate = 1;
+        onend: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      },
+    );
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {speak: speakSpy, cancel: cancelSpy},
+    });
+
+    const {wrapper, cleanup} = await mountFlashcardExplore();
+    try {
+      // 1. Word change cancels active pronunciation and clears .is-speaking on the new card.
+      await wrapper.find('.flashcard-face-front .ipa-btn').trigger('click');
+      await nextTick();
+      expect(wrapper.find('.flashcard-face-front .ipa-btn.is-speaking').exists()).toBe(true);
+
+      cancelSpy.mockClear();
+      await wrapper.find('.deck-next-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('.flashcard-face-front .ipa-btn.is-speaking').exists()).toBe(false);
+
+      // 2. Mode change (Flashcards -> Lookup) also cancels active pronunciation.
+      await wrapper.find('.flashcard-face-front .ipa-btn').trigger('click');
+      await nextTick();
+      expect(wrapper.find('.flashcard-face-front .ipa-btn.is-speaking').exists()).toBe(true);
+
+      cancelSpy.mockClear();
+      await wrapper.findAll('.explore-mode-seg [role="tab"]')[0]!.trigger('click');
+      await nextTick();
+
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+      if (originalSpeech) {
+        Object.defineProperty(window, 'speechSynthesis', originalSpeech);
+      } else {
+        Reflect.deleteProperty(window, 'speechSynthesis');
+      }
+    }
+  });
+
+  it('moves focus to a sensible neighbour when search clear, filter chips, reset, or prev-word remove or disable themselves', async () => {
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [{name: 'gre', count: 10}], datasetVersion: 20},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+
+      // 1. Search clear button -> moves focus to search input.
+      const input = wrapper.find('.search-input');
+      await input.setValue('ser');
+      await nextTick();
+      const clearBtn = wrapper.find('.search-clear-btn').element as HTMLButtonElement;
+      clearBtn.focus();
+      expect(document.activeElement).toBe(clearBtn);
+      await wrapper.find('.search-clear-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).toBe(input.element);
+
+      // 2. Filter chips: removing first of two focuses the remaining chip; removing the last focuses Filter toggle.
+      await wrapper.find('.filter-toggle-btn').trigger('click');
+      await nextTick();
+      await wrapper.find('#filter-pos').setValue('n');
+      await wrapper.find('#filter-ipa').setValue('us');
+      await flushPromises();
+      await nextTick();
+      const chipsBefore = wrapper.findAll('.filter-chip');
+      expect(chipsBefore).toHaveLength(2);
+      (chipsBefore[0]!.element as HTMLButtonElement).focus();
+      await chipsBefore[0]!.trigger('click');
+      await flushPromises();
+      await nextTick();
+      const chipsAfterFirst = wrapper.findAll('.filter-chip');
+      expect(chipsAfterFirst).toHaveLength(1);
+      expect(document.activeElement).toBe(chipsAfterFirst[0]!.element);
+
+      await chipsAfterFirst[0]!.trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.findAll('.filter-chip')).toHaveLength(0);
+      expect(document.activeElement).toBe(wrapper.find('.filter-toggle-btn').element);
+
+      // 3. Reset button inside filter drawer -> moves focus to #filter-cefr.
+      await wrapper.find('#filter-pos').setValue('v');
+      await flushPromises();
+      await nextTick();
+      const resetBtn = wrapper.find('.filter-reset-btn').element as HTMLButtonElement;
+      resetBtn.focus();
+      await wrapper.find('.filter-reset-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.find('.filter-reset-btn').exists()).toBe(false);
+      expect(document.activeElement).toBe(wrapper.find('#filter-cefr').element);
+
+      // 4. Prev word button disabling at start of history -> moves focus to Next word button.
+      await wrapper.find('.deck-next-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      const prevBtn = wrapper.find('.deck-btn').element as HTMLButtonElement;
+      prevBtn.focus();
+      expect(document.activeElement).toBe(prevBtn);
+      await wrapper.find('.deck-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(prevBtn.disabled).toBe(true);
+      expect(document.activeElement).toBe(wrapper.find('.deck-next-btn').element);
+    } finally {
+      wrapper.unmount();
+      scope.stop();
     }
   });
 });
