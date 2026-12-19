@@ -5027,6 +5027,13 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
   color: var(--accent-text);
 }
 
+.btn-queue-morph.is-queued.is-unsaved {
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+  border-style: dashed;
+  color: var(--warning-text);
+}
+
 .btn-queue-morph .q-layer {
   align-items: center;
   display: inline-flex;

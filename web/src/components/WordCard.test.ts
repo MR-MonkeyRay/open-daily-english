@@ -294,4 +294,98 @@ describe('WordCard.vue', () => {
       window.localStorage.removeItem(QUIZ_STORAGE_KEYS.wrongBook);
     }
   });
+
+  it('surfaces unsaved memory and readonly status at QueueToggleButton in both locales while leaving persistent mode unchanged', async () => {
+    window.localStorage.clear();
+    resetSharedQuizStorage();
+
+    // 1. Normal persistent mode looks and reads unchanged (no title, no is-unsaved).
+    const persistentWrapper = mount(QueueToggleButton, {
+      props: {word: makeWord({id: 101, word: 'harbor'})},
+    });
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem');
+    try {
+      const btn = persistentWrapper.find('.btn-queue-morph');
+      expect(btn.text()).toBe('待练');
+      expect(btn.attributes('title')).toBeUndefined();
+      expect(btn.classes()).not.toContain('is-unsaved');
+
+      await btn.trigger('click');
+      await persistentWrapper.vm.$nextTick();
+      expect(btn.text()).toBe('已待练');
+      expect(btn.attributes('title')).toBeUndefined();
+      expect(btn.attributes('aria-label')).toBe('将 harbor 移出待练本');
+      expect(btn.classes()).not.toContain('is-unsaved');
+
+      setLocale('en');
+      await persistentWrapper.vm.$nextTick();
+      expect(btn.text()).toBe('Queued');
+      expect(btn.attributes('title')).toBeUndefined();
+      expect(btn.attributes('aria-label')).toBe('Remove harbor from practice queue');
+      setLocale('zh-CN');
+      await persistentWrapper.vm.$nextTick();
+    } finally {
+      persistentWrapper.unmount();
+      setSpy.mockRestore();
+    }
+
+    // 2. When saving fails (QuotaExceededError) on click, button switches to unsaved label, warning class, title, and aria-label.
+    window.localStorage.clear();
+    resetSharedQuizStorage();
+    const failSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError');
+    });
+    const memWrapper = mount(QueueToggleButton, {
+      props: {word: makeWord({id: 102, word: 'meadow'})},
+    });
+    try {
+      const btn = memWrapper.find('.btn-queue-morph');
+      expect(btn.text()).toBe('待练');
+      expect(btn.attributes('title')).toBeUndefined();
+
+      await btn.trigger('click');
+      await memWrapper.vm.$nextTick();
+      expect(btn.classes()).toContain('is-queued');
+      expect(btn.classes()).toContain('is-unsaved');
+      expect(btn.text()).toBe('未保存');
+      expect(btn.attributes('title')).toContain('刷新页面后会丢失');
+      expect(btn.attributes('aria-label')).toContain('刷新后会丢失');
+
+      setLocale('en');
+      await memWrapper.vm.$nextTick();
+      expect(btn.text()).toBe('Unsaved');
+      expect(btn.attributes('title')).toContain('lost on reload');
+      expect(btn.attributes('aria-label')).toContain('lost on reload');
+
+      // Readonly mode also shows the newer-version warning in title.
+      memWrapper.unmount();
+      failSpy.mockRestore();
+      window.localStorage.setItem(
+        QUIZ_STORAGE_KEYS.prefs,
+        JSON.stringify({schemaVersion: 99, updatedAt: '2027-01-01T00:00:00.000Z', data: {}}),
+      );
+      resetSharedQuizStorage();
+      const roWrapper = mount(QueueToggleButton, {
+        props: {word: makeWord({id: 103, word: 'lantern'})},
+      });
+      try {
+        const roBtn = roWrapper.find('.btn-queue-morph');
+        expect(roBtn.attributes('title')).toContain('newer version');
+        await roBtn.trigger('click');
+        await roWrapper.vm.$nextTick();
+        expect(roBtn.text()).toBe('Unsaved');
+        expect(roBtn.classes()).toContain('is-unsaved');
+        setLocale('zh-CN');
+        await roWrapper.vm.$nextTick();
+        expect(roBtn.text()).toBe('未保存');
+        expect(roBtn.attributes('title')).toContain('更新版本');
+      } finally {
+        roWrapper.unmount();
+      }
+    } finally {
+      failSpy.mockRestore();
+      resetSharedQuizStorage();
+      window.localStorage.clear();
+    }
+  });
 });
