@@ -2438,7 +2438,8 @@ describe('QuizView.vue', () => {
         await nextTick();
         expect(fetchReview).not.toHaveBeenCalled();
         expect(wrapper.emitted('tab-change')).toBeUndefined();
-        expect(storageB.reloadSession().session?.sessionId).toBe('round-b');
+        storageB.reloadSession();
+        expect(storageB.session.value?.sessionId).toBe('round-b');
         expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
         expect(wrapper.find('.quiz-practice-confirm-box').text()).toContain('2/10');
         expect(document.activeElement).toBe(
@@ -2479,7 +2480,8 @@ describe('QuizView.vue', () => {
         await flushPromises();
         await nextTick();
         expect(fetchReview).toHaveBeenCalledTimes(1);
-        expect(storageB.reloadSession().session?.answers).toHaveLength(2);
+        storageB.reloadSession();
+        expect(storageB.session.value?.answers).toHaveLength(2);
         expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
         expect(wrapper.find('.quiz-practice-confirm-box').text()).toContain('2/');
 
