@@ -89,9 +89,8 @@ stats:
 security:
   # 允许跨域访问的 Origin（默认 "*" 允许任意来源，也可限定前端站点源；修改时须同步 nginx.conf @rate_limited）
   cors_allow_origin: "*"
-  # 留空时不信任任何转发头。仅当直连 TCP 对端 IP 命中此处的无主机位 CIDR（禁止 /0 与 IPv4-mapped IPv6）时，
-  # 才采信 X-Forwarded-For 转发链及单值合法 X-Request-ID（本机 Nginx 反代可填 ["127.0.0.1/32"]）；切勿加入公网网段。
-  trusted_proxy_cidrs: []
+  # 只信任本机 Nginx；网关仅发送单个已校验的 X-Forwarded-For 值（非本机反代留空 []；禁止 /0、IPv4-mapped IPv6 与公网网段）。
+  trusted_proxy_cidrs: ["127.0.0.1/32"]
   # 应用层令牌桶限流：IPv4 按地址、IPv6 按 /64，最多 8192 个桶，活动桶不驱逐。
   # 默认交由前置 Nginx 网关处理；若直接对外暴露 10621 则必须启用。
   rate_limit:

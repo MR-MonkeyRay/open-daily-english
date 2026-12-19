@@ -2,6 +2,7 @@
 deployments/configs/api.yaml
 deployments/configs/etl.yaml
 deployments/data/
+deployments/nginx/cdn/*.map
 
 # Compiled Go binaries, release archives, and coverage artifacts
 /api-server

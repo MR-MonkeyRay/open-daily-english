@@ -37,8 +37,9 @@ func TestLoadDeploymentExampleConfigAndConnection(t *testing.T) {
 	if cfg.Security.RateLimit.Enabled {
 		t.Errorf("cfg.Security.RateLimit.Enabled = true, want false by default")
 	}
-	if len(cfg.Security.TrustedProxyPrefixes) != 0 {
-		t.Errorf("cfg.Security.TrustedProxyPrefixes = %v, want empty", cfg.Security.TrustedProxyPrefixes)
+	wantProxies := []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
+	if !slices.Equal(cfg.Security.TrustedProxyPrefixes, wantProxies) {
+		t.Errorf("cfg.Security.TrustedProxyPrefixes = %v, want %v", cfg.Security.TrustedProxyPrefixes, wantProxies)
 	}
 	if got, want := cfg.Lexicon.ReloadPollInterval, 60*time.Second; got != want {
 		t.Errorf("cfg.Lexicon.ReloadPollInterval = %v, want %v", got, want)

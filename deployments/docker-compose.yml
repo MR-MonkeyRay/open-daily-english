@@ -22,6 +22,7 @@ name: open-daily-english
 #   docker compose up -d
 # 首次启动会先快速导入种子语料，再在后台执行 bootstrap.mode 指定的上游同步。
 # 后续手动同步：docker compose exec api-server ode-etl --mode incremental
+# 接入 CDN 时，参考 docs/cdn.md 在 ./nginx/cdn/ 放置 origin-auth.map 并配置 api.yaml 的 trusted_proxy_cidrs。
 # 挂载的配置必须是已创建的普通文件。若不挂载写库凭据，请移除 etl.yaml 的整个挂载项。
 
 services:
@@ -84,3 +85,4 @@ services:
         condition: service_healthy
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/cdn:/etc/nginx/cdn:ro

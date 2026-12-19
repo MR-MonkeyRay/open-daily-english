@@ -118,12 +118,13 @@ build_release_packages() {
     local stage_name="open-daily-english-${ver}-linux-${arch}"
     local stage_dir="${dist_dir}/${stage_name}"
     mkdir -p "${stage_dir}/bin" "${stage_dir}/deployments/configs" \
-      "${stage_dir}/deployments/nginx" "${stage_dir}/scripts" "${stage_dir}/sql/migrations"
+      "${stage_dir}/deployments/nginx/cdn" "${stage_dir}/scripts" "${stage_dir}/sql/migrations"
 
     build_go_binaries linux "${arch}" "${stage_dir}/bin" ./cmd/api-server ./cmd/ode-etl
 
     cp -a "${REPO_ROOT}/deployments/docker-compose.yml" "${stage_dir}/deployments/"
     cp -a "${REPO_ROOT}/deployments/nginx/nginx.conf" "${stage_dir}/deployments/nginx/"
+    cp -a "${REPO_ROOT}/deployments/nginx/cdn/origin-auth.map.example" "${stage_dir}/deployments/nginx/cdn/"
     cp -a "${REPO_ROOT}/deployments/configs/"*.example.yaml "${stage_dir}/deployments/configs/"
 
     cp -a "${REPO_ROOT}/scripts/grants.example.sql" "${stage_dir}/scripts/"
