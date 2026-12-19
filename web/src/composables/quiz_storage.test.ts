@@ -1723,6 +1723,66 @@ describe('quiz_storage', () => {
         resetSharedQuizStorage();
       }
     });
+
+    it('preserves memory-only words, history, session, and degraded mode when another tab fires storage events, without overwriting the other tab later', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const tabA = createQuizStorage({syncAcrossTabs: true, now: clock.now});
+      const tabB = createQuizStorage({now: clock.now});
+      const origSetItem = Storage.prototype.setItem;
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+        this: Storage,
+        key: string,
+        value: string,
+      ) {
+        if (key === QUIZ_STORAGE_KEYS.wrongBook) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        return origSetItem.call(this, key, value);
+      });
+
+      try {
+        // Tab A fails to persist a wrong-book write and enters memory mode with unsaved data.
+        tabA.addToPractice(makeWrongSnapshot('serendipity', {id: 1}));
+        tabA.saveSession(makeSampleSession({sessionId: 'mem-only-round'}));
+        tabA.completeSession(makeCompleteInput('mem-only-hist'));
+        expect(tabA.storageMode.value).toBe('memory');
+        expect(tabA.storageReason.value).toBe('write-failed');
+
+        // Tab B changes prefs and writes to localStorage, triggering a cross-tab storage event on Tab A.
+        tabB.updatePrefs({roundSize: 30, mode: 'zh-en'});
+        const rawPrefsFromB = window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs);
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: QUIZ_STORAGE_KEYS.prefs,
+            storageArea: window.localStorage,
+          }),
+        );
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: QUIZ_STORAGE_KEYS.session,
+            storageArea: window.localStorage,
+          }),
+        );
+
+        // 1 & 2: Tab A keeps all memory-only data visible & exportable and remains in memory mode.
+        expect(tabA.storageMode.value).toBe('memory');
+        expect(tabA.storageReason.value).toBe('write-failed');
+        expect(tabA.wrongBook.value.entries['serendipity']).toBeDefined();
+        expect(tabA.session.value?.sessionId).toBe('mem-only-round');
+        expect(tabA.history.value.aggregates.totalSessions).toBe(1);
+        const exported = tabA.exportSnapshot();
+        expect(exported.wrongBook.entries['serendipity']).toBeDefined();
+        expect(exported.history.aggregates.totalSessions).toBe(1);
+
+        // 3: Later changes in Tab A stay in memory and never overwrite Tab B's newer localStorage prefs.
+        tabA.updatePrefs({roundSize: 10, mode: 'en-zh'});
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs)).toBe(rawPrefsFromB);
+      } finally {
+        setSpy.mockRestore();
+        tabA.dispose();
+        tabB.dispose();
+      }
+    });
   });
 
   describe('manual practice queue and paused entries', () => {

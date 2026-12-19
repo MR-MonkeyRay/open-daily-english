@@ -1699,6 +1699,11 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
       lastSyncedMatched = false;
       return false;
     }
+    if (storageMode.value !== 'persistent') {
+      // Preserve unsaved in-memory state and degraded warning when another tab updates storage.
+      lastSyncedMatched = false;
+      return false;
+    }
     if (event.key === QUIZ_STORAGE_KEYS.session) {
       reloadSession();
     } else {
