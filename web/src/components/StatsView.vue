@@ -694,6 +694,7 @@
               ref="quoteDonutRef"
               :items="quoteDonutItems"
               :aria-label="t('stats.panel.quoteCategories')"
+              :count-label="t('stats.donut.colQuotes')"
               :max-slices="5"
               :hide-toolbar="true"
             />

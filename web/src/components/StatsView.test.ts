@@ -884,4 +884,45 @@ describe('StatsView.vue', () => {
 
     wrapper.unmount();
   });
+
+  it('labels the quote categories table count column as quotes in both locales while keeping requests for formats', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResp(makeStatsEnvelope())),
+    );
+    const wrapper = mount(StatsView);
+    await flushPromises();
+
+    const formatCard = wrapper.get('#stats-traffic .stats-bento-cell.is-span-5');
+    const quoteCard = wrapper.get('#stats-corpus .stats-atlas-band.is-asymmetric-7-5 .stats-atlas-card:last-child');
+
+    await formatCard.get('button.stats-table-toggle').trigger('click');
+    await quoteCard.get('button.stats-table-toggle').trigger('click');
+
+    expect(formatCard.findAll('table.stats-data-table th').map((th) => th.text())).toEqual([
+      '分类',
+      '请求数',
+      '占比',
+    ]);
+    expect(quoteCard.findAll('table.stats-data-table th').map((th) => th.text())).toEqual([
+      '分类',
+      '名言数',
+      '占比',
+    ]);
+
+    setLocale('en');
+    await nextTick();
+    expect(formatCard.findAll('table.stats-data-table th').map((th) => th.text())).toEqual([
+      'Category',
+      'Requests',
+      'Share',
+    ]);
+    expect(quoteCard.findAll('table.stats-data-table th').map((th) => th.text())).toEqual([
+      'Category',
+      'Quotes',
+      'Share',
+    ]);
+
+    wrapper.unmount();
+  });
 });
