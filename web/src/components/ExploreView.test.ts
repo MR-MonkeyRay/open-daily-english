@@ -380,4 +380,41 @@ describe('ExploreView.vue flashcards', () => {
       scope.stop();
     }
   });
+
+  it('hides the filter drawer in Flashcards mode while keeping chosen filters active', async () => {
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      await wrapper.find('.filter-toggle-btn').trigger('click');
+      await nextTick();
+      expect(wrapper.find('#explore-filter-drawer').exists()).toBe(true);
+
+      await wrapper.find('#filter-pos').setValue('n');
+      await flushPromises();
+      expect(explore.filters.pos).toBe('n');
+      expect(wrapper.findAll('.filter-chip')).toHaveLength(1);
+
+      // Switching to Flashcards hides the drawer without clearing active filters.
+      await wrapper.findAll('.explore-mode-seg [role="tab"]')[1]!.trigger('click');
+      await nextTick();
+      expect(wrapper.find('#explore-filter-drawer').exists()).toBe(false);
+      expect(explore.filters.pos).toBe('n');
+      expect(wrapper.findAll('.filter-chip')).toHaveLength(1);
+
+      // Returning to Lookup restores the drawer with the chosen filter still active.
+      await wrapper.findAll('.explore-mode-seg [role="tab"]')[0]!.trigger('click');
+      await nextTick();
+      expect(wrapper.find('#explore-filter-drawer').exists()).toBe(true);
+      expect(explore.filters.pos).toBe('n');
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+    }
+  });
 });

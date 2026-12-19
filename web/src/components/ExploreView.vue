@@ -139,7 +139,7 @@
         class="btn btn-secondary filter-toggle-btn"
         :class="{'is-active': explore.filterDrawerOpen.value || explore.activeFilterCount.value > 0}"
         :aria-expanded="explore.filterDrawerOpen.value"
-        aria-controls="explore-filter-drawer"
+        :aria-controls="exploreMode === 'lookup' && explore.filterDrawerOpen.value ? 'explore-filter-drawer' : undefined"
         @click="explore.toggleFilterDrawer"
       >
         <AppIcon name="sliders" :size="15" />
@@ -177,7 +177,7 @@
 
     <Transition name="drawer-slide">
       <div
-        v-if="explore.filterDrawerOpen.value"
+        v-if="exploreMode === 'lookup' && explore.filterDrawerOpen.value"
         id="explore-filter-drawer"
         class="filter-drawer"
         role="region"
