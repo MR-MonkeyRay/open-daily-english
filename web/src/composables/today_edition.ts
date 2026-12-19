@@ -472,6 +472,8 @@ export function useTodayEdition(
         selectedDate.value = maxSelectableDate.value;
       } else if (!currentIsToday) {
         dailyTransitionName.value = 'card-fade';
+        dailyEdition.value = null;
+        dailyFallbackFrom.value = '';
         selectedDate.value = maxSelectableDate.value;
         pendingReturnAnnouncement = Boolean(requestedDate.value);
         void loadDailyEdition('');
@@ -517,6 +519,8 @@ export function useTodayEdition(
       return;
     }
     dailyTransitionName.value = 'card-fade';
+    dailyEdition.value = null;
+    dailyFallbackFrom.value = '';
     selectedDate.value = maxSelectableDate.value;
     pendingReturnAnnouncement = wasDated;
     void loadDailyEdition('');

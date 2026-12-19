@@ -1896,6 +1896,67 @@ describe('App.vue integration', () => {
       }
     });
 
+    it('clears the past-edition card into the loading skeleton while returning to today via Back to today or site name and ignores duplicate presses', async () => {
+      let deferToday = false;
+      let todayRequests = 0;
+      let resolveToday: ((resp: Response) => void) | null = null;
+      overrideFetch((url) => {
+        if (url === '/api/v1/daily' && deferToday) {
+          todayRequests += 1;
+          return new Promise<Response>((resolve) => {
+            resolveToday = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const wrapper = mount(App);
+      try {
+        await settle();
+        for (const trigger of ['return-btn', 'brand'] as const) {
+          if (window.location.search !== '?date=2026-11-28') {
+            window.history.replaceState(null, '', '/?date=2026-11-28');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+            await flushPromises();
+          }
+          expect(wrapper.find('.headword').text()).toBe('pragmatic');
+          expect(wrapper.find('.notice-banner').exists()).toBe(true);
+
+          deferToday = true;
+          todayRequests = 0;
+          resolveToday = null;
+          if (trigger === 'return-btn') {
+            await wrapper.find('.today-return-btn').trigger('click');
+          } else {
+            await wrapper.find('.brand-mark').trigger('click');
+          }
+          await flushPromises();
+
+          // Old past card is cleared into the usual loading state; reader cannot start it twice.
+          expect(window.location.search).toBe('');
+          expect(wrapper.find('.notice-banner').exists()).toBe(false);
+          expect(wrapper.find('.today-return-btn').exists()).toBe(false);
+          expect(wrapper.find('.headword').exists()).toBe(false);
+          expect(wrapper.find('.skeleton-word').exists()).toBe(true);
+          expect(todayRequests).toBe(1);
+
+          await wrapper.find('.brand-mark').trigger('click');
+          await flushPromises();
+          expect(todayRequests).toBe(1);
+
+          deferToday = false;
+          resolveToday!(jsonResponse(MOCK_DAILY));
+          resolveToday = null;
+          await flushPromises();
+          expect(wrapper.find('.headword').text()).toBe('serendipity');
+          expect(wrapper.find('.skeleton-word').exists()).toBe(false);
+        }
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
     it('uses server date across midnight so readers following today never see the past-edition notice during rollover', async () => {
       let resolveRolloverDaily!: (resp: Response) => void;
       let dailyCalls = 0;
