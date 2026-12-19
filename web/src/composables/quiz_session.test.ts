@@ -2414,4 +2414,114 @@ describe('quiz_session', () => {
     tab2.dispose();
     tab2b.dispose();
   });
+
+  it('re-checks stored session before starting random, review, or retry rounds so an unshown unfinished round is never clobbered', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storageA = createQuizStorage({storage: backend, now: clock.now});
+    const storageB = createQuizStorage({storage: backend, now: clock.now});
+    storageA.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10});
+
+    const page = makeRandomOk(
+      [makeQuestion(1, 'alpha', 3), makeQuestion(2, 'beta', 3)],
+      {offset: 0, next_offset: null, candidate_total: 2, skipped: 0},
+    );
+    const fetchPageA = vi.fn<FetchQuizPageFn>(async () => page);
+    const fetchReviewA = vi.fn<FetchQuizReviewFn>(async () =>
+      makeReviewOk([makeQuestion(1, 'alpha', 3)], []),
+    );
+    const fetchPageB = vi.fn<FetchQuizPageFn>(async () => page);
+
+    const engineA = createQuizSession({
+      storage: storageA,
+      fetchPage: fetchPageA,
+      fetchReview: fetchReviewA,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+      generateSessionId: () => 'tab-a-session',
+    });
+    const engineB = createQuizSession({
+      storage: storageB,
+      fetchPage: fetchPageB,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+      generateSessionId: () => 'tab-b-session',
+    });
+
+    try {
+      // Tab A sits on setup with no resumable session while Tab B starts and answers Q0.
+      expect(engineA.resumableSession.value).toBeNull();
+      await engineB.startRandomRound();
+      expect(engineB.answer(engineB.currentQuestion.value!.answer_id)).toBe(true);
+      const rawTabB = backend.getItem(QUIZ_STORAGE_KEYS.session);
+      expect(rawTabB).not.toBeNull();
+
+      // 1. Tab A clicks Start random without having shown Tab B's round -> refuses to replace, surfaces resume card.
+      await engineA.startRandomRound();
+      expect(fetchPageA).not.toHaveBeenCalled();
+      expect(engineA.phase.value).toBe('idle');
+      expect(engineA.resumableSession.value?.sessionId).toBe('tab-b-session');
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawTabB);
+
+      // 2. Stale Tab A trying startReviewRound directly also refuses to replace an unshown round.
+      const sharedStorageA = createQuizStorage({storage: backend, now: clock.now});
+      sharedStorageA.clearSession();
+      storageB.saveSession(engineB.session.value!);
+      const engineA2 = createQuizSession({
+        storage: sharedStorageA,
+        fetchReview: fetchReviewA,
+        now: clock.now,
+        generateSeed: makeSeedGenerator(),
+      });
+      // Simulate stale snapshot where sharedStorageA hasn't loaded Tab B's session yet.
+      expect(engineA2.resumableSession.value).toBeNull();
+      await engineA2.startReviewRound(['alpha']);
+      expect(fetchReviewA).not.toHaveBeenCalled();
+      expect(engineA2.phase.value).toBe('idle');
+      expect(engineA2.resumableSession.value?.sessionId).toBe('tab-b-session');
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawTabB);
+      engineA2.dispose();
+
+      // 3. Summary screen trying startRetryRound refuses to overwrite another tab's unfinished round.
+      const storageRetry = createQuizStorage({storage: backend, now: clock.now});
+      const engineRetry = createQuizSession({
+        storage: storageRetry,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () =>
+          makeRandomOk(
+            [makeQuestion(1, 'alpha', 3)],
+            {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+          ),
+        ),
+        now: clock.now,
+        generateSeed: makeSeedGenerator(),
+        generateSessionId: () => 'tab-retry-summary',
+      });
+      // First clear backend, finish a 1-question round wrong so engineRetry sits on summary with canRetryWrong=true.
+      backend.removeItem(QUIZ_STORAGE_KEYS.session);
+      storageRetry.reloadSession();
+      await engineRetry.startRandomRound();
+      const q0 = engineRetry.currentQuestion.value!;
+      engineRetry.answer(q0.options.find((o) => o.id !== q0.answer_id)!.id);
+      await engineRetry.next();
+      expect(engineRetry.phase.value).toBe('summary');
+      expect(engineRetry.canRetryWrong.value).toBe(true);
+
+      // Restore Tab B's unfinished round while engineRetry is on summary.
+      storageB.saveSession(engineB.session.value!);
+      expect(engineRetry.startRetryRound()).toBe(false);
+      expect(engineRetry.phase.value).toBe('idle');
+      expect(engineRetry.resumableSession.value?.sessionId).toBe('tab-b-session');
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawTabB);
+      engineRetry.dispose();
+
+      // 4. Now that Tab A DOES show Tab B's round on setup, clicking Start again explicitly discards and starts.
+      await engineA.startRandomRound();
+      expect(fetchPageA).toHaveBeenCalledTimes(1);
+      expect(engineA.phase.value).toBe('answering');
+      expect(engineA.session.value?.sessionId).toBe('tab-a-session');
+    } finally {
+      engineA.dispose();
+      engineB.dispose();
+    }
+  });
 });

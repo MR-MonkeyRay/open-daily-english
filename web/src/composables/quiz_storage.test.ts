@@ -30,10 +30,12 @@ import {
   QUIZ_STORAGE_KEYS,
   QUOTA_TRIM_RECENT_SESSIONS,
   recordCompletedSession,
+  resetSharedQuizStorage,
   sanitizeQuizHistory,
   sanitizeQuizPrefs,
   sanitizeQuizSession,
   sanitizeQuizWrongBook,
+  useQuizStorage,
   type CompleteSessionInput,
   type WrongWordSnapshot,
 } from './quiz_storage';
@@ -1640,6 +1642,44 @@ describe('quiz_storage', () => {
       expect(reloaded.getDeckCursor(3)).toEqual(cursorUntagged);
       expect(reloaded.getDeckCursor(3, 'cet4')).toEqual(cursorCet4);
       expect(reloaded.getDeckCursor(3, 'ielts')).toEqual(cursorIelts);
+    });
+  });
+
+  describe('shared storage cross-tab syncing', () => {
+    it('follows storage events from creation before any quiz session engine exists', () => {
+      resetSharedQuizStorage();
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const shared = useQuizStorage();
+      const otherTab = createQuizStorage({now: clock.now});
+      try {
+        expect(shared.wrongBook.value.entries).toEqual({});
+        expect(shared.session.value).toBeNull();
+
+        otherTab.recordWrong(makeWrongSnapshot('harbor', {id: 1}));
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: QUIZ_STORAGE_KEYS.wrongBook,
+            storageArea: window.localStorage,
+          }),
+        );
+        expect(shared.wrongBook.value.entries['harbor']?.status).toBe('active');
+
+        otherTab.saveSession(makeSampleSession({sessionId: 'other-tab-round'}));
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: QUIZ_STORAGE_KEYS.session,
+            storageArea: window.localStorage,
+          }),
+        );
+        expect(shared.session.value?.sessionId).toBe('other-tab-round');
+
+        const removeSpy = vi.spyOn(window, 'removeEventListener');
+        resetSharedQuizStorage();
+        expect(removeSpy).toHaveBeenCalledWith('storage', expect.any(Function));
+        removeSpy.mockRestore();
+      } finally {
+        resetSharedQuizStorage();
+      }
     });
   });
 });

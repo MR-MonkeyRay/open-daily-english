@@ -580,6 +580,9 @@ function onStartPracticeWords(words: string[]): void {
   if (words.length === 0) {
     return;
   }
+  if (storage.storageMode.value === 'persistent') {
+    storage.reloadSession();
+  }
   if (unfinishedRoundInfo.value) {
     practiceConfirmReturnFocus =
       typeof document !== 'undefined' && document.activeElement instanceof HTMLElement

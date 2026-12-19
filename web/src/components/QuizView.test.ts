@@ -1902,5 +1902,40 @@ describe('QuizView.vue', () => {
         window.localStorage.removeItem(QUIZ_STORAGE_KEYS.history);
       }
     });
+
+    it('shows the resume card and discard wording instead of replacing another tab round when Start is clicked on a stale setup screen', async () => {
+      const backend = createMemoryStorage();
+      const storageA = createQuizStorage({storage: backend});
+      const storageB = createQuizStorage({storage: backend});
+      const fetchPageA = vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk());
+      const fetchPageB = vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk());
+      const engineA = createQuizSession({storage: storageA, fetchPage: fetchPageA});
+      const engineB = createQuizSession({storage: storageB, fetchPage: fetchPageB});
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engineA, storage: storageA},
+      });
+      try {
+        expect(wrapper.find('.quiz-resume-card').exists()).toBe(false);
+        expect(wrapper.find('.quiz-start-btn').text()).toBe('开始测验');
+
+        // Tab B saves an unfinished round without firing a storage event to Tab A.
+        await engineB.startRandomRound();
+        engineB.answer(10421);
+        const rawBefore = backend.getItem(QUIZ_STORAGE_KEYS.session);
+
+        // Clicking plain "Start" on stale Tab A must NOT replace Tab B's round; it reveals the resume card and discard wording.
+        await wrapper.find('.quiz-start-btn').trigger('click');
+        await flushPromises();
+        expect(fetchPageA).not.toHaveBeenCalled();
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawBefore);
+        expect(wrapper.find('.quiz-resume-card').exists()).toBe(true);
+        expect(wrapper.find('.quiz-start-btn').text()).toBe('放弃上次进度并开始新测验');
+      } finally {
+        wrapper.unmount();
+        engineA.dispose();
+        engineB.dispose();
+      }
+    });
   });
 });

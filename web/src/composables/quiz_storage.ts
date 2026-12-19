@@ -6,7 +6,15 @@
  * fallback, and `QuotaExceededError` history trimming.
  */
 
-import {computed, shallowRef, type ComputedRef} from 'vue';
+import {
+  computed,
+  effectScope,
+  getCurrentScope,
+  onScopeDispose,
+  shallowRef,
+  type ComputedRef,
+  type EffectScope,
+} from 'vue';
 import {
   QUESTION_KINDS,
   QUIZ_MODES,
@@ -71,6 +79,8 @@ export const QUIZ_STORAGE_KEYS = {
 } as const;
 
 export type QuizStorageKeyName = keyof typeof QUIZ_STORAGE_KEYS;
+
+const QUIZ_STORAGE_KEY_SET: ReadonlySet<string> = new Set(Object.values(QUIZ_STORAGE_KEYS));
 
 export const MAX_WRONGBOOK_ENTRIES = 500;
 export const MAX_WRONGBOOK_SENSES = 3;
@@ -1216,6 +1226,8 @@ export interface CreateQuizStorageOptions {
   now?: () => Date;
   /** Optional custom `Storage` backend (defaults to `window.localStorage`). */
   storage?: Storage | null;
+  /** Attach a `window` `storage` listener so cross-tab changes stay reactive from creation. */
+  syncAcrossTabs?: boolean;
 }
 
 export interface CompleteSessionResult {
@@ -1254,6 +1266,10 @@ export interface QuizStorageController {
   reloadSession: () => ReloadSessionResult;
   /** Checks whether a `StorageEvent.storageArea` refers to this store's backing `Storage`. */
   matchesStorageArea: (area: Storage | null) => boolean;
+  /** Applies a matching cross-tab `StorageEvent` once; returns true when relevant to this store. */
+  syncFromStorageEvent: (event: StorageEvent) => boolean;
+  /** Detaches any cross-tab `storage` listener owned by this store. */
+  dispose: () => void;
 
   // Prefs & deck cursors
   updatePrefs: (patch: QuizPrefsPatch) => void;
@@ -1501,6 +1517,48 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     }
     const resolved = resolveBackingStorage(options.storage);
     return resolved.kind === 'available' && resolved.storage === area;
+  }
+
+  let lastSyncedEvent: StorageEvent | null = null;
+  let lastSyncedMatched = false;
+
+  function syncFromStorageEvent(event: StorageEvent): boolean {
+    // Deduplicate when both this store and a session engine observe the same StorageEvent.
+    if (event === lastSyncedEvent) {
+      return lastSyncedMatched;
+    }
+    lastSyncedEvent = event;
+    if (event.key !== null && !QUIZ_STORAGE_KEY_SET.has(event.key)) {
+      lastSyncedMatched = false;
+      return false;
+    }
+    if (event.storageArea !== null && !matchesStorageArea(event.storageArea)) {
+      lastSyncedMatched = false;
+      return false;
+    }
+    if (event.key === QUIZ_STORAGE_KEYS.session) {
+      reloadSession();
+    } else {
+      reload();
+    }
+    lastSyncedMatched = true;
+    return true;
+  }
+
+  let storageListenerAttached = false;
+  function handleWindowStorageEvent(event: StorageEvent): void {
+    syncFromStorageEvent(event);
+  }
+
+  function dispose(): void {
+    if (
+      storageListenerAttached &&
+      typeof window !== 'undefined' &&
+      typeof window.removeEventListener === 'function'
+    ) {
+      window.removeEventListener('storage', handleWindowStorageEvent);
+      storageListenerAttached = false;
+    }
   }
 
   function writeKeyWithQuotaRecovery<T>(
@@ -2044,6 +2102,18 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
 
   reload();
 
+  if (
+    options.syncAcrossTabs &&
+    typeof window !== 'undefined' &&
+    typeof window.addEventListener === 'function'
+  ) {
+    window.addEventListener('storage', handleWindowStorageEvent);
+    storageListenerAttached = true;
+    if (getCurrentScope()) {
+      onScopeDispose(dispose);
+    }
+  }
+
   return {
     storageMode: computed(() => storageMode.value),
     storageReason: computed(() => storageReason.value),
@@ -2054,6 +2124,8 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     reload,
     reloadSession,
     matchesStorageArea,
+    syncFromStorageEvent,
+    dispose,
     updatePrefs,
     getDeckCursor: getDeckCursorForKey,
     saveDeckCursor,
@@ -2073,12 +2145,27 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
   };
 }
 
+let sharedQuizStorageScope: EffectScope | null = null;
 let sharedQuizStorage: QuizStorageController | null = null;
 
-/** Returns the shared app-wide quiz storage controller, lazily initialized on first use. */
+/**
+ * Returns the shared app-wide quiz storage controller, lazily initialized inside
+ * a detached scope with cross-tab `storage` syncing enabled from creation.
+ */
 export function useQuizStorage(): QuizStorageController {
   if (!sharedQuizStorage) {
-    sharedQuizStorage = createQuizStorage();
+    sharedQuizStorageScope = effectScope(true);
+    sharedQuizStorage = sharedQuizStorageScope.run(() =>
+      createQuizStorage({syncAcrossTabs: true}),
+    )!;
   }
   return sharedQuizStorage;
+}
+
+/** Disposes and clears the shared quiz storage singleton (for test isolation). */
+export function resetSharedQuizStorage(): void {
+  sharedQuizStorage?.dispose();
+  sharedQuizStorageScope?.stop();
+  sharedQuizStorage = null;
+  sharedQuizStorageScope = null;
 }

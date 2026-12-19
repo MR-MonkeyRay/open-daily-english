@@ -354,8 +354,6 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     return sessionEpoch;
   }
 
-  const QUIZ_STORAGE_KEY_SET: ReadonlySet<string> = new Set(Object.values(QUIZ_STORAGE_KEYS));
-
   function deckCursorFingerprint(deck: QuizSessionDeck | null): string {
     if (deck === null) {
       return 'none';
@@ -431,17 +429,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
   }
 
   function handleStorageEvent(event: StorageEvent): void {
-    if (event.key !== null && !QUIZ_STORAGE_KEY_SET.has(event.key)) {
+    if (!storage.syncFromStorageEvent(event)) {
       return;
-    }
-    if (event.storageArea !== null && !storage.matchesStorageArea(event.storageArea)) {
-      return;
-    }
-    if (event.key === QUIZ_STORAGE_KEYS.session) {
-      storage.reloadSession();
-    } else {
-      // Reload reactive state when prefs, wrongBook, history, or entire storage changes in another tab.
-      storage.reload();
     }
 
     if (
@@ -1119,7 +1108,48 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
 
   // --- Public Actions ---
 
+  /**
+   * Re-checks persisted session state before starting any round so a tab that did
+   * not display another tab's unfinished round refuses to clobber it and instead
+   * lands on setup showing the resume card and discard wording.
+   */
+  function blockIfUnshownUnfinishedSession(): boolean {
+    const shownOrOwned: QuizSessionData | null =
+      phaseState.value === 'idle'
+        ? resumableSession.value
+        : phaseState.value === 'summary'
+          ? null
+          : activeSession.value;
+
+    if (storage.storageMode.value === 'persistent') {
+      storage.reloadSession();
+    }
+    const stored = storage.session.value;
+    if (!stored) {
+      return false;
+    }
+    if (shownOrOwned === null || hasPersistedSessionChanged(shownOrOwned, stored)) {
+      resetInFlightControl();
+      activeSession.value = null;
+      randomDeck = null;
+      roundCappedState.value = false;
+      emptyPoolExhaustedState.value = false;
+      consecutiveEmptyPages = 0;
+      masteredWordsToSkip = new Set();
+      skippedMasteredCount = 0;
+      reviewUnavailable = [];
+      errorState.value = null;
+      noticeState.value = null;
+      phaseState.value = 'idle';
+      return true;
+    }
+    return false;
+  }
+
   async function startRandomRound(): Promise<void> {
+    if (blockIfUnshownUnfinishedSession()) {
+      return;
+    }
     const epoch = resetInFlightControl();
     const {diff, mode, roundSize, tag} = storage.prefs.value;
     const existingCursor = storage.getDeckCursor(diff, tag);
@@ -1182,6 +1212,9 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
   }
 
   async function startReviewRound(words: readonly string[]): Promise<void> {
+    if (blockIfUnshownUnfinishedSession()) {
+      return;
+    }
     const epoch = resetInFlightControl();
     const {mode, roundSize} = storage.prefs.value;
     const selectedWords = sanitizeReviewWords(words).slice(0, roundSize);
@@ -1231,6 +1264,9 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     }
     const wrongQuestions = lastWrongQuestionsState.value;
     if (wrongQuestions.length === 0) {
+      return false;
+    }
+    if (blockIfUnshownUnfinishedSession()) {
       return false;
     }
 
