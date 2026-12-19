@@ -371,20 +371,20 @@ describe('App.vue integration', () => {
       'fetch',
       vi.fn(async (input: string | URL | Request) => {
         const url = String(input);
-        if (url.startsWith('/api/v1/stats')) {
+        if (url.startsWith('/api/v1/stats.json')) {
           const r = (new URL(url, 'http://localhost').searchParams.get('range') ?? '7d') as StatsRange;
           return new Response(JSON.stringify(makeMockStats(r)), {
             status: 200,
             headers: DEFAULT_HEADERS,
           });
         }
-        if (url.startsWith('/api/v1/meta')) {
+        if (url.startsWith('/api/v1/meta.json')) {
           return new Response(JSON.stringify(MOCK_META), {
             status: 200,
             headers: DEFAULT_HEADERS,
           });
         }
-        if (url.startsWith('/api/v1/daily/calendar')) {
+        if (url.startsWith('/api/v1/daily/calendar.json')) {
           const month = new URL(url, 'http://localhost').searchParams.get('month') ?? '2026-11';
           if (month > '2026-11') {
             return new Response(JSON.stringify({detail: 'month must be YYYY-MM not exceeding server local month'}), {
@@ -398,7 +398,7 @@ describe('App.vue integration', () => {
             headers: DEFAULT_HEADERS,
           });
         }
-        if (url.startsWith('/api/v1/daily/history')) {
+        if (url.startsWith('/api/v1/daily/history.json')) {
           return new Response(
             JSON.stringify({
               data: [
@@ -436,7 +436,7 @@ describe('App.vue integration', () => {
             {status: 200, headers: DEFAULT_HEADERS},
           );
         }
-        if (url.startsWith('/api/v1/daily')) {
+        if (url.startsWith('/api/v1/daily.json')) {
           return new Response(JSON.stringify(MOCK_DAILY), {
             status: 200,
             headers: DEFAULT_HEADERS,
@@ -900,7 +900,7 @@ describe('App.vue integration', () => {
     const originalImpl = baseFetch.getMockImplementation()!;
     baseFetch.mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url === '/api/v1/daily') {
+      if (url === '/api/v1/daily.json') {
         dailyCalls += 1;
         return new Response(
           JSON.stringify({
@@ -934,11 +934,53 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
+  it('uses next_rollover_at when next_rollover_in_sec is stale from CDN cache', async () => {
+    let dailyCalls = 0;
+    const baseFetch = vi.mocked(fetch);
+    const originalImpl = baseFetch.getMockImplementation()!;
+    baseFetch.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v1/daily.json') {
+        dailyCalls += 1;
+        const rolloverAt = new Date(Date.now() + (dailyCalls === 1 ? 2000 : 86_400_000)).toISOString();
+        return new Response(
+          JSON.stringify({
+            ...MOCK_DAILY,
+            data: {
+              ...MOCK_DAILY.data,
+              word: {
+                ...MOCK_DAILY.data.word,
+                word: dailyCalls === 1 ? 'serendipity' : 'ephemeral',
+              },
+            },
+            meta: {
+              ...MOCK_DAILY.meta,
+              next_rollover_in_sec: dailyCalls === 1 ? 7202 : 86400,
+              next_rollover_at: rolloverAt,
+            },
+          }),
+          {status: 200, headers: DEFAULT_HEADERS},
+        );
+      }
+      return originalImpl(input, init);
+    });
+
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.text()).toContain('serendipity');
+
+    await vi.advanceTimersByTimeAsync(2500);
+    await flushPromises();
+    expect(wrapper.text()).toContain('ephemeral');
+
+    wrapper.unmount();
+  });
+
   it('displays RFC 9457 error detail when /api/v1/daily returns HTTP 503', async () => {
     const baseFetch = vi.mocked(fetch);
     const originalImpl = baseFetch.getMockImplementation()!;
     baseFetch.mockImplementation(async (input, init) => {
-      if (String(input).startsWith('/api/v1/daily') && !String(input).includes('history')) {
+      if (String(input).startsWith('/api/v1/daily.json') && !String(input).includes('history')) {
         return new Response(
           JSON.stringify({detail: 'database temporarily unavailable'}),
           {status: 503, headers: DEFAULT_HEADERS},
@@ -959,7 +1001,7 @@ describe('App.vue integration', () => {
     const baseFetch = vi.mocked(fetch);
     const originalImpl = baseFetch.getMockImplementation()!;
     baseFetch.mockImplementation(async (input, init) => {
-      if (String(input).startsWith('/api/v1/meta')) {
+      if (String(input).startsWith('/api/v1/meta.json')) {
         return new Response('unavailable', {status: 503});
       }
       return originalImpl(input, init);
@@ -1218,7 +1260,7 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.edition-today-pill').exists()).toBe(false);
 
       // Clicking dates in the calendar never triggers /api/v1/daily?date=...
-      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily?'))).toHaveLength(0);
+      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily.json?'))).toHaveLength(0);
 
       // Clicking "查看详情" closes the calendar and switches to Explore exact lookup
       await calendar.find('.tearoff-open-btn').trigger('click');
@@ -1237,7 +1279,7 @@ describe('App.vue integration', () => {
       await wrapper.find('#top-calendar-btn').trigger('click');
       await flushPromises();
 
-      expect(fetchedUrls()).toContain('/api/v1/daily/calendar?month=2026-10');
+      expect(fetchedUrls()).toContain('/api/v1/daily/calendar.json?month=2026-10');
       expect(wrapper.find('.cal-title').text()).toBe('2026年10月');
       expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('nostalgia');
       const [prev, , next] = wrapper.findAll('.cal-nav button');
@@ -1266,7 +1308,7 @@ describe('App.vue integration', () => {
 
     it('keeps the word card usable when the calendar request fails', async () => {
       overrideFetch((url) =>
-        url.startsWith('/api/v1/daily/calendar') ? jsonResponse({detail: 'calendar offline'}, 503) : undefined,
+        url.startsWith('/api/v1/daily/calendar.json') ? jsonResponse({detail: 'calendar offline'}, 503) : undefined,
       );
       const wrapper = mount(App);
       await flushPromises();
@@ -1284,15 +1326,15 @@ describe('App.vue integration', () => {
       let resolveCalendar!: (resp: Response) => void;
       const calendarSignals: Array<AbortSignal | null | undefined> = [];
       overrideFetch((url, init) => {
-        if (url.startsWith('/api/v1/meta')) {
+        if (url.startsWith('/api/v1/meta.json')) {
           return new Promise<Response>((resolve) => {
             resolveMeta = resolve;
           });
         }
-        if (url.startsWith('/api/v1/daily') && !url.startsWith('/api/v1/daily/')) {
+        if (url.startsWith('/api/v1/daily.json') && !url.startsWith('/api/v1/daily/')) {
           return new Promise<Response>(() => {});
         }
-        if (url.startsWith('/api/v1/daily/calendar')) {
+        if (url.startsWith('/api/v1/daily/calendar.json')) {
           calendarSignals.push(init?.signal);
           return new Promise<Response>((resolve, reject) => {
             init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
@@ -1306,8 +1348,8 @@ describe('App.vue integration', () => {
       await wrapper.find('#top-calendar-btn').trigger('click');
       await flushPromises();
 
-      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily/calendar'))).toEqual([
-        '/api/v1/daily/calendar',
+      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily/calendar.json'))).toEqual([
+        '/api/v1/daily/calendar.json',
       ]);
       expect(calendarSignals).toHaveLength(1);
       expect(calendarSignals[0]?.aborted).toBe(false);
@@ -1372,7 +1414,7 @@ describe('App.vue integration', () => {
       down = false;
       await wrapper.find('.alert-retry').trigger('click');
       await flushPromises();
-      expect(fetchedUrls()).toContain('/api/v1/daily?date=2026-11-28');
+      expect(fetchedUrls()).toContain('/api/v1/daily.json?date=2026-11-28');
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
       expect(window.location.search).toBe('?date=2026-11-28');
       wrapper.unmount();
@@ -1382,7 +1424,7 @@ describe('App.vue integration', () => {
       let todayCalls = 0;
       let historyCalls = 0;
       overrideFetch((url) => {
-        if (url.startsWith('/api/v1/daily/history')) {
+        if (url.startsWith('/api/v1/daily/history.json')) {
           historyCalls += 1;
           return undefined;
         }
@@ -1396,7 +1438,7 @@ describe('App.vue integration', () => {
             meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 50_000},
           });
         }
-        if (url === '/api/v1/daily') {
+        if (url === '/api/v1/daily.json') {
           todayCalls += 1;
           return todayCalls === 1
             ? jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 2}})
@@ -1413,7 +1455,7 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
       expect(historyCalls).toBe(1);
       expect(todayCalls).toBe(1);
-      expect(vi.mocked(fetch).mock.calls.find(([u]) => String(u) === '/api/v1/daily')?.[1]?.cache).toBe('no-cache');
+      expect(vi.mocked(fetch).mock.calls.find(([u]) => String(u) === '/api/v1/daily.json')?.[1]?.cache).toBe('no-cache');
 
       await vi.advanceTimersByTimeAsync(2500);
       await flushPromises();
@@ -1429,7 +1471,7 @@ describe('App.vue integration', () => {
     it('keeps a historical date across midnight while another view is active and retries failed clock refresh on visibilitychange', async () => {
       let todayCalls = 0;
       overrideFetch((url) => {
-        if (url === '/api/v1/daily') {
+        if (url === '/api/v1/daily.json') {
           todayCalls += 1;
           return todayCalls === 1
             ? jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 2}})
@@ -1465,7 +1507,7 @@ describe('App.vue integration', () => {
       const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
       let todayCalls = 0;
       overrideFetch((url) => {
-        if (url === '/api/v1/daily' && ++todayCalls <= 2) {
+        if (url === '/api/v1/daily.json' && ++todayCalls <= 2) {
           return jsonResponse({detail: 'Temporary outage'}, 503);
         }
         return undefined;
@@ -1517,10 +1559,10 @@ describe('App.vue integration', () => {
       expect(window.location.search).toBe('');
       expect(wrapper.find('.headword').text()).toBe('serendipity');
       const calDailyCalls = vi.mocked(fetch).mock.calls.filter(
-        ([u]) => String(u) === '/api/v1/daily' || String(u).startsWith('/api/v1/daily?'),
+        ([u]) => String(u) === '/api/v1/daily.json' || String(u).startsWith('/api/v1/daily.json?'),
       );
       expect(calDailyCalls).toHaveLength(1);
-      expect(String(calDailyCalls[0]![0])).toBe('/api/v1/daily');
+      expect(String(calDailyCalls[0]![0])).toBe('/api/v1/daily.json');
       expect(calDailyCalls[0]![1]?.cache).toBe('no-cache');
 
       // Now defer 2026-11-28 via popstate and abort it by navigating back to today
@@ -1647,11 +1689,11 @@ describe('App.vue integration', () => {
       let historyFetchCount = 0;
       const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
       overrideFetch((url) => {
-        if (url.startsWith('/api/v1/daily/history')) {
+        if (url.startsWith('/api/v1/daily/history.json')) {
           historyFetchCount += 1;
           return undefined;
         }
-        if (url !== '/api/v1/daily') {
+        if (url !== '/api/v1/daily.json') {
           return undefined;
         }
         dailyFetchCount += 1;
@@ -1801,7 +1843,7 @@ describe('App.vue integration', () => {
 
       // Today itself falling back shows the fallback notice without a Back to today button.
       overrideFetch((url) =>
-        url === '/api/v1/daily'
+        url === '/api/v1/daily.json'
           ? jsonResponse({
             data: {...MOCK_DAILY.data, date: '2026-11-28'},
             meta: {...MOCK_DAILY.meta, fallback_from_date: '2026-11-29'},
@@ -1818,7 +1860,7 @@ describe('App.vue integration', () => {
       // Failed past edition (including before server date is known) offers both Retry and Back to today in one alert.
       let down = true;
       overrideFetch((url) => {
-        if (url.includes('date=2026-11-28') || (down && url !== '/api/v1/daily')) {
+        if (url.includes('date=2026-11-28') || (down && url !== '/api/v1/daily.json')) {
           return new Response('down', {status: 503});
         }
         return undefined;
@@ -1901,7 +1943,7 @@ describe('App.vue integration', () => {
       let todayRequests = 0;
       let resolveToday: ((resp: Response) => void) | null = null;
       overrideFetch((url) => {
-        if (url === '/api/v1/daily' && deferToday) {
+        if (url === '/api/v1/daily.json' && deferToday) {
           todayRequests += 1;
           return new Promise<Response>((resolve) => {
             resolveToday = resolve;
@@ -1962,7 +2004,7 @@ describe('App.vue integration', () => {
       let todayRequests = 0;
       let resolveToday: ((resp: Response) => void) | null = null;
       overrideFetch((url) => {
-        if (url === '/api/v1/daily' && deferToday) {
+        if (url === '/api/v1/daily.json' && deferToday) {
           todayRequests += 1;
           return new Promise<Response>((resolve) => {
             resolveToday = resolve;
@@ -2019,7 +2061,7 @@ describe('App.vue integration', () => {
       let dailyCalls = 0;
       let historyCalls = 0;
       overrideFetch((url) => {
-        if (url.startsWith('/api/v1/daily/history')) {
+        if (url.startsWith('/api/v1/daily/history.json')) {
           historyCalls += 1;
           return jsonResponse({
             data: [{...MOCK_DAILY.data, date: historyCalls === 1 ? '2026-11-29' : '2026-11-30'}],
@@ -2029,7 +2071,7 @@ describe('App.vue integration', () => {
             },
           });
         }
-        if (url === '/api/v1/daily') {
+        if (url === '/api/v1/daily.json') {
           dailyCalls += 1;
           if (dailyCalls === 1) {
             return jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 2}});
@@ -2069,13 +2111,13 @@ describe('App.vue integration', () => {
             meta: {...MOCK_DAILY.meta, server_date: '2026-11-29'},
           });
         }
-        if (url === '/api/v1/daily') {
+        if (url === '/api/v1/daily.json') {
           return jsonResponse({
             data: {...MOCK_DAILY.data, date: '2026-11-30'},
             meta: {...MOCK_DAILY.meta, server_date: '2026-11-30', next_rollover_in_sec: 86400},
           });
         }
-        if (url.startsWith('/api/v1/meta')) {
+        if (url.startsWith('/api/v1/meta.json')) {
           return jsonResponse({
             ...MOCK_META,
             data: {...MOCK_META.data, server_date: '2026-11-29'},
@@ -2658,7 +2700,7 @@ describe('App.vue integration', () => {
 
     it('re-renders lookup and load errors in the new language after switching locale', async () => {
       overrideFetch((url) =>
-        url === '/api/v1/daily' ? new Response('down', {status: 503}) : undefined,
+        url === '/api/v1/daily.json' ? new Response('down', {status: 503}) : undefined,
       );
       const wrapper = mount(App);
       await flushPromises();
@@ -2746,14 +2788,14 @@ describe('App.vue integration', () => {
 
       await switchView(wrapper, '统计');
       expect(window.location.search).toBe('?view=stats');
-      expect(fetchedUrls()).toContain('/api/v1/stats?range=7d');
+      expect(fetchedUrls()).toContain('/api/v1/stats.json?range=7d');
       expect(wrapper.find('.stats-stage').exists()).toBe(true);
 
       // Changing the range in StatsView updates the URL via replaceState.
       await wrapper.find('button.stats-range-pill[data-range="30d"]').trigger('click');
       await settle();
       expect(window.location.search).toBe('?view=stats&range=30d');
-      expect(fetchedUrls()).toContain('/api/v1/stats?range=30d');
+      expect(fetchedUrls()).toContain('/api/v1/stats.json?range=30d');
 
       // Leaving stats drops `range` from the URL.
       await switchView(wrapper, '文档');
@@ -2766,7 +2808,7 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/?view=stats');
       const wDefault = mount(App);
       await settle();
-      expect(fetchedUrls()).toContain('/api/v1/stats?range=7d');
+      expect(fetchedUrls()).toContain('/api/v1/stats.json?range=7d');
       expect(window.location.search).toBe('?view=stats');
       wDefault.unmount();
 
@@ -2776,7 +2818,7 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/?view=stats&range=30d');
       const w30 = mount(App);
       await settle();
-      expect(fetchedUrls()).toContain('/api/v1/stats?range=30d');
+      expect(fetchedUrls()).toContain('/api/v1/stats.json?range=30d');
       expect(window.location.search).toBe('?view=stats&range=30d');
       expect(w30.find('.stats-kpi-value').text()).toBe('42,000');
 
@@ -2790,7 +2832,7 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/?view=stats&range=bogus');
       const wInvalid = mount(App);
       await settle();
-      expect(fetchedUrls()).toContain('/api/v1/stats?range=7d');
+      expect(fetchedUrls()).toContain('/api/v1/stats.json?range=7d');
       expect(window.location.search).toBe('?view=stats');
       wInvalid.unmount();
 
@@ -2802,7 +2844,7 @@ describe('App.vue integration', () => {
       await settle();
       expect(window.location.pathname).toBe('/');
       expect(window.location.search).toBe('?view=stats&range=30d');
-      expect(fetchedUrls()).toContain('/api/v1/stats?range=30d');
+      expect(fetchedUrls()).toContain('/api/v1/stats.json?range=30d');
       wPath.unmount();
 
       vi.mocked(fetch).mockClear();
@@ -2873,7 +2915,7 @@ describe('App.vue integration', () => {
     it('reverts URL range and selector when a stats range switch fails and restores URL on retry', async () => {
       let fail30d = true;
       overrideFetch((url) => {
-        if (url === '/api/v1/stats?range=30d' && fail30d) {
+        if (url === '/api/v1/stats.json?range=30d' && fail30d) {
           fail30d = false;
           return new Response(JSON.stringify({detail: 'upstream busy'}), {
             status: 503,
@@ -3032,8 +3074,8 @@ describe('App.vue integration', () => {
       await settle();
 
       const statsUrls = fetchedUrls();
-      expect(statsUrls).toContain('/api/v1/meta');
-      expect(statsUrls).toContain('/api/v1/stats?range=7d');
+      expect(statsUrls).toContain('/api/v1/meta.json');
+      expect(statsUrls).toContain('/api/v1/stats.json?range=7d');
       expect(statsUrls.some((u) => u.startsWith('/api/v1/daily'))).toBe(false);
       expect(statsUrls.some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
       expect(statsUrls.some((u) => u.startsWith('/api/v1/quotes/random'))).toBe(false);
@@ -3041,7 +3083,7 @@ describe('App.vue integration', () => {
       // Switching to Today loads daily + history once, and countdown/rollover still works.
       let dailyCalls = 0;
       overrideFetch((url) => {
-        if (url === '/api/v1/daily') {
+        if (url === '/api/v1/daily.json') {
           dailyCalls += 1;
           return jsonResponse({
             ...MOCK_DAILY,
@@ -3056,17 +3098,17 @@ describe('App.vue integration', () => {
       });
 
       await switchView(wStats, '今日');
-      expect(fetchedUrls()).toContain('/api/v1/daily');
-      expect(fetchedUrls()).toContain('/api/v1/daily/history?days=5');
+      expect(fetchedUrls()).toContain('/api/v1/daily.json');
+      expect(fetchedUrls()).toContain('/api/v1/daily/history.json?days=5');
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
       expect(wStats.find('.headword').text()).toBe('serendipity');
 
       // Leaving Today and returning does NOT re-fetch daily or history.
-      const beforeReturnDaily = fetchedUrls().filter((u) => u === '/api/v1/daily').length;
+      const beforeReturnDaily = fetchedUrls().filter((u) => u === '/api/v1/daily.json').length;
       const beforeReturnHistory = fetchedUrls().filter((u) => u.startsWith('/api/v1/daily/history')).length;
       await switchView(wStats, '文档');
       await switchView(wStats, '今日');
-      expect(fetchedUrls().filter((u) => u === '/api/v1/daily')).toHaveLength(beforeReturnDaily);
+      expect(fetchedUrls().filter((u) => u === '/api/v1/daily.json')).toHaveLength(beforeReturnDaily);
       expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily/history'))).toHaveLength(beforeReturnHistory);
 
       // Midnight rollover works after late switch to Today.
@@ -3093,7 +3135,7 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/?view=docs');
       const wDocs = mount(App);
       await settle();
-      expect(fetchedUrls()).toEqual(['/api/v1/meta']);
+      expect(fetchedUrls()).toEqual(['/api/v1/meta.json']);
       wDocs.unmount();
 
       // 3. Direct open at /stats: only /api/v1/meta and /api/v1/stats.
@@ -4077,7 +4119,7 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.quiz-setup-panel').exists()).toBe(true);
       expect(wrapper.find('.quiz-start-btn').text()).toBe('开始测验');
 
-      expect(fetchedUrls()).toEqual(['/api/v1/meta']);
+      expect(fetchedUrls()).toEqual(['/api/v1/meta.json']);
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/quiz'))).toBe(false);
 
       // Wrong-book and history sub-tabs render their real panels (empty states on fresh storage).
@@ -4716,7 +4758,7 @@ describe('App.vue integration', () => {
       let dailyCall = 0;
       let resolveDaily: ((resp: Response) => void) | null = null;
       overrideFetch((url) => {
-        if (url === '/api/v1/daily') {
+        if (url === '/api/v1/daily.json') {
           dailyCall += 1;
           if (dailyCall === 1) {
             return Promise.resolve(jsonResponse({detail: 'boom'}, 500));

@@ -85,7 +85,9 @@ export interface ResponseMeta {
   dataset_version: number;
   server_date: string;
   server_timezone: string;
+  /** @deprecated Prefer `next_rollover_at`. */
   next_rollover_in_sec?: number;
+  next_rollover_at?: string;
   fallback_from_date?: string;
 }
 

@@ -1064,7 +1064,7 @@ function focusQuickSearch(): void {
 
 async function loadServiceMeta(): Promise<void> {
   try {
-    const resp = await fetch('/api/v1/meta', {headers: JSON_HEADERS});
+    const resp = await fetch('/api/v1/meta.json', {headers: JSON_HEADERS});
     if (!resp.ok) {
       return;
     }

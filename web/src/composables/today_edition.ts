@@ -16,6 +16,7 @@ import type {
   ResponseMeta,
   ServiceMeta,
 } from '../types';
+import {computeRolloverDelayMs} from './rollover_clock';
 import {
   keyedMessage,
   rawMessage,
@@ -216,7 +217,7 @@ export function useTodayEdition(
   ): Promise<void> {
     const reqSeq = ++dailyHistorySeq;
     try {
-      const resp = await fetch('/api/v1/daily/history?days=5', {
+      const resp = await fetch('/api/v1/daily/history.json?days=5', {
         headers: JSON_HEADERS,
         ...(fetchOptions.revalidate ? {cache: 'no-cache' as RequestCache} : {}),
       });
@@ -241,9 +242,9 @@ export function useTodayEdition(
 
   /**
    * Records the server-local date and timezone from a daily response, and the
-   * next midnight when `countdown` is set. Only a revalidated `/api/v1/daily`
+   * next midnight when `countdown` is set. Only an undated `/api/v1/daily.json`
    * response may set the countdown: past editions are cached for a day
-   * (`immutable`), so the seconds-to-midnight they carry can be hours stale.
+   * (`immutable`), so both rollover fields they carry can be hours stale.
    */
   function applyServerClock(
     meta: ResponseMeta,
@@ -255,15 +256,14 @@ export function useTodayEdition(
     if (meta.server_timezone) {
       dailyServerTimezone.value = meta.server_timezone;
     }
-    if (
-      clockOptions.countdown &&
-      typeof meta.next_rollover_in_sec === 'number' &&
-      Number.isFinite(meta.next_rollover_in_sec)
-    ) {
-      const remaining = Math.max(1, Math.floor(meta.next_rollover_in_sec));
-      rolloverDeadlineMs = Date.now() + remaining * 1000;
-      rolloverRemainingSec.value = remaining;
-      rolloverRefreshPending = false;
+    if (clockOptions.countdown) {
+      const nowMs = Date.now();
+      const delayMs = computeRolloverDelayMs(meta, nowMs);
+      if (delayMs !== null) {
+        rolloverDeadlineMs = nowMs + delayMs;
+        rolloverRemainingSec.value = Math.max(1, Math.ceil(delayMs / 1000));
+        rolloverRefreshPending = false;
+      }
     }
   }
 
@@ -296,7 +296,7 @@ export function useTodayEdition(
   /** Refreshes only the server clock (date, timezone, next midnight), not the shown edition. */
   async function refreshServerClock(): Promise<void> {
     try {
-      const resp = await fetch('/api/v1/daily', {headers: JSON_HEADERS, cache: 'no-cache'});
+      const resp = await fetch('/api/v1/daily.json', {headers: JSON_HEADERS, cache: 'no-cache'});
       if (!resp.ok) {
         return;
       }
@@ -359,7 +359,7 @@ export function useTodayEdition(
     syncDateQueryParam(getUrlDateParam());
     const query = dateParam ? `?date=${encodeURIComponent(dateParam)}` : '';
     try {
-      const resp = await fetch(`/api/v1/daily${query}`, {
+      const resp = await fetch(`/api/v1/daily.json${query}`, {
         headers: JSON_HEADERS,
         signal: controller.signal,
         // Today's response carries the live countdown; revalidate rather than reuse a cached copy.

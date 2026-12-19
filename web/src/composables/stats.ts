@@ -261,7 +261,7 @@ export function useStats(
           ...(fetchOptions.revalidate ? {cache: 'no-cache'} : {}),
         };
         const resp = await fetch(
-          `/api/v1/stats?range=${encodeURIComponent(targetRange)}`,
+          `/api/v1/stats.json?range=${encodeURIComponent(targetRange)}`,
           fetchInit,
         );
         if (reqSeq !== requestSeq) {

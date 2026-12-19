@@ -116,7 +116,7 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.find('.cal-summary').exists()).toBe(false);
     await flushPromises();
 
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar?month=2026-11']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json?month=2026-11']);
     expect(wrapper.find('section.edition-calendar').attributes('aria-label')).toBe('日历');
     expect(wrapper.find('#edition-calendar-heading').text()).toBe('2026年11月');
     expect(wrapper.find('.cal-summary').exists()).toBe(false);
@@ -220,8 +220,8 @@ describe('EditionCalendar.vue', () => {
     await flushPromises();
     expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
     expect(calendarUrls()).toEqual([
-      '/api/v1/daily/calendar?month=2026-11',
-      '/api/v1/daily/calendar?month=2026-10',
+      '/api/v1/daily/calendar.json?month=2026-11',
+      '/api/v1/daily/calendar.json?month=2026-10',
     ]);
   });
 
@@ -241,7 +241,7 @@ describe('EditionCalendar.vue', () => {
   it('starts from the server month when the date is unknown or the server rejects the month', async () => {
     const unknown = mountCalendar({serverDate: '', selectedDate: ''});
     await flushPromises();
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json']);
     expect(unknown.find('.cal-title').text()).toBe('2026年11月');
     // The response's server date bounds navigation until the prop arrives.
     expect(unknown.findAll('.cal-nav button')[2]!.attributes('disabled')).toBeDefined();
@@ -250,7 +250,7 @@ describe('EditionCalendar.vue', () => {
     fetchMock.mockClear();
     const future = mountCalendar({serverDate: '', selectedDate: '2027-03-01'});
     await flushPromises();
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar?month=2027-03', '/api/v1/daily/calendar']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json?month=2027-03', '/api/v1/daily/calendar.json']);
     expect(future.find('.cal-title').text()).toBe('2026年11月');
     expect(future.find('[role="alert"]').exists()).toBe(false);
   });
@@ -261,7 +261,7 @@ describe('EditionCalendar.vue', () => {
     await wrapper.setProps({serverDate: '2026-11-30'});
     await flushPromises();
     const lastCall = fetchMock.mock.calls.at(-1)!;
-    expect(String(lastCall[0])).toBe('/api/v1/daily/calendar?month=2026-11');
+    expect(String(lastCall[0])).toBe('/api/v1/daily/calendar.json?month=2026-11');
     expect((lastCall[1] as RequestInit).cache).toBe('no-cache');
     // The grid stays in place while the refresh runs.
     expect(wrapper.find('.cal-grid-skeleton').exists()).toBe(false);
@@ -369,7 +369,7 @@ describe('EditionCalendar.vue', () => {
     resolveInitial(calendarResponse('2026-10', '2026-10-31'));
     await flushPromises();
 
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar', '/api/v1/daily/calendar?month=2026-11']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json', '/api/v1/daily/calendar.json?month=2026-11']);
     expect(wrapper.get('.cal-title').text()).toBe('2026年11月');
     expect(wrapper.get('.cal-cell.is-selected .cal-word').text()).toBe('serendipity');
 
@@ -390,7 +390,7 @@ describe('EditionCalendar.vue', () => {
     await flushPromises();
     resolveInitial(calendarResponse('2026-11'));
     await flushPromises();
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar', '/api/v1/daily/calendar?month=2026-10']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json', '/api/v1/daily/calendar.json?month=2026-10']);
     expect(wrapper.get('.cal-title').text()).toBe('2026年10月');
     expect(wrapper.get('.cal-cell.is-selected .cal-word').text()).toBe('nostalgia');
     wrapper.unmount();
@@ -409,7 +409,7 @@ describe('EditionCalendar.vue', () => {
     );
 
     const wrapper = mountCalendar({serverDate: '', selectedDate: ''});
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json']);
     expect(initialSignal?.aborted).toBe(false);
 
     // Server date and selected date arrive (e.g. from /api/v1/meta) while calendar is still pending.
@@ -417,7 +417,7 @@ describe('EditionCalendar.vue', () => {
     await flushPromises();
 
     expect(initialSignal?.aborted).toBe(false);
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json']);
 
     resolveInitial(calendarResponse('2026-11'));
     await flushPromises();
@@ -425,7 +425,7 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
     expect(wrapper.find('.cal-cell.is-today .cal-word').text()).toBe('serendipity');
     expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('serendipity');
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json']);
   });
 
   it('switches cleanly between grid (月历) and word-list (词单) layers with ARIA keyboard roving and synced selection', async () => {
