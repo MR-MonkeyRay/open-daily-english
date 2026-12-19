@@ -329,6 +329,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
   let skippedMasteredCount = 0;
   let startedFromFreshDeck = false;
   let reviewUnavailable: QuizUnavailable[] = [];
+  let pendingReviewBatchSeed: string | null = null;
   let inFlightPromise: Promise<void> | null = null;
   let prefetchPausedAfterError = false;
   let foregroundWaiters: Array<() => void> = [];
@@ -425,6 +426,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     masteredWordsToSkip = new Set();
     skippedMasteredCount = 0;
     reviewUnavailable = [];
+    pendingReviewBatchSeed = null;
     errorState.value = null;
     noticeState.value = {code: 'session-changed-externally'};
     phaseState.value = 'idle';
@@ -590,6 +592,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     storage.clearSession();
     activeSession.value = null;
     randomDeck = null;
+    pendingReviewBatchSeed = null;
     roundCappedState.value = true;
     lastSummaryState.value = summary;
     lastWrongQuestionsState.value = [];
@@ -666,6 +669,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     }
     activeSession.value = null;
     randomDeck = null;
+    pendingReviewBatchSeed = null;
     roundCappedState.value = true;
     lastSummaryState.value = summary;
     lastWrongQuestionsState.value = wrongQuestions;
@@ -958,8 +962,12 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       return 'stop';
     }
 
+    // Reuse the failed batch's seed until this batch succeeds or the round ends.
+    if (pendingReviewBatchSeed === null) {
+      pendingReviewBatchSeed = generateSeed();
+    }
     const req: QuizReviewRequest = {
-      seed: generateSeed(),
+      seed: pendingReviewBatchSeed,
       words: batch,
     };
 
@@ -1000,6 +1008,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       return 'stop';
     }
 
+    pendingReviewBatchSeed = null;
     const remainingWords = sessionNow.pendingReviewWords.slice(batch.length);
     const {added} = appendDeduplicatedQuestions(
       sessionNow.questions,
@@ -1140,6 +1149,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       masteredWordsToSkip = new Set();
       skippedMasteredCount = 0;
       reviewUnavailable = [];
+      pendingReviewBatchSeed = null;
       errorState.value = null;
       noticeState.value = null;
       phaseState.value = 'idle';
@@ -1160,6 +1170,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     noticeState.value = null;
     errorState.value = null;
     reviewUnavailable = [];
+    pendingReviewBatchSeed = null;
     consecutiveEmptyPages = 0;
     masteredWordsToSkip = snapshotMasteredWords();
     skippedMasteredCount = 0;
@@ -1225,6 +1236,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     noticeState.value = null;
     errorState.value = null;
     reviewUnavailable = [];
+    pendingReviewBatchSeed = null;
     consecutiveEmptyPages = 0;
     masteredWordsToSkip = new Set();
     skippedMasteredCount = 0;
@@ -1281,6 +1293,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     noticeState.value = null;
     errorState.value = null;
     reviewUnavailable = [];
+    pendingReviewBatchSeed = null;
     consecutiveEmptyPages = 0;
     masteredWordsToSkip = new Set();
     skippedMasteredCount = 0;
@@ -1469,6 +1482,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     masteredWordsToSkip = new Set();
     skippedMasteredCount = 0;
     reviewUnavailable = [];
+    pendingReviewBatchSeed = null;
     noticeState.value = null;
     errorState.value = null;
     if (ownedSessionId !== null) {
@@ -1498,6 +1512,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     masteredWordsToSkip = new Set();
     skippedMasteredCount = 0;
     reviewUnavailable = [];
+    pendingReviewBatchSeed = null;
     noticeState.value = null;
     errorState.value = null;
     lastSummaryState.value = null;
@@ -1519,6 +1534,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     noticeState.value = null;
     errorState.value = null;
     reviewUnavailable = [];
+    pendingReviewBatchSeed = null;
     consecutiveEmptyPages = 0;
     skippedMasteredCount = 0;
 

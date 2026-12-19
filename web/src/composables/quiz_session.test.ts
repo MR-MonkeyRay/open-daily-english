@@ -2616,4 +2616,75 @@ describe('quiz_session', () => {
       engineB.dispose();
     }
   });
+
+  it('keeps the same review batch seed across retries until the batch succeeds or the round ends', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+    storage.updatePrefs({mode: 'en-zh', roundSize: 10});
+
+    const words = ['w1', 'w2', 'w3', 'w4', 'w5', 'w6'];
+    const seedsSeen: Array<{seed: string; words: readonly string[]}> = [];
+    let attempt = 0;
+
+    const fetchReview = vi.fn<FetchQuizReviewFn>(async (req) => {
+      seedsSeen.push({seed: req.seed, words: [...req.words]});
+      attempt += 1;
+      // Fail first attempt of batch 1, succeed on retry; fail prefetch of batch 2, succeed on foreground retry.
+      if (attempt === 1 || attempt === 3) {
+        return {kind: 'error', message: keyedMessage('quiz.error.network')};
+      }
+      return makeReviewOk(
+        req.words.map((w, idx) => makeQuestion(attempt * 10 + idx + 1, w, 3)),
+        [],
+      );
+    });
+
+    const engine = createQuizSession({
+      storage,
+      fetchReview,
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+
+    try {
+      // 1. Batch 1 fails on attempt 1 -> retry() reuses batch 1's exact seed.
+      await engine.startReviewRound(words);
+      expect(engine.phase.value).toBe('error');
+      await engine.retry();
+      expect(engine.phase.value).toBe('answering');
+      expect(seedsSeen[0]?.words).toEqual(['w1', 'w2', 'w3', 'w4', 'w5']);
+      expect(seedsSeen[1]?.words).toEqual(['w1', 'w2', 'w3', 'w4', 'w5']);
+      expect(seedsSeen[1]?.seed).toBe(seedsSeen[0]?.seed);
+
+      // 2. Answering triggers background prefetch for batch 2 (new seed) which fails on attempt 3;
+      // advancing past batch 1 retries batch 2 with that same batch 2 seed.
+      for (let i = 0; i < 5; i += 1) {
+        engine.answer(engine.currentQuestion.value!.answer_id);
+        if (i === 1) {
+          await flushMicrotasks();
+        }
+        await engine.next();
+      }
+      expect(engine.phase.value).toBe('answering');
+      expect(seedsSeen).toHaveLength(4);
+      expect(seedsSeen[2]?.words).toEqual(['w6']);
+      expect(seedsSeen[2]?.seed).not.toBe(seedsSeen[0]?.seed);
+      expect(seedsSeen[3]?.words).toEqual(['w6']);
+      expect(seedsSeen[3]?.seed).toBe(seedsSeen[2]?.seed);
+
+      // 3. Abandoning a failed batch clears the saved seed so a new round gets a fresh seed.
+      engine.abandon();
+      attempt = 0;
+      await engine.startReviewRound(['w1']);
+      expect(engine.phase.value).toBe('error');
+      const failedRoundSeed = seedsSeen[4]!.seed;
+      expect(failedRoundSeed).not.toBe(seedsSeen[2]!.seed);
+      engine.abandon();
+      await engine.startReviewRound(['w1']);
+      expect(seedsSeen[5]!.seed).not.toBe(failedRoundSeed);
+    } finally {
+      engine.dispose();
+    }
+  });
 });
