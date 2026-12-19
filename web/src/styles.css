@@ -6499,10 +6499,6 @@ button.cal-day-stamp:active {
   max-height: 360px;
 }
 
-.api-pane-guide .guide-fill-card {
-  flex: 1 1 auto;
-}
-
 .param-card-head {
   align-items: center;
 }
@@ -6535,7 +6531,7 @@ button.cal-day-stamp:active {
 }
 
 .api-cmd-card .endpoint-head-meta {
-  flex-shrink: 0;
+  min-width: 0;
   padding-top: 1px;
 }
 
@@ -6767,9 +6763,8 @@ button.cal-day-stamp:active {
   border-right: 1px solid var(--code-border);
   color: var(--code-muted);
   font-family: var(--font-mono);
-  font-size: 0.77rem;
-  line-height: 1.25rem;
   display: block;
+  font-size: 0.77rem;
   opacity: 0.72;
   padding: 0 11px 0 13px;
   text-align: right;
@@ -6781,7 +6776,6 @@ button.cal-day-stamp:active {
   display: block;
   font-family: var(--font-mono);
   font-size: 0.8rem;
-  line-height: 1.25rem;
   padding: 0 16px 0 14px;
   white-space: pre;
 }
@@ -6833,24 +6827,10 @@ button.cal-day-stamp:active {
     grid-template-columns: minmax(0, 1fr);
   }
   .api-sidebar {
-    height: auto;
-    min-height: 0;
+    max-height: none;
     position: static;
   }
   .api-workbench > .docs-main {
-    min-height: 0;
-  }
-  .api-pane-endpoint .sample-section,
-  .api-pane-endpoint .sample-code-card,
-  .api-pane-guide .guide-code-card,
-  .api-pane-guide .guide-fill-card {
-    flex: 0 0 auto;
-    min-height: 0;
-  }
-  .api-pane-endpoint .code-viewer-sample,
-  .api-pane-guide .guide-code-viewer {
-    flex: 0 0 auto;
-    max-height: 360px;
     min-height: 0;
   }
   .api-route-track {
@@ -6875,7 +6855,6 @@ button.cal-day-stamp:active {
 
 @media (max-width: 440px) {
   .api-ide-head {
-    flex-wrap: nowrap;
     gap: 6px;
     padding: 6px 8px;
   }
@@ -6900,11 +6879,31 @@ button.cal-day-stamp:active {
   }
 }
 
+@media (max-width: 640px), (pointer: coarse) {
+  .api-ide-head .code-tab,
+  .api-ide-head .btn-code-copy,
+  .api-cmd-urlbar .copy-btn,
+  .status-tab-btn,
+  .doc-pill-link,
+  .common-params-summary,
+  .api-sidebar-foot .toc-spec-link {
+    min-height: 32px;
+  }
+
+  .api-ide-head .code-tab {
+    min-width: 32px;
+  }
+}
+
 /* Error codes become one block per code; the table roles in the markup keep its semantics */
 @media (max-width: 640px) {
   .api-error-table,
   .api-error-table tbody {
     display: block;
+  }
+
+  .api-error-table {
+    position: relative;
   }
 
   .api-error-table thead {
@@ -6915,7 +6914,7 @@ button.cal-day-stamp:active {
     width: 1px;
   }
 
-  .api-error-table tr {
+  .api-error-table tbody tr {
     align-items: center;
     border-bottom: 1px solid var(--border-subtle);
     display: grid;
@@ -6939,7 +6938,10 @@ button.cal-day-stamp:active {
 
   .api-error-table td[data-label]::before {
     color: var(--ink-muted);
+    /* Fallback for browsers without CSS Content Level 3 alt text */
     content: attr(data-label);
+    /* Empty alt text: the column header already names the cell for screen readers */
+    content: attr(data-label) / '';
     display: block;
     font-size: 0.72rem;
     font-weight: 600;

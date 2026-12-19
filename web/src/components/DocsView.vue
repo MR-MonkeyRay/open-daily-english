@@ -438,7 +438,7 @@
             </div>
           </section>
 
-          <section id="catalog" class="api-cmd-card guide-fill-card" aria-labelledby="doc-catalog-title">
+          <section id="catalog" class="api-cmd-card" aria-labelledby="doc-catalog-title">
             <div class="doc-section-head">
               <h2 id="doc-catalog-title" class="doc-section-title">{{ t('docs.catalog.title') }}</h2>
             </div>
