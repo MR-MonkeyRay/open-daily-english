@@ -2005,6 +2005,7 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     if (failed === 0) {
       if (
         allowFutureVersion &&
+        keyNames.length === ALL_STORAGE_KEYS.length &&
         storageMode.value === 'readonly' &&
         !anyKeyHasFutureVersion(backend)
       ) {
@@ -2249,7 +2250,13 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
 
   function clearHistory(): QuizClearResult {
     history.value = createDefaultQuizHistory();
-    return removeKeysFromBackend(['history'], true);
+    if (storageMode.value !== 'persistent') {
+      // Degraded tabs ignore cross-tab updates and may hold unsaved in-memory data;
+      // clear only the visible in-memory history without deleting unseen stored rounds
+      // or flipping back to persistent with stale keys.
+      return resolveBackingStorage(options.storage).kind === 'none' ? 'ok' : 'failed';
+    }
+    return removeKeysFromBackend(['history'], false);
   }
 
   function clearAllData(): QuizClearResult {
