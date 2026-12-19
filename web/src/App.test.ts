@@ -3730,7 +3730,8 @@ describe('App.vue integration', () => {
       await input.setValue('beta');
       await wrapper.find('.search-form').trigger('submit');
       await flushPromises();
-      expect(window.location.search).toBe('?view=explore&word=beta');
+      // Pending lookups do not push history until they resolve.
+      expect(window.location.search).toBe('?view=explore&word=alpha');
       expect(betaCalls).toBe(1);
       expect(firstBetaSignal?.aborted).toBe(false);
 
@@ -3752,49 +3753,82 @@ describe('App.vue integration', () => {
       wrapper.unmount();
     });
 
-    it('keeps the URL in step with the shown card when an in-flight lookup is cancelled by typing', async () => {
+    it('keeps the URL in step with the shown card without adding history entries when an in-flight lookup is cancelled by typing', async () => {
+      let resolveApril: ((resp: Response) => void) | null = null;
       overrideFetch((url) => {
         if (url === '/api/v1/dictionary/april.json') {
-          return new Promise<Response>(() => {});
+          return new Promise<Response>((resolve) => {
+            resolveApril = resolve;
+          });
         }
         return undefined;
       });
 
-      // 1. Deep-linked word on screen: cancelling slow "april" restores ?word=alpha.
-      window.history.replaceState(null, '', '/?view=explore&word=alpha');
-      const wWord = mount(App);
-      await settle();
-      expect(wWord.find('.headword').text()).toBe('alpha');
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      try {
+        // 1. Deep-linked word on screen: cancelling slow "april" never pushes a duplicate history stop.
+        window.history.replaceState(null, '', '/?view=explore&word=alpha');
+        const wWord = mount(App);
+        await settle();
+        expect(wWord.find('.headword').text()).toBe('alpha');
 
-      const input1 = wWord.find('.search-input');
-      await input1.setValue('april');
-      await wWord.find('.search-form').trigger('submit');
-      await flushPromises();
-      expect(window.location.search).toBe('?view=explore&word=april');
+        pushSpy.mockClear();
+        const input1 = wWord.find('.search-input');
+        await input1.setValue('april');
+        await wWord.find('.search-form').trigger('submit');
+        await flushPromises();
+        expect(window.location.search).toBe('?view=explore&word=alpha');
+        expect(pushSpy).not.toHaveBeenCalled();
 
-      await input1.setValue('ap');
-      await flushPromises();
-      expect(wWord.find('.headword').text()).toBe('alpha');
-      expect(window.location.search).toBe('?view=explore&word=alpha');
-      wWord.unmount();
+        await input1.setValue('aprilx');
+        await input1.trigger('input');
+        await flushPromises();
+        expect(wWord.find('.headword').text()).toBe('alpha');
+        expect(window.location.search).toBe('?view=explore&word=alpha');
+        expect(pushSpy).not.toHaveBeenCalled();
 
-      // 2. Random word on screen: cancelling slow "april" strips ?word=.
-      window.history.replaceState(null, '', '/?view=explore');
-      const wRandom = mount(App);
-      await settle();
-      expect(wRandom.find('.headword').text()).toBe('resilience');
+        // A finished lookup still pushes its ?word= entry cleanly.
+        await input1.setValue('april');
+        await wWord.find('.search-form').trigger('submit');
+        await flushPromises();
+        expect(pushSpy).not.toHaveBeenCalled();
+        resolveApril!(
+          jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 404, word: 'april'},
+            meta: MOCK_DAILY.meta,
+          }),
+        );
+        resolveApril = null;
+        await flushPromises();
+        expect(wWord.find('.headword').text()).toBe('april');
+        expect(window.location.search).toBe('?view=explore&word=april');
+        expect(pushSpy).toHaveBeenCalledTimes(1);
+        wWord.unmount();
 
-      const input2 = wRandom.find('.search-input');
-      await input2.setValue('april');
-      await wRandom.find('.search-form').trigger('submit');
-      await flushPromises();
-      expect(window.location.search).toBe('?view=explore&word=april');
+        // 2. Random word on screen: cancelling slow "april" leaves ?view=explore untouched with no push.
+        window.history.replaceState(null, '', '/?view=explore');
+        const wRandom = mount(App);
+        await settle();
+        expect(wRandom.find('.headword').text()).toBe('resilience');
 
-      await input2.setValue('ap');
-      await flushPromises();
-      expect(wRandom.find('.headword').text()).toBe('resilience');
-      expect(window.location.search).toBe('?view=explore');
-      wRandom.unmount();
+        pushSpy.mockClear();
+        const input2 = wRandom.find('.search-input');
+        await input2.setValue('april');
+        await wRandom.find('.search-form').trigger('submit');
+        await flushPromises();
+        expect(window.location.search).toBe('?view=explore');
+        expect(pushSpy).not.toHaveBeenCalled();
+
+        await input2.setValue('ap');
+        await input2.trigger('input');
+        await flushPromises();
+        expect(wRandom.find('.headword').text()).toBe('resilience');
+        expect(window.location.search).toBe('?view=explore');
+        expect(pushSpy).not.toHaveBeenCalled();
+        wRandom.unmount();
+      } finally {
+        pushSpy.mockRestore();
+      }
     });
   });
 
