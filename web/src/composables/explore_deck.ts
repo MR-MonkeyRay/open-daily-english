@@ -356,6 +356,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     resolvedLookupWord = '';
     syncWordQueryParam?.(null, 'replace');
     if (lookedUpWord.value !== null && prefetch.currentWord.value !== null) {
+      prefetch.cancelPendingNext();
       lookedUpWord.value = null;
       return;
     }
@@ -528,6 +529,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     rawQuery: string,
     historyMode: 'push' | 'replace' | 'none',
   ): Promise<void> {
+    prefetch.cancelPendingNext();
     cancelPendingSuggestionSearch();
     closeSuggestions();
     cancelLookupRequest();

@@ -376,4 +376,60 @@ describe('useWordPrefetchQueue', () => {
     expect(pendingSignals[1]?.aborted).toBe(true);
     expect(pq.errorMessage.value).toBe('');
   });
+
+  it('lets previousWord win over a slow nextWord without dropping history while still filling the queue', async () => {
+    const batch1 = [1, 2, 3, 4, 5, 6].map((n) => makeWord(n, `word-${n}`));
+    const batch2 = [7, 8, 9, 10].map((n) => makeWord(n, `word-${n}`));
+    let resolveRefill: ((resp: Response) => void) | null = null;
+    let callCount = 0;
+
+    const fetchMock = vi.fn(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return Promise.resolve(new Response(JSON.stringify(makeEnvelope(batch1)), {status: 200}));
+      }
+      return new Promise<Response>((resolve) => {
+        resolveRefill = resolve;
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pq = useWordPrefetchQueue(DEFAULT_FILTERS);
+    await pq.resetWithFilters(DEFAULT_FILTERS);
+
+    // Drain batch1 so history is [word-1..word-6] and background refill #2 is in flight.
+    for (let i = 0; i < 5; i += 1) {
+      await pq.nextWord();
+    }
+    expect(pq.currentWord.value?.word).toBe('word-6');
+    expect(pq.bufferedCount.value).toBe(0);
+
+    // Click Next while batch2 is slow, then click Prev before batch2 settles.
+    const slowNext = pq.nextWord();
+    expect(pq.isLoading.value).toBe(true);
+
+    pq.previousWord();
+    expect(pq.currentWord.value?.word).toBe('word-5');
+    expect(pq.isLoading.value).toBe(false);
+
+    // Resolve batch2: Prev must win, batch2 still fills the queue, and word-6 stays in history.
+    resolveRefill!(new Response(JSON.stringify(makeEnvelope(batch2)), {status: 200}));
+    await slowNext;
+
+    expect(pq.currentWord.value?.word).toBe('word-5');
+    expect(pq.isLoading.value).toBe(false);
+    expect(pq.bufferedCount.value).toBe(4);
+
+    // Stepping Prev goes to word-4; stepping Next replays word-5 -> word-6 -> word-7 without extra fetch.
+    pq.previousWord();
+    expect(pq.currentWord.value?.word).toBe('word-4');
+    await pq.nextWord();
+    expect(pq.currentWord.value?.word).toBe('word-5');
+    await pq.nextWord();
+    expect(pq.currentWord.value?.word).toBe('word-6');
+    await pq.nextWord();
+    expect(pq.currentWord.value?.word).toBe('word-7');
+    expect(pq.bufferedCount.value).toBe(3);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });
