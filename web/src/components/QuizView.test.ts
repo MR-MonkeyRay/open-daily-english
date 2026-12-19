@@ -2095,5 +2095,99 @@ describe('QuizView.vue', () => {
         engine.dispose();
       }
     });
+
+    it('recomputes eligible practice words on confirmation and keeps the running round if none remain', async () => {
+      const backend = createMemoryStorage();
+      const storageA = createQuizStorage({storage: backend});
+      const storageB = createQuizStorage({storage: backend});
+      storageA.recordWrong({
+        word: 'harbor',
+        id: 10421,
+        datasetVersion: 42,
+        diff: 3,
+        senses: [{pos: 'n', zh: '港口'}],
+      });
+      storageA.recordWrong({
+        word: 'meadow',
+        id: 22507,
+        datasetVersion: 42,
+        diff: 3,
+        senses: [{pos: 'n', zh: '草地'}],
+      });
+
+      const fixtureReview = cloneJson(reviewFixture as unknown as QuizEnvelope<QuizReviewData>);
+      const fetchReview = vi.fn<FetchQuizReviewFn>(async () => ({
+        kind: 'ok',
+        data: fixtureReview.data,
+        meta: fixtureReview.meta,
+      }));
+      const engine = createQuizSession({
+        storage: storageA,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+        fetchReview,
+      });
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage: storageA},
+      });
+      try {
+        await engine.startRandomRound();
+        await wrapper.setProps({tab: 'wrongbook'});
+
+        // 1. Open practice confirmation, then mark one word mastered -> confirming starts only the remaining active word.
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+
+        storageA.markMastered('harbor');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+
+        await wrapper.find('.quiz-practice-confirm-submit-btn').trigger('click');
+        await flushPromises();
+        expect(fetchReview).toHaveBeenCalledTimes(1);
+        expect(fetchReview.mock.calls[0]?.[0].words).toEqual(['meadow']);
+
+        // 2. Start another running round; open confirmation, then delete the last active word in another tab (no storage event) -> confirming closes box and keeps the running round.
+        await engine.startRandomRound();
+        const runningSessionId = engine.session.value!.sessionId;
+        await wrapper.setProps({tab: 'wrongbook'});
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+
+        storageB.deleteWrongWord('meadow');
+        await wrapper.find('.quiz-practice-confirm-submit-btn').trigger('click');
+        await flushPromises();
+        expect(fetchReview).toHaveBeenCalledTimes(1);
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
+        expect(engine.phase.value).toBe('answering');
+        expect(engine.session.value?.sessionId).toBe(runningSessionId);
+
+        // 3. Re-add a word and delete it in the same tab while confirmation is open -> confirmation closes and running round stays intact.
+        storageA.recordWrong({
+          word: 'harbor',
+          id: 10421,
+          datasetVersion: 42,
+          diff: 3,
+          senses: [{pos: 'n', zh: '港口'}],
+        });
+        await nextTick();
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+
+        await wrapper.find('.quiz-wrongbook-delete-btn').trigger('click');
+        await nextTick();
+        await wrapper.find('.quiz-wrongbook-confirm-delete-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
+        expect(engine.phase.value).toBe('answering');
+        expect(engine.session.value?.sessionId).toBe(runningSessionId);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
   });
 });

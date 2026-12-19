@@ -380,10 +380,11 @@ const practiceConfirmPromptText = computed<string>(() => {
   });
 });
 
-watch(unfinishedRoundInfo, (info) => {
-  if (!info && pendingPracticeWords.value !== null) {
+watch([unfinishedRoundInfo, hasActiveWrongWords], ([info, hasActive]) => {
+  if ((!info || !hasActive) && pendingPracticeWords.value !== null) {
     pendingPracticeWords.value = null;
     pendingPracticeSessionId = null;
+    practiceConfirmReturnFocus = null;
   }
 });
 
@@ -605,16 +606,21 @@ function onStartPracticeWords(words: string[]): void {
 }
 
 function confirmStartPractice(): void {
-  const words = pendingPracticeWords.value;
   const confirmedSessionId = pendingPracticeSessionId;
-  if (!words || words.length === 0) {
-    pendingPracticeWords.value = null;
-    pendingPracticeSessionId = null;
-    return;
-  }
   pendingPracticeWords.value = null;
   pendingPracticeSessionId = null;
   practiceConfirmReturnFocus = null;
+  if (storage.storageMode.value === 'persistent') {
+    storage.reload();
+  }
+  // Recompute eligible active words now so deleted or mastered entries are never practiced.
+  const words = selectPracticeWords(
+    storage.wrongBook.value.entries,
+    storage.prefs.value.roundSize,
+  );
+  if (words.length === 0) {
+    return;
+  }
   expansionCacheByEngine.delete(engineCacheKey);
   if (speech.speaking.value) {
     speech.cancel();
