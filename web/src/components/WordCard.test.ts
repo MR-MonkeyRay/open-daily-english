@@ -5,7 +5,13 @@
 import {mount} from '@vue/test-utils';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composables/i18n';
+import {
+  QUIZ_STORAGE_KEYS,
+  resetSharedQuizStorage,
+  useQuizStorage,
+} from '../composables/quiz_storage';
 import type {LexicalWord} from '../types';
+import QueueToggleButton from './QueueToggleButton.vue';
 import WordCard from './WordCard.vue';
 
 function makeWord(overrides: Partial<LexicalWord> = {}): LexicalWord {
@@ -203,6 +209,183 @@ describe('WordCard.vue', () => {
     } finally {
       offsetWidthSpy.mockRestore();
       Object.defineProperty(window, 'innerWidth', {configurable: true, value: origInnerWidth});
+    }
+  });
+
+  it('exposes aria-controls and aria-describedby on HelpTip only while open and consumes Escape for one layer', async () => {
+    const wrapper = mount(WordCard, {
+      attachTo: document.body,
+      props: {word: makeWord({cefr: 'B2', cefr_source: 'curated'})},
+    });
+    const windowEscapeSpy = vi.fn();
+    window.addEventListener('keydown', windowEscapeSpy);
+    try {
+      const btn = wrapper.find('.help-tip-btn');
+      // Closed: no dangling aria-controls or aria-describedby references.
+      expect(btn.attributes('aria-expanded')).toBe('false');
+      expect(btn.attributes('aria-controls')).toBeUndefined();
+      expect(btn.attributes('aria-describedby')).toBeUndefined();
+      expect(wrapper.find('.help-tip-popover').exists()).toBe(false);
+
+      // Open: aria-controls and aria-describedby both point to the rendered tooltip element.
+      await btn.trigger('click');
+      await wrapper.vm.$nextTick();
+      const pop = wrapper.find('.help-tip-popover');
+      expect(pop.exists()).toBe(true);
+      const popId = pop.attributes('id');
+      expect(popId).toBeTruthy();
+      expect(btn.attributes('aria-expanded')).toBe('true');
+      expect(btn.attributes('aria-controls')).toBe(popId);
+      expect(btn.attributes('aria-describedby')).toBe(popId);
+
+      // Escape closes the tip, prevents default, and stops before reaching outer window layers.
+      const esc = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true});
+      btn.element.dispatchEvent(esc);
+      await wrapper.vm.$nextTick();
+      expect(esc.defaultPrevented).toBe(true);
+      expect(windowEscapeSpy).not.toHaveBeenCalled();
+      expect(wrapper.find('.help-tip-popover').exists()).toBe(false);
+      expect(btn.attributes('aria-controls')).toBeUndefined();
+      expect(btn.attributes('aria-describedby')).toBeUndefined();
+      expect(document.activeElement).toBe(btn.element);
+    } finally {
+      window.removeEventListener('keydown', windowEscapeSpy);
+      wrapper.unmount();
+    }
+  });
+
+  it('uses an own-property lookup in QueueToggleButton so prototype keys like constructor are not treated as queued', async () => {
+    window.localStorage.removeItem(QUIZ_STORAGE_KEYS.wrongBook);
+    resetSharedQuizStorage();
+    const wrapper = mount(QueueToggleButton, {
+      props: {
+        word: makeWord({id: 99, word: 'constructor'}),
+      },
+    });
+    try {
+      const btn = wrapper.find('.btn-queue-morph');
+      expect(btn.attributes('aria-pressed')).toBe('false');
+      expect(btn.classes()).not.toContain('is-queued');
+
+      await btn.trigger('click');
+      await wrapper.vm.$nextTick();
+      expect(btn.attributes('aria-pressed')).toBe('true');
+      expect(btn.classes()).toContain('is-queued');
+      expect(
+        Object.prototype.hasOwnProperty.call(
+          useQuizStorage().wrongBook.value.entries,
+          'constructor',
+        ),
+      ).toBe(true);
+
+      await btn.trigger('click');
+      await wrapper.vm.$nextTick();
+      expect(btn.attributes('aria-pressed')).toBe('false');
+      expect(btn.classes()).not.toContain('is-queued');
+      expect(
+        Object.prototype.hasOwnProperty.call(
+          useQuizStorage().wrongBook.value.entries,
+          'constructor',
+        ),
+      ).toBe(false);
+    } finally {
+      wrapper.unmount();
+      resetSharedQuizStorage();
+      window.localStorage.removeItem(QUIZ_STORAGE_KEYS.wrongBook);
+    }
+  });
+
+  it('surfaces unsaved memory and readonly status at QueueToggleButton in both locales while leaving persistent mode unchanged', async () => {
+    window.localStorage.clear();
+    resetSharedQuizStorage();
+
+    // 1. Normal persistent mode looks and reads unchanged (no title, no is-unsaved).
+    const persistentWrapper = mount(QueueToggleButton, {
+      props: {word: makeWord({id: 101, word: 'harbor'})},
+    });
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem');
+    try {
+      const btn = persistentWrapper.find('.btn-queue-morph');
+      expect(btn.text()).toBe('待练');
+      expect(btn.attributes('title')).toBeUndefined();
+      expect(btn.classes()).not.toContain('is-unsaved');
+
+      await btn.trigger('click');
+      await persistentWrapper.vm.$nextTick();
+      expect(btn.text()).toBe('已待练');
+      expect(btn.attributes('title')).toBeUndefined();
+      expect(btn.attributes('aria-label')).toBe('将 harbor 移出待练本');
+      expect(btn.classes()).not.toContain('is-unsaved');
+
+      setLocale('en');
+      await persistentWrapper.vm.$nextTick();
+      expect(btn.text()).toBe('Queued');
+      expect(btn.attributes('title')).toBeUndefined();
+      expect(btn.attributes('aria-label')).toBe('Remove harbor from practice queue');
+      setLocale('zh-CN');
+      await persistentWrapper.vm.$nextTick();
+    } finally {
+      persistentWrapper.unmount();
+      setSpy.mockRestore();
+    }
+
+    // 2. When saving fails (QuotaExceededError) on click, button switches to unsaved label, warning class, title, and aria-label.
+    window.localStorage.clear();
+    resetSharedQuizStorage();
+    const failSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError');
+    });
+    const memWrapper = mount(QueueToggleButton, {
+      props: {word: makeWord({id: 102, word: 'meadow'})},
+    });
+    try {
+      const btn = memWrapper.find('.btn-queue-morph');
+      expect(btn.text()).toBe('待练');
+      expect(btn.attributes('title')).toBeUndefined();
+
+      await btn.trigger('click');
+      await memWrapper.vm.$nextTick();
+      expect(btn.classes()).toContain('is-queued');
+      expect(btn.classes()).toContain('is-unsaved');
+      expect(btn.text()).toBe('未保存');
+      expect(btn.attributes('title')).toContain('刷新页面后会丢失');
+      expect(btn.attributes('aria-label')).toContain('刷新后会丢失');
+
+      setLocale('en');
+      await memWrapper.vm.$nextTick();
+      expect(btn.text()).toBe('Unsaved');
+      expect(btn.attributes('title')).toContain('lost on reload');
+      expect(btn.attributes('aria-label')).toContain('lost on reload');
+
+      // Readonly mode also shows the newer-version warning in title.
+      memWrapper.unmount();
+      failSpy.mockRestore();
+      window.localStorage.setItem(
+        QUIZ_STORAGE_KEYS.prefs,
+        JSON.stringify({schemaVersion: 99, updatedAt: '2027-01-01T00:00:00.000Z', data: {}}),
+      );
+      resetSharedQuizStorage();
+      const roWrapper = mount(QueueToggleButton, {
+        props: {word: makeWord({id: 103, word: 'lantern'})},
+      });
+      try {
+        const roBtn = roWrapper.find('.btn-queue-morph');
+        expect(roBtn.attributes('title')).toContain('newer version');
+        await roBtn.trigger('click');
+        await roWrapper.vm.$nextTick();
+        expect(roBtn.text()).toBe('Unsaved');
+        expect(roBtn.classes()).toContain('is-unsaved');
+        setLocale('zh-CN');
+        await roWrapper.vm.$nextTick();
+        expect(roBtn.text()).toBe('未保存');
+        expect(roBtn.attributes('title')).toContain('更新版本');
+      } finally {
+        roWrapper.unmount();
+      }
+    } finally {
+      failSpy.mockRestore();
+      resetSharedQuizStorage();
+      window.localStorage.clear();
     }
   });
 });

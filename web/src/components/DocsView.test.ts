@@ -653,4 +653,159 @@ describe('DocsView.vue', () => {
     Object.defineProperty(window, 'scrollY', {configurable: true, value: 0});
     wrapper.unmount();
   });
+
+  it('shows endpoint-accurate RFC 9457 error samples matching Go handlers for 400, 404, 409, 429, and 503', async () => {
+    const wrapper = mount(DocsView);
+
+    const readProblem = async (epId: string, status: string) => {
+      await wrapper.get(`#nav-${epId}`).trigger('click');
+      await flushPromises();
+      await wrapper.get(`#${epId}-tab-response`).trigger('click');
+      await flushPromises();
+      await wrapper.get(`#${epId} [data-status-code="${status}"]`).trigger('click');
+      await flushPromises();
+      return JSON.parse(wrapper.get('.code-viewer-sample code.hljs.language-json').text()) as {
+        type: string;
+        title: string;
+        status: number;
+        detail: string;
+      };
+    };
+
+    const expected400: ReadonlyArray<[string, string, string]> = [
+      ['ep-daily', 'Future Date Forbidden', 'requested date 2099-01-01 exceeds server local date 2026-12-06 (Asia/Shanghai)'],
+      ['ep-history', 'Invalid Before Parameter', 'before must be YYYY-MM-DD not exceeding server local date'],
+      ['ep-calendar', 'Invalid Month Parameter', 'month must be YYYY-MM not exceeding server local month'],
+      ['ep-words-random', 'Invalid Count Parameter', 'parameter count must be an integer between 1 and 50'],
+      ['ep-quiz', 'Invalid Query Parameter', 'seed must be 32 lowercase hexadecimal digits'],
+      ['ep-quotes-random', 'Invalid Count Parameter', 'parameter count must be an integer between 1 and 20'],
+      ['ep-dictionary-search', 'Invalid Query Parameter', 'q must contain at least 3 letters'],
+      ['ep-dictionary', 'Unsupported Format', 'unsupported format parameter: "csv"'],
+      ['ep-meta', 'Unsupported Format', 'unsupported format parameter: "csv"'],
+      ['ep-stats', 'Invalid Range Parameter', 'range must be one of: 24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y, year, today, week, month'],
+    ];
+
+    for (const [epId, title, detail] of expected400) {
+      const p400 = await readProblem(epId, '400');
+      expect(p400.status).toBe(400);
+      expect(p400.title).toBe(title);
+      expect(p400.detail).toBe(detail);
+      if (epId !== 'ep-daily') {
+        expect(p400.title).not.toBe('Future Date Forbidden');
+      }
+
+      const p503 = await readProblem(epId, '503');
+      expect(p503.status).toBe(503);
+      if (epId === 'ep-meta' || epId === 'ep-stats') {
+        expect(p503.title).toBe('Snapshot Not Ready');
+        expect(p503.detail).toBe('lexical snapshot is not initialized');
+      } else {
+        expect(p503.title).toBe('Dataset Not Ready');
+        expect(p503.detail).toBe('The service is temporarily unavailable.');
+      }
+    }
+
+    // Only dictionary lookup exposes a 404 Word Not Found sample.
+    const p404 = await readProblem('ep-dictionary', '404');
+    expect(p404).toMatchObject({
+      status: 404,
+      title: 'Word Not Found',
+      detail: 'no entry matched "nonexistent"',
+    });
+
+    // Quiz 409 uses the exact detail text returned by handleQuiz.
+    const p409 = await readProblem('ep-quiz', '409');
+    expect(p409).toMatchObject({
+      status: 409,
+      title: 'Quiz Revision Changed',
+      detail: 'the requested quiz revision does not match the current dataset',
+    });
+
+    // Gateway 429 matches the Nginx limit_req Problem JSON.
+    const p429 = await readProblem('ep-stats', '429');
+    expect(p429).toMatchObject({
+      status: 429,
+      title: 'Too Many Requests',
+      detail: 'rate limit exceeded at gateway; respect Retry-After',
+    });
+
+    wrapper.unmount();
+  });
+
+  it('ignores modified navigation keys on both Docs tab lists so browser shortcuts pass through', async () => {
+    const wrapper = mount(DocsView, {attachTo: document.body});
+    try {
+      const reqTab = wrapper.get<HTMLButtonElement>('#ep-daily-tab-request');
+      const respTab = wrapper.get<HTMLButtonElement>('#ep-daily-tab-response');
+      reqTab.element.focus();
+
+      for (const init of [
+        {key: 'ArrowLeft', altKey: true},
+        {key: 'ArrowRight', altKey: true},
+        {key: 'ArrowRight', ctrlKey: true},
+        {key: 'ArrowLeft', metaKey: true},
+        {key: 'End', shiftKey: true},
+      ]) {
+        const ev = new KeyboardEvent('keydown', {bubbles: true, cancelable: true, ...init});
+        reqTab.element.dispatchEvent(ev);
+        await flushPromises();
+        expect(ev.defaultPrevented).toBe(false);
+        expect(reqTab.attributes('aria-selected')).toBe('true');
+        expect(respTab.attributes('aria-selected')).toBe('false');
+        expect(document.activeElement).toBe(reqTab.element);
+      }
+
+      // Quickstart language tab list also ignores modified keys while keeping plain ArrowRight working.
+      await wrapper.get('#nav-quickstart').trigger('click');
+      await flushPromises();
+      const curlTab = wrapper.get<HTMLButtonElement>('#quickstart-tab-curl');
+      const fetchTab = wrapper.get<HTMLButtonElement>('#quickstart-tab-fetch');
+      curlTab.element.focus();
+
+      const altLeft = new KeyboardEvent('keydown', {
+        key: 'ArrowLeft',
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      curlTab.element.dispatchEvent(altLeft);
+      await flushPromises();
+      expect(altLeft.defaultPrevented).toBe(false);
+      expect(curlTab.attributes('aria-selected')).toBe('true');
+
+      const plainRight = new KeyboardEvent('keydown', {
+        key: 'ArrowRight',
+        bubbles: true,
+        cancelable: true,
+      });
+      curlTab.element.dispatchEvent(plainRight);
+      await flushPromises();
+      expect(plainRight.defaultPrevented).toBe(true);
+      expect(fetchTab.attributes('aria-selected')).toBe('true');
+      expect(document.activeElement).toBe(fetchTab.element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('returns focus to the route filter input when the clear button removes itself', async () => {
+    const wrapper = mount(DocsView, {attachTo: document.body});
+    try {
+      const filterInput = wrapper.get<HTMLInputElement>('.api-filter-input');
+      await filterInput.setValue('daily');
+      await flushPromises();
+
+      const clearBtn = wrapper.get<HTMLButtonElement>('.search-clear-btn');
+      clearBtn.element.focus();
+      expect(document.activeElement).toBe(clearBtn.element);
+
+      await clearBtn.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.search-clear-btn').exists()).toBe(false);
+      expect(filterInput.element.value).toBe('');
+      expect(document.activeElement).toBe(filterInput.element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

@@ -197,7 +197,7 @@
               v-if="phase === 'answering' && !showListenWord"
               type="button"
               class="btn btn-ghost btn-sm quiz-listen-fallback-btn"
-              @click="wordFallbackShown = true"
+              @click="showWordFallback"
             >
               {{ t('quiz.arena.showWordFallbackBtn') }}
             </button>
@@ -270,6 +270,7 @@
           <button
             type="button"
             class="quiz-option-btn is-revealed"
+            :class="{'has-pos': showsChineseOptions}"
             :data-option-id="option.id"
             :aria-expanded="isExpanded(option.id)"
             :aria-controls="detailElementId(option.id)"
@@ -371,8 +372,6 @@ const props = withDefaults(
     questionKey: string;
     expandedOptionIds: ReadonlySet<number>;
     isLastQuestion: boolean;
-    /** Monotonic counter incremented when advancing via `next()` so focus moves to the new prompt. */
-    focusPromptToken: number;
     /** Disables keyboard shortcuts while a confirmation overlay/region is open. */
     shortcutsDisabled?: boolean;
     /** Shared speech controller injected from QuizView (defaults to a local `useSpeech()`). */
@@ -416,7 +415,6 @@ const promptFocusRef = ref<HTMLElement | null>(null);
 const listenAccent = ref<SpeechAccent>('en-US');
 const wordFallbackShown = ref<boolean>(false);
 const hasPlayedQuestion = ref<boolean>(false);
-let lastHandledFocusToken = 0;
 let lastAutoPlayedKey = '';
 
 const showsChineseOptions = computed<boolean>(() => props.direction !== 'zh-en');
@@ -485,6 +483,13 @@ function selectListenAccent(accent: SpeechAccent): void {
   }
 }
 
+async function showWordFallback(): Promise<void> {
+  wordFallbackShown.value = true;
+  await nextTick();
+  // Move focus to the prompt container so removing the fallback button does not drop focus to body.
+  promptFocusRef.value?.focus({preventScroll: prefersReducedMotion()});
+}
+
 function cancelListeningSpeech(): void {
   if (props.direction === 'listen-zh' || speech.speaking.value) {
     speech.cancel();
@@ -502,8 +507,8 @@ function onAbandonClick(): void {
 }
 
 watch(
-  [() => props.questionKey, () => props.phase, () => props.direction],
-  ([nextKey, nextPhase, nextDir], oldVal) => {
+  [() => props.questionKey, () => props.phase, () => props.direction, () => props.shortcutsDisabled],
+  ([nextKey, nextPhase, nextDir, nextDisabled], oldVal) => {
     const prevKey = oldVal?.[0];
     if (prevKey !== undefined && prevKey !== nextKey) {
       if (speech.speaking.value || speech.lastError.value !== null) {
@@ -515,8 +520,9 @@ watch(
     if (
       nextDir === 'listen-zh' &&
       nextPhase === 'answering' &&
-      !props.shortcutsDisabled &&
+      !nextDisabled &&
       nextKey &&
+      !hasPlayedQuestion.value &&
       lastAutoPlayedKey !== nextKey
     ) {
       lastAutoPlayedKey = nextKey;
@@ -606,26 +612,6 @@ function optionBadge(
   return null;
 }
 
-async function maybeFocusPrompt(): Promise<void> {
-  if (
-    props.phase !== 'answering' ||
-    props.focusPromptToken === 0 ||
-    props.focusPromptToken === lastHandledFocusToken
-  ) {
-    return;
-  }
-  lastHandledFocusToken = props.focusPromptToken;
-  await nextTick();
-  promptFocusRef.value?.focus({preventScroll: prefersReducedMotion()});
-}
-
-watch(
-  [() => props.focusPromptToken, () => props.questionKey, () => props.phase],
-  () => {
-    void maybeFocusPrompt();
-  },
-);
-
 // On reveal, move focus to Next instead of letting it fall to body. Next keeps
 // the "1–4 then Enter" flow: focusing the chosen option would make Enter
 // toggle its details instead of advancing.
@@ -636,12 +622,13 @@ watch(
       return;
     }
     await nextTick();
-    if (props.phase !== 'revealed') {
+    if (props.phase !== 'revealed' || props.shortcutsDisabled) {
       return;
     }
-    arenaRef.value
-      ?.querySelector<HTMLButtonElement>('.quiz-next-btn')
-      ?.focus({preventScroll: prefersReducedMotion()});
+    const nextBtn = arenaRef.value?.querySelector<HTMLButtonElement>('.quiz-next-btn');
+    if (nextBtn && nextBtn.isConnected && !nextBtn.closest('[inert]')) {
+      nextBtn.focus({preventScroll: prefersReducedMotion()});
+    }
   },
 );
 
@@ -703,7 +690,6 @@ function handleKeydown(event: KeyboardEvent): void {
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown);
-  void maybeFocusPrompt();
 });
 
 onUnmounted(() => {

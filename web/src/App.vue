@@ -1,12 +1,16 @@
 <template>
   <div class="app-root">
-    <header class="topbar">
+    <header
+      class="topbar"
+      :inert="calendarModalOpen || undefined"
+      :aria-hidden="calendarModalOpen ? 'true' : undefined"
+    >
       <div class="topbar-inner">
         <a
           href="/"
           class="brand-mark"
           :aria-label="t('brand.homeAria')"
-          @click.prevent="setView('today')"
+          @click.prevent="goHomeToday"
         >
           <span class="brand-badge" aria-hidden="true">
             <AppIcon name="book-open" :size="14" :stroke-width="2.1" />
@@ -52,7 +56,7 @@
             :aria-expanded="calendarModalOpen"
             aria-haspopup="dialog"
             :title="t('topbar.calendarTitle')"
-            @click="toggleCalendarModal"
+            @click="toggleCalendarModal('trigger')"
           >
             <AppIcon name="calendar" :size="16" />
           </button>
@@ -87,8 +91,13 @@
       </div>
     </header>
 
-    <main class="page-container">
-      <h1 class="sr-only">{{ pageHeading }}</h1>
+    <main
+      ref="mainRef"
+      class="page-container"
+      :inert="calendarModalOpen || undefined"
+      :aria-hidden="calendarModalOpen ? 'true' : undefined"
+    >
+      <h1 ref="pageHeadingRef" class="sr-only" tabindex="-1">{{ pageHeading }}</h1>
       <div
         v-if="showPreloadErrorBanner"
         class="alert-banner preload-error-banner"
@@ -125,7 +134,8 @@
           key="today"
           :today="today"
           :dataset-version="serviceMeta?.dataset_version ?? null"
-          @start-quiz="setView('quiz')"
+          @start-quiz="startQuizFromWordCard"
+          @return-to-today="onReturnToToday"
         />
 
         <!-- View 2: Explore -->
@@ -136,7 +146,7 @@
           :explore="explore"
           :available-tags="availableTags"
           :dataset-version="serviceMeta?.dataset_version ?? null"
-          @start-quiz="setView('quiz')"
+          @start-quiz="startQuizFromWordCard"
         />
 
         <!-- View 3: Vocabulary Quiz -->
@@ -145,6 +155,7 @@
           :key="asyncViews.viewKey('quiz')"
           :tab="quizTab"
           :dataset-version="serviceMeta?.dataset_version ?? null"
+          :modal-open="calendarModalOpen"
           @tab-change="onQuizTabChange"
           @open-word="onQuizOpenWord"
         />
@@ -168,11 +179,12 @@
     <Transition name="cal-modal-fade">
       <div
         v-if="calendarModalOpen"
+        ref="calendarModalBackdropRef"
         class="cal-modal-backdrop"
         role="dialog"
         aria-modal="true"
         :aria-label="t('calendar.eyebrow')"
-        @click.self="closeCalendarModal(true)"
+        @click.self="closeCalendarModal('restore')"
       >
         <div class="cal-modal-sheet">
           <EditionCalendar
@@ -182,13 +194,17 @@
             :seed-word="today.dailyEdition.value?.word ?? null"
             :closable="true"
             @lookup-word="onCalendarLookupWord"
-            @close="closeCalendarModal(true)"
+            @close="closeCalendarModal('restore')"
           />
         </div>
       </div>
     </Transition>
 
-    <footer class="site-footer">
+    <footer
+      class="site-footer"
+      :inert="calendarModalOpen || undefined"
+      :aria-hidden="calendarModalOpen ? 'true' : undefined"
+    >
       <div class="footer-inner">
         <template v-if="serviceVersion">
           <span class="footer-version tabular-nums">{{ serviceVersion }}</span>
@@ -240,6 +256,7 @@ import AsyncViewError from './components/AsyncViewError.vue';
 import DocsSkeleton from './components/DocsSkeleton.vue';
 import EditionCalendar from './components/EditionCalendar.vue';
 import ExploreView from './components/ExploreView.vue';
+import {closeAllHelpTips} from './components/HelpTip.vue';
 import QuizSkeleton from './components/QuizSkeleton.vue';
 import StatsSkeleton from './components/stats/StatsSkeleton.vue';
 import TodayView from './components/TodayView.vue';
@@ -250,9 +267,14 @@ import {
   type AsyncViewId,
 } from './composables/async_view';
 import {useExploreDeck} from './composables/explore_deck';
+import {
+  isFocusableElement,
+  providePageHeadingRef,
+  usePendingFocusRestore,
+} from './composables/focus_restore';
 import {translateThemeLabel, useI18n, type MessageKey} from './composables/i18n';
 import {pulseVerbIcon, syncGliderTrack} from './composables/motion';
-import {useQuizStorage} from './composables/quiz_storage';
+import {isWrongBookEntryActive, useQuizStorage} from './composables/quiz_storage';
 import {useTheme} from './composables/theme';
 import {isValidIsoDate, useTodayEdition} from './composables/today_edition';
 import {
@@ -418,9 +440,17 @@ const calendarModalOpen = ref<boolean>(false);
 
 const primaryNavRef = ref<HTMLElement | null>(null);
 const primaryGliderRef = ref<HTMLElement | null>(null);
+const mainRef = ref<HTMLElement | null>(null);
+const pageHeadingRef = ref<HTMLElement | null>(null);
+providePageHeadingRef(pageHeadingRef);
+const asyncRetryFocus = usePendingFocusRestore();
+const viewFocus = usePendingFocusRestore();
+let pendingAsyncRetryView: AsyncViewId | null = null;
 const calendarTriggerRef = ref<HTMLButtonElement | null>(null);
 const localeBtnRef = ref<HTMLButtonElement | null>(null);
+const calendarModalBackdropRef = ref<HTMLElement | null>(null);
 const calendarModalRef = ref<InstanceType<typeof EditionCalendar> | null>(null);
+let calendarReturnFocus: HTMLElement | null = null;
 const navBtnMap = new Map<ActiveView, HTMLButtonElement>();
 let navResizeObserver: ResizeObserver | null = null;
 
@@ -443,7 +473,7 @@ function syncPrimaryNavGlider(animate: boolean): void {
 
 const dueWrongCount = computed<number>(() => {
   const entries = Object.values(quizStorage.wrongBook.value.entries);
-  return entries.filter((entry) => entry.status === 'active').length;
+  return entries.filter(isWrongBookEntryActive).length;
 });
 
 const quizReturnBannerText = computed<string>(() => {
@@ -466,6 +496,18 @@ function reloadPage(): void {
   asyncViewRuntime.reloadPage();
 }
 
+function onAsyncViewRetry(view: AsyncViewId): void {
+  const retryBtn = mainRef.value?.querySelector<HTMLButtonElement>(
+    '.async-view-error button.btn-primary',
+  );
+  if (asyncRetryFocus.arm(retryBtn)) {
+    pendingAsyncRetryView = view;
+  } else {
+    pendingAsyncRetryView = null;
+  }
+  asyncViews.retryView(view);
+}
+
 function createAsyncView(
   view: AsyncViewId,
   rawLoader: () => Promise<unknown>,
@@ -478,13 +520,33 @@ function createAsyncView(
     h(AsyncViewError, {
       view,
       isPreloadError: asyncViews.isPreloadError(view),
-      onRetry: () => asyncViews.retryView(view),
+      onRetry: () => onAsyncViewRetry(view),
       onReload: reloadPage,
+      onVnodeMounted: () => {
+        if (pendingAsyncRetryView === view && activeView.value === view) {
+          pendingAsyncRetryView = null;
+          const retryBtn = mainRef.value?.querySelector<HTMLButtonElement>(
+            '.async-view-error button.btn-primary',
+          );
+          asyncRetryFocus.restore(retryBtn);
+        }
+      },
     });
   errorFallback.inheritAttrs = false;
 
   return defineAsyncComponent({
-    loader: asyncViews.wrapLoader(view, rawLoader),
+    loader: asyncViews.wrapLoader(view, async () => {
+      const mod = await rawLoader();
+      if (pendingAsyncRetryView === view && activeView.value === view) {
+        pendingAsyncRetryView = null;
+        void nextTick(() => {
+          if (activeView.value === view) {
+            asyncRetryFocus.restore(pageHeadingRef.value);
+          }
+        });
+      }
+      return mod;
+    }),
     loadingComponent: loadingFallback,
     errorComponent: errorFallback,
     delay: ASYNC_VIEW_LOADING_DELAY_MS,
@@ -512,6 +574,8 @@ const showPreloadErrorBanner = asyncViews.standalonePreloadError;
 
 watch(activeView, (next, prev) => {
   if (prev !== next) {
+    pendingAsyncRetryView = null;
+    asyncRetryFocus.cancel();
     if (prev === 'quiz' || prev === 'stats' || prev === 'docs') {
       asyncViews.clearViewError(prev);
     }
@@ -564,11 +628,14 @@ function updateHistoryParams(
   }
 }
 
-function syncDateQueryParam(dateStr: string | null): void {
+function syncDateQueryParam(
+  dateStr: string | null,
+  mode: 'push' | 'replace' = 'replace',
+): void {
   if (activeView.value !== 'today') {
     return;
   }
-  updateHistoryParams({date: dateStr}, 'replace');
+  updateHistoryParams({date: dateStr}, mode);
 }
 
 function syncStatsRangeQueryParam(range: StatsRange | null): void {
@@ -635,23 +702,117 @@ function onToggleLocale(): void {
   void nextTick(() => pulseVerbIcon(localeBtnRef.value, 'slot'));
 }
 
-function toggleCalendarModal(): void {
-  if (calendarModalOpen.value) {
-    closeCalendarModal(true);
+const MODAL_TABBABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  'summary',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+function getTabbableElements(container: HTMLElement): HTMLElement[] {
+  const result: HTMLElement[] = [];
+  for (const node of container.querySelectorAll(MODAL_TABBABLE_SELECTOR)) {
+    if (!(node instanceof HTMLElement)) {
+      continue;
+    }
+    // Skip controls inside hidden/inert subtrees (e.g. the inactive calendar grid/list layer).
+    if (node.tabIndex < 0 || !isFocusableElement(node)) {
+      continue;
+    }
+    result.push(node);
+  }
+  return result;
+}
+
+function trapModalTabKey(event: KeyboardEvent, container: HTMLElement | null): void {
+  if (!container) {
+    return;
+  }
+  const tabbables = getTabbableElements(container);
+  if (tabbables.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = tabbables[0]!;
+  const last = tabbables[tabbables.length - 1]!;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+  if (!active || !container.contains(active)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+    return;
+  }
+
+  if (event.shiftKey) {
+    const beforeOrAtFirst =
+      active === first ||
+      Boolean(active.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING);
+    if (beforeOrAtFirst) {
+      event.preventDefault();
+      last.focus();
+    }
   } else {
+    const afterOrAtLast =
+      active === last ||
+      Boolean(last.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING);
+    if (afterOrAtLast) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+}
+
+function toggleCalendarModal(source: 'trigger' | 'shortcut' = 'trigger'): void {
+  if (calendarModalOpen.value) {
+    closeCalendarModal('restore');
+  } else {
+    if (source === 'trigger') {
+      calendarReturnFocus = calendarTriggerRef.value;
+    } else {
+      const activeEl =
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      calendarReturnFocus =
+        activeEl && activeEl !== document.body ? activeEl : calendarTriggerRef.value;
+    }
+    closeAllHelpTips();
     today.ensureLoaded();
     calendarModalOpen.value = true;
     void nextTick(() => calendarModalRef.value?.reveal());
   }
 }
 
-function closeCalendarModal(restoreFocus = false): void {
+function closeCalendarModal(focusTarget: 'restore' | 'view' | 'none' = 'none'): void {
   if (!calendarModalOpen.value) {
     return;
   }
+  const returnEl = calendarReturnFocus;
+  calendarReturnFocus = null;
   calendarModalOpen.value = false;
-  if (restoreFocus) {
-    void nextTick(() => calendarTriggerRef.value?.focus());
+  if (focusTarget === 'restore') {
+    // Wait a tick so inert is cleared from header/main/footer before focusing.
+    void nextTick(() => {
+      if (
+        returnEl &&
+        returnEl.isConnected &&
+        !returnEl.hasAttribute('disabled') &&
+        !returnEl.closest('[inert]')
+      ) {
+        returnEl.focus();
+      } else if (calendarTriggerRef.value?.isConnected) {
+        calendarTriggerRef.value.focus();
+      } else {
+        pageHeadingRef.value?.focus({preventScroll: true});
+      }
+    });
+  } else if (focusTarget === 'view') {
+    void nextTick(() => {
+      pageHeadingRef.value?.focus({preventScroll: true});
+    });
   }
 }
 
@@ -660,7 +821,7 @@ function onCalendarLookupWord(word: string): void {
   if (!trimmed) {
     return;
   }
-  closeCalendarModal(false);
+  closeCalendarModal('view');
   explore.openFromStatsWord(trimmed, (targetWord) =>
     setView('explore', {skipExploreWords: true, word: targetWord}),
   );
@@ -730,22 +891,48 @@ interface SetViewOptions {
   historyMode?: 'push' | 'replace' | 'none';
   skipTodayEdition?: boolean;
   skipExploreWords?: boolean;
+  skipFocusRestore?: boolean;
+  date?: string | null;
   word?: string | null;
 }
 
 function setView(view: ActiveView, options: SetViewOptions = {}): void {
-  closeCalendarModal(false);
+  closeCalendarModal('view');
+  const activeEl =
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+  const shouldRestoreViewFocus =
+    !options.skipFocusRestore &&
+    activeView.value !== view &&
+    activeEl !== null &&
+    activeEl !== pageHeadingRef.value &&
+    Boolean(mainRef.value?.contains(activeEl));
+  if (shouldRestoreViewFocus) {
+    viewFocus.arm(activeEl);
+  } else {
+    viewFocus.cancel();
+  }
   if (view !== 'explore') {
     explore.onLeaveView();
     quizReturn.value = null;
   }
   activeView.value = view;
+  if (shouldRestoreViewFocus) {
+    void nextTick(() => {
+      viewFocus.restore(pageHeadingRef.value);
+    });
+  }
 
   const historyMode = options.historyMode ?? 'push';
   if (historyMode !== 'none') {
     const wordParam =
       view === 'explore'
         ? (options.word !== undefined ? options.word : explore.getUrlWordParam())
+        : null;
+    const dateParam =
+      view === 'today'
+        ? (options.date !== undefined ? options.date : today.getUrlDateParam())
         : null;
     const updates: Record<string, string | null> = {
       view: view === 'today' ? null : view,
@@ -757,7 +944,7 @@ function setView(view: ActiveView, options: SetViewOptions = {}): void {
         view === 'stats' && statsRange.value !== DEFAULT_STATS_RANGE
           ? statsRange.value
           : null,
-      date: view === 'today' ? today.getUrlDateParam() : null,
+      date: dateParam,
       word: wordParam,
     };
     updateHistoryParams(updates, historyMode);
@@ -768,6 +955,18 @@ function setView(view: ActiveView, options: SetViewOptions = {}): void {
   } else if (view === 'explore') {
     explore.ensureLoaded({skipWords: options.skipExploreWords});
   }
+}
+
+function goHomeToday(): void {
+  setView('today', {skipTodayEdition: true, date: null});
+  today.goToToday({historyMode: 'none'});
+}
+
+function onReturnToToday(): void {
+  today.goToToday();
+  void nextTick(() => {
+    pageHeadingRef.value?.focus({preventScroll: true});
+  });
 }
 
 function handlePopState(): void {
@@ -796,6 +995,11 @@ function handlePopState(): void {
   }
 
   setView(route.view, {historyMode: 'none'});
+}
+
+function startQuizFromWordCard(): void {
+  quizTab.value = DEFAULT_QUIZ_TAB;
+  setView('quiz');
 }
 
 function onQuizTabChange(nextTab: QuizTab): void {
@@ -855,7 +1059,7 @@ function focusQuickSearch(): void {
     return;
   }
   explore.requestSearchFocus();
-  setView('explore');
+  setView('explore', {skipFocusRestore: true});
 }
 
 async function loadServiceMeta(): Promise<void> {
@@ -871,20 +1075,76 @@ async function loadServiceMeta(): Promise<void> {
   }
 }
 
+const ARROW_KEY_WIDGET_SELECTOR = [
+  '[role="tab"]',
+  '[role="tablist"]',
+  '[role="slider"]',
+  '[role="spinbutton"]',
+  '[role="radio"]',
+  '[role="radiogroup"]',
+  '[role="listbox"]',
+  '[role="option"]',
+  '[role="combobox"]',
+  '[role="menu"]',
+  '[role="menubar"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="tree"]',
+  '[role="treeitem"]',
+  '[role="grid"]',
+  '[role="treegrid"]',
+  '[role="toolbar"]',
+].join(', ');
+
+function isComposingKeyEvent(event: KeyboardEvent): boolean {
+  return event.isComposing || event.key === 'Process' || event.keyCode === 229;
+}
+
 function handleGlobalKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && calendarModalOpen.value) {
-    event.preventDefault();
-    closeCalendarModal(true);
+  if (event.defaultPrevented || isComposingKeyEvent(event)) {
     return;
   }
-  const target = event.target as HTMLElement | null;
-  const tagName = target?.tagName;
+  if (calendarModalOpen.value) {
+    if (event.key === 'Escape' && !event.repeat) {
+      event.preventDefault();
+      closeCalendarModal('restore');
+      return;
+    }
+    if (event.key === 'Tab' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      trapModalTabKey(event, calendarModalBackdropRef.value);
+      return;
+    }
+  }
+  if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
+    return;
+  }
+  const targetEl =
+    event.target instanceof Element
+      ? event.target
+      : typeof document !== 'undefined' && document.activeElement instanceof Element
+        ? document.activeElement
+        : null;
+  const targetHtml = targetEl instanceof HTMLElement ? targetEl : null;
+  const tagName = targetEl?.tagName;
   const isTyping =
     tagName === 'INPUT' ||
     tagName === 'TEXTAREA' ||
     tagName === 'SELECT' ||
-    target?.isContentEditable;
-  if (isTyping || event.metaKey || event.ctrlKey || event.altKey) {
+    Boolean(targetHtml?.isContentEditable) ||
+    Boolean(targetEl?.closest('[contenteditable]:not([contenteditable="false"])'));
+  if (isTyping) {
+    return;
+  }
+  if (event.key === 'c' || event.key === 'C') {
+    if (activeView.value !== 'quiz') {
+      event.preventDefault();
+      toggleCalendarModal('shortcut');
+      return;
+    }
+  }
+  // Keep every shortcut of the page behind the open calendar modal inactive.
+  if (calendarModalOpen.value) {
     return;
   }
   if (event.key === '/') {
@@ -892,17 +1152,12 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
     focusQuickSearch();
     return;
   }
-  if (event.key === 'c' || event.key === 'C') {
-    if (activeView.value !== 'quiz') {
-      event.preventDefault();
-      toggleCalendarModal();
-      return;
-    }
-  }
-  if (calendarModalOpen.value) {
-    return;
-  }
-  if (activeView.value === 'explore') {
+  const arrowWidget = targetEl?.closest(ARROW_KEY_WIDGET_SELECTOR);
+  if (
+    activeView.value === 'explore' &&
+    !event.shiftKey &&
+    (!arrowWidget || arrowWidget.closest('[data-pointer-focus]'))
+  ) {
     if (event.key === 'ArrowRight' && explore.canGoNextRandom.value) {
       event.preventDefault();
       void explore.showNextRandomWord();

@@ -397,6 +397,7 @@
           <button
             type="button"
             class="btn btn-danger quiz-import-confirm-submit-btn"
+            @keydown="guardConfirmKeydown"
             @click="submitImportConfirm"
           >
             {{ t('quiz.backup.confirmImportBtn') }}
@@ -425,6 +426,7 @@
             ref="confirmActionBtnRef"
             type="button"
             class="btn btn-danger quiz-confirm-submit-btn"
+            @keydown="guardConfirmKeydown"
             @click="submitConfirm"
           >
             {{ confirmSubmitLabel }}
@@ -444,6 +446,7 @@
 
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {usePendingFocusRestore} from '../../composables/focus_restore';
 import {formatInteger} from '../../composables/format';
 import {useI18n, type MessageKey} from '../../composables/i18n';
 import {
@@ -453,6 +456,7 @@ import {
   type QuizBackupParseErrorCode,
   type QuizBackupPreview,
 } from '../../composables/quiz_backup';
+import {guardConfirmKeydown} from '../../composables/quiz_confirm';
 import {
   formatLocalDateTime,
   formatQuizAccuracy,
@@ -582,6 +586,7 @@ const clearHistoryBtnRef = ref<HTMLButtonElement | null>(null);
 const clearAllBtnRef = ref<HTMLButtonElement | null>(null);
 const confirmActionBtnRef = ref<HTMLButtonElement | null>(null);
 const clearBannerRef = ref<HTMLElement | null>(null);
+const importFocus = usePendingFocusRestore();
 
 const chartWidth = ref<number>(DEFAULT_CHART_WIDTH);
 const pendingConfirm = ref<ClearScope | null>(null);
@@ -1079,6 +1084,7 @@ const importPreviewAccuracy = computed<string>(() =>
 
 function handleExportBackup(): void {
   importReadToken += 1;
+  importFocus.cancel();
   clearOutcome.value = null;
   pendingConfirm.value = null;
   pendingImport.value = null;
@@ -1111,32 +1117,44 @@ async function onImportFileSelected(event: Event): Promise<void> {
     return;
   }
   const token = ++importReadToken;
-  // Clear any prior preview immediately while the newly chosen file is being read.
-  pendingImport.value = null;
-  backupOutcome.value = null;
-  clearOutcome.value = null;
-  pendingConfirm.value = null;
-  const parsed = await parseQuizBackupFile(file, props.now ?? DEFAULT_NOW);
-  if (token !== importReadToken) {
-    return;
-  }
-  if (!parsed.ok) {
+  const trigger =
+    typeof document !== 'undefined' && document.activeElement === importFileInputRef.value
+      ? importFileInputRef.value
+      : importBackupBtnRef.value;
+  const pending = importFocus.begin(trigger, {allowBody: true});
+  try {
+    // Clear any prior preview immediately while the newly chosen file is being read.
     pendingImport.value = null;
-    backupOutcome.value = {tone: 'error', code: parsed.code};
-    void nextTick(() => {
-      backupBannerRef.value?.focus();
-    });
-    return;
+    backupOutcome.value = null;
+    clearOutcome.value = null;
+    pendingConfirm.value = null;
+    const parsed = await parseQuizBackupFile(file, props.now ?? DEFAULT_NOW);
+    if (token !== importReadToken) {
+      return;
+    }
+    if (!parsed.ok) {
+      pendingImport.value = null;
+      backupOutcome.value = {tone: 'error', code: parsed.code};
+      await nextTick();
+      if (token === importReadToken) {
+        pending.restore(backupBannerRef.value);
+      }
+      return;
+    }
+    backupOutcome.value = null;
+    pendingImport.value = {envelope: parsed.envelope, preview: parsed.preview};
+    await nextTick();
+    if (token === importReadToken) {
+      pending.restore(importCancelBtnRef.value);
+    }
+  } finally {
+    pending.cancel();
   }
-  backupOutcome.value = null;
-  pendingImport.value = {envelope: parsed.envelope, preview: parsed.preview};
-  void nextTick(() => {
-    importCancelBtnRef.value?.focus();
-  });
 }
 
 function cancelImportConfirm(): void {
   importReadToken += 1;
+  importFocus.cancel();
   pendingImport.value = null;
   void nextTick(() => {
     importBackupBtnRef.value?.focus();
@@ -1145,6 +1163,7 @@ function cancelImportConfirm(): void {
 
 function submitImportConfirm(): void {
   importReadToken += 1;
+  importFocus.cancel();
   const candidate = pendingImport.value;
   if (!candidate) {
     return;
@@ -1169,6 +1188,7 @@ function submitImportConfirm(): void {
 
 function openConfirm(scope: ClearScope): void {
   importReadToken += 1;
+  importFocus.cancel();
   backupOutcome.value = null;
   pendingImport.value = null;
   pendingConfirm.value = scope;
@@ -1179,6 +1199,7 @@ function openConfirm(scope: ClearScope): void {
 
 function cancelConfirm(): void {
   importReadToken += 1;
+  importFocus.cancel();
   const scope = pendingConfirm.value;
   pendingConfirm.value = null;
   void nextTick(() => {
@@ -1192,6 +1213,7 @@ function cancelConfirm(): void {
 
 function submitConfirm(): void {
   importReadToken += 1;
+  importFocus.cancel();
   const scope = pendingConfirm.value;
   if (!scope) {
     return;

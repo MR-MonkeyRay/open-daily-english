@@ -2,9 +2,10 @@
   <button
     type="button"
     class="btn btn-secondary btn-sm btn-queue-morph"
-    :class="{'is-queued': isQueued}"
+    :class="{'is-queued': isQueued, 'is-unsaved': isQueued && isUnsavedMode}"
     :aria-pressed="isQueued"
     :aria-label="buttonAria"
+    :title="buttonTitle"
     @click.stop="toggleQueue"
   >
     <span class="grid-width-sizer" :data-sizer="activeLabel" aria-hidden="true" />
@@ -47,7 +48,11 @@
 <script setup lang="ts">
 import {computed} from 'vue';
 import {useI18n} from '../composables/i18n';
-import {useQuizStorage} from '../composables/quiz_storage';
+import {
+  getWrongBookEntry,
+  isWrongBookEntryActive,
+  useQuizStorage,
+} from '../composables/quiz_storage';
 import {isQuizCefrLevel} from '../composables/quiz_validation';
 import type {QuizCefrLevel, QuizWordDiff} from '../quiz_types';
 import type {LexicalWord} from '../types';
@@ -79,30 +84,51 @@ function resolveWordDiff(word: LexicalWord): QuizWordDiff {
 }
 
 const isQueued = computed<boolean>(() => {
-  const headword = props.word.word;
+  const headword = props.word.word?.trim();
   if (!headword) {
     return false;
   }
-  const entry = storage.wrongBook.value.entries[headword];
-  return Boolean(entry && entry.status === 'active');
+  const entry = getWrongBookEntry(storage.wrongBook.value, headword);
+  return Boolean(entry && isWrongBookEntryActive(entry));
 });
+
+const isUnsavedMode = computed<boolean>(() => storage.storageMode.value !== 'persistent');
 
 const idleLabel = computed<string>(() =>
   i18n.locale.value === 'en' ? 'Practice' : '待练',
 );
 
-const activeLabel = computed<string>(() =>
-  i18n.locale.value === 'en' ? 'Queued' : '已待练',
-);
+const activeLabel = computed<string>(() => {
+  if (isUnsavedMode.value) {
+    return i18n.locale.value === 'en' ? 'Unsaved' : '未保存';
+  }
+  return i18n.locale.value === 'en' ? 'Queued' : '已待练';
+});
+
+const buttonTitle = computed<string | undefined>(() => {
+  if (!isUnsavedMode.value) {
+    return undefined;
+  }
+  if (storage.storageMode.value === 'readonly') {
+    return i18n.locale.value === 'en'
+      ? 'Quiz data from a newer version was detected. Practice changes are kept in memory only and will be lost on reload.'
+      : '检测到更新版本的测验数据，待练更改仅暂存于内存，刷新页面后会丢失。';
+  }
+  return i18n.locale.value === 'en'
+    ? 'Local storage is unavailable. Practice changes are kept in memory only and will be lost on reload.'
+    : '本地存储不可用，待练更改仅暂存于内存，刷新页面后会丢失。';
+});
 
 const buttonAria = computed<string>(() => {
   const w = props.word.word;
   if (i18n.locale.value === 'en') {
-    return isQueued.value
+    const base = isQueued.value
       ? `Remove ${w} from practice queue`
       : `Add ${w} to practice queue`;
+    return isUnsavedMode.value ? `${base} (not saved locally; lost on reload)` : base;
   }
-  return isQueued.value ? `将 ${w} 移出待练本` : `将 ${w} 加入待练本`;
+  const base = isQueued.value ? `将 ${w} 移出待练本` : `将 ${w} 加入待练本`;
+  return isUnsavedMode.value ? `${base}（仅暂存于内存，刷新后会丢失）` : base;
 });
 
 function toggleQueue(): void {
@@ -110,19 +136,14 @@ function toggleQueue(): void {
   if (!headword) {
     return;
   }
-  const existing = storage.wrongBook.value.entries[headword];
-  if (existing && existing.status === 'active') {
-    storage.deleteWrongWord(headword);
-    return;
-  }
-  if (existing && existing.status === 'mastered') {
-    storage.restoreActive(headword);
+  if (isQueued.value) {
+    storage.removeFromPractice(headword);
     return;
   }
   const rawCefr = props.word.cefr?.toUpperCase();
   const cefr: QuizCefrLevel | undefined =
     rawCefr && isQuizCefrLevel(rawCefr) ? rawCefr : undefined;
-  storage.recordWrong({
+  storage.addToPractice({
     word: headword,
     id: props.word.id > 0 ? props.word.id : 1,
     datasetVersion:

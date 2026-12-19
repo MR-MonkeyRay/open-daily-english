@@ -884,4 +884,388 @@ describe('StatsView.vue', () => {
 
     wrapper.unmount();
   });
+
+  it('labels the quote categories table count column as quotes in both locales while keeping requests for formats', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResp(makeStatsEnvelope())),
+    );
+    const wrapper = mount(StatsView);
+    await flushPromises();
+
+    const formatCard = wrapper.get('#stats-traffic .stats-bento-cell.is-span-5');
+    const quoteCard = wrapper.get('#stats-corpus .stats-atlas-band.is-asymmetric-7-5 .stats-atlas-card:last-child');
+
+    await formatCard.get('button.stats-table-toggle').trigger('click');
+    await quoteCard.get('button.stats-table-toggle').trigger('click');
+
+    expect(formatCard.findAll('table.stats-data-table th').map((th) => th.text())).toEqual([
+      '分类',
+      '请求数',
+      '占比',
+    ]);
+    expect(quoteCard.findAll('table.stats-data-table th').map((th) => th.text())).toEqual([
+      '分类',
+      '名言数',
+      '占比',
+    ]);
+
+    setLocale('en');
+    await nextTick();
+    expect(formatCard.findAll('table.stats-data-table th').map((th) => th.text())).toEqual([
+      'Category',
+      'Requests',
+      'Share',
+    ]);
+    expect(quoteCard.findAll('table.stats-data-table th').map((th) => th.text())).toEqual([
+      'Category',
+      'Quotes',
+      'Share',
+    ]);
+
+    wrapper.unmount();
+  });
+
+  it('closes a hover-opened NGSL popover on Escape from outside focus without interfering with dialogs above or leaking listeners', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResp(makeStatsEnvelope())),
+    );
+    const outsideBtn = document.createElement('button');
+    outsideBtn.type = 'button';
+    outsideBtn.textContent = 'Outside';
+    document.body.appendChild(outsideBtn);
+
+    const addSpy = vi.spyOn(window, 'addEventListener');
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+    const keydownAdds = () => addSpy.mock.calls.filter(([type]) => type === 'keydown');
+    const keydownRemoves = () => removeSpy.mock.calls.filter(([type]) => type === 'keydown');
+
+    const wrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
+      const helpWrap = wrapper.get('.stats-title-with-help');
+      expect(keydownAdds()).toHaveLength(0);
+
+      // Hover opens the popover while focus remains on an unrelated button; Escape closes it.
+      outsideBtn.focus();
+      await helpWrap.trigger('mouseenter');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      expect(keydownAdds()).toHaveLength(1);
+
+      outsideBtn.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+      expect(keydownRemoves()).toHaveLength(1);
+      expect(keydownRemoves()[0]![1]).toBe(keydownAdds()[0]![1]);
+
+      // When the range dialog is open above the hovered popover, Escape closes only the dialog first.
+      await wrapper.get('button.stats-range-more-btn').trigger('click');
+      await nextTick();
+      const rangeOpt = wrapper.get<HTMLButtonElement>('button.stats-range-option.is-selected');
+      expect(document.activeElement).toBe(rangeOpt.element);
+
+      await helpWrap.trigger('mouseenter');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+
+      rangeOpt.element.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+      await nextTick();
+      expect(wrapper.find('.stats-range-popover').exists()).toBe(false);
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+
+      // An aria-modal dialog above the hovered popover also keeps Escape for itself.
+      const modal = document.createElement('div');
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      document.body.appendChild(modal);
+      try {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+        await nextTick();
+        expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      } finally {
+        modal.remove();
+      }
+
+      // Unmounting while the popover is open removes the global listener cleanly.
+      const addsBeforeUnmount = keydownAdds().length;
+      const removesBeforeUnmount = keydownRemoves().length;
+      expect(addsBeforeUnmount - removesBeforeUnmount).toBe(1);
+      wrapper.unmount();
+      expect(keydownRemoves()).toHaveLength(addsBeforeUnmount);
+    } finally {
+      wrapper.unmount();
+      outsideBtn.remove();
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
+  });
+
+  it('moves focus to the next control in the top-lookups board when the CEFR filter reset button removes itself', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResp(makeStatsEnvelope())),
+    );
+    const wrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
+      await wrapper.get('.cefr-radar-pill').trigger('click');
+      await nextTick();
+
+      const resetBtn = wrapper.get<HTMLButtonElement>('.specimen-filter-reset');
+      resetBtn.element.focus();
+      expect(document.activeElement).toBe(resetBtn.element);
+
+      await resetBtn.trigger('click');
+      await nextTick();
+      expect(wrapper.find('.specimen-filter-reset').exists()).toBe(false);
+      expect(document.activeElement).toBe(wrapper.get('.stats-specimen-board a.ranked-row-btn').element);
+    } finally {
+      wrapper.unmount();
+    }
+
+    clearStatsCache();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResp(makeStatsEnvelope({hotWords: []}))),
+    );
+    const emptyWrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
+      await emptyWrapper.get('.cefr-radar-pill').trigger('click');
+      await nextTick();
+
+      const resetBtn = emptyWrapper.get<HTMLButtonElement>('.specimen-filter-reset');
+      resetBtn.element.focus();
+      await resetBtn.trigger('click');
+      await nextTick();
+      expect(emptyWrapper.find('.specimen-filter-reset').exists()).toBe(false);
+      expect(document.activeElement).toBe(emptyWrapper.get('.stats-specimen-empty button').element);
+    } finally {
+      emptyWrapper.unmount();
+    }
+  });
+
+  it('restores focus on initial and inline range-switch Retry (fail again, success, and moved focus)', async () => {
+    clearStatsCache();
+    let initialCall = 0;
+    let range30Call = 0;
+    let resolveRange30: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('range=30d')) {
+          range30Call += 1;
+          if (range30Call === 1) {
+            return Promise.resolve(jsonResp({detail: 'range 30d failed'}, 500));
+          }
+          return new Promise<Response>((resolve) => {
+            resolveRange30 = resolve;
+          });
+        }
+        initialCall += 1;
+        if (initialCall <= 2) {
+          return Promise.resolve(jsonResp({detail: 'stats down'}, 500));
+        }
+        return Promise.resolve(jsonResp(makeStatsEnvelope()));
+      }),
+    );
+
+    const wrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // 1. Initial load Retry fails again -> focus lands on the new Retry button.
+      const initRetry1 = wrapper.get<HTMLButtonElement>('.empty-state-card button');
+      initRetry1.element.focus();
+      await initRetry1.trigger('click');
+      await flushPromises();
+      await nextTick();
+      const initRetry2 = wrapper.get<HTMLButtonElement>('.empty-state-card button');
+      expect(document.activeElement).toBe(initRetry2.element);
+
+      // 2. Initial load Retry succeeds -> focus moves to the Stats page heading.
+      await initRetry2.trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).toBe(wrapper.get('.stats-page-title').element);
+
+      // 3. Inline range-switch Retry fails again -> focus lands on inline Retry button.
+      await wrapper.get('.stats-range-pill[data-range="30d"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+      const inlineRetry1 = wrapper.get<HTMLButtonElement>('.alert-banner .alert-retry');
+      inlineRetry1.element.focus();
+      await inlineRetry1.trigger('click');
+      resolveRange30!(jsonResp({detail: 'still failing'}, 500));
+      resolveRange30 = null;
+      await flushPromises();
+      await nextTick();
+      const inlineRetry2 = wrapper.get<HTMLButtonElement>('.alert-banner .alert-retry');
+      expect(document.activeElement).toBe(inlineRetry2.element);
+
+      // 4. Moving focus away while inline Retry is in flight keeps focus where the reader moved it.
+      await inlineRetry2.trigger('click');
+      const pill7d = wrapper.get<HTMLButtonElement>('.stats-range-pill[data-range="7d"]').element;
+      pill7d.focus();
+      resolveRange30!(jsonResp({detail: 'still failing 3'}, 500));
+      resolveRange30 = null;
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).toBe(pill7d);
+
+      // 5. Inline Retry succeeds -> focus moves to the Stats heading (not body).
+      const inlineRetry3 = wrapper.get<HTMLButtonElement>('.alert-banner .alert-retry');
+      inlineRetry3.element.focus();
+      await inlineRetry3.trigger('click');
+      resolveRange30!(jsonResp(makeStatsEnvelope({range: '30d'})));
+      resolveRange30 = null;
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.find('.alert-banner').exists()).toBe(false);
+      expect(document.activeElement).toBe(wrapper.get('.stats-page-title').element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('disarms retryFocus when a range switch supersedes an in-flight inline Retry', async () => {
+    clearStatsCache();
+    let range30Calls = 0;
+    let resolveRange30Retry: ((resp: Response) => void) | null = null;
+    let resolveRange24h: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('range=30d')) {
+          range30Calls += 1;
+          if (range30Calls === 1) {
+            return Promise.resolve(jsonResp({detail: 'range 30d failed'}, 500));
+          }
+          return new Promise<Response>((resolve) => {
+            resolveRange30Retry = resolve;
+          });
+        }
+        if (url.includes('range=24h')) {
+          return new Promise<Response>((resolve) => {
+            resolveRange24h = resolve;
+          });
+        }
+        return Promise.resolve(jsonResp(makeStatsEnvelope()));
+      }),
+    );
+
+    const addSpy = vi.spyOn(document, 'addEventListener');
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+    const wrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
+      await nextTick();
+
+      await wrapper.get('.stats-range-pill[data-range="30d"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      addSpy.mockClear();
+      removeSpy.mockClear();
+
+      const inlineRetry = wrapper.get<HTMLButtonElement>('.alert-banner .alert-retry');
+      inlineRetry.element.focus();
+      await inlineRetry.trigger('click');
+      await nextTick();
+      const addedFocusin = addSpy.mock.calls.filter(([type]) => type === 'focusin').length;
+      expect(addedFocusin).toBe(1);
+
+      // Supersede retry with a 24h range switch without moving focus (focus dropped to body when alert unmounted).
+      await wrapper.get('.stats-range-pill[data-range="24h"]').trigger('click');
+      resolveRange30Retry!(jsonResp({detail: 'aborted'}, 500));
+      resolveRange30Retry = null;
+      await flushPromises();
+      await nextTick();
+
+      const removedFocusin = removeSpy.mock.calls.filter(([type]) => type === 'focusin').length;
+      expect(removedFocusin).toBe(addedFocusin);
+      expect(document.activeElement).not.toBe(wrapper.get('.stats-page-title').element);
+
+      resolveRange24h!(jsonResp(makeStatsEnvelope({range: '24h'})));
+      resolveRange24h = null;
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).not.toBe(wrapper.get('.stats-page-title').element);
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+      wrapper.unmount();
+    }
+  });
+
+  it('guards held Enter/Space and duplicate in-flight clicks on Stats range pills and popover options', async () => {
+    clearStatsCache();
+    let range30Calls = 0;
+    let resolveRange30: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('range=30d')) {
+          range30Calls += 1;
+          return new Promise<Response>((resolve) => {
+            resolveRange30 = resolve;
+          });
+        }
+        return Promise.resolve(jsonResp(makeStatsEnvelope()));
+      }),
+    );
+
+    const wrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
+      await nextTick();
+
+      const pill30d = wrapper.get<HTMLButtonElement>('.stats-range-pill[data-range="30d"]');
+      const repeatEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        cancelable: true,
+      });
+      pill30d.element.dispatchEvent(repeatEnter);
+      expect(repeatEnter.defaultPrevented).toBe(true);
+
+      const repeatSpace = new KeyboardEvent('keydown', {
+        key: ' ',
+        repeat: true,
+        cancelable: true,
+      });
+      pill30d.element.dispatchEvent(repeatSpace);
+      expect(repeatSpace.defaultPrevented).toBe(true);
+
+      // Two clicks while 30d is loading only send one request.
+      await pill30d.trigger('click');
+      await pill30d.trigger('click');
+      expect(range30Calls).toBe(1);
+
+      resolveRange30!(jsonResp(makeStatsEnvelope({range: '30d'})));
+      resolveRange30 = null;
+      await flushPromises();
+      await nextTick();
+
+      // Popover range options also block repeated Enter/Space.
+      await wrapper.get('.stats-range-more-btn').trigger('click');
+      await nextTick();
+      const opt90d = wrapper.get<HTMLButtonElement>('.stats-range-option[data-range="90d"]');
+      const repeatOptEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        cancelable: true,
+      });
+      opt90d.element.dispatchEvent(repeatOptEnter);
+      expect(repeatOptEnter.defaultPrevented).toBe(true);
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

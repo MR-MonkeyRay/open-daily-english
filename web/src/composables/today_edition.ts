@@ -67,7 +67,7 @@ interface DailyLoadOptions {
 export interface UseTodayEditionOptions {
   initialSelectedDate: string;
   serviceMeta: Readonly<Ref<ServiceMeta | null>>;
-  syncDateQueryParam: (dateStr: string | null) => void;
+  syncDateQueryParam: (dateStr: string | null, mode?: 'push' | 'replace') => void;
 }
 
 export interface TodayEditionController {
@@ -82,6 +82,11 @@ export interface TodayEditionController {
   serverTimezoneLabel: ComputedRef<string>;
   maxSelectableDate: ComputedRef<string>;
   activeEditionDate: ComputedRef<string>;
+  isViewingPastEdition: ComputedRef<boolean>;
+  pastEditionDate: ComputedRef<string>;
+  canReturnToToday: ComputedRef<boolean>;
+  returnedToTodaySeq: Ref<number>;
+  consumeReturnAnnouncement: () => boolean;
   getUrlDateParam: () => string | null;
   ensureLoaded: (options?: {
     skipEdition?: boolean;
@@ -92,7 +97,8 @@ export interface TodayEditionController {
     targetDate: string,
     activateToday: (skipTodayEdition: boolean) => void,
   ) => void;
-  retryDailyEdition: () => void;
+  goToToday: (options?: {historyMode?: 'push' | 'none'}) => void;
+  retryDailyEdition: () => Promise<void>;
   stepEditionDate: (delta: number, onValidStep?: () => void) => void;
   startClock: () => void;
 }
@@ -118,6 +124,8 @@ export function useTodayEdition(
    * from a gap moves past it instead of looping back.
    */
   const selectedDate = ref<string>(options.initialSelectedDate);
+  const requestedDate = ref<string>(options.initialSelectedDate);
+  const returnedToTodaySeq = ref<number>(0);
   const historyEditions = ref<HistoryEditionItem[]>([]);
   const rolloverRemainingSec = ref<number>(0);
   const dailyTransitionName = ref<'card-fade' | 'word-next' | 'word-prev'>('card-fade');
@@ -132,6 +140,8 @@ export function useTodayEdition(
   let dailyAbort: AbortController | null = null;
   let pendingDailyDate: string | null = null;
   let dailyHistorySeq = 0;
+  let pendingReturnAnnouncement = false;
+  let lastAnnouncedReturnSeq = 0;
   /** Arguments of the latest daily load, so "retry" repeats exactly that request. */
   let lastDailyRequest: {dateParam: string; options: DailyLoadOptions} = {
     dateParam: '',
@@ -156,7 +166,40 @@ export function useTodayEdition(
     () => selectedDate.value || maxSelectableDate.value,
   );
 
+  // Compare against the server's local date so browser timezones never disagree,
+  // and undated requests stay "today" while a midnight rollover is in flight.
+  const isViewingPastEdition = computed<boolean>(
+    () =>
+      Boolean(requestedDate.value && maxSelectableDate.value) &&
+      requestedDate.value < maxSelectableDate.value,
+  );
+
+  const pastEditionDate = computed<string>(() => {
+    if (!isViewingPastEdition.value || !dailyEdition.value) {
+      return '';
+    }
+    // Wait until the displayed card itself is a past date so navigating back
+    // from today never flashes today's date while the past edition is loading.
+    return dailyEdition.value.date < maxSelectableDate.value ? dailyEdition.value.date : '';
+  });
+
+  // Include dated loads that failed before the server date was known so the reader still has a way back.
+  const canReturnToToday = computed<boolean>(() => {
+    if (!requestedDate.value) {
+      return false;
+    }
+    return isViewingPastEdition.value || (dailyError.value !== null && !maxSelectableDate.value);
+  });
+
   const dailyErrorText = computed<string>(() => renderUiMessage(dailyError.value));
+
+  function consumeReturnAnnouncement(): boolean {
+    if (returnedToTodaySeq.value <= lastAnnouncedReturnSeq) {
+      return false;
+    }
+    lastAnnouncedReturnSeq = returnedToTodaySeq.value;
+    return true;
+  }
 
   // A cached edition can report its own date as today until the live clock arrives.
   function isConfirmedToday(date: string): boolean {
@@ -260,6 +303,10 @@ export function useTodayEdition(
       const env = (await resp.json()) as ApiEnvelope<DailyEdition>;
       applyServerClock(env.meta, {countdown: true});
       if (isConfirmedToday(lastDailyRequest.dateParam)) {
+        if (pendingDailyDate === null) {
+          lastDailyRequest = {dateParam: '', options: {}};
+          requestedDate.value = '';
+        }
         syncDateQueryParam(null);
       }
     } catch {
@@ -291,6 +338,13 @@ export function useTodayEdition(
     dailyAbort = controller;
     pendingDailyDate = dateParam;
     lastDailyRequest = {dateParam, options: loadOptions};
+    requestedDate.value = dateParam;
+    if (dateParam) {
+      pendingReturnAnnouncement = false;
+    }
+    if (!loadOptions.keepEditionOnFailure) {
+      dailyFallbackFrom.value = '';
+    }
     dailyError.value = null;
     if (
       loadOptions.fromInitialUrl &&
@@ -323,6 +377,9 @@ export function useTodayEdition(
         if (reqSeq !== dailySeq) {
           return;
         }
+        if (!dateParam) {
+          pendingReturnAnnouncement = false;
+        }
         showDailyFailure(
           errBody?.detail
             ? rawMessage(errBody.detail)
@@ -349,11 +406,18 @@ export function useTodayEdition(
       dailyFallbackFrom.value = env.meta.fallback_from_date ?? '';
       selectedDate.value = dateParam || env.data.date;
       syncDateQueryParam(getUrlDateParam());
+      if (!dateParam && pendingReturnAnnouncement) {
+        pendingReturnAnnouncement = false;
+        returnedToTodaySeq.value += 1;
+      }
       if (dateParam) {
         ensureServerClock();
       }
     } catch {
       if (reqSeq === dailySeq) {
+        if (!dateParam) {
+          pendingReturnAnnouncement = false;
+        }
         showDailyFailure(keyedMessage('today.networkError'), loadOptions.keepEditionOnFailure);
       }
     } finally {
@@ -408,7 +472,10 @@ export function useTodayEdition(
         selectedDate.value = maxSelectableDate.value;
       } else if (!currentIsToday) {
         dailyTransitionName.value = 'card-fade';
+        dailyEdition.value = null;
+        dailyFallbackFrom.value = '';
         selectedDate.value = maxSelectableDate.value;
+        pendingReturnAnnouncement = Boolean(requestedDate.value);
         void loadDailyEdition('');
       }
     } else if (pendingDailyDate === targetDate) {
@@ -425,8 +492,42 @@ export function useTodayEdition(
     }
   }
 
-  function retryDailyEdition(): void {
-    void loadDailyEdition(lastDailyRequest.dateParam, lastDailyRequest.options);
+  function goToToday(goOptions: {historyMode?: 'push' | 'none'} = {}): void {
+    const historyMode = goOptions.historyMode ?? 'push';
+    const wasDated = Boolean(requestedDate.value);
+    if (historyMode === 'push') {
+      syncDateQueryParam(null, 'push');
+    }
+    if (!todayInitialized) {
+      todayInitialized = true;
+      selectedDate.value = maxSelectableDate.value;
+      requestedDate.value = '';
+      pendingReturnAnnouncement = wasDated;
+      void Promise.all([loadDailyEdition(''), loadDailyHistory()]);
+      return;
+    }
+    const alreadyOnToday =
+      !requestedDate.value &&
+      dailyEdition.value !== null &&
+      !dailyError.value &&
+      pendingDailyDate === null;
+    if (alreadyOnToday) {
+      return;
+    }
+    if (pendingDailyDate === '') {
+      selectedDate.value = maxSelectableDate.value;
+      return;
+    }
+    dailyTransitionName.value = 'card-fade';
+    dailyEdition.value = null;
+    dailyFallbackFrom.value = '';
+    selectedDate.value = maxSelectableDate.value;
+    pendingReturnAnnouncement = wasDated;
+    void loadDailyEdition('');
+  }
+
+  function retryDailyEdition(): Promise<void> {
+    return loadDailyEdition(lastDailyRequest.dateParam, lastDailyRequest.options);
   }
 
   function stepEditionDate(delta: number, onValidStep?: () => void): void {
@@ -530,9 +631,15 @@ export function useTodayEdition(
     serverTimezoneLabel,
     maxSelectableDate,
     activeEditionDate,
+    isViewingPastEdition,
+    pastEditionDate,
+    canReturnToToday,
+    returnedToTodaySeq,
+    consumeReturnAnnouncement,
     getUrlDateParam,
     ensureLoaded,
     handlePopState,
+    goToToday,
     retryDailyEdition,
     stepEditionDate,
     startClock,

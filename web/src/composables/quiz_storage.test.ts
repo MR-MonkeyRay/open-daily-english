@@ -17,11 +17,15 @@ import type {
   QuizStorageEnvelope,
 } from '../quiz_types';
 import {
+  addWrongBookPracticeWord,
   createDefaultQuizHistory,
   createDefaultQuizPrefs,
   createDefaultQuizWrongBook,
   createQuizStorage,
   formatLocalIsoDate,
+  getWrongBookEntryState,
+  hasWrongBookQuizRecord,
+  isWrongBookEntryActive,
   MAX_DAILY_TREND_DAYS,
   MAX_RECENT_SESSIONS,
   MAX_WRONGBOOK_ENTRIES,
@@ -30,10 +34,13 @@ import {
   QUIZ_STORAGE_KEYS,
   QUOTA_TRIM_RECENT_SESSIONS,
   recordCompletedSession,
+  removeWrongBookPracticeWord,
+  resetSharedQuizStorage,
   sanitizeQuizHistory,
   sanitizeQuizPrefs,
   sanitizeQuizSession,
   sanitizeQuizWrongBook,
+  useQuizStorage,
   type CompleteSessionInput,
   type WrongWordSnapshot,
 } from './quiz_storage';
@@ -782,8 +789,9 @@ describe('quiz_storage', () => {
       expect(store.storageMode.value).toBe('readonly');
       expect(store.storageReason.value).toBe('future-version');
 
-      // Explicit clearHistory deletes history only, keeping future-version prefs intact and staying readonly.
-      expect(store.clearHistory()).toBe('ok');
+      // In readonly mode, clearHistory clears only in-memory history without touching localStorage or leaving readonly.
+      expect(store.clearHistory()).toBe('failed');
+      expect(removeSpy).not.toHaveBeenCalled();
       expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs)).toBe(futureRaw);
       expect(store.storageMode.value).toBe('readonly');
 
@@ -1363,6 +1371,45 @@ describe('quiz_storage', () => {
       }
     });
 
+    it('keeps in-memory active words and reports failed when clearing mastered in memory mode after QuotaExceededError', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const store = createQuizStorage({now: clock.now});
+
+      // Persist one mastered word, then simulate full storage and add a new active word in memory mode.
+      store.recordWrong(makeWrongSnapshot('mastered-old', {id: 1}));
+      store.markMastered('mastered-old');
+      const persistedBefore = window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook);
+      expect(persistedBefore).not.toBeNull();
+
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      });
+      try {
+        store.recordWrong(makeWrongSnapshot('active-new', {id: 2}));
+        expect(store.storageMode.value).toBe('memory');
+        expect(store.storageReason.value).toBe('write-failed');
+        expect(Object.keys(store.wrongBook.value.entries).sort()).toEqual([
+          'active-new',
+          'mastered-old',
+        ]);
+
+        // Must clear mastered-old in memory without losing active-new or falsely reporting 'ok'.
+        expect(store.clearMasteredWrongWords()).toBe('failed');
+        expect(Object.keys(store.wrongBook.value.entries)).toEqual(['active-new']);
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook)).toBe(persistedBefore);
+      } finally {
+        setSpy.mockRestore();
+      }
+
+      // Explicit storage: null has no backing storage and reports ok.
+      const memOnly = createQuizStorage({storage: null, now: clock.now});
+      memOnly.recordWrong(makeWrongSnapshot('m1', {id: 1}));
+      memOnly.markMastered('m1');
+      memOnly.recordWrong(makeWrongSnapshot('a1', {id: 2}));
+      expect(memOnly.clearMasteredWrongWords()).toBe('ok');
+      expect(Object.keys(memOnly.wrongBook.value.entries)).toEqual(['a1']);
+    });
+
     it('reports persisted=false from completeSession when writing history fails', () => {
       const store = createQuizStorage();
       const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
@@ -1640,6 +1687,666 @@ describe('quiz_storage', () => {
       expect(reloaded.getDeckCursor(3)).toEqual(cursorUntagged);
       expect(reloaded.getDeckCursor(3, 'cet4')).toEqual(cursorCet4);
       expect(reloaded.getDeckCursor(3, 'ielts')).toEqual(cursorIelts);
+    });
+  });
+
+  describe('shared storage cross-tab syncing', () => {
+    it('follows storage events from creation before any quiz session engine exists', () => {
+      resetSharedQuizStorage();
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const shared = useQuizStorage();
+      const otherTab = createQuizStorage({now: clock.now});
+      try {
+        expect(shared.wrongBook.value.entries).toEqual({});
+        expect(shared.session.value).toBeNull();
+
+        otherTab.recordWrong(makeWrongSnapshot('harbor', {id: 1}));
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: QUIZ_STORAGE_KEYS.wrongBook,
+            storageArea: window.localStorage,
+          }),
+        );
+        expect(shared.wrongBook.value.entries['harbor']?.status).toBe('active');
+
+        otherTab.saveSession(makeSampleSession({sessionId: 'other-tab-round'}));
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: QUIZ_STORAGE_KEYS.session,
+            storageArea: window.localStorage,
+          }),
+        );
+        expect(shared.session.value?.sessionId).toBe('other-tab-round');
+
+        const removeSpy = vi.spyOn(window, 'removeEventListener');
+        resetSharedQuizStorage();
+        expect(removeSpy).toHaveBeenCalledWith('storage', expect.any(Function));
+        removeSpy.mockRestore();
+      } finally {
+        resetSharedQuizStorage();
+      }
+    });
+
+    it('preserves memory-only words, history, session, and degraded mode when another tab fires storage events, without overwriting the other tab later', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const tabA = createQuizStorage({syncAcrossTabs: true, now: clock.now});
+      const tabB = createQuizStorage({now: clock.now});
+      const origSetItem = Storage.prototype.setItem;
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+        this: Storage,
+        key: string,
+        value: string,
+      ) {
+        if (key === QUIZ_STORAGE_KEYS.wrongBook) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        return origSetItem.call(this, key, value);
+      });
+
+      try {
+        // Tab A fails to persist a wrong-book write and enters memory mode with unsaved data.
+        tabA.addToPractice(makeWrongSnapshot('serendipity', {id: 1}));
+        tabA.saveSession(makeSampleSession({sessionId: 'mem-only-round'}));
+        tabA.completeSession(makeCompleteInput('mem-only-hist'));
+        expect(tabA.storageMode.value).toBe('memory');
+        expect(tabA.storageReason.value).toBe('write-failed');
+
+        // Tab B changes prefs and writes to localStorage, triggering a cross-tab storage event on Tab A.
+        tabB.updatePrefs({roundSize: 30, mode: 'zh-en'});
+        const rawPrefsFromB = window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs);
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: QUIZ_STORAGE_KEYS.prefs,
+            storageArea: window.localStorage,
+          }),
+        );
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: QUIZ_STORAGE_KEYS.session,
+            storageArea: window.localStorage,
+          }),
+        );
+
+        // 1 & 2: Tab A keeps all memory-only data visible & exportable and remains in memory mode.
+        expect(tabA.storageMode.value).toBe('memory');
+        expect(tabA.storageReason.value).toBe('write-failed');
+        expect(tabA.wrongBook.value.entries['serendipity']).toBeDefined();
+        expect(tabA.session.value?.sessionId).toBe('mem-only-round');
+        expect(tabA.history.value.aggregates.totalSessions).toBe(1);
+        const exported = tabA.exportSnapshot();
+        expect(exported.wrongBook.entries['serendipity']).toBeDefined();
+        expect(exported.history.aggregates.totalSessions).toBe(1);
+
+        // 3: Later changes in Tab A stay in memory and never overwrite Tab B's newer localStorage prefs.
+        tabA.updatePrefs({roundSize: 10, mode: 'en-zh'});
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs)).toBe(rawPrefsFromB);
+
+        // 4: Clearing session in memory mode clears only in-memory state, never deleting localStorage's session.
+        tabB.saveSession(makeSampleSession({sessionId: 'tab-b-persisted'}));
+        const rawSessionFromB = window.localStorage.getItem(QUIZ_STORAGE_KEYS.session);
+        expect(tabA.clearSession()).toBe('failed');
+        expect(tabA.session.value).toBeNull();
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawSessionFromB);
+      } finally {
+        setSpy.mockRestore();
+        tabA.dispose();
+        tabB.dispose();
+      }
+    });
+
+    it('clears only visible in-memory history on clearHistory in memory and readonly modes without deleting unseen data or overwriting another tab', () => {
+      const clock = makeClock('2026-12-16T10:00:00.000Z');
+
+      // Part 1: Memory mode — Tab A degrades to memory mode with unsaved data while Tab B writes newer history.
+      const tabA = createQuizStorage({syncAcrossTabs: true, now: clock.now});
+      const tabB = createQuizStorage({syncAcrossTabs: true, now: clock.now});
+      const origSetItem = Storage.prototype.setItem;
+      let failA = true;
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+        this: Storage,
+        key: string,
+        value: string,
+      ) {
+        if (failA && key === QUIZ_STORAGE_KEYS.wrongBook) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        return origSetItem.call(this, key, value);
+      });
+      try {
+        tabA.addToPractice(makeWrongSnapshot('memory-only', {id: 1}));
+        tabA.completeSession(makeCompleteInput('tab-a-mem-round'));
+        expect(tabA.storageMode.value).toBe('memory');
+        expect(tabA.history.value.aggregates.totalSessions).toBe(1);
+
+        // Storage frees up and Tab B records a newer round that Tab A never displays.
+        failA = false;
+        tabB.completeSession(makeCompleteInput('tab-b-stored-round'));
+        const rawHistoryFromB = window.localStorage.getItem(QUIZ_STORAGE_KEYS.history);
+        expect(rawHistoryFromB).toContain('tab-b-stored-round');
+
+        // Clear history in Tab A clears only Tab A's visible in-memory history;
+        // Tab B's stored history, Tab A's memory-only word, and memory mode all stay intact.
+        expect(tabA.clearHistory()).toBe('failed');
+        expect(tabA.history.value.aggregates.totalSessions).toBe(0);
+        expect(tabA.wrongBook.value.entries['memory-only']).toBeDefined();
+        expect(tabA.storageMode.value).toBe('memory');
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.history)).toBe(rawHistoryFromB);
+      } finally {
+        setSpy.mockRestore();
+        tabA.dispose();
+        tabB.dispose();
+      }
+
+      // Part 2: Readonly mode where ode-quiz-history is the ONLY future-version key.
+      window.localStorage.clear();
+      const futureHistoryRaw = JSON.stringify({
+        schemaVersion: QUIZ_SCHEMA_VERSION + 1,
+        updatedAt: '2027-01-01T00:00:00.000Z',
+        data: createDefaultQuizHistory(),
+      });
+      window.localStorage.setItem(QUIZ_STORAGE_KEYS.history, futureHistoryRaw);
+
+      const roTabA = createQuizStorage({syncAcrossTabs: true, now: clock.now});
+      const roTabB = createQuizStorage({syncAcrossTabs: true, now: clock.now});
+      try {
+        expect(roTabA.storageMode.value).toBe('readonly');
+        // Tab A makes a memory-only wrong-book addition while readonly.
+        roTabA.addToPractice(makeWrongSnapshot('ro-local-word', {id: 2}));
+
+        // Another tab updates v1 prefs (deck cursor) and wrongBook in localStorage directly.
+        const cursorFromB: DeckCursor = {
+          seed: '11223344556677889900aabbccddeeff',
+          revision: 'q1.50',
+          nextOffset: 20,
+          candidateTotal: 100,
+          updatedAt: clock.now().toISOString(),
+        };
+        window.localStorage.setItem(
+          QUIZ_STORAGE_KEYS.prefs,
+          JSON.stringify({
+            schemaVersion: QUIZ_SCHEMA_VERSION,
+            updatedAt: clock.now().toISOString(),
+            data: {...createDefaultQuizPrefs(), decks: {'3': cursorFromB}},
+          }),
+        );
+        const prefsBeforeClear = window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs);
+
+        // Clear history in readonly Tab A must NOT delete the future-version history key,
+        // must NOT switch to persistent with stale prefs/wrongBook, and must keep ro-local-word.
+        expect(roTabA.clearHistory()).toBe('failed');
+        expect(roTabA.storageMode.value).toBe('readonly');
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.history)).toBe(futureHistoryRaw);
+        expect(roTabA.wrongBook.value.entries['ro-local-word']).toBeDefined();
+
+        // Subsequent deck cursor writes in Tab A still stay in memory and never overwrite Tab B's cursor.
+        roTabA.saveDeckCursor(3, {
+          seed: 'ffeeddccbbaa99887766554433221100',
+          revision: 'q1.1',
+          nextOffset: 5,
+          candidateTotal: 100,
+          updatedAt: clock.now().toISOString(),
+        });
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs)).toBe(prefsBeforeClear);
+      } finally {
+        roTabA.dispose();
+        roTabB.dispose();
+      }
+
+      // Part 3: Persistent tab encounters a future-version history written after load -> refuses to delete it.
+      window.localStorage.clear();
+      const persistentTab = createQuizStorage({now: clock.now});
+      try {
+        expect(persistentTab.storageMode.value).toBe('persistent');
+        window.localStorage.setItem(QUIZ_STORAGE_KEYS.history, futureHistoryRaw);
+        expect(persistentTab.clearHistory()).toBe('failed');
+        expect(persistentTab.storageMode.value).toBe('readonly');
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.history)).toBe(futureHistoryRaw);
+      } finally {
+        persistentTab.dispose();
+      }
+    });
+  });
+
+  describe('manual practice queue and paused entries', () => {
+    it('adds manual words with zero misses and no miss dates, deletes unanswered entries on remove, and pauses answered entries preserving all records', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const store = createQuizStorage({now: clock.now});
+
+      // 1. Adding a new word manually records 0 misses and no miss dates.
+      store.addToPractice(makeWrongSnapshot('serendipity', {id: 10}));
+      const added = store.wrongBook.value.entries['serendipity']!;
+      expect(added.wrongCount).toBe(0);
+      expect(added.correctStreak).toBe(0);
+      expect(added.status).toBe('active');
+      expect(added.paused).toBeUndefined();
+      expect(added.firstWrongAt).toBeUndefined();
+      expect(added.lastWrongAt).toBeUndefined();
+      expect(getWrongBookEntryState(added)).toBe('active');
+      expect(isWrongBookEntryActive(added)).toBe(true);
+      expect(hasWrongBookQuizRecord(added)).toBe(false);
+
+      // Removing a never-answered entry deletes it completely.
+      store.removeFromPractice('serendipity');
+      expect(store.wrongBook.value.entries['serendipity']).toBeUndefined();
+
+      // 2. Manual word answered right once has real progress (streak=1) -> removing pauses it, putting back keeps streak=1.
+      store.addToPractice(makeWrongSnapshot('harbor', {id: 11}));
+      clock.advanceMs(60_000);
+      store.recordCorrect('harbor');
+      expect(store.wrongBook.value.entries['harbor']?.correctStreak).toBe(1);
+      expect(store.wrongBook.value.entries['harbor']?.wrongCount).toBe(0);
+
+      clock.advanceMs(60_000);
+      store.removeFromPractice('harbor');
+      const pausedManual = store.wrongBook.value.entries['harbor']!;
+      expect(pausedManual.status).toBe('active');
+      expect(pausedManual.paused).toBe(true);
+      expect(pausedManual.wrongCount).toBe(0);
+      expect(pausedManual.correctStreak).toBe(1);
+      expect(pausedManual.firstWrongAt).toBeUndefined();
+      expect(getWrongBookEntryState(pausedManual)).toBe('paused');
+      expect(isWrongBookEntryActive(pausedManual)).toBe(false);
+
+      clock.advanceMs(60_000);
+      store.addToPractice(makeWrongSnapshot('harbor', {id: 11}));
+      const resumedManual = store.wrongBook.value.entries['harbor']!;
+      expect(resumedManual.paused).toBeUndefined();
+      expect(resumedManual.correctStreak).toBe(1);
+      expect(resumedManual.wrongCount).toBe(0);
+
+      // Second correct answer masters the manually added word.
+      clock.advanceMs(60_000);
+      store.recordCorrect('harbor');
+      expect(store.wrongBook.value.entries['harbor']?.status).toBe('mastered');
+      expect(store.wrongBook.value.entries['harbor']?.wrongCount).toBe(0);
+
+      // 3. First real miss on a manually added word sets wrongCount=1 and both miss dates.
+      store.addToPractice(makeWrongSnapshot('meadow', {id: 12}));
+      clock.advanceMs(60_000);
+      const firstMissTs = clock.now().toISOString();
+      store.recordWrong(makeWrongSnapshot('meadow', {id: 12}));
+      const missed = store.wrongBook.value.entries['meadow']!;
+      expect(missed.wrongCount).toBe(1);
+      expect(missed.firstWrongAt).toBe(firstMissTs);
+      expect(missed.lastWrongAt).toBe(firstMissTs);
+
+      // Answer once right (streak=1), then removeFromPractice -> paused with misses, dates, and streak intact.
+      clock.advanceMs(60_000);
+      store.recordCorrect('meadow');
+      clock.advanceMs(60_000);
+      store.removeFromPractice('meadow');
+      const pausedMissed = store.wrongBook.value.entries['meadow']!;
+      expect(pausedMissed.paused).toBe(true);
+      expect(pausedMissed.wrongCount).toBe(1);
+      expect(pausedMissed.correctStreak).toBe(1);
+      expect(pausedMissed.firstWrongAt).toBe(firstMissTs);
+      expect(pausedMissed.lastWrongAt).toBe(firstMissTs);
+
+      // Clear mastered leaves paused entries untouched and removes mastered entries.
+      expect(store.clearMasteredWrongWords()).toBe('ok');
+      expect(store.wrongBook.value.entries['harbor']).toBeUndefined();
+      expect(store.wrongBook.value.entries['meadow']?.paused).toBe(true);
+
+      // Putting back via restoreActive preserves streak and miss dates.
+      clock.advanceMs(60_000);
+      store.restoreActive('meadow');
+      expect(store.wrongBook.value.entries['meadow']?.paused).toBeUndefined();
+      expect(store.wrongBook.value.entries['meadow']?.correctStreak).toBe(1);
+      expect(store.wrongBook.value.entries['meadow']?.firstWrongAt).toBe(firstMissTs);
+
+      // Pause again, then miss in a quiz -> puts back into active practice and bumps wrongCount.
+      clock.advanceMs(60_000);
+      store.removeFromPractice('meadow');
+      clock.advanceMs(60_000);
+      const secondMissTs = clock.now().toISOString();
+      store.recordWrong(makeWrongSnapshot('meadow', {id: 12}));
+      const reMissed = store.wrongBook.value.entries['meadow']!;
+      expect(reMissed.paused).toBeUndefined();
+      expect(reMissed.wrongCount).toBe(2);
+      expect(reMissed.correctStreak).toBe(0);
+      expect(reMissed.firstWrongAt).toBe(firstMissTs);
+      expect(reMissed.lastWrongAt).toBe(secondMissTs);
+
+      // Works identically in memory mode (storage: null) and reloads cleanly from localStorage.
+      const reloaded = createQuizStorage({now: clock.now});
+      expect(reloaded.wrongBook.value.entries['meadow']).toEqual(reMissed);
+      const memStore = createQuizStorage({storage: null, now: clock.now});
+      memStore.addToPractice(makeWrongSnapshot('ephemeral', {id: 13}));
+      expect(memStore.wrongBook.value.entries['ephemeral']?.wrongCount).toBe(0);
+      memStore.removeFromPractice('ephemeral');
+      expect(memStore.wrongBook.value.entries['ephemeral']).toBeUndefined();
+    });
+
+    it('rejects invalid wrong-book field mixtures during sanitization and evicts mastered before paused before active at 500 entries', () => {
+      const ts = '2026-12-14T08:00:00.000Z';
+      const base = {
+        id: 1,
+        datasetVersion: 42,
+        diff: 3,
+        senses: [{pos: 'n', zh: '词义'}],
+        lastSeenAt: ts,
+        updatedAt: ts,
+      };
+      const cleaned = sanitizeQuizWrongBook({
+        entries: {
+          validManual: {...base, word: 'validManual', wrongCount: 0, correctStreak: 0, status: 'active'},
+          validPausedMissed: {
+            ...base,
+            word: 'validPausedMissed',
+            wrongCount: 2,
+            correctStreak: 1,
+            status: 'active',
+            paused: true,
+            firstWrongAt: ts,
+            lastWrongAt: ts,
+          },
+          validPausedStreak: {
+            ...base,
+            word: 'validPausedStreak',
+            wrongCount: 0,
+            correctStreak: 1,
+            status: 'active',
+            paused: true,
+          },
+          badZeroWithDate: {
+            ...base,
+            word: 'badZeroWithDate',
+            wrongCount: 0,
+            correctStreak: 0,
+            status: 'active',
+            firstWrongAt: ts,
+            lastWrongAt: ts,
+          },
+          badMissedNoDate: {
+            ...base,
+            word: 'badMissedNoDate',
+            wrongCount: 1,
+            correctStreak: 0,
+            status: 'active',
+          },
+          badPausedMastered: {
+            ...base,
+            word: 'badPausedMastered',
+            wrongCount: 1,
+            correctStreak: 2,
+            status: 'mastered',
+            paused: true,
+            firstWrongAt: ts,
+            lastWrongAt: ts,
+          },
+          badPausedUnanswered: {
+            ...base,
+            word: 'badPausedUnanswered',
+            wrongCount: 0,
+            correctStreak: 0,
+            status: 'active',
+            paused: true,
+          },
+          badPausedType: {
+            ...base,
+            word: 'badPausedType',
+            wrongCount: 1,
+            correctStreak: 0,
+            status: 'active',
+            paused: 'yes',
+            firstWrongAt: ts,
+            lastWrongAt: ts,
+          },
+        },
+      });
+      expect(Object.keys(cleaned.entries).sort()).toEqual([
+        'validManual',
+        'validPausedMissed',
+        'validPausedStreak',
+      ]);
+
+      // 500-entry eviction order: mastered -> paused -> active.
+      const clock = makeClock('2026-01-01T00:00:00.000Z');
+      const store = createQuizStorage({storage: null, now: clock.now});
+      store.recordWrong(makeWrongSnapshot('oldest-active', {id: 1}));
+      clock.advanceMs(1000);
+      store.recordWrong(makeWrongSnapshot('oldest-paused', {id: 2}));
+      store.removeFromPractice('oldest-paused');
+      clock.advanceMs(1000);
+      store.recordWrong(makeWrongSnapshot('oldest-mastered', {id: 3}));
+      store.markMastered('oldest-mastered');
+      for (let i = 4; i <= MAX_WRONGBOOK_ENTRIES; i += 1) {
+        clock.advanceMs(1000);
+        store.addToPractice(makeWrongSnapshot(`manual-${i}`, {id: i}));
+      }
+      expect(Object.keys(store.wrongBook.value.entries)).toHaveLength(MAX_WRONGBOOK_ENTRIES);
+
+      // 501st entry evicts oldest-mastered first.
+      clock.advanceMs(1000);
+      store.addToPractice(makeWrongSnapshot('manual-501', {id: 501}));
+      expect(store.wrongBook.value.entries['oldest-mastered']).toBeUndefined();
+      expect(store.wrongBook.value.entries['oldest-paused']).toBeDefined();
+      expect(store.wrongBook.value.entries['oldest-active']).toBeDefined();
+
+      // 502nd entry evicts oldest-paused before oldest-active.
+      clock.advanceMs(1000);
+      store.addToPractice(makeWrongSnapshot('manual-502', {id: 502}));
+      expect(store.wrongBook.value.entries['oldest-paused']).toBeUndefined();
+      expect(store.wrongBook.value.entries['oldest-active']).toBeDefined();
+    });
+
+    it('never deletes a word answered right in a quiz when Practice is toggled off, while still deleting words only mastered by hand', () => {
+      const clock = makeClock('2026-12-15T08:00:00.000Z');
+      const store = createQuizStorage({now: clock.now});
+
+      // 1. Manually added word answered right twice -> mastered -> card Practice on (streak 0) -> card Practice off -> paused, NOT deleted.
+      store.addToPractice(makeWrongSnapshot('serendipity', {id: 21}));
+      clock.advanceMs(60_000);
+      store.recordCorrect('serendipity');
+      clock.advanceMs(60_000);
+      store.recordCorrect('serendipity');
+      expect(store.wrongBook.value.entries['serendipity']?.status).toBe('mastered');
+      expect(store.wrongBook.value.entries['serendipity']?.answered).toBe(true);
+
+      clock.advanceMs(60_000);
+      store.addToPractice(makeWrongSnapshot('serendipity', {id: 21}));
+      const requeued = store.wrongBook.value.entries['serendipity']!;
+      expect(requeued.status).toBe('active');
+      expect(requeued.correctStreak).toBe(0);
+      expect(requeued.answered).toBe(true);
+      expect(hasWrongBookQuizRecord(requeued)).toBe(true);
+
+      clock.advanceMs(60_000);
+      store.removeFromPractice('serendipity');
+      const pausedZeroStreak = store.wrongBook.value.entries['serendipity']!;
+      expect(pausedZeroStreak).toBeDefined();
+      expect(pausedZeroStreak.status).toBe('active');
+      expect(pausedZeroStreak.paused).toBe(true);
+      expect(pausedZeroStreak.wrongCount).toBe(0);
+      expect(pausedZeroStreak.correctStreak).toBe(0);
+      expect(pausedZeroStreak.answered).toBe(true);
+
+      // Reloading from localStorage preserves the paused answered entry cleanly.
+      const reloaded = createQuizStorage({now: clock.now});
+      expect(reloaded.wrongBook.value.entries['serendipity']).toEqual(pausedZeroStreak);
+
+      // 2. Marking an unanswered word as mastered by hand is NOT a quiz answer -> card on then off deletes it.
+      store.addToPractice(makeWrongSnapshot('manualOnly', {id: 22}));
+      clock.advanceMs(60_000);
+      store.markMastered('manualOnly');
+      expect(store.wrongBook.value.entries['manualOnly']?.status).toBe('mastered');
+      expect(store.wrongBook.value.entries['manualOnly']?.answered).toBe(false);
+      expect(hasWrongBookQuizRecord(store.wrongBook.value.entries['manualOnly']!)).toBe(false);
+
+      clock.advanceMs(60_000);
+      store.addToPractice(makeWrongSnapshot('manualOnly', {id: 22}));
+      expect(store.wrongBook.value.entries['manualOnly']?.status).toBe('active');
+      expect(store.wrongBook.value.entries['manualOnly']?.answered).toBeUndefined();
+
+      clock.advanceMs(60_000);
+      store.removeFromPractice('manualOnly');
+      expect(store.wrongBook.value.entries['manualOnly']).toBeUndefined();
+
+      // 3. One real right answer before manual markMastered still counts as answered -> pauses on card toggle off.
+      store.addToPractice(makeWrongSnapshot('oneRight', {id: 23}));
+      clock.advanceMs(60_000);
+      store.recordCorrect('oneRight');
+      clock.advanceMs(60_000);
+      store.markMastered('oneRight');
+      expect(store.wrongBook.value.entries['oneRight']?.answered).toBe(true);
+      clock.advanceMs(60_000);
+      store.addToPractice(makeWrongSnapshot('oneRight', {id: 23}));
+      clock.advanceMs(60_000);
+      store.removeFromPractice('oneRight');
+      expect(store.wrongBook.value.entries['oneRight']?.paused).toBe(true);
+      expect(store.wrongBook.value.entries['oneRight']?.answered).toBe(true);
+
+      // 4. Manually mastered word later answered right in a review round (e.g. marked mastered while already in a running review round) becomes answered.
+      store.addToPractice(makeWrongSnapshot('laterAnswered', {id: 24}));
+      store.markMastered('laterAnswered');
+      expect(store.wrongBook.value.entries['laterAnswered']?.answered).toBe(false);
+      store.recordCorrect('laterAnswered');
+      expect(store.wrongBook.value.entries['laterAnswered']?.answered).toBe(true);
+      store.addToPractice(makeWrongSnapshot('laterAnswered', {id: 24}));
+      store.removeFromPractice('laterAnswered');
+      expect(store.wrongBook.value.entries['laterAnswered']?.paused).toBe(true);
+
+      // 5. Pre-existing 0-miss mastered entry without `answered` field is treated safely as answered on restore.
+      const ts = clock.now().toISOString();
+      const legacyBook = sanitizeQuizWrongBook({
+        entries: {
+          legacyMastered: {
+            word: 'legacyMastered',
+            id: 25,
+            datasetVersion: 42,
+            diff: 3,
+            senses: [{pos: 'n', zh: '词义'}],
+            wrongCount: 0,
+            correctStreak: 2,
+            status: 'mastered',
+            lastSeenAt: ts,
+            updatedAt: ts,
+          },
+        },
+      });
+      const legacyRestored = addWrongBookPracticeWord(
+        legacyBook,
+        makeWrongSnapshot('legacyMastered', {id: 25}),
+        clock.now,
+      );
+      expect(legacyRestored.entries['legacyMastered']?.status).toBe('active');
+      expect(legacyRestored.entries['legacyMastered']?.correctStreak).toBe(0);
+      expect(legacyRestored.entries['legacyMastered']?.answered).toBe(true);
+      const legacyPaused = removeWrongBookPracticeWord(
+        legacyRestored,
+        'legacyMastered',
+        clock.now,
+      );
+      expect(legacyPaused.entries['legacyMastered']?.paused).toBe(true);
+
+      // 6. Sanitizer accepts valid `answered` combinations and drops contradictory ones.
+      const base = {
+        id: 30,
+        datasetVersion: 42,
+        diff: 3,
+        senses: [{pos: 'n', zh: '词义'}],
+        lastSeenAt: ts,
+        updatedAt: ts,
+      };
+      const sanitized = sanitizeQuizWrongBook({
+        entries: {
+          validPausedAnswered: {
+            ...base,
+            word: 'validPausedAnswered',
+            wrongCount: 0,
+            correctStreak: 0,
+            status: 'active',
+            paused: true,
+            answered: true,
+          },
+          validManualMastered: {
+            ...base,
+            word: 'validManualMastered',
+            wrongCount: 0,
+            correctStreak: 2,
+            status: 'mastered',
+            answered: false,
+          },
+          overThresholdMastered: {
+            ...base,
+            word: 'overThresholdMastered',
+            wrongCount: 0,
+            correctStreak: 3,
+            status: 'mastered',
+            answered: false,
+          },
+          overThresholdActive: {
+            ...base,
+            word: 'overThresholdActive',
+            wrongCount: 0,
+            correctStreak: 3,
+            status: 'active',
+            answered: false,
+          },
+          badAnsweredType: {
+            ...base,
+            word: 'badAnsweredType',
+            wrongCount: 0,
+            correctStreak: 0,
+            status: 'active',
+            answered: 1,
+          },
+          badMissedNotAnswered: {
+            ...base,
+            word: 'badMissedNotAnswered',
+            wrongCount: 1,
+            correctStreak: 0,
+            status: 'active',
+            answered: false,
+            firstWrongAt: ts,
+            lastWrongAt: ts,
+          },
+          badStreakNotAnswered: {
+            ...base,
+            word: 'badStreakNotAnswered',
+            wrongCount: 0,
+            correctStreak: 1,
+            status: 'active',
+            answered: false,
+          },
+          badPausedNotAnswered: {
+            ...base,
+            word: 'badPausedNotAnswered',
+            wrongCount: 0,
+            correctStreak: 0,
+            status: 'active',
+            paused: true,
+            answered: false,
+          },
+        },
+      });
+      expect(Object.keys(sanitized.entries).sort()).toEqual([
+        'overThresholdActive',
+        'overThresholdMastered',
+        'validManualMastered',
+        'validPausedAnswered',
+      ]);
+      expect(sanitized.entries['validPausedAnswered']?.paused).toBe(true);
+      expect(sanitized.entries['validPausedAnswered']?.answered).toBe(true);
+      expect(sanitized.entries['validManualMastered']?.answered).toBe(false);
+      // Streaks above the mastery threshold can only come from real answers -> normalized to answered: true, never dropped.
+      expect(
+        hasWrongBookQuizRecord({wrongCount: 0, correctStreak: 3, answered: false}),
+      ).toBe(true);
+      expect(sanitized.entries['overThresholdMastered']?.answered).toBe(true);
+      expect(sanitized.entries['overThresholdActive']?.answered).toBe(true);
+      const restoredOver = addWrongBookPracticeWord(
+        sanitized,
+        makeWrongSnapshot('overThresholdMastered', {id: 30}),
+        clock.now,
+      );
+      const toggledOffOver = removeWrongBookPracticeWord(
+        restoredOver,
+        'overThresholdMastered',
+        clock.now,
+      );
+      expect(toggledOffOver.entries['overThresholdMastered']?.paused).toBe(true);
+      expect(toggledOffOver.entries['overThresholdMastered']?.answered).toBe(true);
     });
   });
 });

@@ -185,4 +185,59 @@ describe('RangeSelect.vue', () => {
       outsideBtn.remove();
     }
   });
+
+  it('stays open when its heading or padding is clicked while still closing on outside clicks', async () => {
+    const outsideEl = document.createElement('div');
+    outsideEl.textContent = 'Outside text';
+    document.body.appendChild(outsideEl);
+
+    const wrapper = mount(RangeSelect, {attachTo: document.body});
+    try {
+      const moreBtn = wrapper.find<HTMLButtonElement>('button.stats-range-more-btn');
+      await moreBtn.trigger('click');
+      await nextTick();
+
+      const popover = wrapper.get<HTMLElement>('.stats-range-popover');
+      const heading = wrapper.get<HTMLElement>('.stats-range-popover-heading');
+      const activeOpt = wrapper.get<HTMLButtonElement>('button.stats-range-option.is-selected');
+      expect(document.activeElement).toBe(activeOpt.element);
+      expect(popover.attributes('tabindex')).toBe('-1');
+
+      // Mousedown on heading or popover padding prevents the browser from blurring the focused option.
+      for (const target of [heading.element, popover.element]) {
+        const md = new MouseEvent('mousedown', {bubbles: true, cancelable: true});
+        target.dispatchEvent(md);
+        expect(md.defaultPrevented).toBe(true);
+        if (!md.defaultPrevented) {
+          activeOpt.element.blur();
+        }
+        target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+        await nextTick();
+        expect(wrapper.find('.stats-range-popover').exists()).toBe(true);
+        expect(document.activeElement).toBe(activeOpt.element);
+      }
+
+      // Focusing the popover dialog container itself also keeps it open, and Escape still closes it.
+      popover.element.focus();
+      await nextTick();
+      expect(document.activeElement).toBe(popover.element);
+      expect(wrapper.find('.stats-range-popover').exists()).toBe(true);
+
+      // Mousedown on an option button is not prevented so normal activation works.
+      const opt90 = wrapper.get<HTMLButtonElement>('button.stats-range-option[data-range="90d"]');
+      const optMd = new MouseEvent('mousedown', {bubbles: true, cancelable: true});
+      opt90.element.dispatchEvent(optMd);
+      expect(optMd.defaultPrevented).toBe(false);
+
+      // Clicking outside still dismisses the popover.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      outsideEl.dispatchEvent(new Event('pointerdown', {bubbles: true, composed: true}));
+      outsideEl.dispatchEvent(new MouseEvent('click', {bubbles: true, composed: true}));
+      await nextTick();
+      expect(wrapper.find('.stats-range-popover').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+      outsideEl.remove();
+    }
+  });
 });

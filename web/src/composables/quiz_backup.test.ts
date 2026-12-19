@@ -297,4 +297,124 @@ describe('composables/quiz_backup.ts', () => {
     expect(createUrlSpy).not.toHaveBeenCalled();
     expect(clickSpy).not.toHaveBeenCalled();
   });
+
+  it('round-trips manual 0-miss and paused entries, excludes paused from mastered preview, and cleans invalid mixtures on import', () => {
+    const store = createQuizStorage({storage: null, now: FIXED_NOW});
+    store.addToPractice({
+      word: 'serendipity',
+      id: 201,
+      datasetVersion: 42,
+      diff: 4,
+      senses: [{pos: 'n', zh: '机缘巧合'}],
+    });
+    store.recordWrong({
+      word: 'harbor',
+      id: 202,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'n', zh: '港口'}],
+    });
+    store.recordCorrect('harbor');
+    store.removeFromPractice('harbor'); // paused with wrongCount=1, correctStreak=1
+    store.recordWrong({
+      word: 'resilient',
+      id: 203,
+      datasetVersion: 42,
+      diff: 4,
+      senses: [{pos: 'adj', zh: '坚韧的'}],
+    });
+    store.markMastered('resilient');
+
+    const envelope = buildQuizBackupEnvelope(store.exportSnapshot(), {
+      datasetVersion: 42,
+      now: FIXED_NOW,
+    });
+    expect(envelope.schemaVersion).toBe(1);
+    expect(envelope.data.wrongBook.entries['serendipity']?.wrongCount).toBe(0);
+    expect(envelope.data.wrongBook.entries['serendipity']?.firstWrongAt).toBeUndefined();
+    expect(envelope.data.wrongBook.entries['harbor']?.paused).toBe(true);
+
+    // Inject an invalid mixture into the raw backup text and verify parse cleans it out.
+    const rawWithInvalid = JSON.parse(JSON.stringify(envelope)) as Record<string, unknown>;
+    const rawEntries = (rawWithInvalid.data as {wrongBook: {entries: Record<string, unknown>}})
+      .wrongBook.entries;
+    rawEntries['corrupt'] = {
+      word: 'corrupt',
+      id: 204,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [],
+      wrongCount: 0,
+      correctStreak: 0,
+      status: 'active',
+      firstWrongAt: FIXED_NOW().toISOString(),
+      lastWrongAt: FIXED_NOW().toISOString(),
+      lastSeenAt: FIXED_NOW().toISOString(),
+      updatedAt: FIXED_NOW().toISOString(),
+    };
+
+    const parsed = parseQuizBackupText(JSON.stringify(rawWithInvalid), FIXED_NOW);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+    expect(Object.keys(parsed.envelope.data.wrongBook.entries).sort()).toEqual([
+      'harbor',
+      'resilient',
+      'serendipity',
+    ]);
+    expect(parsed.envelope.data.wrongBook.entries['harbor']?.paused).toBe(true);
+    expect(parsed.envelope.data.wrongBook.entries['serendipity']?.wrongCount).toBe(0);
+    // Preview counts all 3 entries in total, and only 'resilient' as mastered (not paused 'harbor').
+    expect(parsed.preview.wrongBookTotal).toBe(3);
+    expect(parsed.preview.wrongBookMastered).toBe(1);
+  });
+
+  it('round-trips answered flags on 0-miss paused and manually mastered entries', () => {
+    const store = createQuizStorage({storage: null, now: FIXED_NOW});
+    // Answered right twice -> mastered -> re-queued -> paused with streak 0 and answered: true.
+    store.addToPractice({
+      word: 'eloquent',
+      id: 301,
+      datasetVersion: 42,
+      diff: 4,
+      senses: [{pos: 'adj', zh: '雄辩的'}],
+    });
+    store.recordCorrect('eloquent');
+    store.recordCorrect('eloquent');
+    store.addToPractice({
+      word: 'eloquent',
+      id: 301,
+      datasetVersion: 42,
+      diff: 4,
+      senses: [{pos: 'adj', zh: '雄辩的'}],
+    });
+    store.removeFromPractice('eloquent');
+
+    // Manually added -> marked mastered by hand -> answered: false.
+    store.addToPractice({
+      word: 'candid',
+      id: 302,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'adj', zh: '坦率的'}],
+    });
+    store.markMastered('candid');
+
+    const envelope = buildQuizBackupEnvelope(store.exportSnapshot(), {
+      datasetVersion: 42,
+      now: FIXED_NOW,
+    });
+    const parsed = parseQuizBackupText(JSON.stringify(envelope), FIXED_NOW);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+    expect(parsed.envelope.data.wrongBook.entries['eloquent']?.paused).toBe(true);
+    expect(parsed.envelope.data.wrongBook.entries['eloquent']?.answered).toBe(true);
+    expect(parsed.envelope.data.wrongBook.entries['candid']?.status).toBe('mastered');
+    expect(parsed.envelope.data.wrongBook.entries['candid']?.answered).toBe(false);
+    expect(parsed.preview.wrongBookTotal).toBe(2);
+    expect(parsed.preview.wrongBookMastered).toBe(1);
+  });
 });

@@ -16,6 +16,7 @@
         :aria-pressed="modelValue === preset"
         :disabled="disabled"
         :title="t(STATS_RANGE_LABEL_KEYS[preset])"
+        @keydown="guardBusyKeydown($event)"
         @click="selectRange(preset)"
       >
         {{ t(QUICK_LABEL_KEYS[preset]) }}
@@ -61,7 +62,9 @@
           ref="popoverRef"
           class="stats-range-popover"
           role="dialog"
+          tabindex="-1"
           :aria-label="t('stats.rangeAria')"
+          @mousedown="onPopoverMouseDown"
         >
           <div class="stats-range-popover-group">
             <span class="stats-range-popover-heading">
@@ -76,6 +79,7 @@
                 :class="{'is-selected': modelValue === range}"
                 :data-range="range"
                 :aria-pressed="modelValue === range"
+                @keydown="guardBusyKeydown($event)"
                 @click="selectRangeFromMenu(range)"
               >
                 <span>{{ t(STATS_RANGE_LABEL_KEYS[range]) }}</span>
@@ -99,6 +103,7 @@
                 :class="{'is-selected': modelValue === range}"
                 :data-range="range"
                 :aria-pressed="modelValue === range"
+                @keydown="guardBusyKeydown($event)"
                 @click="selectRangeFromMenu(range)"
               >
                 <span>{{ t(STATS_RANGE_LABEL_KEYS[range]) }}</span>
@@ -116,6 +121,7 @@
 import {Check} from '@lucide/vue';
 import {onClickOutside} from '@vueuse/core';
 import {computed, nextTick, ref, watch} from 'vue';
+import {guardBusyKeydown} from '../../composables/focus_restore';
 import {useI18n, type MessageKey} from '../../composables/i18n';
 import {STATS_RANGE_LABEL_KEYS} from '../../composables/stats';
 import {
@@ -223,6 +229,14 @@ function onEscape(event: KeyboardEvent): void {
   }
   event.stopPropagation();
   closeMenu({restoreFocus: true});
+}
+
+function onPopoverMouseDown(event: MouseEvent): void {
+  // Keep focus inside the menu when clicking its heading, divider, or padding
+  // so focusout does not dismiss it while keyboard Tab and outside clicks still do.
+  if (!(event.target instanceof Element && event.target.closest('button'))) {
+    event.preventDefault();
+  }
 }
 
 function onMenuFocusOut(event: FocusEvent): void {

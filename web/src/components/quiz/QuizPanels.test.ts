@@ -621,6 +621,30 @@ describe('F7 Quiz panels', () => {
         wrapper.unmount();
       }
     });
+
+    it('moves focus to the All filter button when Show all removes the filtered empty state', async () => {
+      const wrongBook: QuizWrongBookData = {
+        entries: {
+          alpha: makeWrongEntry({word: 'alpha', status: 'mastered', correctStreak: 3}),
+        },
+      };
+      const wrapper = mount(QuizWrongBook, {
+        attachTo: document.body,
+        props: {wrongBook, roundSize: 10, onClearMastered: () => 'ok'},
+      });
+      try {
+        const showAllBtn = wrapper.get<HTMLButtonElement>('.quiz-wrongbook-show-all-btn');
+        showAllBtn.element.focus();
+        await showAllBtn.trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-wrongbook-show-all-btn').exists()).toBe(false);
+        expect(document.activeElement).toBe(
+          wrapper.get('.quiz-filter-btn[data-filter="all"]').element,
+        );
+      } finally {
+        wrapper.unmount();
+      }
+    });
   });
 
   describe('QuizHistoryPanel.vue', () => {
@@ -1202,6 +1226,7 @@ describe('F7 Quiz panels', () => {
       });
 
       async function selectFile(file: {size: number; text: () => Promise<string>}): Promise<void> {
+        wrapper.get<HTMLButtonElement>('.quiz-import-backup-btn').element.focus();
         const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
         Object.defineProperty(input, 'files', {configurable: true, value: [file]});
         await wrapper.find('.quiz-import-file-input').trigger('change');
@@ -1243,6 +1268,100 @@ describe('F7 Quiz panels', () => {
         expect(document.activeElement).toBe(
           wrapper.find('.quiz-import-confirm-cancel-btn').element,
         );
+
+        // 4b. If the reader moves focus outside while a slow backup file is being read, focus is not stolen.
+        await wrapper.find('.quiz-import-confirm-cancel-btn').trigger('click');
+        await nextTick();
+        const outsideBtn = document.createElement('button');
+        document.body.append(outsideBtn);
+        try {
+          let resolveRead!: (text: string) => void;
+          const slowFile = {
+            size: jsonText.length,
+            text: () =>
+              new Promise<string>((resolve) => {
+                resolveRead = resolve;
+              }),
+          };
+          const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+          Object.defineProperty(input, 'files', {configurable: true, value: [slowFile]});
+          await wrapper.find('.quiz-import-file-input').trigger('change');
+          outsideBtn.focus();
+          expect(document.activeElement).toBe(outsideBtn);
+          resolveRead(jsonText);
+          await Promise.resolve();
+          await nextTick();
+          await nextTick();
+          expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(true);
+          expect(document.activeElement).toBe(outsideBtn);
+        } finally {
+          outsideBtn.remove();
+        }
+
+        // 4c. Tabbing to a sibling control inside the same manage card ("Export backup") while reading
+        // must disarm importFocus so the resolved preview does not steal focus back.
+        await wrapper.find('.quiz-import-confirm-cancel-btn').trigger('click');
+        await nextTick();
+        {
+          let resolveSlow2!: (text: string) => void;
+          const slowFile2 = {
+            size: jsonText.length,
+            text: () =>
+              new Promise<string>((resolve) => {
+                resolveSlow2 = resolve;
+              }),
+          };
+          const importBtn = wrapper.get<HTMLButtonElement>('.quiz-import-backup-btn').element;
+          const exportBtn = wrapper.get<HTMLButtonElement>('.quiz-export-backup-btn').element;
+          importBtn.focus();
+          const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+          Object.defineProperty(input, 'files', {configurable: true, value: [slowFile2]});
+          await wrapper.find('.quiz-import-file-input').trigger('change');
+
+          exportBtn.focus();
+          expect(document.activeElement).toBe(exportBtn);
+
+          resolveSlow2(jsonText);
+          await Promise.resolve();
+          await nextTick();
+          await nextTick();
+          expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(true);
+          expect(document.activeElement).toBe(exportBtn);
+        }
+
+        // 4d. A superseded import read (cancelled by opening a clear confirmation) must disarm cleanly.
+        await wrapper.find('.quiz-import-confirm-cancel-btn').trigger('click');
+        await nextTick();
+        {
+          let resolveSuperseded!: (text: string) => void;
+          const slowFile3 = {
+            size: jsonText.length,
+            text: () =>
+              new Promise<string>((resolve) => {
+                resolveSuperseded = resolve;
+              }),
+          };
+          const importBtn = wrapper.get<HTMLButtonElement>('.quiz-import-backup-btn').element;
+          importBtn.focus();
+          const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+          Object.defineProperty(input, 'files', {configurable: true, value: [slowFile3]});
+          await wrapper.find('.quiz-import-file-input').trigger('change');
+
+          await wrapper.find('.quiz-clear-all-btn').trigger('click');
+          await nextTick();
+          const confirmSubmit = wrapper.get<HTMLButtonElement>('.quiz-confirm-submit-btn').element;
+          expect(document.activeElement).toBe(confirmSubmit);
+
+          resolveSuperseded(jsonText);
+          await Promise.resolve();
+          await nextTick();
+          await nextTick();
+          expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(false);
+          expect(document.activeElement).toBe(confirmSubmit);
+          await wrapper.find('.quiz-confirm-cancel-btn').trigger('click');
+          await nextTick();
+        }
+        await selectFile({size: jsonText.length, text: async () => jsonText});
 
         // Verify English preview labels and warning too.
         setLocale('en');
@@ -1455,6 +1574,322 @@ describe('F7 Quiz panels', () => {
       } finally {
         wrapper.unmount();
       }
+    });
+
+    it('blocks repeated Enter and Space keydowns on every history and wrong-book confirmation submit button while keeping focus targets', async () => {
+      const dispatchKey = (el: Element, key: string, repeat: boolean): KeyboardEvent => {
+        const event = new KeyboardEvent('keydown', {
+          key,
+          repeat,
+          bubbles: true,
+          cancelable: true,
+        });
+        el.dispatchEvent(event);
+        return event;
+      };
+
+      // 1. QuizHistoryPanel: clear history, clear all, and import backup confirmations.
+      const historyWrapper = mount(QuizHistoryPanel, {
+        attachTo: document.body,
+        props: {
+          history: makeFixtureHistory(),
+          onClearHistory: vi.fn(() => 'ok' as const),
+          onClearAllData: vi.fn(() => 'ok' as const),
+          onImportBackup: vi.fn(() => 'ok' as const),
+          now: () => new Date('2026-12-14T12:00:00.000Z'),
+        },
+      });
+      try {
+        // Clear history
+        await historyWrapper.find('.quiz-clear-history-btn').trigger('click');
+        await nextTick();
+        const clearHistSubmit = historyWrapper.find('.quiz-confirm-submit-btn').element;
+        expect(document.activeElement).toBe(clearHistSubmit);
+        expect(dispatchKey(clearHistSubmit, 'Enter', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(clearHistSubmit, ' ', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(clearHistSubmit, 'Enter', false).defaultPrevented).toBe(false);
+        await historyWrapper.find('.quiz-confirm-cancel-btn').trigger('click');
+        await nextTick();
+
+        // Clear all
+        await historyWrapper.find('.quiz-clear-all-btn').trigger('click');
+        await nextTick();
+        const clearAllSubmit = historyWrapper.find('.quiz-confirm-submit-btn').element;
+        expect(document.activeElement).toBe(clearAllSubmit);
+        expect(dispatchKey(clearAllSubmit, 'Enter', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(clearAllSubmit, ' ', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(clearAllSubmit, 'Enter', false).defaultPrevented).toBe(false);
+        await historyWrapper.find('.quiz-confirm-cancel-btn').trigger('click');
+        await nextTick();
+
+        // Import backup (keeps focus on Cancel, blocks repeated Enter/Space on Submit)
+        const fixedNow = () => new Date('2026-12-14T12:00:00.000Z');
+        const json = JSON.stringify(
+          buildQuizBackupEnvelope(
+            createQuizStorage({storage: null, now: fixedNow}).exportSnapshot(),
+            {now: fixedNow},
+          ),
+        );
+        historyWrapper.get<HTMLButtonElement>('.quiz-import-backup-btn').element.focus();
+        const inputEl = historyWrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+        Object.defineProperty(inputEl, 'files', {
+          configurable: true,
+          value: [{size: json.length, text: async () => json}],
+        });
+        inputEl.dispatchEvent(new Event('change'));
+        await Promise.resolve();
+        await Promise.resolve();
+        await nextTick();
+        await nextTick();
+        expect(document.activeElement).toBe(
+          historyWrapper.find('.quiz-import-confirm-cancel-btn').element,
+        );
+        const importSubmit = historyWrapper.find('.quiz-import-confirm-submit-btn').element;
+        expect(dispatchKey(importSubmit, 'Enter', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(importSubmit, ' ', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(importSubmit, 'Enter', false).defaultPrevented).toBe(false);
+      } finally {
+        historyWrapper.unmount();
+      }
+
+      // 2. QuizWrongBook: delete word confirmation.
+      const wrongBookWrapper = mount(QuizWrongBook, {
+        attachTo: document.body,
+        props: {
+          wrongBook: {entries: {harbor: makeWrongEntry({word: 'harbor'})}},
+          roundSize: 10,
+          onClearMastered: vi.fn(() => 'ok' as const),
+        },
+      });
+      try {
+        await wrongBookWrapper.find('.quiz-wrongbook-delete-btn').trigger('click');
+        await nextTick();
+        const deleteSubmit = wrongBookWrapper.find('.quiz-wrongbook-confirm-delete-btn').element;
+        expect(document.activeElement).toBe(deleteSubmit);
+        expect(dispatchKey(deleteSubmit, 'Enter', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(deleteSubmit, ' ', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(deleteSubmit, 'Enter', false).defaultPrevented).toBe(false);
+      } finally {
+        wrongBookWrapper.unmount();
+      }
+    });
+
+    it('renders manually added 0-miss entries, paused entries under All only, safe sorting, and updated empty-book copy in both locales', async () => {
+      const manualEntry: WrongBookEntry = {
+        word: 'serendipity',
+        id: 201,
+        datasetVersion: 42,
+        diff: 4,
+        cefr: 'C1',
+        senses: [{pos: 'n', zh: '机缘巧合'}],
+        wrongCount: 0,
+        correctStreak: 0,
+        status: 'active',
+        lastSeenAt: '2026-12-15T10:00:00.000Z',
+        updatedAt: '2026-12-15T10:00:00.000Z',
+      };
+      const missedEntry = makeWrongEntry({
+        word: 'harbor',
+        wrongCount: 3,
+        correctStreak: 0,
+        lastWrongAt: '2026-12-14T10:00:00.000Z',
+        updatedAt: '2026-12-14T10:00:00.000Z',
+      });
+      const pausedEntry = makeWrongEntry({
+        word: 'meadow',
+        wrongCount: 2,
+        correctStreak: 1,
+        status: 'active',
+        paused: true,
+        lastWrongAt: '2026-12-13T10:00:00.000Z',
+        updatedAt: '2026-12-13T10:00:00.000Z',
+      });
+
+      const wrapper = mount(QuizWrongBook, {
+        attachTo: document.body,
+        props: {
+          wrongBook: {
+            entries: {
+              serendipity: manualEntry,
+              harbor: missedEntry,
+              meadow: pausedEntry,
+            },
+          },
+          roundSize: 10,
+          onClearMastered: vi.fn(() => 'ok' as const),
+        },
+      });
+      try {
+        // Filter counts: Active=2 (serendipity + harbor), Mastered=0, All=3 (includes paused meadow).
+        expect(wrapper.find('.quiz-filter-btn[data-filter="active"]').text()).toContain('2');
+        expect(wrapper.find('.quiz-filter-btn[data-filter="mastered"]').text()).toContain('0');
+        expect(wrapper.find('.quiz-filter-btn[data-filter="all"]').text()).toContain('3');
+        expect(
+          (wrapper.find('.quiz-wrongbook-clear-mastered-btn').element as HTMLButtonElement).disabled,
+        ).toBe(true);
+
+        // Default "recent" sort: manual entry (Dec 15) first, missed entry (Dec 14) second, paused hidden.
+        expect(wrapper.findAll('.quiz-wrongbook-word').map((el) => el.text())).toEqual([
+          'serendipity',
+          'harbor',
+        ]);
+
+        // Manual entry displays "手动加入" / "Added manually" with NO "Missed 0×" or "Last missed" date.
+        const manualCard = wrapper.find('[data-entry-word="serendipity"]');
+        expect(manualCard.find('.quiz-wrongbook-manual-added').text()).toBe('手动加入');
+        expect(manualCard.find('.quiz-wrongbook-wrong-count').exists()).toBe(false);
+        expect(manualCard.find('.quiz-wrongbook-last-missed').exists()).toBe(false);
+
+        // "Most missed" sort puts words without a miss strictly last.
+        await wrapper.find('#quiz-wrongbook-sort-select').setValue('frequent');
+        expect(wrapper.findAll('.quiz-wrongbook-word').map((el) => el.text())).toEqual([
+          'harbor',
+          'serendipity',
+        ]);
+
+        // Paused entry is visible under "All" with paused badge and Put-back button.
+        await wrapper.find('.quiz-filter-btn[data-filter="all"]').trigger('click');
+        const pausedCard = wrapper.find('[data-entry-word="meadow"]');
+        expect(pausedCard.exists()).toBe(true);
+        expect(pausedCard.find('.quiz-status-badge').classes()).toContain('is-paused');
+        expect(pausedCard.find('.quiz-status-badge').text()).toBe('已移出待练');
+        expect(pausedCard.find('.quiz-wrongbook-requeue-btn').text()).toBe('重新加入待练');
+
+        // English labels check.
+        setLocale('en');
+        await nextTick();
+        expect(manualCard.find('.quiz-wrongbook-manual-added').text()).toBe('Added manually');
+        expect(pausedCard.find('.quiz-status-badge').text()).toBe('Not in practice');
+        expect(pausedCard.find('.quiz-wrongbook-requeue-btn').text()).toBe('Put back in practice');
+
+        // Clicking Put back in practice emits restore-active.
+        await pausedCard.find('.quiz-wrongbook-requeue-btn').trigger('click');
+        expect(wrapper.emitted('restore-active')).toEqual([['meadow']]);
+
+        // When only paused entries exist, Active filter shows paused-aware empty body (not "all mastered") and disables Practice.
+        await wrapper.setProps({wrongBook: {entries: {meadow: pausedEntry}}});
+        await wrapper.find('.quiz-filter-btn[data-filter="active"]').trigger('click');
+        expect(
+          (wrapper.find('.quiz-wrongbook-practice-btn').element as HTMLButtonElement).disabled,
+        ).toBe(true);
+        expect(wrapper.find('.quiz-wrongbook-empty-filter').text()).toContain('removed from practice');
+        setLocale('zh-CN');
+        await nextTick();
+        expect(wrapper.find('.quiz-wrongbook-empty-filter').text()).toContain('已移出待练');
+
+        // Empty word book body mentions manually added Practice words in both locales.
+        await wrapper.setProps({wrongBook: {entries: {}}});
+        expect(wrapper.find('.quiz-wrongbook-empty').text()).toContain('手动加入');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-wrongbook-empty').text()).toContain('Practice');
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('interleaves manually added words with missed words in selectPracticeWords so manual words never starve and excludes paused entries', () => {
+      const entries: Record<string, WrongBookEntry> = {};
+      // 15 missed words (wrongCount 1..15, streak 0)
+      for (let i = 1; i <= 15; i += 1) {
+        entries[`missed-${i}`] = makeWrongEntry({
+          word: `missed-${i}`,
+          wrongCount: i,
+          correctStreak: 0,
+          lastSeenAt: `2026-12-${String(i).padStart(2, '0')}T10:00:00.000Z`,
+        });
+      }
+      // 3 manually added words (wrongCount 0, streak 0)
+      for (let i = 1; i <= 3; i += 1) {
+        entries[`manual-${i}`] = {
+          word: `manual-${i}`,
+          id: 500 + i,
+          datasetVersion: 42,
+          diff: 3,
+          senses: [{pos: 'n', zh: '手动'}],
+          wrongCount: 0,
+          correctStreak: 0,
+          status: 'active',
+          lastSeenAt: `2026-12-${String(i).padStart(2, '0')}T08:00:00.000Z`,
+          updatedAt: `2026-12-${String(i).padStart(2, '0')}T08:00:00.000Z`,
+        };
+      }
+      // Paused and mastered entries must never be selected.
+      entries['paused-high'] = makeWrongEntry({
+        word: 'paused-high',
+        wrongCount: 99,
+        correctStreak: 0,
+        status: 'active',
+        paused: true,
+      });
+      entries['mastered-high'] = makeWrongEntry({
+        word: 'mastered-high',
+        wrongCount: 99,
+        correctStreak: 2,
+        status: 'mastered',
+      });
+
+      const picked10 = selectPracticeWords(entries, 10);
+      expect(picked10).toEqual([
+        'missed-15',
+        'manual-1',
+        'missed-14',
+        'manual-2',
+        'missed-13',
+        'manual-3',
+        'missed-12',
+        'missed-11',
+        'missed-10',
+        'missed-9',
+      ]);
+      expect(picked10).not.toContain('paused-high');
+      expect(picked10).not.toContain('mastered-high');
+
+      // When both queues exceed limit (15 missed + 10 manual, limit 10), each gets 5 balanced slots.
+      for (let i = 4; i <= 10; i += 1) {
+        entries[`manual-${i}`] = {
+          word: `manual-${i}`,
+          id: 500 + i,
+          datasetVersion: 42,
+          diff: 3,
+          senses: [{pos: 'n', zh: '手动'}],
+          wrongCount: 0,
+          correctStreak: 0,
+          status: 'active',
+          lastSeenAt: `2026-12-${String(i).padStart(2, '0')}T08:00:00.000Z`,
+          updatedAt: `2026-12-${String(i).padStart(2, '0')}T08:00:00.000Z`,
+        };
+      }
+      expect(selectPracticeWords(entries, 10)).toEqual([
+        'missed-15',
+        'manual-1',
+        'missed-14',
+        'manual-2',
+        'missed-13',
+        'manual-3',
+        'missed-12',
+        'manual-4',
+        'missed-11',
+        'manual-5',
+      ]);
+
+      // Untested (streak 0) manual words precede partially mastered (streak 1) missed words.
+      const mixedStreak: Record<string, WrongBookEntry> = {
+        mStreak1: makeWrongEntry({word: 'mStreak1', wrongCount: 5, correctStreak: 1}),
+        uStreak0: {
+          word: 'uStreak0',
+          id: 900,
+          datasetVersion: 42,
+          diff: 3,
+          senses: [],
+          wrongCount: 0,
+          correctStreak: 0,
+          status: 'active',
+          lastSeenAt: '2026-12-15T08:00:00.000Z',
+          updatedAt: '2026-12-15T08:00:00.000Z',
+        },
+      };
+      expect(selectPracticeWords(mixedStreak, 2)).toEqual(['uStreak0', 'mStreak1']);
     });
   });
 });

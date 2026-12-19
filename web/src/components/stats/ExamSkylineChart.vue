@@ -4,9 +4,10 @@
 
     <div v-else class="exam-skyline-tracks">
       <!-- Left: Domestic exams -->
-      <div v-if="domesticSteps.length > 0" class="exam-track exam-track-domestic">
+      <div v-if="domesticSteps.length > 0" class="exam-track exam-track-domestic" :style="{'--exam-weight': domesticSteps.length}">
         <div class="exam-track-head">
           <span class="exam-track-label">{{ t('stats.corpus.trackDomestic') }}</span>
+          <span v-if="cet6BaselinePct !== null" class="exam-baseline-legend"><i />{{ t('stats.corpus.cet6Baseline') }}</span>
         </div>
 
         <div
@@ -15,18 +16,8 @@
           role="group"
           :aria-label="t('stats.corpus.trackDomestic')"
         >
-          <div
-            v-if="cet6BaselinePct !== null"
-            class="exam-baseline-track"
-            aria-hidden="true"
-          >
-            <div
-              class="exam-baseline-rule"
-              :class="{'is-near-top': cet6BaselinePct > 84}"
-              :style="{bottom: `${cet6BaselinePct}%`}"
-            >
-              <span class="exam-baseline-tag">{{ t('stats.corpus.cet6Baseline') }}</span>
-            </div>
+          <div v-if="cet6BaselinePct !== null" class="exam-baseline-track" aria-hidden="true">
+            <div class="exam-baseline-rule" :style="{bottom: `${cet6BaselinePct}%`}" />
           </div>
 
           <button
@@ -50,7 +41,7 @@
       </div>
 
       <!-- Right: International exams -->
-      <div v-if="intlSteps.length > 0" class="exam-track exam-track-intl">
+      <div v-if="intlSteps.length > 0" class="exam-track exam-track-intl" :style="{'--exam-weight': intlSteps.length}">
         <div class="exam-track-head">
           <span class="exam-track-label">{{ t('stats.corpus.trackInternational') }}</span>
         </div>
@@ -195,12 +186,6 @@ const cet6BaselinePct = computed<number | null>(() => {
 
 .exam-track-domestic .exam-col-btn {
   padding-inline: 0;
-}
-
-.exam-col-tag {
-  overflow-wrap: anywhere;
-  text-align: center;
-  white-space: normal;
 }
 
 .exam-col-code {
