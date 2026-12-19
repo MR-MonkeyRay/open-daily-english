@@ -270,6 +270,7 @@
           <button
             type="button"
             class="quiz-option-btn is-revealed"
+            :class="{'has-pos': showsChineseOptions}"
             :data-option-id="option.id"
             :aria-expanded="isExpanded(option.id)"
             :aria-controls="detailElementId(option.id)"

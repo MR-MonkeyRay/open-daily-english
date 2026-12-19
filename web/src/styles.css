@@ -1444,7 +1444,7 @@ html[data-theme='dark'] .filter-count-dot {
   flex-direction: column;
   gap: 20px;
   margin: 0 auto;
-  max-width: 1112px;
+  max-width: 780px;
   width: 100%;
 }
 

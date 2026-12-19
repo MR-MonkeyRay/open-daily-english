@@ -217,9 +217,11 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);
   color: var(--ink-muted);
+  flex-shrink: 0;
   font-size: 0.74rem;
   font-weight: 500;
   padding: 1px 8px;
+  white-space: nowrap;
 }
 
 .quiz-avoid-mastered-toggle.is-active .quiz-toggle-count {
@@ -339,6 +341,8 @@
 
 .quiz-prompt-word {
   font-size: clamp(2rem, 4.8vw, 2.85rem);
+  max-width: 100%;
+  min-width: 0;
 }
 
 .quiz-prompt-focus:focus {
@@ -375,6 +379,7 @@
   color: var(--ink-secondary);
   display: inline-flex;
   gap: 6px;
+  max-width: 100%;
   padding: 3px 10px;
 }
 
@@ -529,6 +534,16 @@
   width: 100%;
 }
 
+.quiz-option-btn:focus-visible {
+  border-radius: 11px;
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -3px;
+}
+
+.quiz-option-card.is-expanded > .quiz-option-btn:focus-visible {
+  border-radius: 11px 11px 0 0;
+}
+
 .quiz-option-key {
   flex-shrink: 0;
   margin-top: 2px;
@@ -536,7 +551,7 @@
 
 .quiz-option-text {
   color: var(--ink-primary);
-  flex: 1 1 auto;
+  flex: 1 1 0;
   line-height: 1.5;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -630,6 +645,8 @@
   display: inline-flex;
   flex-wrap: wrap;
   gap: 8px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .quiz-option-detail-word {
@@ -638,6 +655,9 @@
   font-size: 1.22rem;
   font-weight: 400;
   line-height: 1.2;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .quiz-option-entry-link {
@@ -648,7 +668,7 @@
   font-size: 0.82rem;
   font-weight: 600;
   gap: 4px;
-  padding: 2px 4px;
+  padding: 2px 0;
   text-decoration: none;
   transition: color var(--dur-instant) var(--ease-out);
 }
@@ -845,6 +865,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
 }
 
 .quiz-summary-wrong-word {
@@ -853,6 +874,9 @@
   font-size: 1.2rem;
   font-weight: 400;
   line-height: 1.2;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .quiz-summary-wrong-meaning {
@@ -915,6 +939,8 @@
   color: var(--danger-text);
   font-size: 0.82rem;
   font-weight: 500;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* --- Wrong Book --- */
@@ -996,6 +1022,7 @@
   flex-wrap: wrap;
   gap: 8px 12px;
   justify-content: space-between;
+  min-width: 0;
 }
 
 .quiz-wrongbook-word-group {
@@ -1003,6 +1030,8 @@
   display: inline-flex;
   flex-wrap: wrap;
   gap: 8px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .quiz-wrongbook-word {
@@ -1011,6 +1040,9 @@
   font-size: 1.38rem;
   font-weight: 400;
   line-height: 1.2;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .quiz-status-badge {
@@ -1101,7 +1133,7 @@
 .quiz-history-buckets-grid {
   display: grid;
   gap: 14px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .quiz-bucket-card {
@@ -1159,6 +1191,49 @@
   height: 7px;
   overflow: hidden;
   width: 100%;
+}
+
+@media (min-width: 641px) {
+  .quiz-bucket-list {
+    gap: 10px;
+  }
+
+  .quiz-bucket-row {
+    align-items: center;
+    display: grid;
+    gap: 12px;
+    grid-template-columns: 92px minmax(0, 1fr) minmax(4.8em, auto) 3.6em;
+  }
+
+  .quiz-bucket-row-head {
+    display: contents;
+  }
+
+  .quiz-bucket-name {
+    grid-column: 1;
+    grid-row: 1;
+    white-space: nowrap;
+  }
+
+  .quiz-meter {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .quiz-bucket-counts {
+    grid-column: 3;
+    grid-row: 1;
+    margin-left: 0;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .quiz-bucket-pct {
+    grid-column: 4;
+    grid-row: 1;
+    min-width: 0;
+    white-space: nowrap;
+  }
 }
 
 .quiz-meter::-webkit-progress-bar {
@@ -1436,9 +1511,61 @@
     flex-direction: column;
   }
 
+  .quiz-avoid-mastered-toggle {
+    gap: 6px;
+    padding: 6px 10px;
+  }
+
+  .quiz-toggle-count {
+    padding: 1px 7px;
+  }
+
   .quiz-option-btn {
-    flex-wrap: wrap;
+    gap: 8px;
     padding: 12px;
+  }
+
+  .quiz-option-btn.is-revealed {
+    align-items: start;
+    display: grid;
+    gap: 6px 8px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .quiz-option-btn.is-revealed.has-pos {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+
+  .quiz-option-btn.is-revealed .quiz-option-key {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .quiz-option-btn.is-revealed .quiz-option-text {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .quiz-option-btn.is-revealed .quiz-option-pos {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .quiz-option-btn.is-revealed .quiz-option-chevron {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .quiz-option-btn.is-revealed.has-pos .quiz-option-chevron {
+    grid-column: 4;
+  }
+
+  .quiz-option-btn.is-revealed .quiz-option-badge {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    justify-self: start;
+    margin-top: 0;
   }
 
   .quiz-option-detail {
@@ -1446,7 +1573,7 @@
   }
 
   .quiz-option-sense-item {
-    grid-template-columns: 20px auto minmax(0, 1fr);
+    grid-template-columns: 18px auto minmax(0, 1fr);
   }
 
   .quiz-header.is-in-round {
@@ -1465,19 +1592,52 @@
   }
 
   .quiz-summary-metrics {
-    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .quiz-summary-stat {
+    padding: 10px 8px;
+  }
+
+  .quiz-summary-stat-value {
+    font-size: 1.05rem;
+    overflow-wrap: break-word;
   }
 
   .quiz-summary-wrong-item {
     flex-direction: column;
   }
 
-  .quiz-history-kpis {
+  .quiz-summary-actions,
+  .quiz-manage-actions {
+    align-items: stretch;
+    display: grid;
+    gap: 8px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .quiz-history-buckets-grid {
-    grid-template-columns: 1fr;
+  .quiz-summary-actions .btn,
+  .quiz-manage-actions .btn {
+    height: auto;
+    line-height: 1.3;
+    min-height: 38px;
+    padding: 8px 10px;
+    text-align: center;
+    white-space: normal;
+    width: 100%;
+  }
+
+  .quiz-summary-actions .quiz-summary-setup-btn {
+    background: var(--bg-subtle);
+    border-color: var(--border-hairline);
+  }
+
+  .quiz-summary-actions .quiz-summary-setup-btn:nth-child(odd):last-child {
+    grid-column: 1 / -1;
+  }
+
+  .quiz-history-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .quiz-recent-item {
@@ -1487,6 +1647,23 @@
 
   .quiz-import-preview {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .quiz-option-entry-link,
+  .quiz-listen-accent-btn {
+    min-height: 32px;
+  }
+}
+
+@media (hover: none) {
+  .quiz-key-hint {
+    display: none;
+  }
+
+  .quiz-arena-footer:not(:has(.quiz-next-btn)) {
+    display: none;
   }
 }
 
@@ -1508,6 +1685,16 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
+}
+
+@media (max-width: 360px) {
+  .quiz-summary-stat-value {
+    font-size: 0.96rem;
+  }
+
+  .quiz-trend-axis-label {
+    font-size: 12.5px;
+  }
 }
 
 /* --- v0.2.3 Zero-CLS Mechanical Keycap Detent, Emerald Shockwave & Wrong Shake --- */
