@@ -133,7 +133,7 @@
           key="today"
           :today="today"
           :dataset-version="serviceMeta?.dataset_version ?? null"
-          @start-quiz="setView('quiz')"
+          @start-quiz="startQuizFromWordCard"
         />
 
         <!-- View 2: Explore -->
@@ -144,7 +144,7 @@
           :explore="explore"
           :available-tags="availableTags"
           :dataset-version="serviceMeta?.dataset_version ?? null"
-          @start-quiz="setView('quiz')"
+          @start-quiz="startQuizFromWordCard"
         />
 
         <!-- View 3: Vocabulary Quiz -->
@@ -918,6 +918,11 @@ function handlePopState(): void {
   }
 
   setView(route.view, {historyMode: 'none'});
+}
+
+function startQuizFromWordCard(): void {
+  quizTab.value = DEFAULT_QUIZ_TAB;
+  setView('quiz');
 }
 
 function onQuizTabChange(nextTab: QuizTab): void {

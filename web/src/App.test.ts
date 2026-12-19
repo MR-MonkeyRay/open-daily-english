@@ -3649,6 +3649,43 @@ describe('App.vue integration', () => {
       }
     });
 
+    it('opens the Quiz start tab from word-card Quiz buttons while top-nav Quiz keeps the last used tab', async () => {
+      window.history.replaceState(null, '', '/?view=quiz&tab=history');
+      const wrapper = mount(App);
+      await settle();
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="history"]').attributes('aria-pressed')).toBe('true');
+
+      // Leaving Quiz and returning via top navigation keeps the last tab (history).
+      await switchView(wrapper, '今日');
+      await settle();
+      await switchView(wrapper, '测验');
+      await settle();
+      expect(window.location.search).toBe('?view=quiz&tab=history');
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="history"]').attributes('aria-pressed')).toBe('true');
+
+      // Clicking the word-card Quiz button on Today opens the Start tab instead.
+      await switchView(wrapper, '今日');
+      await settle();
+      await wrapper.find('.word-quiz-btn').trigger('click');
+      await settle();
+      expect(window.location.search).toBe('?view=quiz');
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="start"]').attributes('aria-pressed')).toBe('true');
+
+      // Same from Explore's word-card Quiz button after visiting wrongbook.
+      await wrapper.find('.quiz-subtab[data-quiz-tab="wrongbook"]').trigger('click');
+      await flushPromises();
+      expect(window.location.search).toBe('?view=quiz&tab=wrongbook');
+
+      await switchView(wrapper, '词库');
+      await settle();
+      await wrapper.find('.word-quiz-btn').trigger('click');
+      await settle();
+      expect(window.location.search).toBe('?view=quiz');
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="start"]').attributes('aria-pressed')).toBe('true');
+
+      wrapper.unmount();
+    });
+
     it('renders QuizSkeleton after delay without leaking attrs, shows localized AsyncViewError on load failure, and recovers on Retry or revisit', async () => {
       const reloadSpy = vi.spyOn(asyncViewRuntime, 'reloadPage').mockImplementation(() => {});
       let resolveQuiz!: (mod: unknown) => void;
