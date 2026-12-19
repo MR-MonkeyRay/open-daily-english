@@ -3973,6 +3973,13 @@ html[data-theme='dark'] .hljs-operator { color: #94a3b8; }
     transform var(--dur-instant) var(--ease-out);
 }
 
+@media (pointer: coarse) {
+  .footer-link {
+    min-height: 32px;
+    padding: 0 4px;
+  }
+}
+
 .cal-nav-btn {
   width: 30px;
 }
@@ -3982,6 +3989,18 @@ html[data-theme='dark'] .hljs-operator { color: #94a3b8; }
   font-size: 0.8rem;
   font-weight: 500;
   padding: 0 12px;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .cal-nav-btn {
+    height: 32px;
+    width: 32px;
+  }
+
+  .cal-nav-current {
+    height: 32px;
+  }
 }
 
 .cal-nav-btn:hover:not(:disabled),
@@ -5383,7 +5402,7 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
 
 /* Dual-Pane Jewel Stamp Matrix + Zero-Jump Tear-Off Almanac Sheet */
 .cal-dual-stage {
-  align-items: stretch;
+  align-items: start;
   display: grid;
   gap: 20px;
   grid-template-columns: minmax(0, 1.14fr) minmax(280px, 0.86fr);
@@ -5479,7 +5498,7 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
 }
 
 .cal-stamp-cell {
-  aspect-ratio: 1 / 1;
+  aspect-ratio: 1.12 / 1;
   min-height: 0;
 }
 
@@ -5585,7 +5604,8 @@ button.cal-day-stamp:active {
   flex: 1 1 auto;
   flex-direction: column;
   gap: 6px;
-  height: 100%;
+  height: auto;
+  max-height: min(100%, 310px);
   min-height: 0;
   overflow-y: auto;
   padding: 2px 5px 2px 2px;
@@ -5605,7 +5625,7 @@ button.cal-day-stamp:active {
   flex-shrink: 0;
   gap: 10px;
   grid-template-columns: 54px minmax(0, 1fr) auto;
-  padding: 9px 12px;
+  padding: 8px 12px;
   text-align: left;
   transition:
     background-color 155ms var(--ease-out),
@@ -5625,6 +5645,10 @@ button.cal-day-stamp:active {
   box-shadow: 0 0 0 1px var(--accent-primary);
 }
 
+.cal-wordlist-row:focus-visible {
+  outline-offset: -2px;
+}
+
 .cal-wordlist-main {
   min-width: 0;
   overflow: hidden;
@@ -5637,9 +5661,11 @@ button.cal-day-stamp:active {
 }
 
 .cal-wordlist-word {
+  display: block;
   font-family: var(--font-serif);
-  font-size: 1.08rem;
+  font-size: 1.05rem;
   font-weight: 500;
+  line-height: 1.25;
 }
 
 .cal-wordlist-gloss {
@@ -5647,12 +5673,14 @@ button.cal-day-stamp:active {
   display: block;
   font-family: var(--font-sans);
   font-size: 0.76rem;
+  line-height: 1.35;
+  margin-top: 1px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Locked-Height Zero-Jump Tear-Off Almanac Preview Sheet */
+/* Tear-Off Almanac Preview Sheet */
 .tearoff-almanac-sheet {
   background: linear-gradient(180deg, var(--bg-bookplate) 0%, var(--bg-surface) 38%);
   border: 1px solid var(--border-hairline);
@@ -5660,9 +5688,8 @@ button.cal-day-stamp:active {
   box-shadow: var(--shadow-bookplate);
   display: flex;
   flex-direction: column;
-  height: 100%;
-  justify-content: space-between;
-  min-height: 336px;
+  height: auto;
+  max-height: 320px;
   overflow: clip;
   padding: 18px 20px;
   position: relative;
@@ -5689,23 +5716,27 @@ button.cal-day-stamp:active {
   flex: 1 1 auto;
   flex-direction: column;
   gap: 12px;
-  justify-content: space-between;
+  justify-content: flex-start;
   min-height: 0;
   position: relative;
 }
 
+.tearoff-word-row {
+  align-items: baseline;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+}
+
 .tearoff-watermark {
   color: var(--accent-primary);
+  flex-shrink: 0;
   font-family: var(--font-serif);
-  font-size: 4.2rem;
+  font-size: 2.15rem;
   line-height: 1;
-  opacity: 0.07;
+  opacity: 0.16;
   pointer-events: none;
-  position: absolute;
-  right: 2px;
-  top: -4px;
   user-select: none;
-  z-index: 0;
 }
 
 .tearoff-word {
@@ -5714,10 +5745,9 @@ button.cal-day-stamp:active {
   font-size: 2.05rem;
   letter-spacing: -0.015em;
   line-height: 1.12;
-  margin: 4px 0 8px;
+  margin: 0;
+  min-width: 0;
   overflow-wrap: anywhere;
-  position: relative;
-  z-index: 1;
 }
 
 .tearoff-leaf-content {
@@ -5725,14 +5755,11 @@ button.cal-day-stamp:active {
   flex: 1 1 auto;
   flex-direction: column;
   gap: 8px;
+  max-height: 280px;
   min-height: 0;
   overflow-y: auto;
   padding-right: 4px;
   scrollbar-width: thin;
-}
-
-.tearoff-leaf-content .tearoff-word {
-  margin: 2px 0 0;
 }
 
 .tearoff-ipa-row {
@@ -5750,6 +5777,13 @@ button.cal-day-stamp:active {
   height: auto;
   min-height: 26px;
   padding: 2px 8px;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .tearoff-ipa-btn {
+    min-height: 32px;
+    padding: 4px 10px;
+  }
 }
 
 .tearoff-sense-list {
@@ -5818,7 +5852,7 @@ button.cal-day-stamp:active {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
-  margin-top: auto;
+  margin-top: 2px;
   padding-top: 12px;
 }
 
@@ -5865,13 +5899,26 @@ button.cal-day-stamp:active {
 .cal-jewel-dot[data-cefr-level='C2'] { background: var(--cefr-c2-dot); }
 
 @media (max-width: 780px) {
+  .cal-modal-backdrop {
+    align-items: flex-start;
+    padding-top: 24px;
+  }
   .cal-dual-stage {
     gap: 14px;
     grid-template-columns: minmax(0, 1fr);
   }
+  .cal-wordlist-pane {
+    max-height: 248px;
+  }
+  .cal-stamp-cell {
+    aspect-ratio: auto;
+    height: 42px;
+  }
   .tearoff-almanac-sheet {
-    height: auto;
-    min-height: 236px;
+    max-height: none;
+  }
+  .tearoff-leaf-content {
+    max-height: 240px;
   }
 }
 
@@ -5895,7 +5942,7 @@ button.cal-day-stamp:active {
   }
   .cal-head-right {
     flex-wrap: nowrap;
-    gap: 8px;
+    gap: 6px;
     justify-content: space-between;
     width: 100%;
   }
@@ -5905,14 +5952,42 @@ button.cal-day-stamp:active {
     top: 14px;
   }
   .cal-head-right .seg-btn {
-    padding: 0 10px;
+    font-size: 0.78rem;
+    padding: 0 9px;
   }
   .cal-head-right .cal-nav-current {
-    padding: 0 10px;
+    font-size: 0.76rem;
+    padding: 0 7px;
   }
   .cal-matrix-pane .cal-weekdays,
   .cal-stamp-grid {
     gap: 4px;
+  }
+  .cal-stamp-cell {
+    height: 42px;
+  }
+}
+
+@media (max-width: 360px) {
+  .cal-stamp-cell {
+    height: 36px;
+  }
+  .cal-wordlist-pane {
+    max-height: 186px;
+  }
+  .explorer-toolbar,
+  .search-form {
+    gap: 5px;
+  }
+  .search-field {
+    padding: 0 6px 0 8px;
+  }
+  .search-input {
+    font-size: 0.85rem;
+  }
+  .explorer-toolbar .btn {
+    font-size: 0.8rem;
+    padding: 0 8px;
   }
 }
 

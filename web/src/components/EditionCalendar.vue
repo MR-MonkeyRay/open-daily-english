@@ -223,10 +223,12 @@
                   :key="activePreviewDay.date"
                   class="tearoff-leaf-content"
                 >
-                  <span class="tearoff-watermark tabular-nums" aria-hidden="true">
-                    {{ activePreviewDay.date.slice(8, 10) }}
-                  </span>
-                  <h3 class="tearoff-word">{{ activePreviewDay.word }}</h3>
+                  <div class="tearoff-word-row">
+                    <h3 class="tearoff-word">{{ activePreviewDay.word }}</h3>
+                    <span class="tearoff-watermark tabular-nums" aria-hidden="true">
+                      {{ activePreviewDay.date.slice(8, 10) }}
+                    </span>
+                  </div>
 
                   <div
                     v-if="activeWordDetail?.ipa?.uk || activeWordDetail?.ipa?.us"
