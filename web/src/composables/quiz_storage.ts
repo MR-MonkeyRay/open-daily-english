@@ -552,9 +552,24 @@ function sanitizeWrongBookEntry(expectedKey: string, raw: unknown): WrongBookEnt
   if (raw.paused !== undefined && typeof raw.paused !== 'boolean') {
     return null;
   }
+  if (raw.answered !== undefined && typeof raw.answered !== 'boolean') {
+    return null;
+  }
   const paused = raw.paused === true;
+  // Reject contradictory answered=false mixtures on entries that carry quiz answers.
+  if (
+    raw.answered === false &&
+    (raw.wrongCount > 0 || (raw.status === 'active' && raw.correctStreak > 0))
+  ) {
+    return null;
+  }
+  const hasQuizRecord = hasWrongBookQuizRecord({
+    wrongCount: raw.wrongCount,
+    correctStreak: raw.correctStreak,
+    answered: raw.answered,
+  });
   // Paused is only valid for an active-status entry that has real quiz answers.
-  if (paused && (raw.status === 'mastered' || (raw.wrongCount === 0 && raw.correctStreak === 0))) {
+  if (paused && (raw.status === 'mastered' || !hasQuizRecord)) {
     return null;
   }
 
@@ -579,6 +594,14 @@ function sanitizeWrongBookEntry(expectedKey: string, raw: unknown): WrongBookEnt
   const cefr = isQuizCefrLevel(raw.cefr) ? raw.cefr : undefined;
   const ipa = sanitizeIpa(raw.ipa);
   const senses = sanitizeSenses(raw.senses, MAX_WRONGBOOK_SENSES);
+  const answered =
+    raw.wrongCount === 0
+      ? raw.answered === true
+        ? true
+        : raw.answered === false && raw.status === 'mastered'
+          ? false
+          : undefined
+      : undefined;
   return {
     word: raw.word,
     id: raw.id,
@@ -591,6 +614,7 @@ function sanitizeWrongBookEntry(expectedKey: string, raw: unknown): WrongBookEnt
     correctStreak: raw.correctStreak,
     status: raw.status,
     ...(paused ? {paused: true as const} : {}),
+    ...(answered !== undefined ? {answered} : {}),
     ...(firstWrongAt ? {firstWrongAt} : {}),
     ...(lastWrongAt ? {lastWrongAt} : {}),
     lastSeenAt: raw.lastSeenAt,
@@ -615,11 +639,17 @@ export function isWrongBookEntryActive(
   return getWrongBookEntryState(entry) === 'active';
 }
 
-/** True when an entry has any real quiz history (at least one miss or correct streak). */
+/** True when an entry has any real quiz answer (missed or answered right at least once). */
 export function hasWrongBookQuizRecord(
-  entry: Pick<WrongBookEntry, 'wrongCount' | 'correctStreak'>,
+  entry: Pick<WrongBookEntry, 'wrongCount' | 'correctStreak' | 'answered'>,
 ): boolean {
-  return entry.wrongCount > 0 || entry.correctStreak > 0;
+  if (entry.wrongCount > 0) {
+    return true;
+  }
+  if (entry.answered !== undefined) {
+    return entry.answered;
+  }
+  return entry.correctStreak > 0;
 }
 
 function wrongBookEvictionRank(entry: WrongBookEntry): number {
@@ -1035,7 +1065,7 @@ export function addWrongBookPracticeWord(
 
 /**
  * Removes an active word from the practice queue via a word card button:
- * - Deletes the entry outright when it has never been answered (`wrongCount === 0 && correctStreak === 0`).
+ * - Deletes the entry outright when it has never been answered in a quiz.
  * - Marks it `paused: true` otherwise so recorded misses, dates, and progress stay intact.
  */
 export function removeWrongBookPracticeWord(
@@ -1090,10 +1120,14 @@ export function recordCorrectAnswer(
     setOwnProperty(nextEntries, key, book.entries[key]!);
   }
   const base = nextStatus === 'mastered' ? cloneEntryWithoutPaused(existing) : {...existing};
+  if (existing.wrongCount > 0) {
+    delete base.answered;
+  }
   setOwnProperty(nextEntries, word, {
     ...base,
     correctStreak: nextStreak,
     status: nextStatus,
+    ...(existing.wrongCount === 0 ? {answered: true} : {}),
     lastSeenAt: ts,
     updatedAt: ts,
   });
@@ -1115,6 +1149,7 @@ export function setWrongWordStatus(
   }
   const existing = book.entries[word]!;
   const ts = now().toISOString();
+  const hadQuizRecord = hasWrongBookQuizRecord(existing);
   const nextStreak =
     status === 'mastered'
       ? Math.max(existing.correctStreak, MASTERED_STREAK_THRESHOLD)
@@ -1127,10 +1162,20 @@ export function setWrongWordStatus(
     setOwnProperty(nextEntries, key, book.entries[key]!);
   }
   const base = cloneEntryWithoutPaused(existing);
+  delete base.answered;
+  const nextAnswered =
+    existing.wrongCount === 0
+      ? hadQuizRecord
+        ? true
+        : status === 'mastered'
+          ? false
+          : undefined
+      : undefined;
   setOwnProperty(nextEntries, word, {
     ...base,
     status,
     correctStreak: nextStreak,
+    ...(nextAnswered !== undefined ? {answered: nextAnswered} : {}),
     updatedAt: ts,
   });
   return {entries: nextEntries};

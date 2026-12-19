@@ -265,6 +265,11 @@ export interface WrongBookEntry {
   status: WrongBookStatus;
   /** True when taken out of practice while preserving real quiz history (omitted otherwise). */
   paused?: true;
+  /**
+   * Distinguishes quiz-answered 0-miss entries (`true`) from manually mastered
+   * entries with no quiz answers (`false`); omitted otherwise.
+   */
+  answered?: boolean;
   /** ISO timestamp of the first real quiz miss (omitted when `wrongCount === 0`). */
   firstWrongAt?: string;
   /** ISO timestamp of the latest real quiz miss (omitted when `wrongCount === 0`). */

@@ -17,6 +17,7 @@ import type {
   QuizStorageEnvelope,
 } from '../quiz_types';
 import {
+  addWrongBookPracticeWord,
   createDefaultQuizHistory,
   createDefaultQuizPrefs,
   createDefaultQuizWrongBook,
@@ -33,6 +34,7 @@ import {
   QUIZ_STORAGE_KEYS,
   QUOTA_TRIM_RECENT_SESSIONS,
   recordCompletedSession,
+  removeWrongBookPracticeWord,
   resetSharedQuizStorage,
   sanitizeQuizHistory,
   sanitizeQuizPrefs,
@@ -2013,6 +2015,189 @@ describe('quiz_storage', () => {
       store.addToPractice(makeWrongSnapshot('manual-502', {id: 502}));
       expect(store.wrongBook.value.entries['oldest-paused']).toBeUndefined();
       expect(store.wrongBook.value.entries['oldest-active']).toBeDefined();
+    });
+
+    it('never deletes a word answered right in a quiz when Practice is toggled off, while still deleting words only mastered by hand', () => {
+      const clock = makeClock('2026-12-15T08:00:00.000Z');
+      const store = createQuizStorage({now: clock.now});
+
+      // 1. Manually added word answered right twice -> mastered -> card Practice on (streak 0) -> card Practice off -> paused, NOT deleted.
+      store.addToPractice(makeWrongSnapshot('serendipity', {id: 21}));
+      clock.advanceMs(60_000);
+      store.recordCorrect('serendipity');
+      clock.advanceMs(60_000);
+      store.recordCorrect('serendipity');
+      expect(store.wrongBook.value.entries['serendipity']?.status).toBe('mastered');
+      expect(store.wrongBook.value.entries['serendipity']?.answered).toBe(true);
+
+      clock.advanceMs(60_000);
+      store.addToPractice(makeWrongSnapshot('serendipity', {id: 21}));
+      const requeued = store.wrongBook.value.entries['serendipity']!;
+      expect(requeued.status).toBe('active');
+      expect(requeued.correctStreak).toBe(0);
+      expect(requeued.answered).toBe(true);
+      expect(hasWrongBookQuizRecord(requeued)).toBe(true);
+
+      clock.advanceMs(60_000);
+      store.removeFromPractice('serendipity');
+      const pausedZeroStreak = store.wrongBook.value.entries['serendipity']!;
+      expect(pausedZeroStreak).toBeDefined();
+      expect(pausedZeroStreak.status).toBe('active');
+      expect(pausedZeroStreak.paused).toBe(true);
+      expect(pausedZeroStreak.wrongCount).toBe(0);
+      expect(pausedZeroStreak.correctStreak).toBe(0);
+      expect(pausedZeroStreak.answered).toBe(true);
+
+      // Reloading from localStorage preserves the paused answered entry cleanly.
+      const reloaded = createQuizStorage({now: clock.now});
+      expect(reloaded.wrongBook.value.entries['serendipity']).toEqual(pausedZeroStreak);
+
+      // 2. Marking an unanswered word as mastered by hand is NOT a quiz answer -> card on then off deletes it.
+      store.addToPractice(makeWrongSnapshot('manualOnly', {id: 22}));
+      clock.advanceMs(60_000);
+      store.markMastered('manualOnly');
+      expect(store.wrongBook.value.entries['manualOnly']?.status).toBe('mastered');
+      expect(store.wrongBook.value.entries['manualOnly']?.answered).toBe(false);
+      expect(hasWrongBookQuizRecord(store.wrongBook.value.entries['manualOnly']!)).toBe(false);
+
+      clock.advanceMs(60_000);
+      store.addToPractice(makeWrongSnapshot('manualOnly', {id: 22}));
+      expect(store.wrongBook.value.entries['manualOnly']?.status).toBe('active');
+      expect(store.wrongBook.value.entries['manualOnly']?.answered).toBeUndefined();
+
+      clock.advanceMs(60_000);
+      store.removeFromPractice('manualOnly');
+      expect(store.wrongBook.value.entries['manualOnly']).toBeUndefined();
+
+      // 3. One real right answer before manual markMastered still counts as answered -> pauses on card toggle off.
+      store.addToPractice(makeWrongSnapshot('oneRight', {id: 23}));
+      clock.advanceMs(60_000);
+      store.recordCorrect('oneRight');
+      clock.advanceMs(60_000);
+      store.markMastered('oneRight');
+      expect(store.wrongBook.value.entries['oneRight']?.answered).toBe(true);
+      clock.advanceMs(60_000);
+      store.addToPractice(makeWrongSnapshot('oneRight', {id: 23}));
+      clock.advanceMs(60_000);
+      store.removeFromPractice('oneRight');
+      expect(store.wrongBook.value.entries['oneRight']?.paused).toBe(true);
+      expect(store.wrongBook.value.entries['oneRight']?.answered).toBe(true);
+
+      // 4. Manually mastered word later answered right in a random quiz (avoidMastered off) becomes answered.
+      store.addToPractice(makeWrongSnapshot('laterAnswered', {id: 24}));
+      store.markMastered('laterAnswered');
+      expect(store.wrongBook.value.entries['laterAnswered']?.answered).toBe(false);
+      store.recordCorrect('laterAnswered');
+      expect(store.wrongBook.value.entries['laterAnswered']?.answered).toBe(true);
+      store.addToPractice(makeWrongSnapshot('laterAnswered', {id: 24}));
+      store.removeFromPractice('laterAnswered');
+      expect(store.wrongBook.value.entries['laterAnswered']?.paused).toBe(true);
+
+      // 5. Pre-existing 0-miss mastered entry without `answered` field is treated safely as answered on restore.
+      const ts = clock.now().toISOString();
+      const legacyBook = sanitizeQuizWrongBook({
+        entries: {
+          legacyMastered: {
+            word: 'legacyMastered',
+            id: 25,
+            datasetVersion: 42,
+            diff: 3,
+            senses: [{pos: 'n', zh: '词义'}],
+            wrongCount: 0,
+            correctStreak: 2,
+            status: 'mastered',
+            lastSeenAt: ts,
+            updatedAt: ts,
+          },
+        },
+      });
+      const legacyRestored = addWrongBookPracticeWord(
+        legacyBook,
+        makeWrongSnapshot('legacyMastered', {id: 25}),
+        clock.now,
+      );
+      expect(legacyRestored.entries['legacyMastered']?.status).toBe('active');
+      expect(legacyRestored.entries['legacyMastered']?.correctStreak).toBe(0);
+      expect(legacyRestored.entries['legacyMastered']?.answered).toBe(true);
+      const legacyPaused = removeWrongBookPracticeWord(
+        legacyRestored,
+        'legacyMastered',
+        clock.now,
+      );
+      expect(legacyPaused.entries['legacyMastered']?.paused).toBe(true);
+
+      // 6. Sanitizer accepts valid `answered` combinations and drops contradictory ones.
+      const base = {
+        id: 30,
+        datasetVersion: 42,
+        diff: 3,
+        senses: [{pos: 'n', zh: '词义'}],
+        lastSeenAt: ts,
+        updatedAt: ts,
+      };
+      const sanitized = sanitizeQuizWrongBook({
+        entries: {
+          validPausedAnswered: {
+            ...base,
+            word: 'validPausedAnswered',
+            wrongCount: 0,
+            correctStreak: 0,
+            status: 'active',
+            paused: true,
+            answered: true,
+          },
+          validManualMastered: {
+            ...base,
+            word: 'validManualMastered',
+            wrongCount: 0,
+            correctStreak: 2,
+            status: 'mastered',
+            answered: false,
+          },
+          badAnsweredType: {
+            ...base,
+            word: 'badAnsweredType',
+            wrongCount: 0,
+            correctStreak: 0,
+            status: 'active',
+            answered: 1,
+          },
+          badMissedNotAnswered: {
+            ...base,
+            word: 'badMissedNotAnswered',
+            wrongCount: 1,
+            correctStreak: 0,
+            status: 'active',
+            answered: false,
+            firstWrongAt: ts,
+            lastWrongAt: ts,
+          },
+          badStreakNotAnswered: {
+            ...base,
+            word: 'badStreakNotAnswered',
+            wrongCount: 0,
+            correctStreak: 1,
+            status: 'active',
+            answered: false,
+          },
+          badPausedNotAnswered: {
+            ...base,
+            word: 'badPausedNotAnswered',
+            wrongCount: 0,
+            correctStreak: 0,
+            status: 'active',
+            paused: true,
+            answered: false,
+          },
+        },
+      });
+      expect(Object.keys(sanitized.entries).sort()).toEqual([
+        'validManualMastered',
+        'validPausedAnswered',
+      ]);
+      expect(sanitized.entries['validPausedAnswered']?.paused).toBe(true);
+      expect(sanitized.entries['validPausedAnswered']?.answered).toBe(true);
+      expect(sanitized.entries['validManualMastered']?.answered).toBe(false);
     });
   });
 });
