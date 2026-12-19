@@ -267,7 +267,7 @@ import {
 import {useExploreDeck} from './composables/explore_deck';
 import {translateThemeLabel, useI18n, type MessageKey} from './composables/i18n';
 import {pulseVerbIcon, syncGliderTrack} from './composables/motion';
-import {useQuizStorage} from './composables/quiz_storage';
+import {isWrongBookEntryActive, useQuizStorage} from './composables/quiz_storage';
 import {useTheme} from './composables/theme';
 import {isValidIsoDate, useTodayEdition} from './composables/today_edition';
 import {
@@ -461,7 +461,7 @@ function syncPrimaryNavGlider(animate: boolean): void {
 
 const dueWrongCount = computed<number>(() => {
   const entries = Object.values(quizStorage.wrongBook.value.entries);
-  return entries.filter((entry) => entry.status === 'active').length;
+  return entries.filter(isWrongBookEntryActive).length;
 });
 
 const quizReturnBannerText = computed<string>(() => {

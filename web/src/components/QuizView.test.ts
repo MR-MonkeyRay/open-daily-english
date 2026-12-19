@@ -761,7 +761,7 @@ describe('QuizView.vue', () => {
     wrapper.unmount();
   });
 
-  it('requires two-step confirmation before starting practice when an unfinished round exists, disables 1-4 shortcuts while open, and supports Abandon on loading + full engine reset on Clear all', async () => {
+  it('requires two-step confirmation before starting practice when an unfinished round exists, closes it on tab switch, and supports Abandon on loading + full engine reset on Clear all', async () => {
     const backend = createMemoryStorage();
     const storage = createQuizStorage({storage: backend});
     storage.recordWrong({
@@ -813,13 +813,6 @@ describe('QuizView.vue', () => {
       expect(confirmBox.text()).toContain('开始错题专练会放弃未完成的测验（已答 1/2 题）。');
       expect(fetchReview).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(wrapper.find('.quiz-practice-confirm-submit-btn').element);
-
-      // While confirmation is open, even if QuizArena is mounted on the start tab, keys 1-4 are ignored.
-      await wrapper.setProps({tab: 'start'});
-      window.dispatchEvent(new KeyboardEvent('keydown', {key: '1', cancelable: true}));
-      await nextTick();
-      expect(engine.phase.value).toBe('answering');
-      expect(engine.progress.value.answered).toBe(1);
 
       // English wording + Escape cancels confirmation without abandoning the active round.
       setLocale('en');
@@ -1173,29 +1166,34 @@ describe('QuizView.vue', () => {
         input.remove();
         expect(speechEnv.spoken).toHaveLength(3);
 
-        // R ignored while practice confirmation (shortcutsDisabled) is open.
+        // Switching back to start closes practice confirmation; modalOpen still disables R via shortcutsDisabled.
         await wrapper.setProps({tab: 'wrongbook'});
         await nextTick();
         await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
         await nextTick();
         expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
-        await wrapper.setProps({tab: 'start'});
+        await wrapper.setProps({tab: 'start', modalOpen: true});
         await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
         const spokenBeforeConfirmR = speechEnv.spoken.length;
         window.dispatchEvent(new KeyboardEvent('keydown', {key: 'r', cancelable: true}));
         expect(speechEnv.spoken).toHaveLength(spokenBeforeConfirmR);
-        await wrapper.find('.quiz-practice-confirm-cancel-btn').trigger('click');
+        await wrapper.setProps({modalOpen: false});
         await nextTick();
 
         // Switch accent to UK -> speaks immediately in en-GB and persists to Q2.
         await wrapper.find('.quiz-listen-accent-btn[data-listen-accent="en-GB"]').trigger('click');
         expect(speechEnv.spoken[speechEnv.spoken.length - 1]!.lang).toBe('en-GB');
 
-        // "Can't hear? Show word" fallback reveals word and IPA inline during answering.
-        await wrapper.find('.quiz-listen-fallback-btn').trigger('click');
+        // "Can't hear? Show word" fallback reveals word and IPA inline during answering and moves focus to the question.
+        const fallbackBtn = wrapper.find('.quiz-listen-fallback-btn');
+        (fallbackBtn.element as HTMLElement).focus();
+        await fallbackBtn.trigger('click');
+        await nextTick();
         expect(wrapper.find('.quiz-listen-word').text()).toBe('lot');
         expect(wrapper.find('.quiz-prompt-card').text()).toContain('/lɑːt/');
         expect(wrapper.find('.quiz-listen-fallback-btn').exists()).toBe(false);
+        expect(document.activeElement).toBe(wrapper.find('.quiz-prompt-focus').element);
 
         // Answering moves to revealed, shows word/IPA/replay, focuses Next, and still allows R replay.
         await wrapper.find('.quiz-option-btn[data-option-id="5001"]').trigger('click');
@@ -1340,6 +1338,55 @@ describe('QuizView.vue', () => {
       wrapperB.unmount();
       speechB.controller.dispose();
       engineB.dispose();
+    });
+
+    it('moves focus to the listening prompt when the show-word fallback button removes itself', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      storage.updatePrefs({mode: 'listen-zh', diff: 2, roundSize: 10});
+      const speechEnv = makeSpeechEnv([makeVoice('en-US', 'US')]);
+      const q1 = makeLongLabelQuestion();
+      const engine = createQuizSession({
+        storage,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => ({
+          kind: 'ok' as const,
+          data: {
+            questions: [q1],
+            page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+          },
+          meta: {
+            dataset_version: 42,
+            server_date: '2026-12-14',
+            server_timezone: 'Asia/Shanghai',
+            revision: 'q1.42',
+          },
+        })),
+      });
+      const wrapper = mount(QuizView, {
+        attachTo: document.body,
+        props: {tab: 'start', session: engine, storage, speech: speechEnv.controller},
+      });
+      try {
+        await engine.startRandomRound();
+        await flushPromises();
+        await nextTick();
+
+        const fallbackBtn = wrapper.find('.quiz-listen-fallback-btn');
+        expect(fallbackBtn.exists()).toBe(true);
+        (fallbackBtn.element as HTMLElement).focus();
+        expect(document.activeElement).toBe(fallbackBtn.element);
+
+        await fallbackBtn.trigger('click');
+        await nextTick();
+
+        expect(wrapper.find('.quiz-listen-fallback-btn').exists()).toBe(false);
+        expect(wrapper.find('.quiz-listen-word').text()).toBe(q1.prompt.word);
+        expect(document.activeElement).toBe(wrapper.find('.quiz-prompt-focus').element);
+      } finally {
+        wrapper.unmount();
+        speechEnv.controller.dispose();
+        engine.dispose();
+      }
     });
 
     it('disables 1-4, R, and Enter shortcuts in QuizArena while modalOpen is true', async () => {
@@ -1900,6 +1947,381 @@ describe('QuizView.vue', () => {
         window.localStorage.removeItem(QUIZ_STORAGE_KEYS.session);
         window.localStorage.removeItem(QUIZ_STORAGE_KEYS.wrongBook);
         window.localStorage.removeItem(QUIZ_STORAGE_KEYS.history);
+      }
+    });
+
+    it('shows the resume card and discard wording instead of replacing another tab round when Start is clicked on a stale setup screen', async () => {
+      const backend = createMemoryStorage();
+      const storageA = createQuizStorage({storage: backend});
+      const storageB = createQuizStorage({storage: backend});
+      const fetchPageA = vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk());
+      const fetchPageB = vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk());
+      const engineA = createQuizSession({storage: storageA, fetchPage: fetchPageA});
+      const engineB = createQuizSession({storage: storageB, fetchPage: fetchPageB});
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engineA, storage: storageA},
+      });
+      try {
+        expect(wrapper.find('.quiz-resume-card').exists()).toBe(false);
+        expect(wrapper.find('.quiz-start-btn').text()).toBe('开始测验');
+
+        // Tab B saves an unfinished round without firing a storage event to Tab A.
+        await engineB.startRandomRound();
+        engineB.answer(10421);
+        const rawBefore = backend.getItem(QUIZ_STORAGE_KEYS.session);
+
+        // Clicking plain "Start" on stale Tab A must NOT replace Tab B's round; it reveals the resume card and discard wording.
+        await wrapper.find('.quiz-start-btn').trigger('click');
+        await flushPromises();
+        expect(fetchPageA).not.toHaveBeenCalled();
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawBefore);
+        expect(wrapper.find('.quiz-resume-card').exists()).toBe(true);
+        expect(wrapper.find('.quiz-start-btn').text()).toBe('放弃上次进度并开始新测验');
+      } finally {
+        wrapper.unmount();
+        engineA.dispose();
+        engineB.dispose();
+      }
+    });
+
+    it('keeps another tab round intact across summary actions (back to settings, next round, retest, practice) and error back-to-settings', async () => {
+      const backend = createMemoryStorage();
+      const storageA = createQuizStorage({storage: backend});
+      const storageB = createQuizStorage({storage: backend});
+
+      let failA = false;
+      const fetchPageA = vi.fn<FetchQuizPageFn>(async () =>
+        failA
+          ? {kind: 'error', message: {key: 'quiz.error.network'}}
+          : makeRandomFixtureOk(),
+      );
+      const fetchPageB = vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk());
+      const engineA = createQuizSession({
+        storage: storageA,
+        fetchPage: fetchPageA,
+        generateSessionId: () => 'summary-tab-a',
+      });
+      const engineB = createQuizSession({
+        storage: storageB,
+        fetchPage: fetchPageB,
+        generateSessionId: () => 'active-tab-b',
+      });
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engineA, storage: storageA},
+      });
+      try {
+        // Helper: finish a 2-question round in Tab A with 1 wrong answer so all summary buttons appear.
+        const reachSummaryInTabA = async () => {
+          backend.removeItem(QUIZ_STORAGE_KEYS.session);
+          storageA.reloadSession();
+          await engineA.startRandomRound();
+          engineA.answer(22507); // wrong answer for harbor -> recorded in wrong book & retry list
+          await engineA.next();
+          engineA.answer(engineA.currentQuestion.value!.answer_id);
+          await engineA.next();
+          await flushPromises();
+          expect(engineA.phase.value).toBe('summary');
+          await engineB.startRandomRound();
+          engineB.answer(10421);
+        };
+
+        // 1. Summary "Back to settings" leaves summary without deleting Tab B's round.
+        await reachSummaryInTabA();
+        const rawB1 = backend.getItem(QUIZ_STORAGE_KEYS.session);
+        await wrapper.find('.quiz-summary-setup-btn').trigger('click');
+        await nextTick();
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawB1);
+        expect(wrapper.find('.quiz-resume-card').exists()).toBe(true);
+
+        // 2. Summary "Next round" refuses to overwrite Tab B's round and shows the resume card.
+        await reachSummaryInTabA();
+        const rawB2 = backend.getItem(QUIZ_STORAGE_KEYS.session);
+        const callsBeforeNext = fetchPageA.mock.calls.length;
+        await wrapper.find('.quiz-summary-next-btn').trigger('click');
+        await flushPromises();
+        expect(fetchPageA).toHaveBeenCalledTimes(callsBeforeNext);
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawB2);
+        expect(wrapper.find('.quiz-resume-card').exists()).toBe(true);
+
+        // 3. Summary "Retest wrong answers" refuses to overwrite Tab B's round and shows the resume card.
+        await reachSummaryInTabA();
+        const rawB3 = backend.getItem(QUIZ_STORAGE_KEYS.session);
+        await wrapper.find('.quiz-summary-retry-wrong-btn').trigger('click');
+        await nextTick();
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawB3);
+        expect(wrapper.find('.quiz-resume-card').exists()).toBe(true);
+
+        // 4. Summary "Practice wrong book" prompts before discarding Tab B's round.
+        await reachSummaryInTabA();
+        const rawB4 = backend.getItem(QUIZ_STORAGE_KEYS.session);
+        await wrapper.find('.quiz-summary-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawB4);
+        await wrapper.find('.quiz-practice-confirm-cancel-btn').trigger('click');
+        await nextTick();
+
+        // 5. Error screen "Back to settings" also leaves Tab B's round untouched.
+        backend.removeItem(QUIZ_STORAGE_KEYS.session);
+        storageA.reloadSession();
+        failA = true;
+        await engineA.startRandomRound();
+        await flushPromises();
+        expect(engineA.phase.value).toBe('error');
+        await engineB.startRandomRound();
+        engineB.answer(10421);
+        const rawB5 = backend.getItem(QUIZ_STORAGE_KEYS.session);
+        await wrapper.find('.quiz-error-setup-btn').trigger('click');
+        await nextTick();
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawB5);
+        expect(wrapper.find('.quiz-resume-card').exists()).toBe(true);
+      } finally {
+        wrapper.unmount();
+        engineA.dispose();
+        engineB.dispose();
+      }
+    });
+
+    it('blocks repeated Enter and Space keydowns on the practice discard confirmation submit button', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      storage.recordWrong({
+        word: 'harbor',
+        id: 10421,
+        datasetVersion: 42,
+        diff: 3,
+        senses: [{pos: 'n', zh: '港口'}],
+      });
+      const engine = createQuizSession({
+        storage,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+      });
+      const wrapper = mount(QuizView, {
+        attachTo: document.body,
+        props: {tab: 'start', session: engine, storage},
+      });
+      try {
+        await engine.startRandomRound();
+        await wrapper.setProps({tab: 'wrongbook'});
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+
+        const submitEl = wrapper.find('.quiz-practice-confirm-submit-btn').element;
+        expect(document.activeElement).toBe(submitEl);
+
+        const repeatEnter = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        submitEl.dispatchEvent(repeatEnter);
+        expect(repeatEnter.defaultPrevented).toBe(true);
+
+        const repeatSpace = new KeyboardEvent('keydown', {
+          key: ' ',
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        submitEl.dispatchEvent(repeatSpace);
+        expect(repeatSpace.defaultPrevented).toBe(true);
+
+        const freshEnter = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          repeat: false,
+          bubbles: true,
+          cancelable: true,
+        });
+        submitEl.dispatchEvent(freshEnter);
+        expect(freshEnter.defaultPrevented).toBe(false);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
+
+    it('recomputes eligible practice words on confirmation and keeps the running round if none remain', async () => {
+      const backend = createMemoryStorage();
+      const storageA = createQuizStorage({storage: backend});
+      const storageB = createQuizStorage({storage: backend});
+      storageA.recordWrong({
+        word: 'harbor',
+        id: 10421,
+        datasetVersion: 42,
+        diff: 3,
+        senses: [{pos: 'n', zh: '港口'}],
+      });
+      storageA.recordWrong({
+        word: 'meadow',
+        id: 22507,
+        datasetVersion: 42,
+        diff: 3,
+        senses: [{pos: 'n', zh: '草地'}],
+      });
+
+      const fixtureReview = cloneJson(reviewFixture as unknown as QuizEnvelope<QuizReviewData>);
+      const fetchReview = vi.fn<FetchQuizReviewFn>(async () => ({
+        kind: 'ok',
+        data: fixtureReview.data,
+        meta: fixtureReview.meta,
+      }));
+      const engine = createQuizSession({
+        storage: storageA,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+        fetchReview,
+      });
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage: storageA},
+      });
+      try {
+        await engine.startRandomRound();
+        await wrapper.setProps({tab: 'wrongbook'});
+
+        // 1. Open practice confirmation, then mark one word mastered -> confirming starts only the remaining active word.
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+
+        storageA.markMastered('harbor');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+
+        await wrapper.find('.quiz-practice-confirm-submit-btn').trigger('click');
+        await flushPromises();
+        expect(fetchReview).toHaveBeenCalledTimes(1);
+        expect(fetchReview.mock.calls[0]?.[0].words).toEqual(['meadow']);
+
+        // 2. Start another running round; open confirmation, then delete the last active word in another tab (no storage event) -> confirming closes box and keeps the running round.
+        await engine.startRandomRound();
+        const runningSessionId = engine.session.value!.sessionId;
+        await wrapper.setProps({tab: 'wrongbook'});
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+
+        storageB.deleteWrongWord('meadow');
+        await wrapper.find('.quiz-practice-confirm-submit-btn').trigger('click');
+        await flushPromises();
+        expect(fetchReview).toHaveBeenCalledTimes(1);
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
+        expect(engine.phase.value).toBe('answering');
+        expect(engine.session.value?.sessionId).toBe(runningSessionId);
+
+        // 3. Re-add a word and delete it in the same tab while confirmation is open -> confirmation closes and running round stays intact.
+        storageA.recordWrong({
+          word: 'harbor',
+          id: 10421,
+          datasetVersion: 42,
+          diff: 3,
+          senses: [{pos: 'n', zh: '港口'}],
+        });
+        await nextTick();
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+
+        await wrapper.find('.quiz-wrongbook-delete-btn').trigger('click');
+        await nextTick();
+        await wrapper.find('.quiz-wrongbook-confirm-delete-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
+        expect(engine.phase.value).toBe('answering');
+        expect(engine.session.value?.sessionId).toBe(runningSessionId);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
+
+    it('starts practice from summary without an unfinished-round prompt when storage is blocked', async () => {
+      const blockedStorage = createQuizStorage({storage: null});
+      const fixtureReview = cloneJson(reviewFixture as unknown as QuizEnvelope<QuizReviewData>);
+      const fetchReview = vi.fn<FetchQuizReviewFn>(async () => ({
+        kind: 'ok',
+        data: fixtureReview.data,
+        meta: fixtureReview.meta,
+      }));
+      const engine = createQuizSession({
+        storage: blockedStorage,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+        fetchReview,
+      });
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage: blockedStorage},
+      });
+      try {
+        await engine.startRandomRound();
+        engine.answer(22507); // wrong answer for harbor
+        await engine.next();
+        engine.answer(engine.currentQuestion.value!.answer_id);
+        await engine.next();
+        await flushPromises();
+        expect(engine.phase.value).toBe('summary');
+
+        await wrapper.find('.quiz-summary-practice-btn').trigger('click');
+        await flushPromises();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
+        expect(fetchReview).toHaveBeenCalledTimes(1);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
+
+    it('closes the practice confirmation when switching quiz sub-tabs so it never blocks quiz keys on start', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      storage.recordWrong({
+        word: 'harbor',
+        id: 10421,
+        datasetVersion: 42,
+        diff: 3,
+        senses: [{pos: 'n', zh: '港口'}],
+      });
+      const engine = createQuizSession({
+        storage,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+      });
+      const wrapper = mount(QuizView, {
+        attachTo: document.body,
+        props: {tab: 'start', session: engine, storage},
+      });
+      try {
+        await engine.startRandomRound();
+        expect(engine.phase.value).toBe('answering');
+
+        // Open practice confirmation on wrongbook -> switching to history closes it.
+        await wrapper.setProps({tab: 'wrongbook'});
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+
+        await wrapper.setProps({tab: 'history'});
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
+
+        // Re-open on wrongbook -> switching back to start closes it and leaves 1-4 shortcuts working.
+        await wrapper.setProps({tab: 'wrongbook'});
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+
+        await wrapper.setProps({tab: 'start'});
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
+
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: '1', cancelable: true}));
+        await nextTick();
+        expect(engine.phase.value).toBe('revealed');
+        expect(engine.progress.value.answered).toBe(1);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
       }
     });
   });

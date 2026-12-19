@@ -47,7 +47,7 @@
 <script setup lang="ts">
 import {computed} from 'vue';
 import {useI18n} from '../composables/i18n';
-import {useQuizStorage} from '../composables/quiz_storage';
+import {isWrongBookEntryActive, useQuizStorage} from '../composables/quiz_storage';
 import {isQuizCefrLevel} from '../composables/quiz_validation';
 import type {QuizCefrLevel, QuizWordDiff} from '../quiz_types';
 import type {LexicalWord} from '../types';
@@ -84,7 +84,7 @@ const isQueued = computed<boolean>(() => {
     return false;
   }
   const entry = storage.wrongBook.value.entries[headword];
-  return Boolean(entry && entry.status === 'active');
+  return Boolean(entry && isWrongBookEntryActive(entry));
 });
 
 const idleLabel = computed<string>(() =>
@@ -110,19 +110,14 @@ function toggleQueue(): void {
   if (!headword) {
     return;
   }
-  const existing = storage.wrongBook.value.entries[headword];
-  if (existing && existing.status === 'active') {
-    storage.deleteWrongWord(headword);
-    return;
-  }
-  if (existing && existing.status === 'mastered') {
-    storage.restoreActive(headword);
+  if (isQueued.value) {
+    storage.removeFromPractice(headword);
     return;
   }
   const rawCefr = props.word.cefr?.toUpperCase();
   const cefr: QuizCefrLevel | undefined =
     rawCefr && isQuizCefrLevel(rawCefr) ? rawCefr : undefined;
-  storage.recordWrong({
+  storage.addToPractice({
     word: headword,
     id: props.word.id > 0 ? props.word.id : 1,
     datasetVersion:

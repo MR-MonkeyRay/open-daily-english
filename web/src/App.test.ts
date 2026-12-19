@@ -1835,11 +1835,56 @@ describe('App.vue integration', () => {
       await flushPromises();
       expect(queueBtn.text()).toBe('已待练');
       expect(wrapper.find('.nav-badge-count').text()).toBe('1');
+      // Manually queued entry has 0 misses and no miss dates.
+      const queuedStorage = JSON.parse(
+        window.localStorage.getItem('ode-quiz-wrongbook') || 'null',
+      )?.data?.entries;
+      const queuedWord = Object.keys(queuedStorage)[0]!;
+      expect(queuedStorage[queuedWord].wrongCount).toBe(0);
+      expect(queuedStorage[queuedWord].firstWrongAt).toBeUndefined();
 
       await queueBtn.trigger('click');
       await flushPromises();
       expect(queueBtn.text()).toBe('待练');
       expect(wrapper.find('.nav-badge-count').exists()).toBe(false);
+      // Never-answered entry was deleted outright.
+      const afterUnqueue = JSON.parse(
+        window.localStorage.getItem('ode-quiz-wrongbook') || 'null',
+      )?.data?.entries;
+      expect(afterUnqueue[queuedWord]).toBeUndefined();
+
+      // If the word has real quiz history, clicking Queued pauses it (preserves history, drops badge) and clicking again restores it with history intact.
+      const sharedStore = (await import('./composables/quiz_storage')).useQuizStorage();
+      sharedStore.recordWrong({
+        word: queuedWord,
+        id: 1,
+        datasetVersion: 42,
+        diff: 3,
+        senses: [{pos: 'n', zh: '释义'}],
+      });
+      sharedStore.recordCorrect(queuedWord);
+      await flushPromises();
+      expect(queueBtn.text()).toBe('已待练');
+      expect(wrapper.find('.nav-badge-count').text()).toBe('1');
+
+      await queueBtn.trigger('click');
+      await flushPromises();
+      expect(queueBtn.text()).toBe('待练');
+      expect(wrapper.find('.nav-badge-count').exists()).toBe(false);
+      expect(sharedStore.wrongBook.value.entries[queuedWord]?.paused).toBe(true);
+      expect(sharedStore.wrongBook.value.entries[queuedWord]?.wrongCount).toBe(1);
+      expect(sharedStore.wrongBook.value.entries[queuedWord]?.correctStreak).toBe(1);
+
+      await queueBtn.trigger('click');
+      await flushPromises();
+      expect(queueBtn.text()).toBe('已待练');
+      expect(wrapper.find('.nav-badge-count').text()).toBe('1');
+      expect(sharedStore.wrongBook.value.entries[queuedWord]?.paused).toBeUndefined();
+      expect(sharedStore.wrongBook.value.entries[queuedWord]?.wrongCount).toBe(1);
+      expect(sharedStore.wrongBook.value.entries[queuedWord]?.correctStreak).toBe(1);
+      // Clean up so subsequent assertions start cleanly.
+      sharedStore.deleteWrongWord(queuedWord);
+      await flushPromises();
 
       // Switch to Explore view and verify Top-Nav glider stays strictly isolated when toggling Lookup <-> Flashcards
       await switchView(wrapper, '词库');

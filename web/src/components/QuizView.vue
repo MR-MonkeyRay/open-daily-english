@@ -50,6 +50,7 @@
           ref="practiceConfirmBtnRef"
           type="button"
           class="btn btn-danger quiz-practice-confirm-submit-btn"
+          @keydown="guardConfirmKeydown"
           @click="confirmStartPractice"
         >
           {{ t('quiz.wrongBook.confirmPracticeBtn') }}
@@ -87,7 +88,7 @@
         @update-prefs="onUpdatePrefs"
         @start="onStartRandomRound"
         @resume="onResume"
-        @discard="onAbandon"
+        @discard="onDiscardResumable"
       />
 
       <!-- Loading state -->
@@ -233,9 +234,11 @@ import {
   downloadQuizBackup,
   type QuizBackupDownloadResult,
 } from '../composables/quiz_backup';
+import {guardConfirmKeydown} from '../composables/quiz_confirm';
 import {selectPracticeWords} from '../composables/quiz_format';
 import {useQuizSession} from '../composables/quiz_session';
 import {
+  isWrongBookEntryActive,
   useQuizStorage,
   type QuizBackupPayload,
   type QuizImportResult,
@@ -314,10 +317,11 @@ const focusPromptToken = ref<number>(0);
 const expandedOptionIds = shallowRef<ReadonlySet<number>>(new Set());
 const pendingPracticeWords = ref<string[] | null>(null);
 const practiceConfirmBtnRef = ref<HTMLButtonElement | null>(null);
+let pendingPracticeSessionId: string | null = null;
 let practiceConfirmReturnFocus: HTMLElement | null = null;
 
 const hasActiveWrongWords = computed<boolean>(() =>
-  Object.values(storage.wrongBook.value.entries).some((entry) => entry.status === 'active'),
+  Object.values(storage.wrongBook.value.entries).some(isWrongBookEntryActive),
 );
 
 const masteredWrongWordCount = computed<number>(() => {
@@ -377,11 +381,25 @@ const practiceConfirmPromptText = computed<string>(() => {
   });
 });
 
-watch(unfinishedRoundInfo, (info) => {
-  if (!info && pendingPracticeWords.value !== null) {
+watch([unfinishedRoundInfo, hasActiveWrongWords], ([info, hasActive]) => {
+  if ((!info || !hasActive) && pendingPracticeWords.value !== null) {
     pendingPracticeWords.value = null;
+    pendingPracticeSessionId = null;
+    practiceConfirmReturnFocus = null;
   }
 });
+
+watch(
+  () => props.tab,
+  (nextTab, prevTab) => {
+    // Keep the practice confirmation scoped to the tab where it was opened.
+    if (nextTab !== prevTab && pendingPracticeWords.value !== null) {
+      pendingPracticeWords.value = null;
+      pendingPracticeSessionId = null;
+      practiceConfirmReturnFocus = null;
+    }
+  },
+);
 
 const activeQuestionKey = computed<string>(() => {
   const s = engine.session.value;
@@ -568,6 +586,7 @@ function beginPracticeWords(words: string[]): void {
     return;
   }
   pendingPracticeWords.value = null;
+  pendingPracticeSessionId = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (props.tab !== 'start') {
@@ -580,11 +599,16 @@ function onStartPracticeWords(words: string[]): void {
   if (words.length === 0) {
     return;
   }
+  if (storage.storageMode.value === 'persistent') {
+    storage.reloadSession();
+  }
   if (unfinishedRoundInfo.value) {
     practiceConfirmReturnFocus =
       typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+    pendingPracticeSessionId =
+      engine.session.value?.sessionId ?? engine.resumableSession.value?.sessionId ?? null;
     pendingPracticeWords.value = [...words];
     void nextTick(() => {
       practiceConfirmBtnRef.value?.focus();
@@ -595,18 +619,30 @@ function onStartPracticeWords(words: string[]): void {
 }
 
 function confirmStartPractice(): void {
-  const words = pendingPracticeWords.value;
-  if (!words || words.length === 0) {
-    pendingPracticeWords.value = null;
+  const confirmedSessionId = pendingPracticeSessionId;
+  pendingPracticeWords.value = null;
+  pendingPracticeSessionId = null;
+  practiceConfirmReturnFocus = null;
+  if (storage.storageMode.value === 'persistent') {
+    storage.reload();
+  }
+  // Recompute eligible active words now so deleted or mastered entries are never practiced.
+  const words = selectPracticeWords(
+    storage.wrongBook.value.entries,
+    storage.prefs.value.roundSize,
+  );
+  if (words.length === 0) {
     return;
   }
-  pendingPracticeWords.value = null;
-  practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (speech.speaking.value) {
     speech.cancel();
   }
-  engine.abandon();
+  if (engine.session.value !== null) {
+    engine.abandon();
+  } else if (confirmedSessionId !== null) {
+    engine.discardResumable(confirmedSessionId);
+  }
   if (props.tab !== 'start') {
     emit('tab-change', 'start');
   }
@@ -615,6 +651,7 @@ function confirmStartPractice(): void {
 
 function cancelPracticeConfirm(): void {
   pendingPracticeWords.value = null;
+  pendingPracticeSessionId = null;
   const returnEl = practiceConfirmReturnFocus;
   practiceConfirmReturnFocus = null;
   void nextTick(() => {
@@ -654,6 +691,7 @@ function onClearHistory(): QuizClearResult {
 
 function onClearAllData(): QuizClearResult {
   pendingPracticeWords.value = null;
+  pendingPracticeSessionId = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (speech.speaking.value) {
@@ -675,6 +713,7 @@ function onImportBackup(payload: QuizBackupPayload): QuizImportResult {
   const result = storage.importBackup(payload);
   if (result === 'ok') {
     pendingPracticeWords.value = null;
+    pendingPracticeSessionId = null;
     practiceConfirmReturnFocus = null;
     expansionCacheByEngine.delete(engineCacheKey);
     if (speech.speaking.value) {
@@ -707,12 +746,24 @@ function onRetry(): void {
 
 function onAbandon(): void {
   pendingPracticeWords.value = null;
+  pendingPracticeSessionId = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (speech.speaking.value) {
     speech.cancel();
   }
   engine.abandon();
+}
+
+function onDiscardResumable(): void {
+  pendingPracticeWords.value = null;
+  pendingPracticeSessionId = null;
+  practiceConfirmReturnFocus = null;
+  expansionCacheByEngine.delete(engineCacheKey);
+  if (speech.speaking.value) {
+    speech.cancel();
+  }
+  engine.discardResumable();
 }
 
 function onToggleOption(optionId: number): void {

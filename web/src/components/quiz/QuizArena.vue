@@ -197,7 +197,7 @@
               v-if="phase === 'answering' && !showListenWord"
               type="button"
               class="btn btn-ghost btn-sm quiz-listen-fallback-btn"
-              @click="wordFallbackShown = true"
+              @click="showWordFallback"
             >
               {{ t('quiz.arena.showWordFallbackBtn') }}
             </button>
@@ -484,6 +484,13 @@ function selectListenAccent(accent: SpeechAccent): void {
   if (!isSpeechUnavailable.value) {
     replayPromptAudio();
   }
+}
+
+async function showWordFallback(): Promise<void> {
+  wordFallbackShown.value = true;
+  await nextTick();
+  // Move focus to the prompt container so removing the fallback button does not drop focus to body.
+  promptFocusRef.value?.focus({preventScroll: prefersReducedMotion()});
 }
 
 function cancelListeningSpeech(): void {
