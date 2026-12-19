@@ -673,7 +673,7 @@ describe('DocsView.vue', () => {
     };
 
     const expected400: ReadonlyArray<[string, string, string]> = [
-      ['ep-daily', 'Future Date Forbidden', 'requested date 2099-01-01 exceeds server local date'],
+      ['ep-daily', 'Future Date Forbidden', 'requested date 2099-01-01 exceeds server local date 2026-12-06 (Asia/Shanghai)'],
       ['ep-history', 'Invalid Before Parameter', 'before must be YYYY-MM-DD not exceeding server local date'],
       ['ep-calendar', 'Invalid Month Parameter', 'month must be YYYY-MM not exceeding server local month'],
       ['ep-words-random', 'Invalid Count Parameter', 'parameter count must be an integer between 1 and 50'],
@@ -682,14 +682,14 @@ describe('DocsView.vue', () => {
       ['ep-dictionary-search', 'Invalid Query Parameter', 'q must contain at least 3 letters'],
       ['ep-dictionary', 'Unsupported Format', 'unsupported format parameter: "csv"'],
       ['ep-meta', 'Unsupported Format', 'unsupported format parameter: "csv"'],
-      ['ep-stats', 'Invalid Range Parameter', 'range must be one of:'],
+      ['ep-stats', 'Invalid Range Parameter', 'range must be one of: 24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y, year, today, week, month'],
     ];
 
-    for (const [epId, title, detailFragment] of expected400) {
+    for (const [epId, title, detail] of expected400) {
       const p400 = await readProblem(epId, '400');
       expect(p400.status).toBe(400);
       expect(p400.title).toBe(title);
-      expect(p400.detail).toContain(detailFragment);
+      expect(p400.detail).toBe(detail);
       if (epId !== 'ep-daily') {
         expect(p400.title).not.toBe('Future Date Forbidden');
       }

@@ -1435,7 +1435,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       '400': problemJson(
         400,
         'Invalid Range Parameter',
-        'range must be one of: 24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y, today, week, month, year',
+        'range must be one of: 24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y, year, today, week, month',
       ),
       '429': PROBLEM_429_JSON_SAMPLE,
       '503': PROBLEM_503_SNAPSHOT_SAMPLE,
