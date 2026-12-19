@@ -258,7 +258,7 @@ func injectShell(shell, head, body []byte) ([]byte, bool) {
 	} else {
 		out.Write(shell[:bm])
 		out.Write(body)
-		out.Write(shell[bm+len(odeBodyMarker):hs])
+		out.Write(shell[bm+len(odeBodyMarker) : hs])
 		out.Write(head)
 		out.Write(shell[heEnd:])
 	}
@@ -295,6 +295,17 @@ type definedTermLD struct {
 	Description      string           `json:"description"`
 	InDefinedTermSet definedTermSetLD `json:"inDefinedTermSet"`
 	URL              string           `json:"url"`
+}
+
+func (a *API) handleWordTrailingSlash(w http.ResponseWriter, r *http.Request) {
+	rawVal := r.PathValue("word")
+	if !utf8.ValidString(rawVal) || len(rawVal) > seoWordMaxBytes || strings.TrimSpace(rawVal) == "" {
+		w.Header().Set("Cache-Control", "public, max-age=600")
+		http.Redirect(w, r, "/explore", http.StatusMovedPermanently)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=600")
+	http.Redirect(w, r, "/word/"+url.PathEscape(rawVal), http.StatusMovedPermanently)
 }
 
 func (a *API) handleWordPage(w http.ResponseWriter, r *http.Request, _ *sampler.Snapshot) {

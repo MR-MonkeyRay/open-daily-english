@@ -248,6 +248,33 @@ func TestWordPageRenderAndNegotiation(t *testing.T) {
 		}
 	})
 
+	t.Run("trailing_slash_301_redirect", func(t *testing.T) {
+		mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOShellFetcher: staticShellFetcher(testSEOShell),
+		}).Routes()
+
+		for _, tc := range []struct {
+			path string
+			want string
+		}{
+			{"/word/serendipity/", "/word/serendipity"},
+			{"/word/and%2For/", "/word/and%2For"},
+			{"/word/%20/", "/explore"},
+			{"/word/%FF%FE/", "/explore"},
+		} {
+			rec := get(mux, tc.path)
+			if rec.Code != http.StatusMovedPermanently {
+				t.Errorf("GET %s = %d, want 301", tc.path, rec.Code)
+			}
+			if got := rec.Header().Get("Location"); got != tc.want {
+				t.Errorf("GET %s Location = %q, want %q", tc.path, got, tc.want)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "public, max-age=600" {
+				t.Errorf("GET %s Cache-Control = %q, want public, max-age=600", tc.path, got)
+			}
+		}
+	})
+
 	t.Run("unknown_word_404_with_noindex", func(t *testing.T) {
 		mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
 			SEOShellFetcher: staticShellFetcher(testSEOShell),
