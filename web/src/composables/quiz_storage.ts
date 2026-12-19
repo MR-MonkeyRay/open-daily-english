@@ -1895,12 +1895,13 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
   }
 
   function clearMastered(): QuizClearResult {
-    if (storageMode.value === 'readonly') {
+    if (storageMode.value !== 'persistent') {
+      // Work on the newer in-memory state rather than re-reading stale backing storage.
       const next = clearMasteredWrongWords(wrongBook.value);
       if (next !== wrongBook.value) {
         wrongBook.value = next;
       }
-      return 'failed';
+      return resolveBackingStorage(options.storage).kind === 'none' ? 'ok' : 'failed';
     }
 
     const resolved = resolveBackingStorage(options.storage);

@@ -1365,6 +1365,45 @@ describe('quiz_storage', () => {
       }
     });
 
+    it('keeps in-memory active words and reports failed when clearing mastered in memory mode after QuotaExceededError', () => {
+      const clock = makeClock('2026-12-14T08:00:00.000Z');
+      const store = createQuizStorage({now: clock.now});
+
+      // Persist one mastered word, then simulate full storage and add a new active word in memory mode.
+      store.recordWrong(makeWrongSnapshot('mastered-old', {id: 1}));
+      store.markMastered('mastered-old');
+      const persistedBefore = window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook);
+      expect(persistedBefore).not.toBeNull();
+
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      });
+      try {
+        store.recordWrong(makeWrongSnapshot('active-new', {id: 2}));
+        expect(store.storageMode.value).toBe('memory');
+        expect(store.storageReason.value).toBe('write-failed');
+        expect(Object.keys(store.wrongBook.value.entries).sort()).toEqual([
+          'active-new',
+          'mastered-old',
+        ]);
+
+        // Must clear mastered-old in memory without losing active-new or falsely reporting 'ok'.
+        expect(store.clearMasteredWrongWords()).toBe('failed');
+        expect(Object.keys(store.wrongBook.value.entries)).toEqual(['active-new']);
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.wrongBook)).toBe(persistedBefore);
+      } finally {
+        setSpy.mockRestore();
+      }
+
+      // Explicit storage: null has no backing storage and reports ok.
+      const memOnly = createQuizStorage({storage: null, now: clock.now});
+      memOnly.recordWrong(makeWrongSnapshot('m1', {id: 1}));
+      memOnly.markMastered('m1');
+      memOnly.recordWrong(makeWrongSnapshot('a1', {id: 2}));
+      expect(memOnly.clearMasteredWrongWords()).toBe('ok');
+      expect(Object.keys(memOnly.wrongBook.value.entries)).toEqual(['a1']);
+    });
+
     it('reports persisted=false from completeSession when writing history fails', () => {
       const store = createQuizStorage();
       const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
