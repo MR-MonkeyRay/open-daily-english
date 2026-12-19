@@ -369,4 +369,52 @@ describe('composables/quiz_backup.ts', () => {
     expect(parsed.preview.wrongBookTotal).toBe(3);
     expect(parsed.preview.wrongBookMastered).toBe(1);
   });
+
+  it('round-trips answered flags on 0-miss paused and manually mastered entries', () => {
+    const store = createQuizStorage({storage: null, now: FIXED_NOW});
+    // Answered right twice -> mastered -> re-queued -> paused with streak 0 and answered: true.
+    store.addToPractice({
+      word: 'eloquent',
+      id: 301,
+      datasetVersion: 42,
+      diff: 4,
+      senses: [{pos: 'adj', zh: '雄辩的'}],
+    });
+    store.recordCorrect('eloquent');
+    store.recordCorrect('eloquent');
+    store.addToPractice({
+      word: 'eloquent',
+      id: 301,
+      datasetVersion: 42,
+      diff: 4,
+      senses: [{pos: 'adj', zh: '雄辩的'}],
+    });
+    store.removeFromPractice('eloquent');
+
+    // Manually added -> marked mastered by hand -> answered: false.
+    store.addToPractice({
+      word: 'candid',
+      id: 302,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'adj', zh: '坦率的'}],
+    });
+    store.markMastered('candid');
+
+    const envelope = buildQuizBackupEnvelope(store.exportSnapshot(), {
+      datasetVersion: 42,
+      now: FIXED_NOW,
+    });
+    const parsed = parseQuizBackupText(JSON.stringify(envelope), FIXED_NOW);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+    expect(parsed.envelope.data.wrongBook.entries['eloquent']?.paused).toBe(true);
+    expect(parsed.envelope.data.wrongBook.entries['eloquent']?.answered).toBe(true);
+    expect(parsed.envelope.data.wrongBook.entries['candid']?.status).toBe('mastered');
+    expect(parsed.envelope.data.wrongBook.entries['candid']?.answered).toBe(false);
+    expect(parsed.preview.wrongBookTotal).toBe(2);
+    expect(parsed.preview.wrongBookMastered).toBe(1);
+  });
 });

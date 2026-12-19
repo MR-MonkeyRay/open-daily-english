@@ -94,6 +94,15 @@
   line-height: 1.5;
 }
 
+.quiz-session-notice:focus {
+  outline: none;
+}
+
+.quiz-session-notice:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
 /* --- Shared Quiz Surface Card --- */
 .quiz-card {
   background: var(--bg-surface);

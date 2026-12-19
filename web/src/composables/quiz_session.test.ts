@@ -2603,13 +2603,14 @@ describe('quiz_session', () => {
       expect(engineA.phase.value).toBe('answering');
 
       storageB.saveSession(engineB.session.value!);
-      engineA.abandon();
+      const staleSnapshot = engineA.session.value!;
+      expect(engineA.abandon()).toBe(false);
       expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawTabB2);
 
-      // 4. discardResumable() refuses to delete when expectedSessionId no longer matches storage, and deletes when it matches.
-      expect(engineA.discardResumable('tab-a-round')).toBe(false);
+      // 4. discardResumable() refuses to delete when expected snapshot no longer matches storage, and deletes when it matches.
+      expect(engineA.discardResumable(staleSnapshot)).toBe(false);
       expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawTabB2);
-      expect(engineA.discardResumable('tab-b-round')).toBe(true);
+      expect(engineA.discardResumable(engineB.session.value!)).toBe(true);
       expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
     } finally {
       engineA.dispose();
@@ -2804,6 +2805,243 @@ describe('quiz_session', () => {
       expect(storage.wrongBook.value.entries['manualWord']?.lastWrongAt).toBe(missTs);
     } finally {
       engine.dispose();
+    }
+  });
+
+  it('preserves newer answers on the same sessionId when abandoning from error/loading or discarding a stale resume card', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storageA = createQuizStorage({storage: backend, now: clock.now});
+    const storageB = createQuizStorage({storage: backend, now: clock.now});
+    storageA.updatePrefs({mode: 'en-zh', roundSize: 10});
+
+    const words = ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8', 'w9', 'w10'];
+    let failBatch2InA = true;
+    let holdBatch2Loading = false;
+    let releaseBatch2!: (res: QuizApiResult<QuizReviewData>) => void;
+
+    const makeBatchOk = (reqWords: readonly string[], offset: number) =>
+      makeReviewOk(
+        reqWords.map((w, idx) => makeQuestion(offset + idx + 1, w, 3)),
+        [],
+      );
+
+    const engineA = createQuizSession({
+      storage: storageA,
+      fetchReview: vi.fn<FetchQuizReviewFn>(async (req) => {
+        if (req.words[0] === 'w1') {
+          return makeBatchOk(req.words, 0);
+        }
+        if (holdBatch2Loading) {
+          return await new Promise<QuizApiResult<QuizReviewData>>((resolve) => {
+            releaseBatch2 = resolve;
+          });
+        }
+        if (failBatch2InA) {
+          return {kind: 'error', message: keyedMessage('quiz.error.network')};
+        }
+        return makeBatchOk(req.words, 5);
+      }),
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+      generateSessionId: () => 'shared-review-round',
+    });
+
+    const engineB = createQuizSession({
+      storage: storageB,
+      fetchReview: vi.fn<FetchQuizReviewFn>(async (req) => makeBatchOk(req.words, 5)),
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+    });
+
+    try {
+      // 1. Tab A answers 5 review questions; batch 2 fails -> error screen (5 answered).
+      await engineA.startReviewRound(words);
+      for (let i = 0; i < 5; i += 1) {
+        engineA.answer(engineA.currentQuestion.value!.answer_id);
+        if (i === 1) {
+          await flushMicrotasks(); // settle failed prefetch of batch 2
+        }
+        await engineA.next();
+      }
+      expect(engineA.phase.value).toBe('error');
+      expect(engineA.session.value?.answers).toHaveLength(5);
+
+      // Tab B resumes the SAME sessionId, loads batch 2, and answers 2 more (7 answered).
+      storageB.reloadSession();
+      await engineB.resume();
+      expect(engineB.phase.value).toBe('answering');
+      engineB.answer(engineB.currentQuestion.value!.answer_id);
+      await engineB.next();
+      engineB.answer(engineB.currentQuestion.value!.answer_id);
+      expect(engineB.session.value?.answers).toHaveLength(7);
+      const rawAt7 = backend.getItem(QUIZ_STORAGE_KEYS.session);
+
+      // Tab A clicks "Back to settings" on error screen (no storage event delivered yet):
+      // must NOT delete the 7-answered session and must show it as resumable on setup!
+      expect(engineA.abandon()).toBe(false);
+      expect(engineA.phase.value).toBe('idle');
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawAt7);
+      expect(engineA.resumableSession.value?.sessionId).toBe('shared-review-round');
+      expect(engineA.resumableSession.value?.answers).toHaveLength(7);
+
+      // 2. Resume card Discard with stale snapshot (7 answered while Tab B advances to 8 answered):
+      // must NOT delete the 8-answered session and must refresh resumableSession to 8 answered.
+      await engineB.next();
+      engineB.answer(engineB.currentQuestion.value!.answer_id);
+      const rawAt8 = backend.getItem(QUIZ_STORAGE_KEYS.session);
+      expect(engineA.discardResumable()).toBe(false);
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawAt8);
+      expect(engineA.resumableSession.value?.answers).toHaveLength(8);
+
+      // 3. Abandon while loading mid-round after Tab B resumed and answered on -> preserves Tab B's answers.
+      backend.removeItem(QUIZ_STORAGE_KEYS.session);
+      storageA.reloadSession();
+      failBatch2InA = false;
+      holdBatch2Loading = true;
+      await engineA.startReviewRound(words);
+      for (let i = 0; i < 4; i += 1) {
+        engineA.answer(engineA.currentQuestion.value!.answer_id);
+        await engineA.next();
+      }
+      engineA.answer(engineA.currentQuestion.value!.answer_id);
+      const loadingNext = engineA.next();
+      expect(engineA.phase.value).toBe('loading');
+
+      storageB.reloadSession();
+      await engineB.resume();
+      engineB.answer(engineB.currentQuestion.value!.answer_id);
+      const rawWhileLoading = backend.getItem(QUIZ_STORAGE_KEYS.session);
+
+      expect(engineA.abandon()).toBe(false);
+      releaseBatch2(makeBatchOk(words.slice(5), 5));
+      await loadingNext;
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawWhileLoading);
+      expect(engineA.resumableSession.value?.answers).toHaveLength(6);
+
+      // 4. Storage event arriving while on error screen stops Tab A and shows the updated resumable round.
+      backend.removeItem(QUIZ_STORAGE_KEYS.session);
+      storageA.reloadSession();
+      holdBatch2Loading = false;
+      failBatch2InA = true;
+      await engineA.startReviewRound(words);
+      for (let i = 0; i < 5; i += 1) {
+        engineA.answer(engineA.currentQuestion.value!.answer_id);
+        if (i === 1) {
+          await flushMicrotasks();
+        }
+        await engineA.next();
+      }
+      expect(engineA.phase.value).toBe('error');
+      storageB.reloadSession();
+      await engineB.resume();
+      engineB.answer(engineB.currentQuestion.value!.answer_id);
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: QUIZ_STORAGE_KEYS.session,
+        }),
+      );
+      expect(engineA.phase.value).toBe('idle');
+      expect(engineA.notice.value).toEqual({code: 'session-changed-externally'});
+      expect(engineA.resumableSession.value?.answers).toHaveLength(6);
+    } finally {
+      engineA.dispose();
+      engineB.dispose();
+    }
+  });
+
+  it('keeps an unsettled recovery session in storage across next round, retry, review, and abandon after a failed history write', async () => {
+    const map = new Map<string, string>();
+    let failHistoryWrite = true;
+    const flakyBackend: Storage = {
+      get length(): number {
+        return map.size;
+      },
+      clear(): void {
+        map.clear();
+      },
+      getItem(key: string): string | null {
+        return map.has(key) ? (map.get(key) ?? null) : null;
+      },
+      key(index: number): string | null {
+        return Array.from(map.keys())[index] ?? null;
+      },
+      removeItem(key: string): void {
+        map.delete(key);
+      },
+      setItem(key: string, value: string): void {
+        if (failHistoryWrite && key === QUIZ_STORAGE_KEYS.history) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        map.set(key, value);
+      },
+    };
+
+    const clock = makeClock();
+    const storage1 = createQuizStorage({storage: flakyBackend, now: clock.now});
+    storage1.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10});
+
+    const q0 = makeQuestion(1, 'harbor', 3);
+    const wrongOpt = q0.options.find((o) => o.id !== q0.answer_id)!.id;
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk([q0], {offset: 0, next_offset: null, candidate_total: 1, skipped: 0}),
+    );
+    const fetchReview = vi.fn<FetchQuizReviewFn>(async () => makeReviewOk([q0], []));
+
+    const engine1 = createQuizSession({
+      storage: storage1,
+      fetchPage,
+      fetchReview,
+      now: clock.now,
+      generateSessionId: () => 'round-1-unpersisted',
+    });
+
+    try {
+      // Finish round 1 with history write failing -> recovery copy kept in backend.
+      await engine1.startRandomRound();
+      engine1.answer(wrongOpt);
+      await engine1.next();
+      expect(engine1.phase.value).toBe('summary');
+      expect(storage1.storageMode.value).toBe('memory');
+      const keptRaw = flakyBackend.getItem(QUIZ_STORAGE_KEYS.session);
+      expect(keptRaw).not.toBeNull();
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.history)).toBeNull();
+
+      // Starting Next round, Retest, Practice, or Abandon in memory mode must NOT erase the recovery copy.
+      expect(engine1.startRetryRound()).toBe(true);
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(keptRaw);
+      engine1.answer(q0.answer_id);
+      await engine1.next();
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(keptRaw);
+
+      await engine1.startRandomRound();
+      expect(engine1.phase.value).toBe('answering');
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(keptRaw);
+
+      engine1.abandon();
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(keptRaw);
+
+      await engine1.startReviewRound(['harbor']);
+      expect(engine1.phase.value).toBe('answering');
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(keptRaw);
+    } finally {
+      engine1.dispose();
+    }
+
+    // Reload after history becomes writable -> recovery copy is offered on resume and settles score cleanly.
+    failHistoryWrite = false;
+    const storage2 = createQuizStorage({storage: flakyBackend, now: clock.now});
+    const engine2 = createQuizSession({storage: storage2, fetchPage, now: clock.now});
+    try {
+      expect(engine2.hasResumableSession.value).toBe(true);
+      expect(engine2.resumableSession.value?.sessionId).toBe('round-1-unpersisted');
+      await engine2.resume();
+      expect(engine2.phase.value).toBe('summary');
+      expect(storage2.history.value.aggregates.totalSessions).toBe(1);
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.history)).not.toBeNull();
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+    } finally {
+      engine2.dispose();
     }
   });
 });

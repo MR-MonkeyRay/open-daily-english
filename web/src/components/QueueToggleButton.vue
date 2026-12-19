@@ -47,7 +47,11 @@
 <script setup lang="ts">
 import {computed} from 'vue';
 import {useI18n} from '../composables/i18n';
-import {isWrongBookEntryActive, useQuizStorage} from '../composables/quiz_storage';
+import {
+  getWrongBookEntry,
+  isWrongBookEntryActive,
+  useQuizStorage,
+} from '../composables/quiz_storage';
 import {isQuizCefrLevel} from '../composables/quiz_validation';
 import type {QuizCefrLevel, QuizWordDiff} from '../quiz_types';
 import type {LexicalWord} from '../types';
@@ -79,11 +83,11 @@ function resolveWordDiff(word: LexicalWord): QuizWordDiff {
 }
 
 const isQueued = computed<boolean>(() => {
-  const headword = props.word.word;
+  const headword = props.word.word?.trim();
   if (!headword) {
     return false;
   }
-  const entry = storage.wrongBook.value.entries[headword];
+  const entry = getWrongBookEntry(storage.wrongBook.value, headword);
   return Boolean(entry && isWrongBookEntryActive(entry));
 });
 
