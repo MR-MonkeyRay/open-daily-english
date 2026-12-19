@@ -8,6 +8,7 @@ import {
   extractLocalHour,
   formatCompact,
   formatComparisonWindow,
+  formatEditionDate,
   formatHonestPercent,
   formatHourLabel,
   formatInteger,
@@ -224,5 +225,16 @@ describe('format composable', () => {
     expect(extractLocalHour('2026-04-04T16:00:00Z', 'Australia/Lord_Howe')).toBe(2);
     expect(extractLocalHour('', 'Asia/Shanghai')).toBeNull();
     expect(extractLocalHour(null, 'Asia/Shanghai')).toBeNull();
+  });
+
+  it('formats calendar edition dates in the page language without timezone shift', () => {
+    expect(formatEditionDate('2026-12-01', 'zh-CN')).toBe('2026年12月1日');
+    expect(formatEditionDate('2026-12-01', 'en')).toBe('December 1, 2026');
+    expect(formatEditionDate('2026-01-01', 'en')).toBe('January 1, 2026');
+    expect(formatEditionDate('2026-12-31', 'zh-CN')).toBe('2026年12月31日');
+    expect(formatEditionDate('2024-02-29', 'en')).toBe('February 29, 2024');
+    // Invalid dates pass through unchanged instead of rolling over.
+    expect(formatEditionDate('2026-02-30', 'en')).toBe('2026-02-30');
+    expect(formatEditionDate('invalid', 'zh-CN')).toBe('invalid');
   });
 });
