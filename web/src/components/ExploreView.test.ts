@@ -1,0 +1,253 @@
+/**
+ * @fileoverview Component tests for `ExploreView.vue` flashcard keyboard isolation,
+ * ARIA structure, inert hidden faces, focus retention on flip, and word transitions.
+ */
+
+import {flushPromises, mount, type VueWrapper} from '@vue/test-utils';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {effectScope, nextTick, type EffectScope} from 'vue';
+import {useExploreDeck} from '../composables/explore_deck';
+import {initLocalePreference, LOCALE_STORAGE_KEY} from '../composables/i18n';
+import {QUIZ_STORAGE_KEYS} from '../composables/quiz_storage';
+import type {LexicalWord} from '../types';
+import ExploreView from './ExploreView.vue';
+
+const FLASHCARD_WORDS: LexicalWord[] = [
+  {
+    id: 201,
+    word: 'resilience',
+    ipa: {uk: '/rɪˈzɪl.jəns/', us: '/rɪˈzɪl.jəns/'},
+    cefr: 'C1',
+    senses: [{pos: 'n', zh: '韧性', en: 'ability to recover quickly'}],
+    examples: [
+      {
+        en: 'Resilience grows through practice.',
+        zh: '韧性在历练中成长。',
+        source: 'tatoeba',
+        attribution: 'Tatoeba #2',
+        license: 'CC-BY-2.0-FR',
+      },
+    ],
+  },
+  {
+    id: 202,
+    word: 'ephemeral',
+    ipa: {uk: '/ɪˈfem.ər.əl/', us: '/ɪˈfem.ɚ.əl/'},
+    cefr: 'C2',
+    senses: [{pos: 'adj', zh: '短暂的', en: 'lasting for a very short time'}],
+    examples: [
+      {
+        en: 'Morning mist is ephemeral.',
+        zh: '晨雾转瞬即逝。',
+        source: 'tatoeba',
+        attribution: 'Tatoeba #3',
+        license: 'CC-BY-2.0-FR',
+      },
+    ],
+  },
+];
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {'content-type': 'application/json'},
+  });
+}
+
+async function mountFlashcardExplore(): Promise<{wrapper: VueWrapper; cleanup: () => void}> {
+  const scope: EffectScope = effectScope();
+  const explore = scope.run(() => useExploreDeck())!;
+  explore.ensureLoaded();
+  const wrapper = mount(ExploreView, {
+    props: {
+      explore,
+      availableTags: [],
+      datasetVersion: 20,
+    },
+    attachTo: document.body,
+  });
+  await flushPromises();
+  await wrapper.findAll('.explore-mode-seg .seg-btn')[1]!.trigger('click');
+  await flushPromises();
+  await nextTick();
+  return {
+    wrapper,
+    cleanup: () => {
+      wrapper.unmount();
+      scope.stop();
+    },
+  };
+}
+
+describe('ExploreView.vue flashcards', () => {
+  beforeEach(() => {
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    window.localStorage.removeItem(QUIZ_STORAGE_KEYS.wrongBook);
+    Object.defineProperty(navigator, 'languages', {configurable: true, value: ['zh-CN']});
+    Object.defineProperty(navigator, 'language', {configurable: true, value: 'zh-CN'});
+    initLocalePreference();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/words/random')) {
+          return jsonResponse({data: FLASHCARD_WORDS, meta: {dataset_version: 20}});
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return jsonResponse({
+            data: {
+              en: 'Practice makes progress.',
+              zh: '熟能生巧。',
+              author: 'Proverb',
+              category: 'quote',
+              source: 'wikiquote',
+              attribution: 'Wikiquote',
+              license: 'CC-BY-SA-4.0',
+            },
+          });
+        }
+        return jsonResponse({detail: 'not found'}, 404);
+      }),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.localStorage.removeItem(QUIZ_STORAGE_KEYS.wrongBook);
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    initLocalePreference();
+  });
+
+  it('does not prevent or flip on Enter/Space pressed on inner pronunciation or queue buttons', async () => {
+    const {wrapper, cleanup} = await mountFlashcardExplore();
+    try {
+      const card = wrapper.find('.flashcard-3d-body');
+      expect(card.exists()).toBe(true);
+
+      // Enter and Space on UK / US pronunciation buttons must not be prevented or flip the card.
+      const ipaButtons = wrapper.findAll('.flashcard-face-front .ipa-btn');
+      expect(ipaButtons).toHaveLength(2);
+      for (const btn of ipaButtons) {
+        for (const key of ['Enter', ' ']) {
+          const ev = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true});
+          btn.element.dispatchEvent(ev);
+          await nextTick();
+          expect(ev.defaultPrevented).toBe(false);
+          expect(card.classes()).not.toContain('is-flipped');
+        }
+      }
+
+      // Flip via front face surface click, then check QueueToggleButton on the back face.
+      await wrapper.find('.flashcard-face-front .flashcard-headword').trigger('click');
+      await nextTick();
+      expect(card.classes()).toContain('is-flipped');
+
+      const queueBtn = wrapper.find('.flashcard-face-back .btn-queue-morph');
+      expect(queueBtn.exists()).toBe(true);
+      for (const key of ['Enter', ' ']) {
+        const ev = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true});
+        queueBtn.element.dispatchEvent(ev);
+        await nextTick();
+        expect(ev.defaultPrevented).toBe(false);
+        expect(card.classes()).toContain('is-flipped');
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('exposes structured flashcard content without nesting buttons inside role="button"', async () => {
+    const {wrapper, cleanup} = await mountFlashcardExplore();
+    try {
+      const card = wrapper.find('.flashcard-3d-body');
+      expect(card.attributes('role')).not.toBe('button');
+      expect(card.element.closest('[role="button"]')).toBeNull();
+      expect(wrapper.findAll('[role="button"] button')).toHaveLength(0);
+
+      // Each face has its own semantic flip button that toggles the card cleanly.
+      const frontFlipBtn = wrapper.find('.flashcard-face-front button.flashcard-hint-pill');
+      const backFlipBtn = wrapper.find('.flashcard-face-back button.flashcard-hint-pill');
+      expect(frontFlipBtn.exists()).toBe(true);
+      expect(backFlipBtn.exists()).toBe(true);
+
+      await frontFlipBtn.trigger('click');
+      await nextTick();
+      expect(card.classes()).toContain('is-flipped');
+
+      await backFlipBtn.trigger('click');
+      await nextTick();
+      expect(card.classes()).not.toContain('is-flipped');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('marks the turned-away face inert and aria-hidden and moves focus to the visible face on flip', async () => {
+    const {wrapper, cleanup} = await mountFlashcardExplore();
+    try {
+      const frontFace = wrapper.find('.flashcard-face-front');
+      const backFace = wrapper.find('.flashcard-face-back');
+
+      expect(frontFace.attributes('inert')).toBeUndefined();
+      expect(frontFace.attributes('aria-hidden')).toBeUndefined();
+      expect(backFace.attributes('inert')).toBeDefined();
+      expect(backFace.attributes('aria-hidden')).toBe('true');
+
+      // Focus an element inside the front face and flip -> focus must move into the back face.
+      const frontFlipBtn = wrapper.find('.flashcard-face-front button.flashcard-hint-pill');
+      (frontFlipBtn.element as HTMLButtonElement).focus();
+      expect(document.activeElement).toBe(frontFlipBtn.element);
+
+      await frontFlipBtn.trigger('click');
+      await nextTick();
+
+      expect(frontFace.attributes('inert')).toBeDefined();
+      expect(frontFace.attributes('aria-hidden')).toBe('true');
+      expect(backFace.attributes('inert')).toBeUndefined();
+      expect(backFace.attributes('aria-hidden')).toBeUndefined();
+
+      const backFlipBtn = wrapper.find('.flashcard-face-back button.flashcard-hint-pill');
+      expect(document.activeElement).toBe(backFlipBtn.element);
+
+      // Focus the queue button on the back face, then flip via the card surface -> focus moves to front face.
+      const queueBtn = wrapper.find('.flashcard-face-back .btn-queue-morph').element as HTMLButtonElement;
+      queueBtn.focus();
+      expect(document.activeElement).toBe(queueBtn);
+
+      await wrapper.find('.flashcard-face-back .headword').trigger('click');
+      await nextTick();
+
+      expect(frontFace.attributes('inert')).toBeUndefined();
+      expect(backFace.attributes('inert')).toBeDefined();
+      expect(document.activeElement).toBe(frontFlipBtn.element);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('always shows the front face active and back face inert when moving to another word', async () => {
+    const {wrapper, cleanup} = await mountFlashcardExplore();
+    try {
+      const card = wrapper.find('.flashcard-3d-body');
+      await wrapper.find('.flashcard-face-front .flashcard-headword').trigger('click');
+      await nextTick();
+      expect(card.classes()).toContain('is-flipped');
+
+      // Advance to the next word.
+      const nextBtn = wrapper.find('.deck-next-btn');
+      await nextBtn.trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      const nextCard = wrapper.find('.flashcard-3d-body');
+      expect(nextCard.classes()).not.toContain('is-flipped');
+      expect(wrapper.find('.flashcard-face-front .flashcard-headword').text()).toBe('ephemeral');
+      expect(wrapper.find('.flashcard-face-front').attributes('inert')).toBeUndefined();
+      expect(wrapper.find('.flashcard-face-back').attributes('inert')).toBeDefined();
+      expect(wrapper.find('.flashcard-face-back').attributes('aria-hidden')).toBe('true');
+    } finally {
+      cleanup();
+    }
+  });
+});

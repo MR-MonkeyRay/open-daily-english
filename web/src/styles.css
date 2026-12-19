@@ -6204,10 +6204,12 @@ button.cal-day-stamp:active {
 }
 
 .flashcard-hint-pill {
+  appearance: none;
   background: var(--bg-subtle);
   border: 1px solid var(--border-hairline);
   border-radius: 999px;
   color: var(--ink-muted);
+  cursor: pointer;
   font-size: 0.76rem;
   font-weight: 500;
   margin-top: 8px;

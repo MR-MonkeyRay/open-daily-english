@@ -305,19 +305,21 @@
                 :key="`fc-${explore.displayedRandomWord.value.id}-${explore.displayedRandomWord.value.word}`"
                 class="flashcard-3d-scene"
               >
-                <div
+                <!-- Article avoids invalid buttons nested in role="button" and preserves face semantics for AT. -->
+                <article
                   class="flashcard-3d-body"
                   :class="{'is-flipped': isFlashcardFlipped}"
-                  role="button"
-                  tabindex="0"
-                  :aria-pressed="isFlashcardFlipped"
                   :aria-label="explore.displayedRandomWord.value.word"
-                  @click="toggleFlashcardFlip"
-                  @keydown.space.prevent="toggleFlashcardFlip"
-                  @keydown.enter.prevent="toggleFlashcardFlip"
+                  @click="onFlashcardClick"
+                  @keydown="onFlashcardKeydown"
                 >
                   <!-- Front Face: Headword + CEFR + Acoustic IPA -->
-                  <div class="flashcard-face flashcard-face-front">
+                  <div
+                    ref="flashcardFrontRef"
+                    class="flashcard-face flashcard-face-front"
+                    :inert="isFlashcardFlipped || undefined"
+                    :aria-hidden="isFlashcardFlipped ? 'true' : undefined"
+                  >
                     <span
                       v-if="explore.displayedRandomWord.value.cefr"
                       class="meta-badge meta-badge-cefr"
@@ -355,11 +357,23 @@
                         <span class="wave-bars" aria-hidden="true"><i /><i /><i /><i /></span>
                       </button>
                     </div>
-                    <span class="flashcard-hint-pill">{{ t('explore.flipHint') }}</span>
+                    <button
+                      ref="flashcardFrontFlipBtnRef"
+                      type="button"
+                      class="flashcard-hint-pill"
+                      @click.stop="toggleFlashcardFlip"
+                    >
+                      {{ t('explore.flipHint') }}
+                    </button>
                   </div>
 
                   <!-- Back Face: Bilingual Senses + Example + Queue Bookmark -->
-                  <div class="flashcard-face flashcard-face-back">
+                  <div
+                    ref="flashcardBackRef"
+                    class="flashcard-face flashcard-face-back"
+                    :inert="!isFlashcardFlipped || undefined"
+                    :aria-hidden="!isFlashcardFlipped ? 'true' : undefined"
+                  >
                     <div class="word-header-top">
                       <h3 class="headword">{{ explore.displayedRandomWord.value.word }}</h3>
                       <span class="flashcard-queue-action" @click.stop>
@@ -388,9 +402,16 @@
                     >
                       {{ explore.displayedRandomWord.value.examples[0].en }}
                     </p>
-                    <span class="flashcard-hint-pill">{{ t('explore.flipBackHint') }}</span>
+                    <button
+                      ref="flashcardBackFlipBtnRef"
+                      type="button"
+                      class="flashcard-hint-pill"
+                      @click.stop="toggleFlashcardFlip"
+                    >
+                      {{ t('explore.flipBackHint') }}
+                    </button>
                   </div>
-                </div>
+                </article>
               </div>
             </Transition>
           </div>
@@ -565,6 +586,24 @@ const flashModeBtnRef = ref<HTMLButtonElement | null>(null);
 const nextDeckBtnRef = ref<HTMLButtonElement | null>(null);
 const refreshQuoteBtnRef = ref<HTMLButtonElement | null>(null);
 const resetFilterBtnRef = ref<HTMLButtonElement | null>(null);
+const flashcardFrontRef = ref<HTMLElement | null>(null);
+const flashcardBackRef = ref<HTMLElement | null>(null);
+const flashcardFrontFlipBtnRef = ref<HTMLButtonElement | null>(null);
+const flashcardBackFlipBtnRef = ref<HTMLButtonElement | null>(null);
+
+const FLASHCARD_INTERACTIVE_SELECTOR =
+  'button, a[href], input, select, textarea, summary, [role="button"], [role="link"]';
+
+function isInteractiveFlashcardChild(
+  target: EventTarget | null,
+  container: EventTarget | null,
+): boolean {
+  if (!(target instanceof Element) || !(container instanceof Element)) {
+    return false;
+  }
+  const interactive = target.closest(FLASHCARD_INTERACTIVE_SELECTOR);
+  return Boolean(interactive && interactive !== container && container.contains(interactive));
+}
 
 function syncExploreModeGlider(animate = true): void {
   const activeBtn =
@@ -582,7 +621,57 @@ function setExploreMode(nextMode: 'lookup' | 'flashcard'): void {
 }
 
 function toggleFlashcardFlip(): void {
+  const turningAwayFace = isFlashcardFlipped.value
+    ? flashcardBackRef.value
+    : flashcardFrontRef.value;
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  const focusWasInTurningAwayFace = Boolean(
+    activeEl && turningAwayFace && turningAwayFace.contains(activeEl),
+  );
   isFlashcardFlipped.value = !isFlashcardFlipped.value;
+  if (focusWasInTurningAwayFace) {
+    const expectedFlipped = isFlashcardFlipped.value;
+    // Wait a tick so inert clears on the newly visible face before moving focus into it.
+    void nextTick(() => {
+      if (exploreMode.value !== 'flashcard' || isFlashcardFlipped.value !== expectedFlipped) {
+        return;
+      }
+      const nextFlipBtn = expectedFlipped
+        ? flashcardBackFlipBtnRef.value
+        : flashcardFrontFlipBtnRef.value;
+      nextFlipBtn?.focus({preventScroll: true});
+    });
+  }
+}
+
+function onFlashcardClick(event: MouseEvent): void {
+  if (isInteractiveFlashcardChild(event.target, event.currentTarget)) {
+    return;
+  }
+  toggleFlashcardFlip();
+}
+
+function onFlashcardKeydown(event: KeyboardEvent): void {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.repeat ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey
+  ) {
+    return;
+  }
+  if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') {
+    return;
+  }
+  // Let inner buttons handle Enter/Space natively without flipping the card.
+  if (isInteractiveFlashcardChild(event.target, event.currentTarget)) {
+    return;
+  }
+  event.preventDefault();
+  toggleFlashcardFlip();
 }
 
 function onSelectQuickCefr(level: string): void {
@@ -771,7 +860,10 @@ watch(
 );
 
 watch(
-  () => props.explore.displayedRandomWord.value?.id,
+  [
+    () => props.explore.displayedRandomWord.value?.id,
+    () => props.explore.displayedRandomWord.value?.word,
+  ],
   () => {
     isFlashcardFlipped.value = false;
   },
