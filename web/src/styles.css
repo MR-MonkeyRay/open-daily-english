@@ -4896,6 +4896,23 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
   }
 }
 
+@media (max-width: 359px) {
+  /* Float the practice badge on the top rim in English so it takes zero inline
+     width and neighbouring tab labels never touch at 320px. */
+  :root:lang(en) .primary-nav .nav-badge-count {
+    background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-surface);
+    font-size: 0.625rem;
+    height: 14px;
+    left: 50%;
+    min-width: 14px;
+    padding: 0 3px;
+    pointer-events: none;
+    position: absolute;
+    top: -7px;
+    transform: translateX(-50%);
+  }
+}
+
 /* --- 2. Seven Differentiated Button Micro-Interaction Archetypes --- */
 
 /* Asymmetric Tactile Press/Release */
