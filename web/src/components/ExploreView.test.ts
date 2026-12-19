@@ -827,4 +827,47 @@ describe('ExploreView.vue flashcards', () => {
       heading.remove();
     }
   });
+
+  it('moves focus to a visible Flashcards control instead of the hidden search input when clearing a not-found notice in Flashcards mode', async () => {
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // Look up a nonexistent word -> not-found notice appears.
+      const input = wrapper.find('.search-input');
+      await input.setValue('zzqqxx');
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.find('.notice-banner-inline .btn-link').exists()).toBe(true);
+
+      // Switch to Flashcards mode: the search toolbar is hidden via v-show="exploreMode === 'lookup'".
+      await wrapper.findAll('.explore-mode-seg [role="tab"]')[1]!.trigger('click');
+      await nextTick();
+      expect(wrapper.find('.explorer-toolbar').attributes('style')).toContain('display: none');
+
+      const backToRandomBtn = wrapper.get<HTMLButtonElement>('.notice-banner-inline .btn-link');
+      backToRandomBtn.element.focus();
+      expect(document.activeElement).toBe(backToRandomBtn.element);
+
+      await backToRandomBtn.trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.find('.notice-banner-inline').exists()).toBe(false);
+      // Focus must NOT go to the hidden search input or document.body.
+      expect(document.activeElement).not.toBe(input.element);
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).toBe(wrapper.get('.explore-cefr-rail .cefr-pill').element);
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+    }
+  });
 });

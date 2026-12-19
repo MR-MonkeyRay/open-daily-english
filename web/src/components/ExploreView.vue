@@ -76,7 +76,7 @@
             type="button"
             class="search-clear-btn"
             :aria-label="t('explore.clearSearchAria')"
-            @click="onClearLookup"
+            @click="onClearLookup($event)"
           >
             <AppIcon name="x" :size="14" />
           </button>
@@ -298,7 +298,7 @@
       role="status"
     >
       <span>{{ explore.lookupNotFoundText.value }}</span>
-      <button type="button" class="btn-link" @click="onClearLookup">
+      <button type="button" class="btn-link" @click="onClearLookup($event)">
         {{ t('explore.clearLookupBtn') }}
       </button>
     </div>
@@ -667,6 +667,7 @@ const quoteFocus = usePendingFocusRestore();
 let quoteRequestSeq = 0;
 const wordsRetryFocus = usePendingFocusRestore();
 let wordsRetrySeq = 0;
+const clearLookupFocus = usePendingFocusRestore();
 
 function isFocusInsideFlashcard(): boolean {
   const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
@@ -861,10 +862,16 @@ function onRetryQuote(): void {
   void runQuoteAction(quoteRetryBtnRef.value);
 }
 
-function onClearLookup(): void {
+function onClearLookup(event?: MouseEvent): void {
+  const trigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  clearLookupFocus.arm(trigger);
   props.explore.clearLookup();
   void nextTick(() => {
-    lookupInputRef.value?.focus({preventScroll: true});
+    const target =
+      exploreMode.value === 'lookup'
+        ? lookupInputRef.value
+        : (cefrAllBtnRef.value ?? flashModeBtnRef.value);
+    clearLookupFocus.restore(target);
   });
 }
 
