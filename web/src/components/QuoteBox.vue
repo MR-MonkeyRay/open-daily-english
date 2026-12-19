@@ -10,13 +10,15 @@
       <figcaption class="quote-colophon">
         <div class="quote-meta-row">
           <span class="quote-author">— {{ quote.author }}</span>
-          <span class="quote-source" :title="fullAttribution">{{ quote.source }}</span>
-          <HelpTip
-            v-if="fullAttribution"
-            :label="t('quote.provenanceAria')"
-            :text="fullAttribution"
-            align="end"
-          />
+          <span v-if="quote.source || fullAttribution" class="quote-source-group">
+            <span class="quote-source" :title="fullAttribution">{{ quote.source }}</span>
+            <HelpTip
+              v-if="fullAttribution"
+              :label="t('quote.provenanceAria')"
+              :text="fullAttribution"
+              align="end"
+            />
+          </span>
         </div>
         <div class="quote-actions">
           <button

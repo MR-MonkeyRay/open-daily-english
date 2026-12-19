@@ -4,23 +4,25 @@
       <div class="word-header-top">
         <div class="word-headline-row">
           <h2 class="headword">{{ word.word }}</h2>
-          <span
-            v-if="word.cefr"
-            class="meta-badge"
-            :class="isInferredCefr ? 'meta-badge-cefr-inferred' : 'meta-badge-cefr'"
-            :data-cefr="word.cefr"
-            :title="cefrTitle"
-          >
-            CEFR {{ word.cefr }}<template v-if="isInferredCefr">{{ t('word.cefrInferredSuffix') }}</template>
-            <span v-if="isInferredCefr" class="sr-only">
-              {{ cefrTitle }}
+          <span v-if="word.cefr || cefrTitle" class="word-cefr-group">
+            <span
+              v-if="word.cefr"
+              class="meta-badge"
+              :class="isInferredCefr ? 'meta-badge-cefr-inferred' : 'meta-badge-cefr'"
+              :data-cefr="word.cefr"
+              :title="cefrTitle"
+            >
+              CEFR {{ word.cefr }}<template v-if="isInferredCefr">{{ t('word.cefrInferredSuffix') }}</template>
+              <span v-if="isInferredCefr" class="sr-only">
+                {{ cefrTitle }}
+              </span>
             </span>
+            <HelpTip
+              v-if="cefrTitle"
+              :label="t('word.provenanceAria')"
+              :text="cefrTitle"
+            />
           </span>
-          <HelpTip
-            v-if="cefrTitle"
-            :label="t('word.provenanceAria')"
-            :text="cefrTitle"
-          />
         </div>
 
         <div v-if="showActions" class="word-card-actions">

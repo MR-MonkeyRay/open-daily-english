@@ -143,7 +143,7 @@
       </button>
     </div>
 
-    <div class="cefr-rail" role="group" :aria-label="t('explore.cefrAria')">
+    <div class="cefr-rail explore-cefr-rail" role="group" :aria-label="t('explore.cefrAria')">
       <button
         type="button"
         class="cefr-pill"
@@ -293,7 +293,7 @@
       <span>{{ explore.exploreAlertText.value }}</span>
     </div>
 
-    <div class="editorial-spread">
+    <div class="editorial-spread" :class="{'is-primary-empty': !hasPrimaryCard}">
       <div class="spread-primary">
         <!-- Mode B: True Two-Sided 3D Physical Flashcard Deck -->
         <template v-if="exploreMode === 'flashcard' && explore.displayedRandomWord.value">
@@ -547,6 +547,16 @@ const {speakingAccent, speak: speakWord} = useSpeech();
 
 const exploreMode = ref<'lookup' | 'flashcard'>('lookup');
 const isFlashcardFlipped = ref<boolean>(false);
+
+const hasPrimaryCard = computed<boolean>(() =>
+  Boolean(
+    props.explore.displayedRandomWord.value ||
+      props.explore.prefetch.isLoading.value ||
+      props.explore.isLookingUp.value ||
+      props.explore.prefetch.errorMessage.value ||
+      props.explore.prefetch.isEmpty.value,
+  ),
+);
 
 const modeTrackRef = ref<HTMLElement | null>(null);
 const modeGliderRef = ref<HTMLElement | null>(null);

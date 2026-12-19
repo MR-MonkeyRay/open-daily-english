@@ -80,11 +80,21 @@ function syncDynamicOrigin(): void {
   let shiftX = 0;
   if (vw > 0) {
     const pad = 12;
-    if (baseRight > vw - pad) {
-      shiftX = Math.round(vw - pad - baseRight);
+    let minLeft = pad;
+    let maxRight = vw - pad;
+    const card = wrap.closest('.word-card, .bookplate-frame');
+    if (card && typeof card.getBoundingClientRect === 'function') {
+      const cRect = card.getBoundingClientRect();
+      if (cRect.width > 0) {
+        minLeft = Math.max(minLeft, cRect.left + 10);
+        maxRight = Math.min(maxRight, cRect.right - 10);
+      }
     }
-    if (baseLeft + shiftX < pad) {
-      shiftX = Math.round(pad - baseLeft);
+    if (baseRight > maxRight) {
+      shiftX = Math.round(maxRight - baseRight);
+    }
+    if (baseLeft + shiftX < minLeft) {
+      shiftX = Math.round(minLeft - baseLeft);
     }
     if (shiftX !== 0) {
       panel.style.setProperty('--help-shift-x', `${shiftX}px`);
