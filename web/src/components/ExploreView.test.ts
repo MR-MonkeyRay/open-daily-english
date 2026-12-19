@@ -1219,4 +1219,100 @@ describe('ExploreView.vue flashcards', () => {
       scope.stop();
     }
   });
+
+  it('moves focus from Next word to Reset filters (or heading) when Next ends with an empty result, unless focus moved away', async () => {
+    let phase: 'fail' | 'empty' | 'slow-empty' = 'fail';
+    let resolveSlowEmpty: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/words/random')) {
+          if (phase === 'fail') {
+            return Promise.resolve(jsonResponse({detail: 'boom'}, 500));
+          }
+          if (phase === 'slow-empty') {
+            return new Promise<Response>((resolve) => {
+              resolveSlowEmpty = resolve;
+            });
+          }
+          return Promise.resolve(jsonResponse({data: [], meta: {dataset_version: 20}}));
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return Promise.resolve(jsonResponse({data: []}));
+        }
+        return Promise.resolve(jsonResponse({detail: 'not found'}, 404));
+      }),
+    );
+
+    const heading = document.createElement('h1');
+    heading.tabIndex = -1;
+    document.body.append(heading);
+
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      global: {provide: {[PAGE_HEADING_REF_KEY as symbol]: ref<HTMLElement | null>(heading)}},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // 1. Active filter (B1) fails, then Next word returns empty -> Next disables and focus moves to Reset filters.
+      await wrapper.get('.cefr-pill[data-cefr="B1"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+      phase = 'empty';
+      const nextBtn = wrapper.get<HTMLButtonElement>('.deck-next-btn');
+      nextBtn.element.focus();
+      expect(document.activeElement).toBe(nextBtn.element);
+      await nextBtn.trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(nextBtn.element.disabled).toBe(true);
+      const resetBtn = wrapper.get<HTMLButtonElement>('.empty-state-card button');
+      expect(document.activeElement).toBe(resetBtn.element);
+
+      // 2. No active filter: initial load fails, then Next returns empty -> Next disables and focus moves to heading.
+      phase = 'fail';
+      await resetBtn.trigger('click');
+      await flushPromises();
+      await nextTick();
+      phase = 'empty';
+      nextBtn.element.focus();
+      await nextBtn.trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(nextBtn.element.disabled).toBe(true);
+      expect(wrapper.find('.empty-state-card button').exists()).toBe(false);
+      expect(document.activeElement).toBe(heading);
+
+      // 3. Reader tabs to a real neighbour (CEFR pill) while slow Next loads empty -> focus stays on the CEFR pill.
+      phase = 'fail';
+      await wrapper.get('.cefr-pill[data-cefr="C1"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+      phase = 'slow-empty';
+      nextBtn.element.focus();
+      await nextBtn.trigger('click');
+      await nextTick();
+      const allCefrPill = wrapper.get<HTMLButtonElement>('.explore-cefr-rail .cefr-pill').element;
+      allCefrPill.focus();
+      expect(document.activeElement).toBe(allCefrPill);
+
+      resolveSlowEmpty!(jsonResponse({data: [], meta: {dataset_version: 20}}));
+      resolveSlowEmpty = null;
+      await flushPromises();
+      await nextTick();
+      expect(nextBtn.element.disabled).toBe(true);
+      expect(document.activeElement).toBe(allCefrPill);
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+      heading.remove();
+    }
+  });
 });

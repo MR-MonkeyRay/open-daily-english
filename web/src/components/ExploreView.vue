@@ -673,6 +673,8 @@ const quoteFocus = usePendingFocusRestore();
 let pendingQuoteMount: PendingFocusToken | null = null;
 const wordsRetryFocus = usePendingFocusRestore();
 let pendingWordsRetryMount: PendingFocusToken | null = null;
+const nextEmptyFocus = usePendingFocusRestore();
+let pendingNextEmptyMount: PendingFocusToken | null = null;
 const clearLookupFocus = usePendingFocusRestore();
 
 function isFocusInsideFlashcard(): boolean {
@@ -1290,6 +1292,66 @@ watch(
       });
     }
   },
+);
+
+watch(
+  () => props.explore.prefetch.isEmpty.value,
+  (isEmpty) => {
+    if (!isEmpty) {
+      pendingNextEmptyMount?.cancel();
+      pendingNextEmptyMount = null;
+      nextEmptyFocus.cancel();
+      return;
+    }
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (nextDeckBtnRef.value && activeEl === nextDeckBtnRef.value) {
+      const pending = nextEmptyFocus.begin(nextDeckBtnRef.value);
+      pendingNextEmptyMount = pending;
+      void nextTick(() => {
+        if (!pending.isActive() || !props.explore.prefetch.isEmpty.value) {
+          pending.cancel();
+          if (pendingNextEmptyMount === pending) {
+            pendingNextEmptyMount = null;
+          }
+          return;
+        }
+        if (props.explore.activeFilterCount.value > 0) {
+          if (emptyResetBtnRef.value) {
+            pending.restore(emptyResetBtnRef.value);
+            if (pendingNextEmptyMount === pending) {
+              pendingNextEmptyMount = null;
+            }
+          }
+          return;
+        }
+        pending.restore(
+          pageHeadingRef?.value ?? cefrAllBtnRef.value ?? lookupModeBtnRef.value,
+        );
+        if (pendingNextEmptyMount === pending) {
+          pendingNextEmptyMount = null;
+        }
+      });
+    }
+  },
+);
+
+watch(
+  [emptyResetBtnRef, () => props.explore.prefetch.isEmpty.value],
+  ([el, isEmpty]) => {
+    if (!pendingNextEmptyMount) {
+      return;
+    }
+    if (!isEmpty) {
+      pendingNextEmptyMount.cancel();
+      pendingNextEmptyMount = null;
+      return;
+    }
+    if (el) {
+      pendingNextEmptyMount.restore(el);
+      pendingNextEmptyMount = null;
+    }
+  },
+  {flush: 'post'},
 );
 
 watch(exploreMode, (mode) => {
