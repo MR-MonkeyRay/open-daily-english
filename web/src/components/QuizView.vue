@@ -238,6 +238,7 @@ import {guardConfirmKeydown} from '../composables/quiz_confirm';
 import {selectPracticeWords} from '../composables/quiz_format';
 import {useQuizSession} from '../composables/quiz_session';
 import {
+  isWrongBookEntryActive,
   useQuizStorage,
   type QuizBackupPayload,
   type QuizImportResult,
@@ -320,7 +321,7 @@ let pendingPracticeSessionId: string | null = null;
 let practiceConfirmReturnFocus: HTMLElement | null = null;
 
 const hasActiveWrongWords = computed<boolean>(() =>
-  Object.values(storage.wrongBook.value.entries).some((entry) => entry.status === 'active'),
+  Object.values(storage.wrongBook.value.entries).some(isWrongBookEntryActive),
 );
 
 const masteredWrongWordCount = computed<number>(() => {

@@ -8,6 +8,7 @@ import type {QuizDiff, QuizExamTag, WrongBookEntry} from '../quiz_types';
 import {examTagLabel} from './exam_tags';
 import {formatInteger, formatPercent} from './format';
 import type {Locale} from './i18n';
+import {isWrongBookEntryActive} from './quiz_storage';
 
 /** Formats a canonical quiz exam word-list tag using the shared localized exam tag labels. */
 export function formatQuizTagLabel(tag: QuizExamTag): string {
@@ -132,7 +133,7 @@ export function selectPracticeWords(
     return [];
   }
   return Object.values(entries)
-    .filter((entry) => entry.status === 'active')
+    .filter(isWrongBookEntryActive)
     .sort((a, b) => {
       if (a.correctStreak !== b.correctStreak) {
         return a.correctStreak - b.correctStreak;

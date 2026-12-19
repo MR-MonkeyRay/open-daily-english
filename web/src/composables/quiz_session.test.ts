@@ -2730,4 +2730,80 @@ describe('quiz_session', () => {
       engine.dispose();
     }
   });
+
+  it('never skips paused entries under avoidMastered, re-activates paused entries on miss, and records first miss on manually added words', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storage = createQuizStorage({storage: backend, now: clock.now});
+    storage.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10, avoidMastered: true});
+
+    // Seed: 'pausedWord' (paused with 1 miss), 'manualWord' (0 misses, no dates), 'masteredWord' (mastered).
+    storage.recordWrong({
+      word: 'pausedWord',
+      id: 1,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'n', zh: '暂停词'}],
+    });
+    storage.removeFromPractice('pausedWord');
+    storage.addToPractice({
+      word: 'manualWord',
+      id: 2,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'n', zh: '手动词'}],
+    });
+    storage.recordWrong({
+      word: 'masteredWord',
+      id: 3,
+      datasetVersion: 42,
+      diff: 3,
+      senses: [{pos: 'n', zh: '已掌握词'}],
+    });
+    storage.markMastered('masteredWord');
+
+    const qPaused = makeQuestion(1, 'pausedWord', 3);
+    const qManual = makeQuestion(2, 'manualWord', 3);
+    const qMastered = makeQuestion(3, 'masteredWord', 3);
+
+    const engine = createQuizSession({
+      storage,
+      fetchPage: vi.fn<FetchQuizPageFn>(async () =>
+        makeRandomOk([qMastered, qPaused, qManual], {
+          offset: 0,
+          next_offset: null,
+          candidate_total: 3,
+          skipped: 0,
+        }),
+      ),
+      now: clock.now,
+    });
+    try {
+      await engine.startRandomRound();
+      // masteredWord skipped; pausedWord and manualWord are BOTH asked!
+      expect(engine.session.value?.questions.map((q) => q.prompt.word)).toEqual([
+        'pausedWord',
+        'manualWord',
+      ]);
+
+      // Miss pausedWord -> unpaused and wrongCount increments to 2.
+      clock.advanceMs(60_000);
+      const wrongPaused = qPaused.options.find((o) => o.id !== qPaused.answer_id)!.id;
+      engine.answer(wrongPaused);
+      expect(storage.wrongBook.value.entries['pausedWord']?.paused).toBeUndefined();
+      expect(storage.wrongBook.value.entries['pausedWord']?.wrongCount).toBe(2);
+
+      // Miss manualWord -> wrongCount becomes 1 and both miss dates are set.
+      await engine.next();
+      clock.advanceMs(60_000);
+      const missTs = clock.now().toISOString();
+      const wrongManual = qManual.options.find((o) => o.id !== qManual.answer_id)!.id;
+      engine.answer(wrongManual);
+      expect(storage.wrongBook.value.entries['manualWord']?.wrongCount).toBe(1);
+      expect(storage.wrongBook.value.entries['manualWord']?.firstWrongAt).toBe(missTs);
+      expect(storage.wrongBook.value.entries['manualWord']?.lastWrongAt).toBe(missTs);
+    } finally {
+      engine.dispose();
+    }
+  });
 });

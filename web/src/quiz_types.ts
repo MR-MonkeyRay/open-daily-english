@@ -242,8 +242,11 @@ export interface QuizSessionData {
   datasetVersion?: number;
 }
 
-/** Mastery lifecycle status for a wrong-book entry. */
+/** Mastery lifecycle status persisted on a wrong-book entry (`paused` marks non-practice). */
 export type WrongBookStatus = 'active' | 'mastered';
+
+/** Logical lifecycle state of a wrong-book entry across UI filters and practice selection. */
+export type WrongBookEntryState = 'active' | 'mastered' | 'paused';
 
 /** Single headword record stored in `ode-quiz-wrongbook`. */
 export interface WrongBookEntry {
@@ -254,13 +257,18 @@ export interface WrongBookEntry {
   diff: QuizWordDiff;
   cefr?: QuizCefrLevel;
   ipa?: IpaTranscription;
-  /** Up to the first 3 senses captured when the word was missed. */
+  /** Up to the first 3 senses captured when the word was missed or queued. */
   senses: WordSense[];
+  /** Number of quiz misses (`0` when added manually and not yet missed). */
   wrongCount: number;
   correctStreak: number;
   status: WrongBookStatus;
-  firstWrongAt: string;
-  lastWrongAt: string;
+  /** True when taken out of practice while preserving real quiz history (omitted otherwise). */
+  paused?: true;
+  /** ISO timestamp of the first real quiz miss (omitted when `wrongCount === 0`). */
+  firstWrongAt?: string;
+  /** ISO timestamp of the latest real quiz miss (omitted when `wrongCount === 0`). */
+  lastWrongAt?: string;
   lastSeenAt: string;
   updatedAt: string;
 }

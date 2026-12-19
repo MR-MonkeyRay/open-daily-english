@@ -1553,5 +1553,119 @@ describe('F7 Quiz panels', () => {
         wrongBookWrapper.unmount();
       }
     });
+
+    it('renders manually added 0-miss entries, paused entries under All only, safe sorting, and updated empty-book copy in both locales', async () => {
+      const manualEntry: WrongBookEntry = {
+        word: 'serendipity',
+        id: 201,
+        datasetVersion: 42,
+        diff: 4,
+        cefr: 'C1',
+        senses: [{pos: 'n', zh: '机缘巧合'}],
+        wrongCount: 0,
+        correctStreak: 0,
+        status: 'active',
+        lastSeenAt: '2026-12-15T10:00:00.000Z',
+        updatedAt: '2026-12-15T10:00:00.000Z',
+      };
+      const missedEntry = makeWrongEntry({
+        word: 'harbor',
+        wrongCount: 3,
+        correctStreak: 0,
+        lastWrongAt: '2026-12-14T10:00:00.000Z',
+        updatedAt: '2026-12-14T10:00:00.000Z',
+      });
+      const pausedEntry = makeWrongEntry({
+        word: 'meadow',
+        wrongCount: 2,
+        correctStreak: 1,
+        status: 'active',
+        paused: true,
+        lastWrongAt: '2026-12-13T10:00:00.000Z',
+        updatedAt: '2026-12-13T10:00:00.000Z',
+      });
+
+      const wrapper = mount(QuizWrongBook, {
+        attachTo: document.body,
+        props: {
+          wrongBook: {
+            entries: {
+              serendipity: manualEntry,
+              harbor: missedEntry,
+              meadow: pausedEntry,
+            },
+          },
+          roundSize: 10,
+          onClearMastered: vi.fn(() => 'ok' as const),
+        },
+      });
+      try {
+        // Filter counts: Active=2 (serendipity + harbor), Mastered=0, All=3 (includes paused meadow).
+        expect(wrapper.find('.quiz-filter-btn[data-filter="active"]').text()).toContain('2');
+        expect(wrapper.find('.quiz-filter-btn[data-filter="mastered"]').text()).toContain('0');
+        expect(wrapper.find('.quiz-filter-btn[data-filter="all"]').text()).toContain('3');
+        expect(
+          (wrapper.find('.quiz-wrongbook-clear-mastered-btn').element as HTMLButtonElement).disabled,
+        ).toBe(true);
+
+        // Default "recent" sort: manual entry (Dec 15) first, missed entry (Dec 14) second, paused hidden.
+        expect(wrapper.findAll('.quiz-wrongbook-word').map((el) => el.text())).toEqual([
+          'serendipity',
+          'harbor',
+        ]);
+
+        // Manual entry displays "手动加入" / "Added manually" with NO "Missed 0×" or "Last missed" date.
+        const manualCard = wrapper.find('[data-entry-word="serendipity"]');
+        expect(manualCard.find('.quiz-wrongbook-manual-added').text()).toBe('手动加入');
+        expect(manualCard.find('.quiz-wrongbook-wrong-count').exists()).toBe(false);
+        expect(manualCard.find('.quiz-wrongbook-last-missed').exists()).toBe(false);
+
+        // "Most missed" sort puts words without a miss strictly last.
+        await wrapper.find('#quiz-wrongbook-sort-select').setValue('frequent');
+        expect(wrapper.findAll('.quiz-wrongbook-word').map((el) => el.text())).toEqual([
+          'harbor',
+          'serendipity',
+        ]);
+
+        // Paused entry is visible under "All" with paused badge and Put-back button.
+        await wrapper.find('.quiz-filter-btn[data-filter="all"]').trigger('click');
+        const pausedCard = wrapper.find('[data-entry-word="meadow"]');
+        expect(pausedCard.exists()).toBe(true);
+        expect(pausedCard.find('.quiz-status-badge').classes()).toContain('is-paused');
+        expect(pausedCard.find('.quiz-status-badge').text()).toBe('已移出待练');
+        expect(pausedCard.find('.quiz-wrongbook-requeue-btn').text()).toBe('重新加入待练');
+
+        // English labels check.
+        setLocale('en');
+        await nextTick();
+        expect(manualCard.find('.quiz-wrongbook-manual-added').text()).toBe('Added manually');
+        expect(pausedCard.find('.quiz-status-badge').text()).toBe('Not in practice');
+        expect(pausedCard.find('.quiz-wrongbook-requeue-btn').text()).toBe('Put back in practice');
+
+        // Clicking Put back in practice emits restore-active.
+        await pausedCard.find('.quiz-wrongbook-requeue-btn').trigger('click');
+        expect(wrapper.emitted('restore-active')).toEqual([['meadow']]);
+
+        // When only paused entries exist, Active filter shows paused-aware empty body (not "all mastered") and disables Practice.
+        await wrapper.setProps({wrongBook: {entries: {meadow: pausedEntry}}});
+        await wrapper.find('.quiz-filter-btn[data-filter="active"]').trigger('click');
+        expect(
+          (wrapper.find('.quiz-wrongbook-practice-btn').element as HTMLButtonElement).disabled,
+        ).toBe(true);
+        expect(wrapper.find('.quiz-wrongbook-empty-filter').text()).toContain('removed from practice');
+        setLocale('zh-CN');
+        await nextTick();
+        expect(wrapper.find('.quiz-wrongbook-empty-filter').text()).toContain('已移出待练');
+
+        // Empty word book body mentions manually added Practice words in both locales.
+        await wrapper.setProps({wrongBook: {entries: {}}});
+        expect(wrapper.find('.quiz-wrongbook-empty').text()).toContain('手动加入');
+        setLocale('en');
+        await nextTick();
+        expect(wrapper.find('.quiz-wrongbook-empty').text()).toContain('Practice');
+      } finally {
+        wrapper.unmount();
+      }
+    });
   });
 });

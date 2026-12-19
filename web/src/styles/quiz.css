@@ -1064,6 +1064,12 @@
   color: var(--success-text);
 }
 
+.quiz-status-badge.is-paused {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-secondary);
+}
+
 .quiz-wrongbook-senses {
   border-top: 0;
   gap: 6px;
