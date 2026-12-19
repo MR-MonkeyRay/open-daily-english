@@ -619,9 +619,7 @@ function onStartPracticeWords(words: string[]): void {
 
 function confirmStartPractice(): void {
   const confirmedSession = pendingPracticeSession;
-  pendingPracticeWords.value = null;
-  pendingPracticeSession = null;
-  practiceConfirmReturnFocus = null;
+  const returnFocus = practiceConfirmReturnFocus;
   if (storage.storageMode.value === 'persistent') {
     storage.reload();
   }
@@ -631,16 +629,41 @@ function confirmStartPractice(): void {
     storage.prefs.value.roundSize,
   );
   if (words.length === 0) {
+    pendingPracticeWords.value = null;
+    pendingPracticeSession = null;
+    practiceConfirmReturnFocus = null;
     return;
   }
+  let discardAllowed = true;
+  if (engine.session.value !== null) {
+    if (speech.speaking.value) {
+      speech.cancel();
+    }
+    discardAllowed = engine.abandon();
+  } else if (confirmedSession !== null) {
+    const discarded = engine.discardResumable(confirmedSession);
+    if (!discarded && unfinishedRoundInfo.value !== null) {
+      discardAllowed = false;
+    }
+  } else if (unfinishedRoundInfo.value !== null) {
+    discardAllowed = false;
+  }
+  if (!discardAllowed) {
+    // Another tab advanced or replaced the round; keep the confirmation open for the newer one.
+    pendingPracticeSession = engine.session.value ?? engine.resumableSession.value ?? null;
+    pendingPracticeWords.value = [...words];
+    practiceConfirmReturnFocus = returnFocus;
+    void nextTick(() => {
+      practiceConfirmBtnRef.value?.focus();
+    });
+    return;
+  }
+  pendingPracticeWords.value = null;
+  pendingPracticeSession = null;
+  practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (speech.speaking.value) {
     speech.cancel();
-  }
-  if (engine.session.value !== null) {
-    engine.abandon();
-  } else if (confirmedSession !== null) {
-    engine.discardResumable(confirmedSession);
   }
   if (props.tab !== 'start') {
     emit('tab-change', 'start');
