@@ -193,6 +193,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		RateLimitEnabled:     cfg.Security.RateLimit.Enabled,
 		RateLimitRPS:         cfg.Security.RateLimit.RequestsPerSecond,
 		RateLimitBurst:       cfg.Security.RateLimit.Burst,
+		SEOBaseURL:           cfg.SEO.BaseURL,
+		SEOShellURL:          cfg.SEO.ShellURL,
 	})
 	go api.RunStatsRefresher(workerCtx)
 

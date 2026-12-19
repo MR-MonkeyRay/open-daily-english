@@ -101,6 +101,9 @@ type Options struct {
 	RateLimitBurst       int
 	UsageStats           *usagestats.Collector
 	StatsRefreshInterval time.Duration
+	SEOBaseURL           string
+	SEOShellURL          string
+	SEOShellFetcher      func(context.Context) ([]byte, error)
 }
 
 // API serves the auth-free public REST endpoints for Open Daily English.
@@ -118,6 +121,7 @@ type API struct {
 	metrics        apiMetrics
 	usageStats     *usagestats.Collector
 	stats          statsState
+	seo            seoState
 }
 
 // New constructs an API handler wired to db, mgr, clk, and opts.
@@ -154,6 +158,7 @@ func New(
 		limiter:        lim,
 		usageStats:     opts.UsageStats,
 		stats:          statsState{interval: opts.StatsRefreshInterval},
+		seo:            newSEOState(opts.SEOBaseURL, opts.SEOShellURL, opts.SEOShellFetcher),
 		metrics: apiMetrics{
 			requests:  make(map[requestSeries]uint64),
 			durations: make(map[string]*durationHistogram),
@@ -184,6 +189,11 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/dictionary", a.requireDataset(a.handleWordSearch))
 	mux.HandleFunc("GET /api/v1/dictionary/{word}", a.requireDataset(a.handleWordLookup))
 	mux.HandleFunc("GET /api/v1/words/{word}", a.requireDataset(a.handleWordLookup))
+
+	mux.HandleFunc("GET /word/{word}", a.requireDataset(a.handleWordPage))
+	mux.HandleFunc("GET /robots.txt", a.handleRobots)
+	mux.HandleFunc("GET /sitemap.xml", a.requireDataset(a.handleSitemapIndex))
+	mux.HandleFunc("GET /sitemaps/{file}", a.requireDataset(a.handleSitemapFile))
 
 	return a.observeRequest(mux)
 }

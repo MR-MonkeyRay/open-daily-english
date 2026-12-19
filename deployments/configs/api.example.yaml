@@ -100,3 +100,9 @@ security:
     requests_per_second: 25
     # 每个令牌桶允许的瞬时突发请求上限（>= 1，enabled 为 true 时生效）
     burst: 50
+
+seo:
+  # 站点公开访问根地址（用于单词页 canonical、og:url 与 /sitemap.xml；留空时仅输出相对路径 canonical，站点地图返回 404）
+  # base_url: "https://ode.example.com"
+  # 前置网关 index.html 地址，供单词页获取页面外壳；留空则关闭单词页服务端注入（网关将回退至 SPA）
+  shell_url: "http://127.0.0.1:10620/index.html"

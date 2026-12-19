@@ -1,0 +1,656 @@
+package handler
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
+	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
+)
+
+const (
+	seoShellCacheTTL     = 30 * time.Second
+	seoShellErrorBackoff = 5 * time.Second
+	seoShellMaxBytes     = 1 << 20 // 1 MiB
+	seoWordMaxBytes      = 100
+	seoDescMaxRunes      = 160
+	seoMaxSenses         = 8
+	seoMaxExamples       = 3
+	sitemapChunkSize     = 50000
+	xmlNamespace         = "http://www.sitemaps.org/schemas/sitemap/0.9"
+)
+
+var (
+	odeHeadStartMarker = []byte("<!--ode:head-->")
+	odeHeadEndMarker   = []byte("<!--/ode:head-->")
+	odeBodyMarker      = []byte("<!--ode:body-->")
+
+	seoStaticPages = []string{"/", "/explore", "/quiz", "/stats", "/docs"}
+
+	seoHeadTmpl = template.Must(template.New("seo-head").Parse(
+		`<title>{{.Title}}</title>
+    <meta name="description" content="{{.Description}}">
+    <link rel="canonical" href="{{.Canonical}}">
+    <meta property="og:title" content="{{.Title}}">
+    <meta property="og:description" content="{{.Description}}">
+    <meta property="og:type" content="website">
+{{- if .OGURL}}
+    <meta property="og:url" content="{{.OGURL}}">
+{{- end}}
+{{- if .NoIndex}}
+    <meta name="robots" content="noindex">
+{{- end}}
+{{- if .JSONLD}}
+    <script type="application/ld+json">{{.JSONLD}}</script>
+{{- end}}`))
+
+	seoWordBodyTmpl = template.Must(template.New("seo-word-body").Parse(
+		`<article class="ode-ssr ode-ssr-word" lang="en">
+  <header class="ode-ssr-head">
+    <h1>{{.Word}}</h1>
+{{- if or .IPAUK .IPAUS .CEFR}}
+    <p class="ode-ssr-meta">
+{{- if .IPAUK}} <span class="ode-ssr-ipa">UK {{.IPAUK}}</span>{{end}}
+{{- if .IPAUS}} <span class="ode-ssr-ipa">US {{.IPAUS}}</span>{{end}}
+{{- if .CEFR}} <span class="ode-ssr-badge">{{.CEFR}}</span>{{end}}
+    </p>
+{{- end}}
+  </header>
+{{- if .Senses}}
+  <ol class="ode-ssr-senses">
+{{- range .Senses}}
+    <li>{{if .POS}}<span class="ode-ssr-pos">{{.POS}}</span> {{end}}{{if .ZH}}<span class="ode-ssr-zh" lang="zh-CN">{{.ZH}}</span>{{end}}{{if and .ZH .EN}} {{end}}{{if .EN}}<span class="ode-ssr-en">{{.EN}}</span>{{end}}</li>
+{{- end}}
+  </ol>
+{{- end}}
+{{- if .Examples}}
+  <section class="ode-ssr-examples">
+    <h2 lang="zh-CN">例句</h2>
+    <ul>
+{{- range .Examples}}
+      <li>
+        <p>{{.EN}}</p>
+{{- if .ZH}}
+        <p lang="zh-CN">{{.ZH}}</p>
+{{- end}}
+      </li>
+{{- end}}
+    </ul>
+  </section>
+{{- end}}
+  <nav class="ode-ssr-nav" lang="zh-CN">
+    <a href="/">每日一词</a>
+    <a href="/explore">探索词库</a>
+  </nav>
+</article>`))
+
+	seoNotFoundBodyTmpl = template.Must(template.New("seo-notfound-body").Parse(
+		`<article class="ode-ssr ode-ssr-word ode-ssr-notfound" lang="zh-CN">
+  <h1>{{.Word}}</h1>
+  <p>词库中没有收录这个词。</p>
+  <nav class="ode-ssr-nav">
+    <a href="/explore">探索词库</a>
+    <a href="/">每日一词</a>
+  </nav>
+</article>`))
+)
+
+type seoState struct {
+	baseURL      string
+	shellURL     string
+	shellFetcher func(context.Context) ([]byte, error)
+	client       *http.Client
+
+	refreshMu sync.Mutex
+	mu        sync.Mutex
+	shellBody []byte
+	shellETag string
+	expiresAt time.Time
+}
+
+func newSEOState(baseURL, shellURL string, fetcher func(context.Context) ([]byte, error)) seoState {
+	return seoState{
+		baseURL:      strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		shellURL:     strings.TrimSpace(shellURL),
+		shellFetcher: fetcher,
+		client:       &http.Client{Timeout: 2 * time.Second},
+	}
+}
+
+func (s *seoState) fetchShell(ctx context.Context, nowFn func() time.Time) ([]byte, error) {
+	if s.shellFetcher != nil {
+		data, err := s.shellFetcher(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) == 0 || len(data) > seoShellMaxBytes {
+			return nil, fmt.Errorf("shell size %d out of bounds", len(data))
+		}
+		return data, nil
+	}
+	if s.shellURL == "" {
+		return nil, errors.New("seo shell URL is disabled")
+	}
+
+	if body := s.freshCachedShell(nowFn()); body != nil {
+		return body, nil
+	}
+
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+
+	if body := s.freshCachedShell(nowFn()); body != nil {
+		return body, nil
+	}
+
+	s.mu.Lock()
+	cachedBody := s.shellBody
+	cachedETag := s.shellETag
+	s.mu.Unlock()
+
+	fallbackOrErr := func(err error) ([]byte, error) {
+		if len(cachedBody) > 0 {
+			s.mu.Lock()
+			s.expiresAt = nowFn().Add(seoShellErrorBackoff)
+			s.mu.Unlock()
+			return cachedBody, nil
+		}
+		return nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.shellURL, nil)
+	if err != nil {
+		return fallbackOrErr(err)
+	}
+	if cachedETag != "" && len(cachedBody) > 0 {
+		req.Header.Set("If-None-Match", cachedETag)
+	}
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		if len(cachedBody) > 0 {
+			slog.WarnContext(ctx, "SEO shell fetch failed; reusing cached shell", "error", err)
+		}
+		return fallbackOrErr(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode == http.StatusNotModified && len(cachedBody) > 0 {
+		s.mu.Lock()
+		s.expiresAt = nowFn().Add(seoShellCacheTTL)
+		s.mu.Unlock()
+		return cachedBody, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		if len(cachedBody) > 0 {
+			slog.WarnContext(ctx, "SEO shell returned non-200; reusing cached shell", "status", resp.StatusCode)
+		}
+		return fallbackOrErr(fmt.Errorf("seo shell returned HTTP %d", resp.StatusCode))
+	}
+
+	data, err := io.ReadAll(io.LimitReader(resp.Body, seoShellMaxBytes+1))
+	if err != nil || len(data) == 0 || len(data) > seoShellMaxBytes {
+		if len(cachedBody) > 0 {
+			slog.WarnContext(ctx, "SEO shell body invalid; reusing cached shell", "bytes", len(data), "error", err)
+		}
+		if err != nil {
+			return fallbackOrErr(err)
+		}
+		return fallbackOrErr(fmt.Errorf("seo shell body size %d out of bounds", len(data)))
+	}
+
+	s.mu.Lock()
+	s.shellBody = data
+	s.shellETag = resp.Header.Get("ETag")
+	s.expiresAt = nowFn().Add(seoShellCacheTTL)
+	s.mu.Unlock()
+	return data, nil
+}
+
+func (s *seoState) freshCachedShell(now time.Time) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.shellBody) > 0 && now.Before(s.expiresAt) {
+		return s.shellBody
+	}
+	return nil
+}
+
+func injectShell(shell, head, body []byte) ([]byte, bool) {
+	hs := bytes.Index(shell, odeHeadStartMarker)
+	if hs < 0 {
+		return shell, false
+	}
+	heRel := bytes.Index(shell[hs+len(odeHeadStartMarker):], odeHeadEndMarker)
+	if heRel < 0 {
+		return shell, false
+	}
+	heEnd := hs + len(odeHeadStartMarker) + heRel + len(odeHeadEndMarker)
+
+	bm := bytes.Index(shell, odeBodyMarker)
+	if bm < 0 || (bm >= hs && bm < heEnd) {
+		return shell, false
+	}
+
+	var out bytes.Buffer
+	out.Grow(len(shell) + len(head) + len(body))
+	if bm > hs {
+		out.Write(shell[:hs])
+		out.Write(head)
+		out.Write(shell[heEnd:bm])
+		out.Write(body)
+		out.Write(shell[bm+len(odeBodyMarker):])
+	} else {
+		out.Write(shell[:bm])
+		out.Write(body)
+		out.Write(shell[bm+len(odeBodyMarker):hs])
+		out.Write(head)
+		out.Write(shell[heEnd:])
+	}
+	return out.Bytes(), true
+}
+
+type seoHeadData struct {
+	Title       string
+	Description string
+	Canonical   string
+	OGURL       string
+	NoIndex     bool
+	JSONLD      template.JS
+}
+
+type seoWordBodyData struct {
+	Word     string
+	IPAUK    string
+	IPAUS    string
+	CEFR     string
+	Senses   []lexicon.Sense
+	Examples []lexicon.Example
+}
+
+type definedTermSetLD struct {
+	Type string `json:"@type"`
+	Name string `json:"name"`
+}
+
+type definedTermLD struct {
+	Context          string           `json:"@context"`
+	Type             string           `json:"@type"`
+	Name             string           `json:"name"`
+	Description      string           `json:"description"`
+	InDefinedTermSet definedTermSetLD `json:"inDefinedTermSet"`
+	URL              string           `json:"url"`
+}
+
+func (a *API) handleWordPage(w http.ResponseWriter, r *http.Request, _ *sampler.Snapshot) {
+	rawVal := r.PathValue("word")
+	if !utf8.ValidString(rawVal) || len(rawVal) > seoWordMaxBytes {
+		a.serveWordNotFoundPage(w, r, "")
+		return
+	}
+	trimmed := strings.TrimSpace(rawVal)
+	if trimmed == "" {
+		a.serveWordNotFoundPage(w, r, "")
+		return
+	}
+
+	item, err := a.db.FetchWordByHeadword(r.Context(), trimmed, true)
+	if err != nil {
+		slog.WarnContext(r.Context(), "Word page lookup failed", "request_id", requestID(r.Context()), "error", err)
+		writeSEOUnavailable(w, r)
+		return
+	}
+	if item == nil {
+		a.serveWordNotFoundPage(w, r, trimmed)
+		return
+	}
+	if item.Word != rawVal {
+		w.Header().Set("Cache-Control", "public, max-age=600")
+		http.Redirect(w, r, "/word/"+url.PathEscape(item.Word), http.StatusMovedPermanently)
+		return
+	}
+
+	shell, err := a.seo.fetchShell(r.Context(), a.clk.Now)
+	if err != nil {
+		slog.WarnContext(r.Context(), "Word page shell unavailable", "request_id", requestID(r.Context()), "error", err)
+		writeSEOUnavailable(w, r)
+		return
+	}
+
+	canonicalPath := "/word/" + url.PathEscape(item.Word)
+	canonical := canonicalPath
+	ogURL := ""
+	if a.seo.baseURL != "" {
+		canonical = a.seo.baseURL + canonicalPath
+		ogURL = canonical
+	}
+
+	title := fmt.Sprintf("%s — 释义、音标与例句 | Open Daily English", item.Word)
+	desc := buildWordDescription(*item)
+	ldBytes, err := json.Marshal(definedTermLD{
+		Context:     "https://schema.org",
+		Type:        "DefinedTerm",
+		Name:        item.Word,
+		Description: desc,
+		InDefinedTermSet: definedTermSetLD{
+			Type: "DefinedTermSet",
+			Name: "Open Daily English",
+		},
+		URL: canonical,
+	})
+	if err != nil {
+		slog.WarnContext(r.Context(), "Word page JSON-LD marshal failed", "request_id", requestID(r.Context()), "error", err)
+		writeSEOUnavailable(w, r)
+		return
+	}
+
+	var headBuf bytes.Buffer
+	if err := seoHeadTmpl.Execute(&headBuf, seoHeadData{
+		Title:       title,
+		Description: desc,
+		Canonical:   canonical,
+		OGURL:       ogURL,
+		JSONLD:      template.JS(ldBytes), //nolint:gosec // JSON-LD marshaled by encoding/json (escapes <, >, &).
+	}); err != nil {
+		slog.WarnContext(r.Context(), "Word page head template failed", "request_id", requestID(r.Context()), "error", err)
+		writeSEOUnavailable(w, r)
+		return
+	}
+
+	bodyData := seoWordBodyData{
+		Word:     item.Word,
+		CEFR:     item.CEFR,
+		Senses:   item.Senses[:min(len(item.Senses), seoMaxSenses)],
+		Examples: item.Examples[:min(len(item.Examples), seoMaxExamples)],
+	}
+	if item.IPA != nil {
+		bodyData.IPAUK = strings.TrimSpace(item.IPA.UK)
+		bodyData.IPAUS = strings.TrimSpace(item.IPA.US)
+	}
+
+	var bodyBuf bytes.Buffer
+	if err := seoWordBodyTmpl.Execute(&bodyBuf, bodyData); err != nil {
+		slog.WarnContext(r.Context(), "Word page body template failed", "request_id", requestID(r.Context()), "error", err)
+		writeSEOUnavailable(w, r)
+		return
+	}
+
+	page, ok := injectShell(shell, headBuf.Bytes(), bodyBuf.Bytes())
+	if !ok {
+		slog.WarnContext(r.Context(), "SEO shell markers missing; serving unmodified shell", "request_id", requestID(r.Context()))
+	}
+	writeWordHTMLResponse(w, r, http.StatusOK, page)
+}
+
+func (a *API) serveWordNotFoundPage(w http.ResponseWriter, r *http.Request, word string) {
+	shell, err := a.seo.fetchShell(r.Context(), a.clk.Now)
+	if err != nil {
+		slog.WarnContext(r.Context(), "Word 404 shell unavailable", "request_id", requestID(r.Context()), "error", err)
+		writeSEOUnavailable(w, r)
+		return
+	}
+
+	display := truncateRunes(word, 64)
+	title := "未找到词条 | Open Daily English"
+	desc := "Open Daily English 词库中未收录该词。"
+	canonicalPath := "/explore"
+	if display != "" {
+		title = fmt.Sprintf("%s — 未找到词条 | Open Daily English", display)
+		desc = truncateRunes(fmt.Sprintf("Open Daily English 词库中未收录“%s”。", display), seoDescMaxRunes)
+		canonicalPath = "/word/" + url.PathEscape(display)
+	}
+	canonical := canonicalPath
+	ogURL := ""
+	if a.seo.baseURL != "" {
+		canonical = a.seo.baseURL + canonicalPath
+		ogURL = canonical
+	}
+
+	var headBuf bytes.Buffer
+	if err := seoHeadTmpl.Execute(&headBuf, seoHeadData{
+		Title:       title,
+		Description: desc,
+		Canonical:   canonical,
+		OGURL:       ogURL,
+		NoIndex:     true,
+	}); err != nil {
+		writeSEOUnavailable(w, r)
+		return
+	}
+
+	bodyWord := display
+	if bodyWord == "" {
+		bodyWord = "未找到词条"
+	}
+	var bodyBuf bytes.Buffer
+	if err := seoNotFoundBodyTmpl.Execute(&bodyBuf, struct{ Word string }{Word: bodyWord}); err != nil {
+		writeSEOUnavailable(w, r)
+		return
+	}
+
+	page, ok := injectShell(shell, headBuf.Bytes(), bodyBuf.Bytes())
+	if !ok {
+		slog.WarnContext(r.Context(), "SEO shell markers missing; serving unmodified shell", "request_id", requestID(r.Context()))
+	}
+	writeWordHTMLResponse(w, r, http.StatusNotFound, page)
+}
+
+func writeWordHTMLResponse(w http.ResponseWriter, r *http.Request, status int, page []byte) {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%d\x00", status)
+	h.Write(page)
+	tag := fmt.Sprintf(`"%x"`, h.Sum(nil))
+	w.Header().Set("Cache-Control", "public, max-age=0, s-maxage=600")
+	w.Header().Set("ETag", tag)
+	w.Header().Add("Vary", "Accept-Encoding")
+	if status == http.StatusOK && matchesETag(r.Header.Values("If-None-Match"), tag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if r.Method == http.MethodHead {
+		w.Header().Set("Content-Length", strconv.Itoa(len(page)))
+		w.WriteHeader(status)
+		return
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(page)
+}
+
+func writeSEOUnavailable(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, "word page temporarily unavailable\n")
+	}
+}
+
+func buildWordDescription(w lexicon.Word) string {
+	var b strings.Builder
+	b.WriteString(w.Word)
+	if w.IPA != nil {
+		ipa := strings.TrimSpace(w.IPA.US)
+		if ipa == "" {
+			ipa = strings.TrimSpace(w.IPA.UK)
+		}
+		if ipa != "" {
+			b.WriteByte(' ')
+			b.WriteString(ipa)
+		}
+	}
+
+	var glosses []string
+	var firstEN string
+	for _, s := range w.Senses {
+		if firstEN == "" && strings.TrimSpace(s.EN) != "" {
+			firstEN = strings.TrimSpace(s.EN)
+		}
+		if len(glosses) >= 3 {
+			continue
+		}
+		zh := strings.TrimSpace(s.ZH)
+		en := strings.TrimSpace(s.EN)
+		text := zh
+		if text == "" {
+			text = en
+		}
+		if text == "" {
+			continue
+		}
+		if pos := strings.TrimSpace(s.POS); pos != "" {
+			glosses = append(glosses, pos+" "+text)
+		} else {
+			glosses = append(glosses, text)
+		}
+	}
+
+	if len(glosses) > 0 {
+		b.WriteString("：")
+		b.WriteString(strings.Join(glosses, "；"))
+	}
+	if firstEN != "" && !strings.Contains(b.String(), firstEN) && utf8.RuneCountInString(b.String()) < seoDescMaxRunes-10 {
+		b.WriteString(" — ")
+		b.WriteString(firstEN)
+	}
+	return truncateRunes(b.String(), seoDescMaxRunes)
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	if maxRunes == 1 {
+		return "…"
+	}
+	return string(runes[:maxRunes-1]) + "…"
+}
+
+func (a *API) handleRobots(w http.ResponseWriter, r *http.Request) {
+	var b strings.Builder
+	b.WriteString("User-agent: *\nAllow: /\n")
+	if a.seo.baseURL != "" {
+		b.WriteString("Sitemap: ")
+		b.WriteString(a.seo.baseURL)
+		b.WriteString("/sitemap.xml\n")
+	}
+	body := []byte(b.String())
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	if r.Method == http.MethodHead {
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		return
+	}
+	_, _ = w.Write(body)
+}
+
+func (a *API) handleSitemapIndex(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
+	if a.seo.baseURL == "" {
+		w.Header().Set("Cache-Control", "no-store")
+		http.NotFound(w, r)
+		return
+	}
+
+	words := snap.CoreHeadwords()
+	chunks := (len(words) + sitemapChunkSize - 1) / sitemapChunkSize
+
+	var buf bytes.Buffer
+	buf.WriteString(xml.Header)
+	buf.WriteString(`<sitemapindex xmlns="` + xmlNamespace + `">` + "\n")
+	writeSitemapEntry(&buf, "sitemap", a.seo.baseURL+"/sitemaps/pages.xml")
+	for i := 1; i <= chunks; i++ {
+		writeSitemapEntry(&buf, "sitemap", fmt.Sprintf("%s/sitemaps/words-%d.xml", a.seo.baseURL, i))
+	}
+	buf.WriteString("</sitemapindex>\n")
+
+	writeXMLResponse(w, r, buf.Bytes())
+}
+
+func (a *API) handleSitemapFile(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
+	if a.seo.baseURL == "" {
+		w.Header().Set("Cache-Control", "no-store")
+		http.NotFound(w, r)
+		return
+	}
+
+	file := r.PathValue("file")
+	var urls []string
+	switch {
+	case file == "pages.xml":
+		urls = make([]string, 0, len(seoStaticPages))
+		for _, p := range seoStaticPages {
+			urls = append(urls, a.seo.baseURL+p)
+		}
+	case strings.HasPrefix(file, "words-") && strings.HasSuffix(file, ".xml"):
+		numStr := strings.TrimSuffix(strings.TrimPrefix(file, "words-"), ".xml")
+		n, err := strconv.Atoi(numStr)
+		if err != nil || n < 1 || strconv.Itoa(n) != numStr {
+			w.Header().Set("Cache-Control", "no-store")
+			http.NotFound(w, r)
+			return
+		}
+		words := snap.CoreHeadwords()
+		chunks := (len(words) + sitemapChunkSize - 1) / sitemapChunkSize
+		if n > chunks {
+			w.Header().Set("Cache-Control", "no-store")
+			http.NotFound(w, r)
+			return
+		}
+		start := (n - 1) * sitemapChunkSize
+		end := min(start+sitemapChunkSize, len(words))
+		urls = make([]string, 0, end-start)
+		for _, hw := range words[start:end] {
+			urls = append(urls, a.seo.baseURL+"/word/"+url.PathEscape(hw))
+		}
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		http.NotFound(w, r)
+		return
+	}
+
+	var buf bytes.Buffer
+	buf.WriteString(xml.Header)
+	buf.WriteString(`<urlset xmlns="` + xmlNamespace + `">` + "\n")
+	for _, u := range urls {
+		writeSitemapEntry(&buf, "url", u)
+	}
+	buf.WriteString("</urlset>\n")
+
+	writeXMLResponse(w, r, buf.Bytes())
+}
+
+func writeSitemapEntry(buf *bytes.Buffer, tag, loc string) {
+	buf.WriteString("  <")
+	buf.WriteString(tag)
+	buf.WriteString("><loc>")
+	_ = xml.EscapeText(buf, []byte(loc))
+	buf.WriteString("</loc></")
+	buf.WriteString(tag)
+	buf.WriteString(">\n")
+}
+
+func writeXMLResponse(w http.ResponseWriter, r *http.Request, body []byte) {
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	if r.Method == http.MethodHead {
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		return
+	}
+	_, _ = w.Write(body)
+}

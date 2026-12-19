@@ -60,6 +60,9 @@ func TestLoadDeploymentExampleConfigAndConnection(t *testing.T) {
 	if db.DBName != "open_daily_english" || db.TLS != nil {
 		t.Error("the example must select open_daily_english with TLS disabled by default")
 	}
+	if cfg.SEO.BaseURL != "" || cfg.SEO.ShellURL != config.DefaultSEOShellURL {
+		t.Errorf("cfg.SEO = %+v, want empty base_url and default shell_url %q", cfg.SEO, config.DefaultSEOShellURL)
+	}
 }
 
 func TestLoadPathErrors(t *testing.T) {
@@ -490,5 +493,116 @@ func TestServerDefaultsAndShutdownTimeout(t *testing.T) {
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "server.shutdown_timeout") {
 			t.Errorf("shutdown timeout %v: validation error = %v", timeout, err)
 		}
+	}
+}
+
+func TestSEOConfigValidation(t *testing.T) {
+	if got := config.Default().SEO.ShellURL; got != config.DefaultSEOShellURL {
+		t.Errorf("default seo.shell_url = %q, want %q", got, config.DefaultSEOShellURL)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		yaml      string
+		wantBase  string
+		wantShell string
+		wantErr   string
+	}{
+		{
+			name:      "defaults_when_omitted",
+			yaml:      "",
+			wantBase:  "",
+			wantShell: config.DefaultSEOShellURL,
+		},
+		{
+			name:      "base_url_trailing_slash_trimmed",
+			yaml:      "seo:\n  base_url: \"https://ode.example.com/\"\n  shell_url: \"http://127.0.0.1:10620/index.html\"\n",
+			wantBase:  "https://ode.example.com",
+			wantShell: "http://127.0.0.1:10620/index.html",
+		},
+		{
+			name:      "shell_url_explicitly_disabled",
+			yaml:      "seo:\n  shell_url: \"\"\n",
+			wantBase:  "",
+			wantShell: "",
+		},
+		{
+			name:    "base_url_rejects_path",
+			yaml:    "seo:\n  base_url: \"https://ode.example.com/sub\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_query",
+			yaml:    "seo:\n  base_url: \"https://ode.example.com?a=1\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_fragment",
+			yaml:    "seo:\n  base_url: \"https://ode.example.com#top\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_non_http_scheme",
+			yaml:    "seo:\n  base_url: \"ftp://ode.example.com\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_relative",
+			yaml:    "seo:\n  base_url: \"/relative\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_empty_query_suffix",
+			yaml:    "seo:\n  base_url: \"https://ode.example.com?\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_empty_fragment_suffix",
+			yaml:    "seo:\n  base_url: \"https://ode.example.com#\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_empty_hostname",
+			yaml:    "seo:\n  base_url: \"https://:8080\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "shell_url_rejects_relative",
+			yaml:    "seo:\n  shell_url: \"/index.html\"\n",
+			wantErr: "seo.shell_url",
+		},
+		{
+			name:    "shell_url_rejects_empty_hostname",
+			yaml:    "seo:\n  shell_url: \"http://:10620/index.html\"\n",
+			wantErr: "seo.shell_url",
+		},
+		{
+			name:    "shell_url_rejects_empty_fragment",
+			yaml:    "seo:\n  shell_url: \"http://127.0.0.1:10620/index.html#\"\n",
+			wantErr: "seo.shell_url",
+		},
+		{
+			name:    "shell_url_rejects_ftp",
+			yaml:    "seo:\n  shell_url: \"ftp://127.0.0.1/index.html\"\n",
+			wantErr: "seo.shell_url",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "api.yaml")
+			writeTestFile(t, path, []byte(tc.yaml+"\n"))
+			cfg, err := config.Load(path)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("config.Load error = %v, want substring %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("config.Load unexpected error: %v", err)
+			}
+			if cfg.SEO.BaseURL != tc.wantBase || cfg.SEO.ShellURL != tc.wantShell {
+				t.Errorf("cfg.SEO = %+v, want base=%q shell=%q", cfg.SEO, tc.wantBase, tc.wantShell)
+			}
+		})
 	}
 }
