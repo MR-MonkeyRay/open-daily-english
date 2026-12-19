@@ -254,6 +254,7 @@ import AsyncViewError from './components/AsyncViewError.vue';
 import DocsSkeleton from './components/DocsSkeleton.vue';
 import EditionCalendar from './components/EditionCalendar.vue';
 import ExploreView from './components/ExploreView.vue';
+import {closeAllHelpTips} from './components/HelpTip.vue';
 import QuizSkeleton from './components/QuizSkeleton.vue';
 import StatsSkeleton from './components/stats/StatsSkeleton.vue';
 import TodayView from './components/TodayView.vue';
@@ -739,6 +740,7 @@ function toggleCalendarModal(source: 'trigger' | 'shortcut' = 'trigger'): void {
       calendarReturnFocus =
         activeEl && activeEl !== document.body ? activeEl : calendarTriggerRef.value;
     }
+    closeAllHelpTips();
     today.ensureLoaded();
     calendarModalOpen.value = true;
     void nextTick(() => calendarModalRef.value?.reveal());

@@ -3923,5 +3923,36 @@ describe('App.vue integration', () => {
 
       wrapper.unmount();
     });
+
+    it('closes open help tips when opening the calendar so Escape closes only the dialog without jumping focus to the tip', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      await settle();
+
+      const tipBtn = wrapper.find('.help-tip-btn');
+      expect(tipBtn.exists()).toBe(true);
+      // Closed tip has no dangling aria-controls.
+      expect(tipBtn.attributes('aria-controls')).toBeUndefined();
+
+      await tipBtn.trigger('click');
+      await settle();
+      expect(wrapper.find('.help-tip-popover').exists()).toBe(true);
+
+      // Click the non-focusable popover (activeElement falls to body), then press 'c'.
+      (tipBtn.element as HTMLButtonElement).blur();
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', cancelable: true}));
+      await settle();
+
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(true);
+      expect(wrapper.find('.help-tip-popover').exists()).toBe(false);
+
+      // Escape closes the calendar and restores focus to #top-calendar-btn (not .help-tip-btn).
+      document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+      await settle();
+
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+      expect(document.activeElement).toBe(wrapper.find('#top-calendar-btn').element);
+
+      wrapper.unmount();
+    });
   });
 });

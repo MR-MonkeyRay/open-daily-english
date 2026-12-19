@@ -205,4 +205,46 @@ describe('WordCard.vue', () => {
       Object.defineProperty(window, 'innerWidth', {configurable: true, value: origInnerWidth});
     }
   });
+
+  it('exposes aria-controls and aria-describedby on HelpTip only while open and consumes Escape for one layer', async () => {
+    const wrapper = mount(WordCard, {
+      attachTo: document.body,
+      props: {word: makeWord({cefr: 'B2', cefr_source: 'curated'})},
+    });
+    const windowEscapeSpy = vi.fn();
+    window.addEventListener('keydown', windowEscapeSpy);
+    try {
+      const btn = wrapper.find('.help-tip-btn');
+      // Closed: no dangling aria-controls or aria-describedby references.
+      expect(btn.attributes('aria-expanded')).toBe('false');
+      expect(btn.attributes('aria-controls')).toBeUndefined();
+      expect(btn.attributes('aria-describedby')).toBeUndefined();
+      expect(wrapper.find('.help-tip-popover').exists()).toBe(false);
+
+      // Open: aria-controls and aria-describedby both point to the rendered tooltip element.
+      await btn.trigger('click');
+      await wrapper.vm.$nextTick();
+      const pop = wrapper.find('.help-tip-popover');
+      expect(pop.exists()).toBe(true);
+      const popId = pop.attributes('id');
+      expect(popId).toBeTruthy();
+      expect(btn.attributes('aria-expanded')).toBe('true');
+      expect(btn.attributes('aria-controls')).toBe(popId);
+      expect(btn.attributes('aria-describedby')).toBe(popId);
+
+      // Escape closes the tip, prevents default, and stops before reaching outer window layers.
+      const esc = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true});
+      btn.element.dispatchEvent(esc);
+      await wrapper.vm.$nextTick();
+      expect(esc.defaultPrevented).toBe(true);
+      expect(windowEscapeSpy).not.toHaveBeenCalled();
+      expect(wrapper.find('.help-tip-popover').exists()).toBe(false);
+      expect(btn.attributes('aria-controls')).toBeUndefined();
+      expect(btn.attributes('aria-describedby')).toBeUndefined();
+      expect(document.activeElement).toBe(btn.element);
+    } finally {
+      window.removeEventListener('keydown', windowEscapeSpy);
+      wrapper.unmount();
+    }
+  });
 });
