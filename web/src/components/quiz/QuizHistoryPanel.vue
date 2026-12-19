@@ -397,6 +397,7 @@
           <button
             type="button"
             class="btn btn-danger quiz-import-confirm-submit-btn"
+            @keydown="guardConfirmKeydown"
             @click="submitImportConfirm"
           >
             {{ t('quiz.backup.confirmImportBtn') }}
@@ -425,6 +426,7 @@
             ref="confirmActionBtnRef"
             type="button"
             class="btn btn-danger quiz-confirm-submit-btn"
+            @keydown="guardConfirmKeydown"
             @click="submitConfirm"
           >
             {{ confirmSubmitLabel }}
@@ -453,6 +455,7 @@ import {
   type QuizBackupParseErrorCode,
   type QuizBackupPreview,
 } from '../../composables/quiz_backup';
+import {guardConfirmKeydown} from '../../composables/quiz_confirm';
 import {
   formatLocalDateTime,
   formatQuizAccuracy,

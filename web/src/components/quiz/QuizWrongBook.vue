@@ -268,6 +268,7 @@
               <button
                 type="button"
                 class="btn btn-danger btn-sm quiz-wrongbook-confirm-delete-btn"
+                @keydown="guardConfirmKeydown"
                 @click="confirmDelete(entry.word)"
               >
                 {{ t('quiz.wrongBook.confirmDeleteBtn') }}
@@ -300,6 +301,7 @@ import {computed, nextTick, ref} from 'vue';
 import {buildExploreWordHref, isPlainPrimaryClick} from '../../composables/explore_link';
 import {formatInteger} from '../../composables/format';
 import {useI18n, type MessageKey} from '../../composables/i18n';
+import {guardConfirmKeydown} from '../../composables/quiz_confirm';
 import {formatLocalDateTime, selectPracticeWords} from '../../composables/quiz_format';
 import {
   MASTERED_STREAK_THRESHOLD,

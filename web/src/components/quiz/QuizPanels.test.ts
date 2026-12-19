@@ -1456,5 +1456,102 @@ describe('F7 Quiz panels', () => {
         wrapper.unmount();
       }
     });
+
+    it('blocks repeated Enter and Space keydowns on every history and wrong-book confirmation submit button while keeping focus targets', async () => {
+      const dispatchKey = (el: Element, key: string, repeat: boolean): KeyboardEvent => {
+        const event = new KeyboardEvent('keydown', {
+          key,
+          repeat,
+          bubbles: true,
+          cancelable: true,
+        });
+        el.dispatchEvent(event);
+        return event;
+      };
+
+      // 1. QuizHistoryPanel: clear history, clear all, and import backup confirmations.
+      const historyWrapper = mount(QuizHistoryPanel, {
+        attachTo: document.body,
+        props: {
+          history: makeFixtureHistory(),
+          onClearHistory: vi.fn(() => 'ok' as const),
+          onClearAllData: vi.fn(() => 'ok' as const),
+          onImportBackup: vi.fn(() => 'ok' as const),
+          now: () => new Date('2026-12-14T12:00:00.000Z'),
+        },
+      });
+      try {
+        // Clear history
+        await historyWrapper.find('.quiz-clear-history-btn').trigger('click');
+        await nextTick();
+        const clearHistSubmit = historyWrapper.find('.quiz-confirm-submit-btn').element;
+        expect(document.activeElement).toBe(clearHistSubmit);
+        expect(dispatchKey(clearHistSubmit, 'Enter', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(clearHistSubmit, ' ', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(clearHistSubmit, 'Enter', false).defaultPrevented).toBe(false);
+        await historyWrapper.find('.quiz-confirm-cancel-btn').trigger('click');
+        await nextTick();
+
+        // Clear all
+        await historyWrapper.find('.quiz-clear-all-btn').trigger('click');
+        await nextTick();
+        const clearAllSubmit = historyWrapper.find('.quiz-confirm-submit-btn').element;
+        expect(document.activeElement).toBe(clearAllSubmit);
+        expect(dispatchKey(clearAllSubmit, 'Enter', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(clearAllSubmit, ' ', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(clearAllSubmit, 'Enter', false).defaultPrevented).toBe(false);
+        await historyWrapper.find('.quiz-confirm-cancel-btn').trigger('click');
+        await nextTick();
+
+        // Import backup (keeps focus on Cancel, blocks repeated Enter/Space on Submit)
+        const fixedNow = () => new Date('2026-12-14T12:00:00.000Z');
+        const json = JSON.stringify(
+          buildQuizBackupEnvelope(
+            createQuizStorage({storage: null, now: fixedNow}).exportSnapshot(),
+            {now: fixedNow},
+          ),
+        );
+        const inputEl = historyWrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+        Object.defineProperty(inputEl, 'files', {
+          configurable: true,
+          value: [{size: json.length, text: async () => json}],
+        });
+        inputEl.dispatchEvent(new Event('change'));
+        await Promise.resolve();
+        await Promise.resolve();
+        await nextTick();
+        await nextTick();
+        expect(document.activeElement).toBe(
+          historyWrapper.find('.quiz-import-confirm-cancel-btn').element,
+        );
+        const importSubmit = historyWrapper.find('.quiz-import-confirm-submit-btn').element;
+        expect(dispatchKey(importSubmit, 'Enter', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(importSubmit, ' ', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(importSubmit, 'Enter', false).defaultPrevented).toBe(false);
+      } finally {
+        historyWrapper.unmount();
+      }
+
+      // 2. QuizWrongBook: delete word confirmation.
+      const wrongBookWrapper = mount(QuizWrongBook, {
+        attachTo: document.body,
+        props: {
+          wrongBook: {entries: {harbor: makeWrongEntry({word: 'harbor'})}},
+          roundSize: 10,
+          onClearMastered: vi.fn(() => 'ok' as const),
+        },
+      });
+      try {
+        await wrongBookWrapper.find('.quiz-wrongbook-delete-btn').trigger('click');
+        await nextTick();
+        const deleteSubmit = wrongBookWrapper.find('.quiz-wrongbook-confirm-delete-btn').element;
+        expect(document.activeElement).toBe(deleteSubmit);
+        expect(dispatchKey(deleteSubmit, 'Enter', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(deleteSubmit, ' ', true).defaultPrevented).toBe(true);
+        expect(dispatchKey(deleteSubmit, 'Enter', false).defaultPrevented).toBe(false);
+      } finally {
+        wrongBookWrapper.unmount();
+      }
+    });
   });
 });

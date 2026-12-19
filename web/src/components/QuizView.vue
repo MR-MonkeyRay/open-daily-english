@@ -50,6 +50,7 @@
           ref="practiceConfirmBtnRef"
           type="button"
           class="btn btn-danger quiz-practice-confirm-submit-btn"
+          @keydown="guardConfirmKeydown"
           @click="confirmStartPractice"
         >
           {{ t('quiz.wrongBook.confirmPracticeBtn') }}
@@ -233,6 +234,7 @@ import {
   downloadQuizBackup,
   type QuizBackupDownloadResult,
 } from '../composables/quiz_backup';
+import {guardConfirmKeydown} from '../composables/quiz_confirm';
 import {selectPracticeWords} from '../composables/quiz_format';
 import {useQuizSession} from '../composables/quiz_session';
 import {

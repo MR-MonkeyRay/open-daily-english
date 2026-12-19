@@ -2036,5 +2036,64 @@ describe('QuizView.vue', () => {
         engineB.dispose();
       }
     });
+
+    it('blocks repeated Enter and Space keydowns on the practice discard confirmation submit button', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      storage.recordWrong({
+        word: 'harbor',
+        id: 10421,
+        datasetVersion: 42,
+        diff: 3,
+        senses: [{pos: 'n', zh: '港口'}],
+      });
+      const engine = createQuizSession({
+        storage,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+      });
+      const wrapper = mount(QuizView, {
+        attachTo: document.body,
+        props: {tab: 'start', session: engine, storage},
+      });
+      try {
+        await engine.startRandomRound();
+        await wrapper.setProps({tab: 'wrongbook'});
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+
+        const submitEl = wrapper.find('.quiz-practice-confirm-submit-btn').element;
+        expect(document.activeElement).toBe(submitEl);
+
+        const repeatEnter = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        submitEl.dispatchEvent(repeatEnter);
+        expect(repeatEnter.defaultPrevented).toBe(true);
+
+        const repeatSpace = new KeyboardEvent('keydown', {
+          key: ' ',
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        submitEl.dispatchEvent(repeatSpace);
+        expect(repeatSpace.defaultPrevented).toBe(true);
+
+        const freshEnter = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          repeat: false,
+          bubbles: true,
+          cancelable: true,
+        });
+        submitEl.dispatchEvent(freshEnter);
+        expect(freshEnter.defaultPrevented).toBe(false);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
   });
 });
