@@ -509,8 +509,11 @@
             ref="nextDeckBtnRef"
             type="button"
             class="btn btn-primary deck-btn deck-next-btn"
-            :disabled="!explore.canGoNextRandom.value"
+            :disabled="explore.prefetch.isEmpty.value"
+            :aria-disabled="explore.prefetch.isLoading.value ? 'true' : undefined"
+            :aria-busy="explore.prefetch.isLoading.value ? 'true' : undefined"
             :title="t('explore.nextWordTitle')"
+            @keydown="guardBusyKeydown($event, explore.prefetch.isLoading.value)"
             @click="onNextRandomWord"
           >
             <span>{{ t('explore.nextWord') }}</span>
@@ -534,7 +537,9 @@
                 ref="refreshQuoteBtnRef"
                 type="button"
                 class="btn btn-ghost btn-sm quote-refresh-btn"
-                :disabled="explore.isLoadingQuote.value"
+                :aria-disabled="explore.isLoadingQuote.value ? 'true' : undefined"
+                :aria-busy="explore.isLoadingQuote.value ? 'true' : undefined"
+                @keydown="guardBusyKeydown($event, explore.isLoadingQuote.value)"
                 @click="onRefreshQuote"
               >
                 <AppIcon
@@ -558,7 +563,9 @@
                 ref="quoteRetryBtnRef"
                 type="button"
                 class="btn btn-ghost btn-sm quote-refresh-btn"
-                :disabled="explore.isLoadingQuote.value"
+                :aria-disabled="explore.isLoadingQuote.value ? 'true' : undefined"
+                :aria-busy="explore.isLoadingQuote.value ? 'true' : undefined"
+                @keydown="guardBusyKeydown($event, explore.isLoadingQuote.value)"
                 @click="onRetryQuote"
               >
                 <AppIcon
@@ -580,6 +587,7 @@
 import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
 import {examTagCodeSuffix, examTagLabel} from '../composables/exam_tags';
 import {CEFR_LEVELS, type ExploreDeckController, type FilterKey} from '../composables/explore_deck';
+import {guardBusyKeydown, usePendingFocusRestore} from '../composables/focus_restore';
 import {useI18n} from '../composables/i18n';
 import {pulseVerbIcon, syncGliderTrack} from '../composables/motion';
 import {useSpeech} from '../composables/speech';
@@ -647,7 +655,8 @@ const flashcardBackRef = ref<HTMLElement | null>(null);
 const flashcardFrontFlipBtnRef = ref<HTMLButtonElement | null>(null);
 const flashcardBackFlipBtnRef = ref<HTMLButtonElement | null>(null);
 let pendingFlashcardFocus = false;
-let pendingQuoteRefreshFocus = false;
+const quoteFocus = usePendingFocusRestore();
+let quoteRequestSeq = 0;
 
 function isFocusInsideFlashcard(): boolean {
   const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
@@ -778,21 +787,47 @@ function onPrevRandomWord(): void {
 }
 
 function onNextRandomWord(): void {
+  if (!props.explore.canGoNextRandom.value) {
+    return;
+  }
   isFlashcardFlipped.value = false;
   pulseVerbIcon(nextDeckBtnRef.value, 'riffle');
   void props.explore.showNextRandomWord();
 }
 
+async function runQuoteAction(trigger: HTMLButtonElement | null): Promise<void> {
+  if (props.explore.isLoadingQuote.value) {
+    return;
+  }
+  const prevQuoteEn = props.explore.randomQuote.value?.en ?? null;
+  quoteFocus.arm(trigger);
+  const seq = ++quoteRequestSeq;
+  pulseVerbIcon(trigger, 'spin-cw');
+  await props.explore.loadRandomQuote();
+  await nextTick();
+  if (seq !== quoteRequestSeq || !quoteFocus.isArmed()) {
+    return;
+  }
+  const nextQuoteEn = props.explore.randomQuote.value?.en ?? null;
+  // If the keyed card did not change (failed quote retry, or identical/kept quote),
+  // the same button stayed mounted and kept focus throughout loading — simply disarm.
+  if (nextQuoteEn === prevQuoteEn) {
+    quoteFocus.cancel();
+    return;
+  }
+  // Key changed: restore now if the replacement button already mounted; if quote-fade
+  // out-in is still leaving the old card, the refreshQuoteBtnRef watcher restores on mount.
+  if (refreshQuoteBtnRef.value && refreshQuoteBtnRef.value !== trigger) {
+    quoteFocus.restore(refreshQuoteBtnRef.value);
+  }
+}
+
 function onRefreshQuote(): void {
-  pulseVerbIcon(refreshQuoteBtnRef.value, 'spin-cw');
-  void props.explore.loadRandomQuote();
+  void runQuoteAction(refreshQuoteBtnRef.value);
 }
 
 function onRetryQuote(): void {
-  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-  pendingQuoteRefreshFocus = Boolean(quoteRetryBtnRef.value && activeEl === quoteRetryBtnRef.value);
-  pulseVerbIcon(quoteRetryBtnRef.value, 'spin-cw');
-  void props.explore.loadRandomQuote();
+  void runQuoteAction(quoteRetryBtnRef.value);
 }
 
 function onClearLookup(): void {
@@ -1081,14 +1116,10 @@ watch(
 watch(
   refreshQuoteBtnRef,
   (el) => {
-    if (!el || !pendingQuoteRefreshFocus) {
+    if (!el || !quoteFocus.isArmed() || props.explore.isLoadingQuote.value) {
       return;
     }
-    pendingQuoteRefreshFocus = false;
-    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-    if (!activeEl || activeEl === document.body) {
-      el.focus({preventScroll: true});
-    }
+    quoteFocus.restore(el);
   },
   {flush: 'post'},
 );
