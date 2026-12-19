@@ -7063,3 +7063,44 @@ button.cal-day-stamp:active {
     stroke-dashoffset: 0;
   }
 }
+
+/* Pre-mount semantic fallback rendered by Go (/word/*) and Vite (/explore, /quiz, /stats, /docs) */
+.ode-ssr {
+  max-width: 720px;
+  margin: 48px auto;
+  padding: 0 20px;
+  font-family: var(--font-sans);
+  line-height: var(--lh-reading);
+}
+
+.ode-ssr h1 {
+  margin: 0 0 12px;
+  font-size: 2rem;
+  line-height: 1.2;
+}
+
+.ode-ssr-word h1 {
+  font-family: var(--font-serif);
+}
+
+.ode-ssr-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0 0 20px;
+  opacity: 0.8;
+}
+
+.ode-ssr-senses,
+.ode-ssr-examples ul,
+.ode-ssr-endpoints {
+  margin: 0 0 20px;
+  padding-left: 20px;
+}
+
+.ode-ssr-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 24px;
+}

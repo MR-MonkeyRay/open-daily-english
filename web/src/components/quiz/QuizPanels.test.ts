@@ -201,7 +201,7 @@ describe('F7 Quiz panels', () => {
 
       // Word link: modified click falls through, plain primary click emits open-word.
       const link = wrongItems[0]!.find('.quiz-summary-word-link');
-      expect(link.attributes('href')).toBe('/?view=explore&word=harbor');
+      expect(link.attributes('href')).toBe('/word/harbor');
 
       const ctrlEv = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0, ctrlKey: true});
       link.element.dispatchEvent(ctrlEv);
@@ -429,7 +429,7 @@ describe('F7 Quiz panels', () => {
 
         // Word link plain click emits open-word; modified click falls through.
         const gammaLink = gammaItem.find('.quiz-wrongbook-word-link');
-        expect(gammaLink.attributes('href')).toBe('/?view=explore&word=gamma');
+        expect(gammaLink.attributes('href')).toBe('/word/gamma');
         const shiftClick = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0, shiftKey: true});
         gammaLink.element.dispatchEvent(shiftClick);
         expect(shiftClick.defaultPrevented).toBe(false);

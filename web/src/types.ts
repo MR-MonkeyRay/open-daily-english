@@ -80,6 +80,9 @@ export interface DailyCalendar {
   days: CalendarDay[];
 }
 
+/** Top-level navigation view identifiers. */
+export type ActiveView = 'today' | 'explore' | 'quiz' | 'stats' | 'docs';
+
 /** Server timezone, dataset version, and rollover metadata. */
 export interface ResponseMeta {
   dataset_version: number;

@@ -275,20 +275,20 @@ import {
 import {translateThemeLabel, useI18n, type MessageKey} from './composables/i18n';
 import {pulseVerbIcon, syncGliderTrack} from './composables/motion';
 import {isWrongBookEntryActive, useQuizStorage} from './composables/quiz_storage';
+import {buildRouteUrl, isActiveView, pageTitle, readRouteParams} from './composables/route_url';
 import {useTheme} from './composables/theme';
 import {isValidIsoDate, useTodayEdition} from './composables/today_edition';
 import {
   DEFAULT_QUIZ_TAB,
   DEFAULT_STATS_RANGE,
   STATS_RANGES,
+  type ActiveView,
   type ApiEnvelope,
   type QuizTab,
   type ServiceMeta,
   type StatsRange,
   type TagStat,
 } from './types';
-
-type ActiveView = 'today' | 'explore' | 'quiz' | 'stats' | 'docs';
 
 const NAV_TABS: readonly {id: ActiveView; labelKey: MessageKey; icon: IconName}[] = [
   {id: 'today', labelKey: 'nav.today', icon: 'book-open'},
@@ -309,15 +309,10 @@ function isUrlQuizTab(raw: string): raw is Exclude<QuizTab, 'start'> {
   return raw === 'wrongbook' || raw === 'history';
 }
 
-function isStatsPathname(pathname: string): boolean {
-  return pathname === '/stats' || pathname === '/stats/';
-}
-
 interface InitialRouteState {
   view: ActiveView;
   statsRange: StatsRange;
   hadInvalidRange: boolean;
-  fromStatsPathname: boolean;
   exploreWord: string;
   hasWordParam: boolean;
   hadUntrimmedWord: boolean;
@@ -332,7 +327,6 @@ function readInitialRouteFromUrl(): InitialRouteState {
       view: 'today',
       statsRange: DEFAULT_STATS_RANGE,
       hadInvalidRange: false,
-      fromStatsPathname: false,
       exploreWord: '',
       hasWordParam: false,
       hadUntrimmedWord: false,
@@ -341,21 +335,9 @@ function readInitialRouteFromUrl(): InitialRouteState {
       hadUntrimmedTab: false,
     };
   }
-  const params = new URLSearchParams(window.location.search);
-  const fromStatsPathname = isStatsPathname(window.location.pathname);
+  const params = readRouteParams(window.location.pathname, window.location.search);
   const rawView = params.get('view');
-  let view: ActiveView = 'today';
-  if (fromStatsPathname) {
-    view = 'stats';
-  } else if (
-    rawView === 'explore' ||
-    rawView === 'quiz' ||
-    rawView === 'stats' ||
-    rawView === 'docs' ||
-    rawView === 'today'
-  ) {
-    view = rawView;
-  }
+  const view: ActiveView = isActiveView(rawView) ? rawView : 'today';
 
   const rawWord = params.get('word');
   const hasWordParam = rawWord !== null;
@@ -388,7 +370,6 @@ function readInitialRouteFromUrl(): InitialRouteState {
     view,
     statsRange,
     hadInvalidRange,
-    fromStatsPathname,
     exploreWord,
     hasWordParam,
     hadUntrimmedWord,
@@ -408,7 +389,7 @@ function readInitialDateFromUrl(): InitialDateState {
   if (typeof window === 'undefined') {
     return {date: '', hadInvalid: false, hasDateParam: false};
   }
-  const raw = new URLSearchParams(window.location.search).get('date');
+  const raw = readRouteParams(window.location.pathname, window.location.search).get('date');
   if (raw === null) {
     return {date: '', hadInvalid: false, hasDateParam: false};
   }
@@ -426,6 +407,9 @@ const quizStorage = useQuizStorage();
 
 const initialDate = readInitialDateFromUrl();
 const initialRoute = readInitialRouteFromUrl();
+if (typeof document !== 'undefined') {
+  document.title = pageTitle(initialRoute.view, initialRoute.exploreWord);
+}
 interface QuizReturnState {
   tab: QuizTab;
   index?: number;
@@ -608,23 +592,28 @@ function updateHistoryParams(
   if (typeof window === 'undefined' || !window.history) {
     return;
   }
-  const url = new URL(window.location.href);
+  const params = readRouteParams(window.location.pathname, window.location.search);
   for (const [name, value] of Object.entries(updates)) {
     if (value) {
-      url.searchParams.set(name, value);
+      params.set(name, value);
     } else {
-      url.searchParams.delete(name);
+      params.delete(name);
     }
   }
-  const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+  const rawNextView = params.get('view');
+  const nextView: ActiveView = isActiveView(rawNextView) ? rawNextView : 'today';
+  const nextWord = nextView === 'explore' ? params.get('word') : null;
+  const nextUrl = buildRouteUrl(params, window.location.hash);
   const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  if (nextUrl === currentUrl) {
-    return;
+  if (nextUrl !== currentUrl) {
+    if (mode === 'push' && typeof window.history.pushState === 'function') {
+      window.history.pushState(null, '', nextUrl);
+    } else if (typeof window.history.replaceState === 'function') {
+      window.history.replaceState(window.history.state, '', nextUrl);
+    }
   }
-  if (mode === 'push' && typeof window.history.pushState === 'function') {
-    window.history.pushState(null, '', nextUrl);
-  } else if (typeof window.history.replaceState === 'function') {
-    window.history.replaceState(window.history.state, '', nextUrl);
+  if (typeof document !== 'undefined') {
+    document.title = pageTitle(nextView, nextWord);
   }
 }
 
@@ -831,34 +820,6 @@ function normalizeRouteUrl(route: InitialRouteState, dateInfo: InitialDateState)
   const stripDate = dateInfo.hadInvalid || (route.view !== 'today' && dateInfo.hasDateParam);
   const stripWord = route.hasWordParam && !route.exploreWord;
   const stripTab = route.hasTabParam && route.quizTab === DEFAULT_QUIZ_TAB;
-  if (route.fromStatsPathname) {
-    if (typeof window === 'undefined' || !window.history?.replaceState) {
-      return;
-    }
-    const url = new URL(window.location.href);
-    url.pathname = '/';
-    const normalized = new URLSearchParams();
-    normalized.set('view', 'stats');
-    for (const [key, value] of url.searchParams.entries()) {
-      if (
-        key === 'view' ||
-        (key === 'date' && stripDate) ||
-        (key === 'range' && route.hadInvalidRange) ||
-        (key === 'word' && stripWord) ||
-        (key === 'tab' && stripTab)
-      ) {
-        continue;
-      }
-      normalized.append(key, value);
-    }
-    url.search = normalized.toString();
-    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
-    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    if (nextUrl !== currentUrl) {
-      window.history.replaceState(window.history.state, '', nextUrl);
-    }
-    return;
-  }
   const updates: Record<string, string | null> = {};
   if (stripDate) {
     updates.date = null;
@@ -876,9 +837,7 @@ function normalizeRouteUrl(route: InitialRouteState, dateInfo: InitialDateState)
   } else if (route.hadUntrimmedTab) {
     updates.tab = route.quizTab;
   }
-  if (Object.keys(updates).length > 0) {
-    updateHistoryParams(updates, 'replace');
-  }
+  updateHistoryParams(updates, 'replace');
 }
 
 function onViewAfterLeave(): void {

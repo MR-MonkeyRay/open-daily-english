@@ -641,7 +641,7 @@ describe('QuizView.vue', () => {
     expect(wrapper.findAll('.quiz-option-card')[2]!.find('.quiz-option-detail').exists()).toBe(true);
 
     const meadowLink = wrapper.findAll('.quiz-option-entry-link')[0]!;
-    expect(meadowLink.attributes('href')).toBe('/?view=explore&word=meadow');
+    expect(meadowLink.attributes('href')).toBe('/word/meadow');
 
     // Modified and middle clicks must NOT be intercepted.
     for (const init of [

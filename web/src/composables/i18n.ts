@@ -205,7 +205,7 @@ const MESSAGES = {
     'docs.ep.dictionarySearch': '输入字母前缀或片段，联想搜索单词',
     'docs.ep.dictionary': '查单个单词的完整释义、音标、词形和例句',
     'docs.ep.meta': '查看服务版本、词库总量及所有可用的筛选值',
-    'docs.ep.stats': '查看接口调用量与词库分布统计（缓存 5 分钟）',
+    'docs.ep.stats': '查看接口调用量与词库分布统计（浏览器缓存 1 分钟）',
 
     'docs.ref.whitelistNote': '多传未知参数（如 ?foo=1）会报 400',
     'docs.ref.colParam': '参数',
@@ -220,7 +220,7 @@ const MESSAGES = {
     'docs.ref.quizRespRandom': '随机模式 JSON',
     'docs.ref.quizRespReview': '复习模式 JSON',
     'docs.ref.deprecatedAlias': '旧路径 /api/v1/words/{word} 已废弃；想查单词 "random" 请调 /api/v1/dictionary/random。',
-    'docs.ref.statsNote': '只收 range 和 format 两个参数；结果缓存 5 分钟（支持 ETag/304）。查统计本身和测验接口（/api/v1/quiz）都不计入调用量。',
+    'docs.ref.statsNote': '只收 range 和 format 两个参数；浏览器缓存 1 分钟，CDN 不缓存（支持 ETag/304）。查统计本身和测验接口（/api/v1/quiz）都不计入调用量。',
 
     // Parameter descriptions
     'docs.p.date': '查哪一天（默认今天）。传未来日期报 400；中间某天缺档自动回退到最近一期（见 meta.fallback_from_date）；早于建库首日则实时推算，不写库。',
@@ -270,7 +270,7 @@ const MESSAGES = {
     'docs.limits.searchRateLabel': '模糊搜索 · 突发',
     'docs.limits.statusLabel': '超限状态码',
     'docs.limits.headerLabel': '重试等待头',
-    'docs.limits.desc': '按单 IP 计数。只有模糊搜索 /api/v1/dictionary 限制每秒 5 次（突发上限 10 次）；精准查词 /api/v1/dictionary/{word} 和其余所有接口都是每秒 25 次（突发上限 50 次）。超限返回 429，并附带 Retry-After（需等待秒数）和 X-Request-ID。',
+    'docs.limits.desc': '按单 IP 计数（经 CDN 访问时按真实客户端 IP 计数）。只有模糊搜索 /api/v1/dictionary 限制每秒 5 次（突发上限 10 次）；精准查词 /api/v1/dictionary/{word} 和其余所有接口都是每秒 25 次（突发上限 50 次）。超限返回 429，并附带 Retry-After（需等待秒数）和 X-Request-ID。',
 
     // Error Handling
     'docs.errors.title': '错误状态码',
@@ -907,7 +907,7 @@ const MESSAGES = {
     'docs.ep.dictionarySearch': 'Search and autocomplete words by prefix or substring',
     'docs.ep.dictionary': 'Look up a word’s full definitions, IPA, inflections, and examples',
     'docs.ep.meta': 'Check service version, corpus counts, and valid filter values',
-    'docs.ep.stats': 'View traffic and corpus breakdown stats (cached 5 min)',
+    'docs.ep.stats': 'View traffic and corpus breakdown stats (cached 1 min in browser)',
 
     'docs.ref.whitelistNote': 'Unknown query params (e.g. ?foo=1) return 400',
     'docs.ref.colParam': 'Parameters',
@@ -922,7 +922,7 @@ const MESSAGES = {
     'docs.ref.quizRespRandom': 'Random JSON',
     'docs.ref.quizRespReview': 'Review JSON',
     'docs.ref.deprecatedAlias': 'Old route /api/v1/words/{word} is deprecated; use /api/v1/dictionary/random to look up the word "random".',
-    'docs.ref.statsNote': 'Accepts only range and format; cached 5 min with ETag/304, and not counted itself. Quiz calls (/api/v1/quiz) are also excluded.',
+    'docs.ref.statsNote': 'Accepts only range and format; cached 1 min in browser and not cached by CDN (with ETag/304), and not counted itself. Quiz calls (/api/v1/quiz) are also excluded.',
 
     // Parameter descriptions
     'docs.p.date': 'Target date (defaults to today). Future dates return 400; missing archive days fall back to the nearest earlier edition (meta.fallback_from_date); dates before the first stored day are computed on the fly.',
@@ -972,7 +972,7 @@ const MESSAGES = {
     'docs.limits.searchRateLabel': 'Fuzzy search · burst',
     'docs.limits.statusLabel': 'Status code',
     'docs.limits.headerLabel': 'Wait header',
-    'docs.limits.desc': 'Counted per IP. Only fuzzy search (/api/v1/dictionary) is limited to 5/s (burst 10); exact lookup (/api/v1/dictionary/{word}) and all other routes allow 25/s (burst 50). Exceeding the limit returns 429 with Retry-After and X-Request-ID.',
+    'docs.limits.desc': 'Counted per IP (per real client IP when served behind a CDN). Only fuzzy search (/api/v1/dictionary) is limited to 5/s (burst 10); exact lookup (/api/v1/dictionary/{word}) and all other routes allow 25/s (burst 50). Exceeding the limit returns 429 with Retry-After and X-Request-ID.',
 
     // Error Handling
     'docs.errors.title': 'Error Codes',

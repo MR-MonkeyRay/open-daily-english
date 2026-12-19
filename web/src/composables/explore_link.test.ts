@@ -8,13 +8,13 @@ import {buildExploreWordHref, isPlainPrimaryClick} from './explore_link';
 
 describe('explore_link', () => {
   it('builds encoded Explore deep-link hrefs for plain and special-character headwords', () => {
-    expect(buildExploreWordHref('serendipity')).toBe('/?view=explore&word=serendipity');
-    expect(buildExploreWordHref('  serendipity  ')).toBe('/?view=explore&word=serendipity');
-    expect(buildExploreWordHref('C++')).toBe('/?view=explore&word=C%2B%2B');
-    expect(buildExploreWordHref('foo/bar.md')).toBe('/?view=explore&word=foo%2Fbar.md');
-    expect(buildExploreWordHref('node.json')).toBe('/?view=explore&word=node.json');
-    expect(buildExploreWordHref('a&b=c')).toBe('/?view=explore&word=a%26b%3Dc');
-    expect(buildExploreWordHref('   ')).toBe('/?view=explore');
+    expect(buildExploreWordHref('serendipity')).toBe('/word/serendipity');
+    expect(buildExploreWordHref('  serendipity  ')).toBe('/word/serendipity');
+    expect(buildExploreWordHref('C++')).toBe('/word/C%2B%2B');
+    expect(buildExploreWordHref('foo/bar.md')).toBe('/word/foo%2Fbar.md');
+    expect(buildExploreWordHref('node.json')).toBe('/word/node.json');
+    expect(buildExploreWordHref('a&b=c')).toBe('/word/a%26b%3Dc');
+    expect(buildExploreWordHref('   ')).toBe('/explore');
   });
 
   it('intercepts only unmodified primary-button clicks that are not already defaultPrevented', () => {
