@@ -763,11 +763,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
 
     settledSessionIds.add(session.sessionId);
     if (shouldClearSession) {
-      if (session.source === 'retry') {
-        clearOwnedStoredSession(session);
-      } else {
-        storage.clearSession();
-      }
+      clearOwnedStoredSession(session);
     }
     activeSession.value = null;
     randomDeck = null;
@@ -1703,6 +1699,25 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
   }
 
   async function resume(): Promise<void> {
+    const shown = storage.session.value;
+    if (storage.storageMode.value === 'persistent') {
+      const fresh = storage.reloadSession();
+      if (fresh.status === 'future-version' || fresh.status === 'unavailable') {
+        return;
+      }
+      const currentStored = fresh.session;
+      if (currentStored === null) {
+        if (shown !== null) {
+          noticeState.value = {code: 'session-changed-externally'};
+        }
+        return;
+      }
+      if (shown !== null && hasPersistedSessionChanged(shown, currentStored)) {
+        // Another tab replaced or advanced the stored round since this resume card rendered.
+        noticeState.value = {code: 'session-changed-externally'};
+        return;
+      }
+    }
     const stored = storage.session.value;
     if (!stored) {
       return;

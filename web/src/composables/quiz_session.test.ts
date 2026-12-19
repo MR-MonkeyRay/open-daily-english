@@ -3378,4 +3378,127 @@ describe('quiz_session', () => {
       storage5.dispose();
     }
   });
+
+  it('reloads before resuming a stale recovery card and never clears another tab’s round during settlement', async () => {
+    const clock = makeClock('2026-12-16T11:00:00.000Z');
+    const backend = createMemoryStorage();
+    const q0 = makeQuestion(501, 'harbor', 3);
+    const q1 = makeQuestion(502, 'meadow', 3);
+
+    // Seed an unsettled completed recovery copy (R1) in backing storage.
+    const recoverySession: QuizSessionData = {
+      sessionId: 'recovery-round-1',
+      source: 'random',
+      mode: 'en-zh',
+      diff: 3,
+      roundSize: 10,
+      deck: {seed: '11111111111111111111111111111111', revision: 'q1.42', nextOffset: null},
+      questions: [{...q0, kind: 'en-zh'}],
+      answers: [
+        {
+          selectedOptionId: q0.answer_id,
+          correct: true,
+          answeredAt: '2026-12-16T11:00:05.000Z',
+        },
+      ],
+      currentIndex: 0,
+      revealed: true,
+      pendingReviewWords: [],
+      startedAt: '2026-12-16T11:00:00.000Z',
+      updatedAt: '2026-12-16T11:00:05.000Z',
+      datasetVersion: 42,
+    };
+    const seedStore = createQuizStorage({storage: backend, now: clock.now});
+    seedStore.saveSession(recoverySession);
+    seedStore.dispose();
+
+    // Tab A loads and displays the Resume card for R1.
+    const storageA = createQuizStorage({storage: backend, now: clock.now});
+    const storageB = createQuizStorage({storage: backend, now: clock.now});
+    const fetchPageB = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk([q1], {offset: 0, next_offset: null, candidate_total: 1, skipped: 0}),
+    );
+    const engineA = createQuizSession({storage: storageA, now: clock.now});
+    const engineB = createQuizSession({
+      storage: storageB,
+      fetchPage: fetchPageB,
+      now: clock.now,
+      generateSessionId: () => 'tab-b-new-round',
+    });
+
+    try {
+      expect(engineA.resumableSession.value?.sessionId).toBe('recovery-round-1');
+
+      // Tab B settles R1 and starts a brand-new round R2 (no storage event sent to Tab A).
+      await engineB.resume();
+      expect(engineB.phase.value).toBe('summary');
+      await engineB.startRandomRound();
+      expect(engineB.phase.value).toBe('answering');
+      expect(storageB.session.value?.sessionId).toBe('tab-b-new-round');
+
+      // Clicking Resume on Tab A's stale card must re-read storage, refuse to settle R1,
+      // preserve Tab B's R2 in storage, and surface R2 with an external-change notice.
+      await engineA.resume();
+      expect(engineA.phase.value).toBe('idle');
+      expect(engineA.notice.value).toEqual({code: 'session-changed-externally'});
+      expect(engineA.resumableSession.value?.sessionId).toBe('tab-b-new-round');
+      storageB.reloadSession();
+      expect(storageB.session.value?.sessionId).toBe('tab-b-new-round');
+
+      // Part 2: Even if storage is replaced right as a round settles (e.g. during completeSession),
+      // settleCompletedSession must only clear the round that was settled, never another tab's round.
+      const storageC = createQuizStorage({storage: backend, now: clock.now});
+      const storageD = createQuizStorage({storage: backend, now: clock.now});
+      const fetchPageC = vi.fn<FetchQuizPageFn>(async () =>
+        makeRandomOk([q0], {offset: 0, next_offset: null, candidate_total: 1, skipped: 0}),
+      );
+      const engineC = createQuizSession({
+        storage: storageC,
+        fetchPage: fetchPageC,
+        now: clock.now,
+        generateSessionId: () => 'tab-c-settling',
+      });
+      const engineD = createQuizSession({
+        storage: storageD,
+        fetchPage: fetchPageB,
+        now: clock.now,
+        generateSessionId: () => 'tab-d-newer',
+      });
+      try {
+        storageC.clearSession();
+        await engineC.startRandomRound();
+        engineC.answer(q0.answer_id); // last question answered
+
+        // Intercept completeSession so Tab D writes a newer session right before settlement clears.
+        const origComplete = storageC.completeSession.bind(storageC);
+        vi.spyOn(storageC, 'completeSession').mockImplementation((input) => {
+          const res = origComplete(input);
+          storageD.saveSession({
+            ...recoverySession,
+            sessionId: 'tab-d-newer',
+            questions: [{...q1, kind: 'en-zh'}],
+            answers: [],
+            currentIndex: 0,
+            revealed: false,
+          });
+          return res;
+        });
+
+        await engineC.next();
+        expect(engineC.phase.value).toBe('summary');
+        storageD.reloadSession();
+        expect(storageD.session.value?.sessionId).toBe('tab-d-newer');
+      } finally {
+        engineC.dispose();
+        engineD.dispose();
+        storageC.dispose();
+        storageD.dispose();
+      }
+    } finally {
+      engineA.dispose();
+      engineB.dispose();
+      storageA.dispose();
+      storageB.dispose();
+    }
+  });
 });
