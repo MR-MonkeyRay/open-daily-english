@@ -310,8 +310,7 @@
                   class="flashcard-3d-body"
                   :class="{'is-flipped': isFlashcardFlipped}"
                   :aria-label="explore.displayedRandomWord.value.word"
-                  @click="onFlashcardClick"
-                  @keydown="onFlashcardKeydown"
+                  @click="toggleFlashcardFlip"
                 >
                   <!-- Front Face: Headword + CEFR + Acoustic IPA -->
                   <div
@@ -590,19 +589,14 @@ const flashcardFrontRef = ref<HTMLElement | null>(null);
 const flashcardBackRef = ref<HTMLElement | null>(null);
 const flashcardFrontFlipBtnRef = ref<HTMLButtonElement | null>(null);
 const flashcardBackFlipBtnRef = ref<HTMLButtonElement | null>(null);
+let pendingFlashcardFocus = false;
 
-const FLASHCARD_INTERACTIVE_SELECTOR =
-  'button, a[href], input, select, textarea, summary, [role="button"], [role="link"]';
-
-function isInteractiveFlashcardChild(
-  target: EventTarget | null,
-  container: EventTarget | null,
-): boolean {
-  if (!(target instanceof Element) || !(container instanceof Element)) {
-    return false;
-  }
-  const interactive = target.closest(FLASHCARD_INTERACTIVE_SELECTOR);
-  return Boolean(interactive && interactive !== container && container.contains(interactive));
+function isFocusInsideFlashcard(): boolean {
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  return Boolean(
+    activeEl &&
+      (flashcardFrontRef.value?.contains(activeEl) || flashcardBackRef.value?.contains(activeEl)),
+  );
 }
 
 function syncExploreModeGlider(animate = true): void {
@@ -617,6 +611,7 @@ function setExploreMode(nextMode: 'lookup' | 'flashcard'): void {
   }
   exploreMode.value = nextMode;
   isFlashcardFlipped.value = false;
+  pendingFlashcardFocus = false;
   void nextTick(() => syncExploreModeGlider(true));
 }
 
@@ -642,36 +637,6 @@ function toggleFlashcardFlip(): void {
       nextFlipBtn?.focus({preventScroll: true});
     });
   }
-}
-
-function onFlashcardClick(event: MouseEvent): void {
-  if (isInteractiveFlashcardChild(event.target, event.currentTarget)) {
-    return;
-  }
-  toggleFlashcardFlip();
-}
-
-function onFlashcardKeydown(event: KeyboardEvent): void {
-  if (
-    event.defaultPrevented ||
-    event.isComposing ||
-    event.repeat ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.altKey ||
-    event.shiftKey
-  ) {
-    return;
-  }
-  if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') {
-    return;
-  }
-  // Let inner buttons handle Enter/Space natively without flipping the card.
-  if (isInteractiveFlashcardChild(event.target, event.currentTarget)) {
-    return;
-  }
-  event.preventDefault();
-  toggleFlashcardFlip();
 }
 
 function onSelectQuickCefr(level: string): void {
@@ -865,8 +830,36 @@ watch(
     () => props.explore.displayedRandomWord.value?.word,
   ],
   () => {
+    if (exploreMode.value === 'flashcard') {
+      if (isFocusInsideFlashcard()) {
+        pendingFlashcardFocus = true;
+      } else {
+        const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+        if (activeEl && activeEl !== document.body) {
+          pendingFlashcardFocus = false;
+        }
+      }
+    } else {
+      pendingFlashcardFocus = false;
+    }
     isFlashcardFlipped.value = false;
   },
+);
+
+watch(
+  flashcardFrontFlipBtnRef,
+  (el) => {
+    if (!el || !pendingFlashcardFocus || exploreMode.value !== 'flashcard') {
+      return;
+    }
+    pendingFlashcardFocus = false;
+    // Move focus once the new keyed card mounts (including after an out-in transition).
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (!activeEl || activeEl === document.body || isFocusInsideFlashcard()) {
+      el.focus({preventScroll: true});
+    }
+  },
+  {flush: 'post'},
 );
 
 watch(

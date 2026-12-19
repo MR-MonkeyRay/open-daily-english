@@ -138,6 +138,11 @@ describe('ExploreView.vue flashcards', () => {
         }
       }
 
+      // Clicking inner IPA buttons must not flip the card; clicking the card surface does.
+      await ipaButtons[0]!.trigger('click');
+      await nextTick();
+      expect(card.classes()).not.toContain('is-flipped');
+
       // Flip via front face surface click, then check QueueToggleButton on the back face.
       await wrapper.find('.flashcard-face-front .flashcard-headword').trigger('click');
       await nextTick();
@@ -145,6 +150,9 @@ describe('ExploreView.vue flashcards', () => {
 
       const queueBtn = wrapper.find('.flashcard-face-back .btn-queue-morph');
       expect(queueBtn.exists()).toBe(true);
+      await queueBtn.trigger('click');
+      await nextTick();
+      expect(card.classes()).toContain('is-flipped');
       for (const key of ['Enter', ' ']) {
         const ev = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true});
         queueBtn.element.dispatchEvent(ev);
@@ -248,6 +256,61 @@ describe('ExploreView.vue flashcards', () => {
       expect(wrapper.find('.flashcard-face-back').attributes('aria-hidden')).toBe('true');
     } finally {
       cleanup();
+    }
+  });
+
+  it('moves focus to the new card flip button when the word changes while focus is inside the flashcard', async () => {
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      await wrapper.findAll('.explore-mode-seg .seg-btn')[1]!.trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      // Focus an inner button on the front face, then change word as an arrow key shortcut does.
+      const ipaBtn = wrapper.find('.flashcard-face-front .ipa-btn').element as HTMLButtonElement;
+      ipaBtn.focus();
+      expect(document.activeElement).toBe(ipaBtn);
+
+      await explore.showNextRandomWord();
+      await flushPromises();
+      await nextTick();
+
+      expect(wrapper.find('.flashcard-face-front .flashcard-headword').text()).toBe('ephemeral');
+      const newFrontFlipBtn = wrapper.find('.flashcard-face-front button.flashcard-hint-pill').element;
+      expect(document.activeElement).toBe(newFrontFlipBtn);
+
+      // Flip and focus the back-face queue button, then step back -> focus lands on the new card's flip button.
+      await wrapper.find('.flashcard-face-front button.flashcard-hint-pill').trigger('click');
+      await nextTick();
+      const queueBtn = wrapper.find('.flashcard-face-back .btn-queue-morph').element as HTMLButtonElement;
+      queueBtn.focus();
+      expect(document.activeElement).toBe(queueBtn);
+
+      explore.showPreviousRandomWord();
+      await flushPromises();
+      await nextTick();
+
+      expect(wrapper.find('.flashcard-face-front .flashcard-headword').text()).toBe('resilience');
+      const prevFrontFlipBtn = wrapper.find('.flashcard-face-front button.flashcard-hint-pill').element;
+      expect(document.activeElement).toBe(prevFrontFlipBtn);
+
+      // Changing word while focus is outside the card (e.g. on Next button) must keep focus there.
+      const nextBtn = wrapper.find('.deck-next-btn').element as HTMLButtonElement;
+      nextBtn.focus();
+      await wrapper.find('.deck-next-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).toBe(nextBtn);
+    } finally {
+      wrapper.unmount();
+      scope.stop();
     }
   });
 });
