@@ -1947,6 +1947,61 @@ describe('App.vue integration', () => {
       wrapper.unmount();
     });
 
+    it('shows a retry action when the Explore quote fails and retries automatically on return to Explore', async () => {
+      let blockQuote = true;
+      let quoteCalls = 0;
+      overrideFetch((url) => {
+        if (url.startsWith('/api/v1/quotes/random')) {
+          quoteCalls += 1;
+          if (blockQuote) {
+            return Promise.reject(new TypeError('network down'));
+          }
+          return jsonResponse({data: [MOCK_DAILY.data.quote], meta: MOCK_DAILY.meta});
+        }
+        return undefined;
+      });
+
+      const wrapper = mount(App);
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      await flushPromises();
+
+      // Failed first load renders a compact retry card in the companion slot.
+      expect(quoteCalls).toBe(1);
+      expect(wrapper.find('.spread-companion .bookplate').exists()).toBe(true);
+      expect(wrapper.find('.spread-companion .quote-en').exists()).toBe(false);
+      expect(wrapper.find('.spread-companion .quote-refresh-btn').text()).toContain('重试');
+
+      // Leaving Explore and returning retries the missing quote automatically.
+      blockQuote = false;
+      await switchView(wrapper, '今日');
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      await flushPromises();
+
+      expect(quoteCalls).toBe(2);
+      expect(wrapper.find('.spread-companion .quote-en').text()).toContain('Fortune favors the prepared mind.');
+      expect(wrapper.find('.spread-companion .quote-refresh-btn').exists()).toBe(true);
+      wrapper.unmount();
+
+      // Clicking the inline retry action directly also recovers the quote.
+      window.history.replaceState(null, '', '/');
+      blockQuote = true;
+      quoteCalls = 0;
+      const wRetry = mount(App);
+      await flushPromises();
+      await switchView(wRetry, '词库');
+      await flushPromises();
+      expect(wRetry.find('.spread-companion .quote-refresh-btn').exists()).toBe(true);
+
+      blockQuote = false;
+      await wRetry.find('.spread-companion .quote-refresh-btn').trigger('click');
+      await flushPromises();
+      expect(quoteCalls).toBe(2);
+      expect(wRetry.find('.spread-companion .quote-en').text()).toContain('Fortune favors the prepared mind.');
+      wRetry.unmount();
+    });
+
     it('guards fuzzy suggestions at 64 trimmed Unicode code points while preserving exact submit', async () => {
       const suggestQueries: string[] = [];
       overrideFetch((url) => {

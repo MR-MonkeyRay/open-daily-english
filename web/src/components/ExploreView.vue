@@ -533,6 +533,30 @@
               </button>
             </template>
           </QuoteBox>
+          <div
+            v-else-if="explore.quoteLoadFailed.value"
+            key="quote-retry"
+            class="editorial-quote bookplate quote-empty-card"
+            role="status"
+          >
+            <div class="bookplate-frame">
+              <p class="quote-empty-text">{{ t('explore.quoteLoadFailed') }}</p>
+              <button
+                ref="quoteRetryBtnRef"
+                type="button"
+                class="btn btn-ghost btn-sm quote-refresh-btn"
+                :disabled="explore.isLoadingQuote.value"
+                @click="onRetryQuote"
+              >
+                <AppIcon
+                  name="refresh"
+                  :size="14"
+                  :class="{'icon-spin': explore.isLoadingQuote.value}"
+                />
+                <span>{{ t('today.retry') }}</span>
+              </button>
+            </div>
+          </div>
         </Transition>
       </aside>
     </div>
@@ -591,12 +615,14 @@ const lookupModeBtnRef = ref<HTMLButtonElement | null>(null);
 const flashModeBtnRef = ref<HTMLButtonElement | null>(null);
 const nextDeckBtnRef = ref<HTMLButtonElement | null>(null);
 const refreshQuoteBtnRef = ref<HTMLButtonElement | null>(null);
+const quoteRetryBtnRef = ref<HTMLButtonElement | null>(null);
 const resetFilterBtnRef = ref<HTMLButtonElement | null>(null);
 const flashcardFrontRef = ref<HTMLElement | null>(null);
 const flashcardBackRef = ref<HTMLElement | null>(null);
 const flashcardFrontFlipBtnRef = ref<HTMLButtonElement | null>(null);
 const flashcardBackFlipBtnRef = ref<HTMLButtonElement | null>(null);
 let pendingFlashcardFocus = false;
+let pendingQuoteRefreshFocus = false;
 
 function isFocusInsideFlashcard(): boolean {
   const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
@@ -696,6 +722,13 @@ function onNextRandomWord(): void {
 
 function onRefreshQuote(): void {
   pulseVerbIcon(refreshQuoteBtnRef.value, 'spin-cw');
+  void props.explore.loadRandomQuote();
+}
+
+function onRetryQuote(): void {
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  pendingQuoteRefreshFocus = Boolean(quoteRetryBtnRef.value && activeEl === quoteRetryBtnRef.value);
+  pulseVerbIcon(quoteRetryBtnRef.value, 'spin-cw');
   void props.explore.loadRandomQuote();
 }
 
@@ -930,6 +963,21 @@ watch(
     // Move focus once the new keyed card mounts (including after an out-in transition).
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     if (!activeEl || activeEl === document.body || isFocusInsideFlashcard()) {
+      el.focus({preventScroll: true});
+    }
+  },
+  {flush: 'post'},
+);
+
+watch(
+  refreshQuoteBtnRef,
+  (el) => {
+    if (!el || !pendingQuoteRefreshFocus) {
+      return;
+    }
+    pendingQuoteRefreshFocus = false;
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (!activeEl || activeEl === document.body) {
       el.focus({preventScroll: true});
     }
   },

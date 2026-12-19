@@ -82,6 +82,7 @@ export interface ExploreDeckController {
   randomTransitionName: Ref<'card-fade' | 'word-next' | 'word-prev'>;
   randomQuote: Ref<BilingualQuote | null>;
   isLoadingQuote: Ref<boolean>;
+  quoteLoadFailed: Ref<boolean>;
   activeFilterChips: ComputedRef<Array<{key: FilterKey; label: string}>>;
   activeFilterCount: ComputedRef<number>;
   displayedRandomWord: ComputedRef<LexicalWord | null>;
@@ -156,6 +157,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
   const isLookingUp = ref<boolean>(false);
   const randomQuote = ref<BilingualQuote | null>(null);
   const isLoadingQuote = ref<boolean>(false);
+  const quoteLoadFailed = ref<boolean>(false);
 
   let lookupSeq = 0;
   let lookupAbort: AbortController | null = null;
@@ -615,12 +617,24 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     try {
       const resp = await fetch('/api/v1/quotes/random?count=1', {headers: JSON_HEADERS});
       if (!resp.ok) {
+        if (randomQuote.value === null) {
+          quoteLoadFailed.value = true;
+        }
         return;
       }
-      const env = (await resp.json()) as ApiEnvelope<BilingualQuote[]>;
-      randomQuote.value = env.data[0] ?? null;
+      const env = (await resp.json().catch(() => null)) as ApiEnvelope<BilingualQuote[]> | null;
+      const nextQuote = Array.isArray(env?.data) ? (env.data[0] ?? null) : null;
+      if (nextQuote) {
+        randomQuote.value = nextQuote;
+        quoteLoadFailed.value = false;
+      } else if (randomQuote.value === null) {
+        quoteLoadFailed.value = true;
+      }
     } catch {
-      // Keep existing quote if transient network error occurs.
+      // Keep existing quote if transient network error occurs; surface retry when empty.
+      if (randomQuote.value === null) {
+        quoteLoadFailed.value = true;
+      }
     } finally {
       isLoadingQuote.value = false;
     }
@@ -628,6 +642,9 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
 
   function ensureLoaded(initOptions: {skipWords?: boolean; word?: string} = {}): void {
     if (exploreInitialized) {
+      if (randomQuote.value === null && !isLoadingQuote.value) {
+        void loadRandomQuote();
+      }
       return;
     }
     exploreInitialized = true;
@@ -729,6 +746,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     randomTransitionName,
     randomQuote,
     isLoadingQuote,
+    quoteLoadFailed,
     activeFilterChips,
     activeFilterCount,
     displayedRandomWord,
