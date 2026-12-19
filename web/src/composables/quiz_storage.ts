@@ -1456,6 +1456,21 @@ export type ReloadSessionResult =
   | {status: 'future-version'; session: QuizSessionData | null}
   | {status: 'unavailable'};
 
+export type PeekStoredSessionResult =
+  | {status: 'none'}
+  | {status: 'ok'; session: QuizSessionData | null}
+  | {status: 'future-version'; session: QuizSessionData | null}
+  | {status: 'unavailable'};
+
+export interface ClearSessionOptions {
+  /**
+   * When true, attempt to remove `ode-quiz-session` from backing storage even
+   * when degraded to memory mode (for explicit discard/abandon/retry completion
+   * after the caller verified backing storage holds the same round).
+   */
+  removeFromBackend?: boolean;
+}
+
 /** Backup payload containing persistent quiz data (`session` excluded). */
 export interface QuizBackupPayload {
   prefs: QuizPrefsData;
@@ -1478,6 +1493,8 @@ export interface QuizStorageController {
   reload: () => void;
   /** Re-reads only `ode-quiz-session` from backing storage without writing or clearing. */
   reloadSession: () => ReloadSessionResult;
+  /** Inspects persisted `ode-quiz-session` without mutating in-memory state or `storageMode`. */
+  peekStoredSession: () => PeekStoredSessionResult;
   /** Checks whether a `StorageEvent.storageArea` refers to this store's backing `Storage`. */
   matchesStorageArea: (area: Storage | null) => boolean;
   /** Applies a matching cross-tab `StorageEvent` once; returns true when relevant to this store. */
@@ -1492,7 +1509,7 @@ export interface QuizStorageController {
 
   // In-progress session
   saveSession: (nextSession: QuizSessionData | null) => void;
-  clearSession: () => QuizClearResult;
+  clearSession: (options?: ClearSessionOptions) => QuizClearResult;
 
   // Wrong-answer notebook
   addToPractice: (snapshot: WrongWordSnapshot) => void;
@@ -1722,6 +1739,24 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     session.value = fresh.value;
     if (fresh.status === 'future-version') {
       enterReadonly();
+      return {status: 'future-version', session: fresh.value};
+    }
+    return {status: 'ok', session: fresh.value};
+  }
+
+  function peekStoredSession(): PeekStoredSessionResult {
+    const resolved = resolveBackingStorage(options.storage);
+    if (resolved.kind === 'none') {
+      return {status: 'none'};
+    }
+    if (resolved.kind === 'unavailable') {
+      return {status: 'unavailable'};
+    }
+    const fresh = readFreshKey(resolved.storage, 'session', sanitizeQuizSession, () => null);
+    if (fresh.status === 'unavailable') {
+      return {status: 'unavailable'};
+    }
+    if (fresh.status === 'future-version') {
       return {status: 'future-version', session: fresh.value};
     }
     return {status: 'ok', session: fresh.value};
@@ -2073,14 +2108,25 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     }
   }
 
-  function clearSession(): QuizClearResult {
-    session.value = null;
+  function clearSession(clearOptions?: ClearSessionOptions): QuizClearResult {
+    if (clearOptions?.removeFromBackend) {
+      const result = removeKeysFromBackend(['session'], false);
+      if (result === 'ok') {
+        session.value = null;
+      }
+      return result;
+    }
     if (storageMode.value !== 'persistent') {
       // Never delete a persisted session (such as an unsettled recovery copy or another
-      // tab's round) from localStorage once degraded to memory or readonly mode.
+      // tab's round) from localStorage on automatic clear once degraded.
+      session.value = null;
       return resolveBackingStorage(options.storage).kind === 'none' ? 'ok' : 'failed';
     }
-    return removeKeysFromBackend(['session'], false);
+    const result = removeKeysFromBackend(['session'], false);
+    if (result === 'ok') {
+      session.value = null;
+    }
+    return result;
   }
 
   function addToPractice(snapshot: WrongWordSnapshot): void {
@@ -2358,6 +2404,7 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     history: computed(() => history.value),
     reload,
     reloadSession,
+    peekStoredSession,
     matchesStorageArea,
     syncFromStorageEvent,
     dispose,

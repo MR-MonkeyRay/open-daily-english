@@ -421,6 +421,63 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     );
   }
 
+  function isSameOrEarlierDeck(
+    current: QuizSessionDeck | null,
+    stored: QuizSessionDeck | null,
+  ): boolean {
+    if (stored === null) {
+      return true;
+    }
+    if (current === null) {
+      return false;
+    }
+    if (stored.seed !== current.seed || stored.revision !== current.revision) {
+      return false;
+    }
+    if (current.nextOffset === null) {
+      return true;
+    }
+    if (stored.nextOffset === null) {
+      return false;
+    }
+    return stored.nextOffset <= current.nextOffset;
+  }
+
+  /**
+   * True when `stored` is the exact same state or an earlier snapshot of `current`
+   * (no extra answers, questions, or diverged choices/deck from another tab).
+   */
+  function isSameOrEarlierStoredSession(
+    current: QuizSessionData,
+    stored: QuizSessionData,
+  ): boolean {
+    if (stored.sessionId !== current.sessionId || stored.source !== current.source) {
+      return false;
+    }
+    if (
+      stored.answers.length > current.answers.length ||
+      stored.currentIndex > current.currentIndex ||
+      stored.questions.length > current.questions.length ||
+      stored.pendingReviewWords.length < current.pendingReviewWords.length
+    ) {
+      return false;
+    }
+    if (!isSameOrEarlierDeck(current.deck, stored.deck)) {
+      return false;
+    }
+    for (let i = 0; i < stored.questions.length; i += 1) {
+      if (stored.questions[i]!.prompt.word !== current.questions[i]!.prompt.word) {
+        return false;
+      }
+    }
+    for (let i = 0; i < stored.answers.length; i += 1) {
+      if (stored.answers[i]!.selectedOptionId !== current.answers[i]!.selectedOptionId) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function guardPersistedSessionUnchanged(
     current: QuizSessionData,
     allowUnpersistedInitial = false,
@@ -629,7 +686,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       completedAt,
       wrongWords: [],
     };
-    storage.clearSession();
+    clearOwnedStoredSession(session);
     activeSession.value = null;
     randomDeck = null;
     pendingReviewBatchSeed = null;
@@ -706,7 +763,11 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
 
     settledSessionIds.add(session.sessionId);
     if (shouldClearSession) {
-      storage.clearSession();
+      if (session.source === 'retry') {
+        clearOwnedStoredSession(session);
+      } else {
+        storage.clearSession();
+      }
     }
     activeSession.value = null;
     randomDeck = null;
@@ -798,7 +859,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
           updatedAt: now().toISOString(),
         };
         activeSession.value = restartedSession;
-        storage.clearSession();
+        clearOwnedStoredSession(sessionNow);
         if (phaseState.value !== 'loading') {
           phaseState.value = 'loading';
           isPrefetchingState.value = false;
@@ -852,7 +913,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       result.data.page.candidate_total === 0
     ) {
       storage.saveDeckCursor(sessionNow.diff, null, sessionNow.tag);
-      storage.clearSession();
+      clearOwnedStoredSession(sessionNow);
       activeSession.value = null;
       randomDeck = null;
       roundCappedState.value = false;
@@ -921,7 +982,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       result.data.page.next_offset === null
     ) {
       storage.saveDeckCursor(sessionNow.diff, null, sessionNow.tag ?? null);
-      storage.clearSession();
+      clearOwnedStoredSession(sessionNow);
       activeSession.value = null;
       randomDeck = null;
       roundCappedState.value = false;
@@ -1200,8 +1261,15 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
   }
 
   async function startRandomRound(): Promise<void> {
+    const shownResumable = phaseState.value === 'idle' ? resumableSession.value : null;
     if (blockIfUnshownUnfinishedSession()) {
       return;
+    }
+    if (shownResumable !== null) {
+      const discardOutcome = clearOwnedStoredSession(shownResumable);
+      if (discardOutcome === 'changed' || discardOutcome === 'failed') {
+        return;
+      }
     }
     const epoch = resetInFlightControl();
     const {diff, mode, roundSize, tag} = storage.prefs.value;
@@ -1221,7 +1289,9 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       existingCursor.nextOffset === 0;
     roundCappedState.value = false;
     emptyPoolExhaustedState.value = false;
-    storage.clearSession();
+    if (shownResumable === null) {
+      storage.clearSession();
+    }
 
     let initialDeck: QuizSessionDeck | null = null;
     if (existingCursor !== null && existingCursor.nextOffset !== null) {
@@ -1491,28 +1561,90 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     await waitForForegroundLoad(sessionEpoch);
   }
 
-  function clearOwnedStoredSession(expected: QuizSessionData): boolean {
+  type ClearOwnedSessionOutcome = 'cleared' | 'not-present' | 'changed' | 'failed';
+
+  function clearOwnedStoredSession(expected: QuizSessionData): ClearOwnedSessionOutcome {
     if (storage.storageMode.value === 'persistent') {
       const fresh = storage.reloadSession();
-      if (fresh.status === 'ok') {
-        if (fresh.session !== null && !hasPersistedSessionChanged(expected, fresh.session)) {
-          storage.clearSession();
-          return true;
-        }
-        return false;
+      if (fresh.status === 'future-version' || fresh.status === 'unavailable') {
+        return 'failed';
       }
-      if (fresh.status === 'future-version') {
-        return false;
+      if (fresh.session === null) {
+        return 'not-present';
       }
+      if (hasPersistedSessionChanged(expected, fresh.session)) {
+        return 'changed';
+      }
+      return storage.clearSession({removeFromBackend: true}) === 'ok' ? 'cleared' : 'failed';
     }
+
+    // In degraded mode, inspect backing storage without clobbering in-memory state so
+    // explicit discard/abandon/retry completion still removes an older copy of this round.
+    const peek = storage.peekStoredSession();
+    if (peek.status === 'none') {
+      if (
+        storage.session.value !== null &&
+        isSameOrEarlierStoredSession(expected, storage.session.value)
+      ) {
+        storage.clearSession();
+        return 'cleared';
+      }
+      return 'not-present';
+    }
+    if (peek.status === 'unavailable') {
+      if (storage.storageReason.value === 'unavailable') {
+        // Storage has been blocked outright, so nothing exists on disk to remove.
+        if (
+          storage.session.value !== null &&
+          isSameOrEarlierStoredSession(expected, storage.session.value)
+        ) {
+          storage.clearSession();
+          return 'cleared';
+        }
+        return 'not-present';
+      }
+      return 'failed';
+    }
+    if (peek.status === 'future-version') {
+      // Trigger readonly mode without deleting the newer-version envelope.
+      storage.clearSession({removeFromBackend: true});
+      return 'failed';
+    }
+
+    if (peek.session === null) {
+      if (
+        storage.session.value !== null &&
+        isSameOrEarlierStoredSession(expected, storage.session.value)
+      ) {
+        storage.clearSession();
+        return 'cleared';
+      }
+      return 'not-present';
+    }
+
+    if (isSameOrEarlierStoredSession(expected, peek.session)) {
+      if (storage.storageMode.value === 'readonly') {
+        return 'failed';
+      }
+      return storage.clearSession({removeFromBackend: true}) === 'ok' ? 'cleared' : 'failed';
+    }
+
+    // Backing storage holds a newer or diverged state of the same round from another tab.
+    if (peek.session.sessionId === expected.sessionId) {
+      return 'changed';
+    }
+
+    // Backing storage holds a different round (e.g. an earlier unsettled recovery copy
+    // or another tab's round). Leave backing storage untouched and clear only the
+    // memory-only copy of `expected`.
     if (
       storage.session.value !== null &&
-      !hasPersistedSessionChanged(expected, storage.session.value)
+      isSameOrEarlierStoredSession(expected, storage.session.value)
     ) {
       storage.clearSession();
-      return true;
+      return 'cleared';
     }
-    return false;
+    return 'changed';
   }
 
   function abandon(): boolean {
@@ -1531,8 +1663,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     errorState.value = null;
     let clearedOrNone = true;
     if (ownedSession !== null) {
-      const cleared = clearOwnedStoredSession(ownedSession);
-      clearedOrNone = cleared || !isUnfinishedResumableSession(storage.session.value);
+      const outcome = clearOwnedStoredSession(ownedSession);
+      clearedOrNone = outcome === 'cleared' || outcome === 'not-present';
     } else if (storage.storageMode.value === 'persistent') {
       // Leaving a summary does not own a stored round; refresh so setup reflects any external round.
       storage.reloadSession();
@@ -1546,7 +1678,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     if (!target) {
       return false;
     }
-    return clearOwnedStoredSession(target);
+    return clearOwnedStoredSession(target) === 'cleared';
   }
 
   function reset(): void {

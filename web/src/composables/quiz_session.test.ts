@@ -30,7 +30,7 @@ import {
   type FetchQuizPageFn,
   type FetchQuizReviewFn,
 } from './quiz_session';
-import {createQuizStorage, QUIZ_STORAGE_KEYS} from './quiz_storage';
+import {createQuizStorage, QUIZ_SCHEMA_VERSION, QUIZ_STORAGE_KEYS} from './quiz_storage';
 import type {QuizApiResult, QuizPageRequest, QuizReviewRequest} from './quiz_api';
 import {keyedMessage, rawMessage} from './ui_message';
 
@@ -3157,6 +3157,225 @@ describe('quiz_session', () => {
       engineB.dispose();
       storageA.dispose();
       storageB.dispose();
+    }
+  });
+
+  it('removes an abandoned, discarded, or finished retry session in memory mode when storage holds an older copy of the same round, and refuses when another tab is ahead or removal fails', async () => {
+    const clock = makeClock('2026-12-16T09:00:00.000Z');
+    const map = new Map<string, string>();
+    let failWrites = false;
+    let failRemoves = false;
+    const flakyBackend: Storage = {
+      get length(): number {
+        return map.size;
+      },
+      clear(): void {
+        map.clear();
+      },
+      getItem(key: string): string | null {
+        return map.has(key) ? (map.get(key) ?? null) : null;
+      },
+      key(index: number): string | null {
+        return Array.from(map.keys())[index] ?? null;
+      },
+      removeItem(key: string): void {
+        if (failRemoves) {
+          throw new DOMException('Blocked remove', 'SecurityError');
+        }
+        map.delete(key);
+      },
+      setItem(key: string, value: string): void {
+        if (failWrites) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        map.set(key, value);
+      },
+    };
+
+    const q0 = makeQuestion(401, 'harbor', 3);
+    const q1 = makeQuestion(402, 'meadow', 3);
+    const q2 = makeQuestion(403, 'lantern', 3);
+    const wrongOpt0 = q0.options.find((opt) => opt.id !== q0.answer_id)!.id;
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk([q0, q1, q2], {offset: 0, next_offset: null, candidate_total: 3, skipped: 0}),
+    );
+
+    // 1. Abandon in memory mode removes the older stored copy of the same round so reload finds nothing.
+    const storage1 = createQuizStorage({storage: flakyBackend, now: clock.now});
+    const engine1 = createQuizSession({
+      storage: storage1,
+      fetchPage,
+      now: clock.now,
+      generateSessionId: () => 'mem-abandon-1',
+    });
+    try {
+      await engine1.startRandomRound();
+      engine1.answer(q0.answer_id); // persisted (1 answer)
+      await engine1.next();
+      failWrites = true;
+      engine1.answer(q1.answer_id); // triggers QuotaExceededError -> memory mode (2 answers in memory, 1 on disk)
+      expect(storage1.storageMode.value).toBe('memory');
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).not.toBeNull();
+
+      expect(engine1.abandon()).toBe(true);
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+      expect(engine1.hasResumableSession.value).toBe(false);
+    } finally {
+      engine1.dispose();
+      storage1.dispose();
+    }
+
+    // 2. Discard & "Discard saved progress & start new" in memory mode both remove the stored copy.
+    failWrites = false;
+    const storage2 = createQuizStorage({storage: flakyBackend, now: clock.now});
+    const engine2 = createQuizSession({
+      storage: storage2,
+      fetchPage,
+      now: clock.now,
+      generateSessionId: () => 'mem-discard-2',
+    });
+    try {
+      await engine2.startRandomRound();
+      engine2.answer(q0.answer_id); // persisted
+      // Reload a fresh tab showing the resume card, then fill storage and trigger memory mode.
+      const storage2b = createQuizStorage({storage: flakyBackend, now: clock.now});
+      const engine2b = createQuizSession({storage: storage2b, fetchPage, now: clock.now});
+      failWrites = true;
+      storage2b.updatePrefs({mode: 'zh-en'});
+      expect(storage2b.storageMode.value).toBe('memory');
+      expect(engine2b.hasResumableSession.value).toBe(true);
+      expect(engine2b.discardResumable()).toBe(true);
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+      expect(engine2b.hasResumableSession.value).toBe(false);
+      engine2b.dispose();
+      storage2b.dispose();
+
+      // Re-save the session, enter memory mode on another tab, and click "Discard saved progress & start new".
+      failWrites = false;
+      storage2.saveSession(engine2.session.value!);
+      const storage2c = createQuizStorage({storage: flakyBackend, now: clock.now});
+      const engine2c = createQuizSession({
+        storage: storage2c,
+        fetchPage,
+        now: clock.now,
+        generateSessionId: () => 'mem-start-new-2c',
+      });
+      failWrites = true;
+      storage2c.updatePrefs({mode: 'mixed'});
+      expect(storage2c.storageMode.value).toBe('memory');
+      expect(engine2c.hasResumableSession.value).toBe(true);
+      await engine2c.startRandomRound();
+      expect(engine2c.phase.value).toBe('answering');
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+      engine2c.dispose();
+      storage2c.dispose();
+    } finally {
+      engine2.dispose();
+      storage2.dispose();
+    }
+
+    // 3. A retry round saved before storage filled up is removed on completion in memory mode.
+    failWrites = false;
+    map.clear();
+    const storage3 = createQuizStorage({storage: flakyBackend, now: clock.now});
+    let idSeq = 0;
+    const engine3 = createQuizSession({
+      storage: storage3,
+      fetchPage,
+      now: clock.now,
+      generateSessionId: () => `retry-flow-${++idSeq}`,
+    });
+    try {
+      await engine3.startRandomRound();
+      engine3.answer(wrongOpt0);
+      await engine3.next();
+      engine3.answer(q1.answer_id);
+      await engine3.next();
+      engine3.answer(q2.answer_id);
+      await engine3.next();
+      expect(engine3.phase.value).toBe('summary');
+
+      expect(engine3.startRetryRound()).toBe(true); // persisted retry round
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).not.toBeNull();
+      failWrites = true;
+      engine3.answer(q0.answer_id); // quota error -> memory mode while disk still holds retry round
+      expect(storage3.storageMode.value).toBe('memory');
+      await engine3.next();
+      expect(engine3.phase.value).toBe('summary');
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+    } finally {
+      engine3.dispose();
+      storage3.dispose();
+    }
+
+    // 4. Another tab ahead on the same sessionId in memory mode is NOT deleted; abandon/discard return false.
+    failWrites = false;
+    map.clear();
+    const storageA = createQuizStorage({storage: flakyBackend, now: clock.now});
+    const storageB = createQuizStorage({storage: flakyBackend, now: clock.now});
+    const engineA = createQuizSession({
+      storage: storageA,
+      fetchPage,
+      now: clock.now,
+      generateSessionId: () => 'mem-ahead-4',
+    });
+    const engineB = createQuizSession({storage: storageB, fetchPage, now: clock.now});
+    try {
+      await engineA.startRandomRound();
+      engineA.answer(q0.answer_id); // 1 answer persisted
+
+      // Tab B resumes and advances to 2 answers on the same sessionId.
+      storageB.reloadSession();
+      await engineB.resume();
+      await engineB.next();
+      engineB.answer(q1.answer_id); // 2 answers persisted
+      const rawAhead = flakyBackend.getItem(QUIZ_STORAGE_KEYS.session);
+      expect(rawAhead).not.toBeNull();
+
+      // Tab A degrades to memory mode while still at 1 answer.
+      failWrites = true;
+      storageA.updatePrefs({mode: 'zh-en'});
+      expect(storageA.storageMode.value).toBe('memory');
+      expect(engineA.abandon()).toBe(false);
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawAhead);
+    } finally {
+      engineA.dispose();
+      engineB.dispose();
+      storageA.dispose();
+      storageB.dispose();
+    }
+
+    // 5. Failed removal (removeItem throws) or future-version session does NOT report success and keeps the round visible.
+    failWrites = false;
+    const storage5 = createQuizStorage({storage: flakyBackend, now: clock.now});
+    const engine5 = createQuizSession({storage: storage5, fetchPage, now: clock.now});
+    try {
+      expect(engine5.hasResumableSession.value).toBe(true);
+      failRemoves = true;
+      expect(engine5.discardResumable()).toBe(false);
+      expect(engine5.hasResumableSession.value).toBe(true);
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).not.toBeNull();
+
+      // "Discard saved progress & start new" also refuses to start when removal fails.
+      await engine5.startRandomRound();
+      expect(engine5.phase.value).toBe('idle');
+      expect(engine5.hasResumableSession.value).toBe(true);
+      failRemoves = false;
+
+      // Future-version envelope on ode-quiz-session cannot be discarded either.
+      const futureRaw = JSON.stringify({
+        schemaVersion: QUIZ_SCHEMA_VERSION + 1,
+        updatedAt: '2027-01-01T00:00:00.000Z',
+        data: {future: true},
+      });
+      flakyBackend.setItem(QUIZ_STORAGE_KEYS.session, futureRaw);
+      expect(engine5.discardResumable()).toBe(false);
+      expect(storage5.storageMode.value).toBe('readonly');
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(futureRaw);
+    } finally {
+      failRemoves = false;
+      engine5.dispose();
+      storage5.dispose();
     }
   });
 });
