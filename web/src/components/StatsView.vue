@@ -367,7 +367,7 @@
           <div v-else class="stats-popular-bento">
             <div class="stats-popular-left">
               <!-- Top lookups: ranks 1–3 as cards, 4–10 as a list with five-dot indicators -->
-              <article class="stats-specimen-board">
+              <article ref="specimenBoardRef" class="stats-specimen-board">
                 <div class="stats-panel-head">
                   <h3 class="stats-panel-title">{{ t('stats.panel.hotWords') }}</h3>
                   <div v-if="selectedRadarCefr" class="specimen-filter-status tabular-nums">
@@ -377,7 +377,7 @@
                     <button
                       type="button"
                       class="specimen-filter-reset"
-                      @click="selectedRadarCefr = null"
+                      @click="clearRadarCefrFilter"
                     >
                       <span>{{ t('stats.radar.clearFilter', {cefr: selectedRadarCefr}) }}</span>
                       <AppIcon name="x" :size="11" />
@@ -710,7 +710,7 @@ import '../styles/stats.css';
 
 import {Activity, ChartPie, Flame, Info, Table2} from '@lucide/vue';
 import {onClickOutside, useIntersectionObserver} from '@vueuse/core';
-import {computed, ref, watch} from 'vue';
+import {computed, nextTick, ref, watch} from 'vue';
 import {canonicalExamTag, examTagCodeSuffix} from '../composables/exam_tags';
 import {buildExploreWordHref, isPlainPrimaryClick} from '../composables/explore_link';
 import {
@@ -833,7 +833,18 @@ const activeZone = ref<string>('stats-zone-usage');
 const formatDonutRef = ref<InstanceType<typeof InteractiveDonutChart> | null>(null);
 const quoteDonutRef = ref<InstanceType<typeof InteractiveDonutChart> | null>(null);
 const selectedRadarCefr = ref<string | null>(null);
+const specimenBoardRef = ref<HTMLElement | null>(null);
 const usageZoneRef = ref<HTMLElement | null>(null);
+
+function clearRadarCefrFilter(): void {
+  selectedRadarCefr.value = null;
+  // Move focus to the first focusable neighbour in the top-lookups board when the reset button unmounts.
+  void nextTick(() => {
+    specimenBoardRef.value
+      ?.querySelector<HTMLElement>('a.ranked-row-btn, .stats-specimen-empty button')
+      ?.focus();
+  });
+}
 const NGSL_HELP_POPOVER_ID = 'stats-ngsl-help-popover';
 const ngslHelpRef = ref<HTMLElement | null>(null);
 const ngslHelpOpen = ref<boolean>(false);

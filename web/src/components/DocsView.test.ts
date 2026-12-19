@@ -787,4 +787,25 @@ describe('DocsView.vue', () => {
       wrapper.unmount();
     }
   });
+
+  it('returns focus to the route filter input when the clear button removes itself', async () => {
+    const wrapper = mount(DocsView, {attachTo: document.body});
+    try {
+      const filterInput = wrapper.get<HTMLInputElement>('.api-filter-input');
+      await filterInput.setValue('daily');
+      await flushPromises();
+
+      const clearBtn = wrapper.get<HTMLButtonElement>('.search-clear-btn');
+      clearBtn.element.focus();
+      expect(document.activeElement).toBe(clearBtn.element);
+
+      await clearBtn.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.search-clear-btn').exists()).toBe(false);
+      expect(filterInput.element.value).toBe('');
+      expect(document.activeElement).toBe(filterInput.element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

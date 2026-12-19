@@ -5,6 +5,7 @@
       <div class="api-filter-box">
         <AppIcon name="search" :size="14" />
         <input
+          ref="routeFilterInputRef"
           v-model.trim="routeFilterQuery"
           type="search"
           class="api-filter-input"
@@ -17,7 +18,7 @@
           type="button"
           class="search-clear-btn"
           :aria-label="t('explore.clearSearchAria')"
-          @click="routeFilterQuery = ''"
+          @click="clearRouteFilter"
         >
           <AppIcon name="x" :size="12" />
         </button>
@@ -1482,6 +1483,7 @@ const sampleTabs = reactive<Record<string, SampleTab>>({});
 const endpointRequestLangs = reactive<Record<string, QuickLang>>({});
 const endpointStatusTabs = reactive<Record<string, string>>({});
 
+const routeFilterInputRef = ref<HTMLInputElement | null>(null);
 const routeTrackRef = ref<HTMLElement | null>(null);
 const routeGliderRef = ref<HTMLElement | null>(null);
 const ideLangTrackRef = ref<HTMLElement | null>(null);
@@ -1495,6 +1497,12 @@ const quickTabButtons = new Map<QuickLang, HTMLButtonElement>();
 const sampleTabButtons = new Map<string, HTMLButtonElement>();
 let copyTimer: number | null = null;
 let routeResizeObserver: ResizeObserver | null = null;
+
+function clearRouteFilter(): void {
+  routeFilterQuery.value = '';
+  // Return focus to the filter input when the clear button removes itself.
+  void nextTick(() => routeFilterInputRef.value?.focus());
+}
 
 function getCategoryLabel(category: EndpointCategoryId): string {
   return t(CATEGORY_LABEL_MAP[category]);

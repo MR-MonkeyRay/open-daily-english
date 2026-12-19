@@ -1001,4 +1001,49 @@ describe('StatsView.vue', () => {
       removeSpy.mockRestore();
     }
   });
+
+  it('moves focus to the next control in the top-lookups board when the CEFR filter reset button removes itself', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResp(makeStatsEnvelope())),
+    );
+    const wrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
+      await wrapper.get('.cefr-radar-pill').trigger('click');
+      await nextTick();
+
+      const resetBtn = wrapper.get<HTMLButtonElement>('.specimen-filter-reset');
+      resetBtn.element.focus();
+      expect(document.activeElement).toBe(resetBtn.element);
+
+      await resetBtn.trigger('click');
+      await nextTick();
+      expect(wrapper.find('.specimen-filter-reset').exists()).toBe(false);
+      expect(document.activeElement).toBe(wrapper.get('.stats-specimen-board a.ranked-row-btn').element);
+    } finally {
+      wrapper.unmount();
+    }
+
+    clearStatsCache();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResp(makeStatsEnvelope({hotWords: []}))),
+    );
+    const emptyWrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
+      await emptyWrapper.get('.cefr-radar-pill').trigger('click');
+      await nextTick();
+
+      const resetBtn = emptyWrapper.get<HTMLButtonElement>('.specimen-filter-reset');
+      resetBtn.element.focus();
+      await resetBtn.trigger('click');
+      await nextTick();
+      expect(emptyWrapper.find('.specimen-filter-reset').exists()).toBe(false);
+      expect(document.activeElement).toBe(emptyWrapper.get('.stats-specimen-empty button').element);
+    } finally {
+      emptyWrapper.unmount();
+    }
+  });
 });
