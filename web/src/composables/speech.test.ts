@@ -509,39 +509,5 @@ describe('composables/speech.ts', () => {
       expect(harness.cancelSpy).toHaveBeenCalledTimes(1);
       expect(harness.listenerCount()).toBe(0);
     });
-
-    it('falls back to utterance.lang when setting utterance.voice throws a TypeError', () => {
-      const harness = createFakeSynthesis([makeVoice('en-GB', 'Stub GB')]);
-      const spoken: Array<{text: string; lang: string}> = [];
-      class StrictVoiceUtterance {
-        text: string;
-        lang = '';
-        rate = 1;
-        onend: (() => void) | null = null;
-        onerror: ((e: SpeechSynthesisErrorEvent) => void) | null = null;
-        constructor(text: string) {
-          this.text = text;
-        }
-        set voice(_val: SpeechSynthesisVoice | null) {
-          throw new TypeError('Failed to convert value to SpeechSynthesisVoice');
-        }
-      }
-      harness.speakSpy.mockImplementation((u) => {
-        spoken.push({text: u.text, lang: u.lang});
-      });
-
-      const ctrl = createSpeechController({
-        synthesis: harness.synthesis,
-        UtteranceCtor: StrictVoiceUtterance as unknown as typeof SpeechSynthesisUtterance,
-      });
-      try {
-        expect(ctrl.speak('serendipity', 'en-GB')).toBe(true);
-        expect(spoken).toEqual([{text: 'serendipity', lang: 'en-GB'}]);
-        expect(ctrl.speaking.value).toBe(true);
-        expect(ctrl.speakingAccent.value).toBe('en-GB');
-      } finally {
-        ctrl.dispose();
-      }
-    });
   });
 });
