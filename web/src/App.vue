@@ -991,9 +991,38 @@ async function loadServiceMeta(): Promise<void> {
   }
 }
 
+const ARROW_KEY_WIDGET_SELECTOR = [
+  '[role="tab"]',
+  '[role="tablist"]',
+  '[role="slider"]',
+  '[role="spinbutton"]',
+  '[role="radio"]',
+  '[role="radiogroup"]',
+  '[role="listbox"]',
+  '[role="option"]',
+  '[role="combobox"]',
+  '[role="menu"]',
+  '[role="menubar"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="tree"]',
+  '[role="treeitem"]',
+  '[role="grid"]',
+  '[role="treegrid"]',
+  '[role="toolbar"]',
+].join(', ');
+
+function isComposingKeyEvent(event: KeyboardEvent): boolean {
+  return event.isComposing || event.key === 'Process' || event.keyCode === 229;
+}
+
 function handleGlobalKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || isComposingKeyEvent(event)) {
+    return;
+  }
   if (calendarModalOpen.value) {
-    if (event.key === 'Escape' && !event.isComposing) {
+    if (event.key === 'Escape' && !event.repeat) {
       event.preventDefault();
       closeCalendarModal('restore');
       return;
@@ -1003,16 +1032,23 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
       return;
     }
   }
-  if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) {
+  if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
     return;
   }
-  const target = event.target as HTMLElement | null;
-  const tagName = target?.tagName;
+  const targetEl =
+    event.target instanceof Element
+      ? event.target
+      : typeof document !== 'undefined' && document.activeElement instanceof Element
+        ? document.activeElement
+        : null;
+  const targetHtml = targetEl instanceof HTMLElement ? targetEl : null;
+  const tagName = targetEl?.tagName;
   const isTyping =
     tagName === 'INPUT' ||
     tagName === 'TEXTAREA' ||
     tagName === 'SELECT' ||
-    target?.isContentEditable;
+    Boolean(targetHtml?.isContentEditable) ||
+    Boolean(targetEl?.closest('[contenteditable]:not([contenteditable="false"])'));
   if (isTyping) {
     return;
   }
@@ -1032,7 +1068,11 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
     focusQuickSearch();
     return;
   }
-  if (activeView.value === 'explore') {
+  if (
+    activeView.value === 'explore' &&
+    !event.shiftKey &&
+    !targetEl?.closest(ARROW_KEY_WIDGET_SELECTOR)
+  ) {
     if (event.key === 'ArrowRight' && explore.canGoNextRandom.value) {
       event.preventDefault();
       void explore.showNextRandomWord();

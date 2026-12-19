@@ -743,6 +743,71 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
+  it('ignores handled, composing, repeat, Shift+Arrow, and arrow-widget events in global shortcuts', async () => {
+    const wrapper = mount(App, {attachTo: document.body});
+    await flushPromises();
+    await switchView(wrapper, '词库');
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+
+    // Already handled (defaultPrevented) events must not trigger global shortcuts.
+    const preventedArrow = new KeyboardEvent('keydown', {key: 'ArrowRight', cancelable: true});
+    preventedArrow.preventDefault();
+    window.dispatchEvent(preventedArrow);
+    const preventedCal = new KeyboardEvent('keydown', {key: 'c', cancelable: true});
+    preventedCal.preventDefault();
+    window.dispatchEvent(preventedCal);
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+    expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+
+    // Composition events (isComposing / keyCode 229) and key repeats must be ignored.
+    const composingArrow = new KeyboardEvent('keydown', {key: 'ArrowRight', cancelable: true});
+    Object.defineProperty(composingArrow, 'isComposing', {value: true});
+    window.dispatchEvent(composingArrow);
+    const ime229Cal = new KeyboardEvent('keydown', {key: 'c', cancelable: true});
+    Object.defineProperty(ime229Cal, 'keyCode', {value: 229});
+    window.dispatchEvent(ime229Cal);
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', repeat: true, cancelable: true}));
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', repeat: true, cancelable: true}));
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+    expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+
+    // Shift+ArrowRight must not advance the word.
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', shiftKey: true, cancelable: true}));
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+
+    // ArrowRight on a tab inside a tablist must not change the word.
+    const firstTab = wrapper.find('.explore-mode-seg [role="tab"]').element as HTMLButtonElement;
+    firstTab.focus();
+    const tabArrow = new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true});
+    firstTab.dispatchEvent(tabArrow);
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+
+    // Shortcuts still work on ordinary buttons outside arrow-consuming widgets.
+    const cefrAllBtn = wrapper.find('.explore-cefr-rail .cefr-pill').element as HTMLButtonElement;
+    cefrAllBtn.focus();
+    cefrAllBtn.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('eloquent');
+
+    // Shift+ArrowLeft must not step back, whereas plain ArrowLeft still does.
+    cefrAllBtn.dispatchEvent(
+      new KeyboardEvent('keydown', {key: 'ArrowLeft', shiftKey: true, bubbles: true, cancelable: true}),
+    );
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('eloquent');
+
+    cefrAllBtn.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+
+    wrapper.unmount();
+  });
+
   it('automatically refreshes daily edition and history when midnight rollover timer hits zero', async () => {
     let dailyCalls = 0;
     const baseFetch = vi.mocked(fetch);
