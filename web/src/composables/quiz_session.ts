@@ -167,9 +167,10 @@ export interface QuizSessionController {
   answer: (optionId: number) => boolean;
   next: () => Promise<void>;
   retry: () => Promise<void>;
-  abandon: () => void;
-  /** Discards a saved resumable session only if backing storage still holds that same session. */
-  discardResumable: (expectedSessionId?: string) => boolean;
+  /** Abandons the active round owned by this tab; returns false if storage held a newer/different unfinished round. */
+  abandon: () => boolean;
+  /** Discards a saved resumable session only if backing storage still matches that exact snapshot. */
+  discardResumable: (expected?: QuizSessionData | null) => boolean;
   /** Fully resets all in-memory session, summary, retry, notice, and error state without touching storage. */
   reset: () => void;
   resume: () => Promise<void>;
@@ -414,6 +415,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       persisted.answers.length !== current.answers.length ||
       persisted.currentIndex !== current.currentIndex ||
       persisted.questions.length !== current.questions.length ||
+      persisted.pendingReviewWords.length !== current.pendingReviewWords.length ||
       deckCursorFingerprint(persisted.deck) !== deckCursorFingerprint(current.deck)
     );
   }
@@ -476,7 +478,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     if (
       phaseState.value !== 'loading' &&
       phaseState.value !== 'answering' &&
-      phaseState.value !== 'revealed'
+      phaseState.value !== 'revealed' &&
+      phaseState.value !== 'error'
     ) {
       return;
     }
@@ -1487,11 +1490,11 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     await waitForForegroundLoad(sessionEpoch);
   }
 
-  function clearOwnedStoredSession(ownedSessionId: string): boolean {
+  function clearOwnedStoredSession(expected: QuizSessionData): boolean {
     if (storage.storageMode.value === 'persistent') {
       const fresh = storage.reloadSession();
       if (fresh.status === 'ok') {
-        if (fresh.session?.sessionId === ownedSessionId) {
+        if (fresh.session !== null && !hasPersistedSessionChanged(expected, fresh.session)) {
           storage.clearSession();
           return true;
         }
@@ -1501,15 +1504,18 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
         return false;
       }
     }
-    if (storage.session.value?.sessionId === ownedSessionId) {
+    if (
+      storage.session.value !== null &&
+      !hasPersistedSessionChanged(expected, storage.session.value)
+    ) {
       storage.clearSession();
       return true;
     }
     return false;
   }
 
-  function abandon(): void {
-    const ownedSessionId = activeSession.value?.sessionId ?? null;
+  function abandon(): boolean {
+    const ownedSession = activeSession.value;
     resetInFlightControl();
     activeSession.value = null;
     randomDeck = null;
@@ -1522,21 +1528,24 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     pendingReviewBatchSeed = null;
     noticeState.value = null;
     errorState.value = null;
-    if (ownedSessionId !== null) {
-      clearOwnedStoredSession(ownedSessionId);
+    let clearedOrNone = true;
+    if (ownedSession !== null) {
+      const cleared = clearOwnedStoredSession(ownedSession);
+      clearedOrNone = cleared || !isUnfinishedResumableSession(storage.session.value);
     } else if (storage.storageMode.value === 'persistent') {
       // Leaving a summary does not own a stored round; refresh so setup reflects any external round.
       storage.reloadSession();
     }
     phaseState.value = 'idle';
+    return clearedOrNone;
   }
 
-  function discardResumable(expectedSessionId?: string): boolean {
-    const targetId = expectedSessionId ?? resumableSession.value?.sessionId ?? null;
-    if (targetId === null) {
+  function discardResumable(expected?: QuizSessionData | null): boolean {
+    const target = expected !== undefined ? expected : resumableSession.value;
+    if (!target) {
       return false;
     }
-    return clearOwnedStoredSession(targetId);
+    return clearOwnedStoredSession(target);
   }
 
   function reset(): void {

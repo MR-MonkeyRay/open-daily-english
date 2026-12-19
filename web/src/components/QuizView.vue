@@ -247,7 +247,7 @@ import {
 } from '../composables/quiz_storage';
 import {useSpeech, type SpeechController} from '../composables/speech';
 import {renderUiMessage} from '../composables/ui_message';
-import type {QuizClearResult, QuizUnavailableReason} from '../quiz_types';
+import type {QuizClearResult, QuizSessionData, QuizUnavailableReason} from '../quiz_types';
 import type {QuizTab} from '../types';
 import AppIcon from './AppIcon.vue';
 import QuizArena from './quiz/QuizArena.vue';
@@ -317,7 +317,7 @@ const focusPromptToken = ref<number>(0);
 const expandedOptionIds = shallowRef<ReadonlySet<number>>(new Set());
 const pendingPracticeWords = ref<string[] | null>(null);
 const practiceConfirmBtnRef = ref<HTMLButtonElement | null>(null);
-let pendingPracticeSessionId: string | null = null;
+let pendingPracticeSession: QuizSessionData | null = null;
 let practiceConfirmReturnFocus: HTMLElement | null = null;
 
 const hasActiveWrongWords = computed<boolean>(() =>
@@ -384,7 +384,7 @@ const practiceConfirmPromptText = computed<string>(() => {
 watch([unfinishedRoundInfo, hasActiveWrongWords], ([info, hasActive]) => {
   if ((!info || !hasActive) && pendingPracticeWords.value !== null) {
     pendingPracticeWords.value = null;
-    pendingPracticeSessionId = null;
+    pendingPracticeSession = null;
     practiceConfirmReturnFocus = null;
   }
 });
@@ -395,7 +395,7 @@ watch(
     // Keep the practice confirmation scoped to the tab where it was opened.
     if (nextTab !== prevTab && pendingPracticeWords.value !== null) {
       pendingPracticeWords.value = null;
-      pendingPracticeSessionId = null;
+      pendingPracticeSession = null;
       practiceConfirmReturnFocus = null;
     }
   },
@@ -586,7 +586,7 @@ function beginPracticeWords(words: string[]): void {
     return;
   }
   pendingPracticeWords.value = null;
-  pendingPracticeSessionId = null;
+  pendingPracticeSession = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (props.tab !== 'start') {
@@ -607,8 +607,7 @@ function onStartPracticeWords(words: string[]): void {
       typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    pendingPracticeSessionId =
-      engine.session.value?.sessionId ?? engine.resumableSession.value?.sessionId ?? null;
+    pendingPracticeSession = engine.session.value ?? engine.resumableSession.value ?? null;
     pendingPracticeWords.value = [...words];
     void nextTick(() => {
       practiceConfirmBtnRef.value?.focus();
@@ -619,10 +618,8 @@ function onStartPracticeWords(words: string[]): void {
 }
 
 function confirmStartPractice(): void {
-  const confirmedSessionId = pendingPracticeSessionId;
-  pendingPracticeWords.value = null;
-  pendingPracticeSessionId = null;
-  practiceConfirmReturnFocus = null;
+  const confirmedSession = pendingPracticeSession;
+  const returnFocus = practiceConfirmReturnFocus;
   if (storage.storageMode.value === 'persistent') {
     storage.reload();
   }
@@ -632,16 +629,41 @@ function confirmStartPractice(): void {
     storage.prefs.value.roundSize,
   );
   if (words.length === 0) {
+    pendingPracticeWords.value = null;
+    pendingPracticeSession = null;
+    practiceConfirmReturnFocus = null;
     return;
   }
+  let discardAllowed = true;
+  if (engine.session.value !== null) {
+    if (speech.speaking.value) {
+      speech.cancel();
+    }
+    discardAllowed = engine.abandon();
+  } else if (confirmedSession !== null) {
+    const discarded = engine.discardResumable(confirmedSession);
+    if (!discarded && unfinishedRoundInfo.value !== null) {
+      discardAllowed = false;
+    }
+  } else if (unfinishedRoundInfo.value !== null) {
+    discardAllowed = false;
+  }
+  if (!discardAllowed) {
+    // Another tab advanced or replaced the round; keep the confirmation open for the newer one.
+    pendingPracticeSession = engine.session.value ?? engine.resumableSession.value ?? null;
+    pendingPracticeWords.value = [...words];
+    practiceConfirmReturnFocus = returnFocus;
+    void nextTick(() => {
+      practiceConfirmBtnRef.value?.focus();
+    });
+    return;
+  }
+  pendingPracticeWords.value = null;
+  pendingPracticeSession = null;
+  practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (speech.speaking.value) {
     speech.cancel();
-  }
-  if (engine.session.value !== null) {
-    engine.abandon();
-  } else if (confirmedSessionId !== null) {
-    engine.discardResumable(confirmedSessionId);
   }
   if (props.tab !== 'start') {
     emit('tab-change', 'start');
@@ -651,7 +673,7 @@ function confirmStartPractice(): void {
 
 function cancelPracticeConfirm(): void {
   pendingPracticeWords.value = null;
-  pendingPracticeSessionId = null;
+  pendingPracticeSession = null;
   const returnEl = practiceConfirmReturnFocus;
   practiceConfirmReturnFocus = null;
   void nextTick(() => {
@@ -691,7 +713,7 @@ function onClearHistory(): QuizClearResult {
 
 function onClearAllData(): QuizClearResult {
   pendingPracticeWords.value = null;
-  pendingPracticeSessionId = null;
+  pendingPracticeSession = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (speech.speaking.value) {
@@ -713,7 +735,7 @@ function onImportBackup(payload: QuizBackupPayload): QuizImportResult {
   const result = storage.importBackup(payload);
   if (result === 'ok') {
     pendingPracticeWords.value = null;
-    pendingPracticeSessionId = null;
+    pendingPracticeSession = null;
     practiceConfirmReturnFocus = null;
     expansionCacheByEngine.delete(engineCacheKey);
     if (speech.speaking.value) {
@@ -746,7 +768,7 @@ function onRetry(): void {
 
 function onAbandon(): void {
   pendingPracticeWords.value = null;
-  pendingPracticeSessionId = null;
+  pendingPracticeSession = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (speech.speaking.value) {
@@ -757,7 +779,7 @@ function onAbandon(): void {
 
 function onDiscardResumable(): void {
   pendingPracticeWords.value = null;
-  pendingPracticeSessionId = null;
+  pendingPracticeSession = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (speech.speaking.value) {

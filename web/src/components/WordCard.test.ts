@@ -5,7 +5,13 @@
 import {mount} from '@vue/test-utils';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composables/i18n';
+import {
+  QUIZ_STORAGE_KEYS,
+  resetSharedQuizStorage,
+  useQuizStorage,
+} from '../composables/quiz_storage';
 import type {LexicalWord} from '../types';
+import QueueToggleButton from './QueueToggleButton.vue';
 import WordCard from './WordCard.vue';
 
 function makeWord(overrides: Partial<LexicalWord> = {}): LexicalWord {
@@ -245,6 +251,47 @@ describe('WordCard.vue', () => {
     } finally {
       window.removeEventListener('keydown', windowEscapeSpy);
       wrapper.unmount();
+    }
+  });
+
+  it('uses an own-property lookup in QueueToggleButton so prototype keys like constructor are not treated as queued', async () => {
+    window.localStorage.removeItem(QUIZ_STORAGE_KEYS.wrongBook);
+    resetSharedQuizStorage();
+    const wrapper = mount(QueueToggleButton, {
+      props: {
+        word: makeWord({id: 99, word: 'constructor'}),
+      },
+    });
+    try {
+      const btn = wrapper.find('.btn-queue-morph');
+      expect(btn.attributes('aria-pressed')).toBe('false');
+      expect(btn.classes()).not.toContain('is-queued');
+
+      await btn.trigger('click');
+      await wrapper.vm.$nextTick();
+      expect(btn.attributes('aria-pressed')).toBe('true');
+      expect(btn.classes()).toContain('is-queued');
+      expect(
+        Object.prototype.hasOwnProperty.call(
+          useQuizStorage().wrongBook.value.entries,
+          'constructor',
+        ),
+      ).toBe(true);
+
+      await btn.trigger('click');
+      await wrapper.vm.$nextTick();
+      expect(btn.attributes('aria-pressed')).toBe('false');
+      expect(btn.classes()).not.toContain('is-queued');
+      expect(
+        Object.prototype.hasOwnProperty.call(
+          useQuizStorage().wrongBook.value.entries,
+          'constructor',
+        ),
+      ).toBe(false);
+    } finally {
+      wrapper.unmount();
+      resetSharedQuizStorage();
+      window.localStorage.removeItem(QUIZ_STORAGE_KEYS.wrongBook);
     }
   });
 });
