@@ -313,4 +313,71 @@ describe('ExploreView.vue flashcards', () => {
       scope.stop();
     }
   });
+
+  it('supports roving tabindex, ArrowLeft/ArrowRight, Home, and End on Lookup/Flashcards tabs while ignoring modified keys', async () => {
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      const [lookupTab, flashTab] = wrapper.findAll('.explore-mode-seg [role="tab"]');
+      expect(lookupTab!.attributes('aria-selected')).toBe('true');
+      expect(lookupTab!.attributes('tabindex')).toBe('0');
+      expect(flashTab!.attributes('aria-selected')).toBe('false');
+      expect(flashTab!.attributes('tabindex')).toBe('-1');
+
+      // Modified arrow keys (e.g. Alt+ArrowLeft browser back) must be ignored.
+      (lookupTab!.element as HTMLButtonElement).focus();
+      const altArrow = new KeyboardEvent('keydown', {
+        key: 'ArrowRight',
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      lookupTab!.element.dispatchEvent(altArrow);
+      await nextTick();
+      expect(altArrow.defaultPrevented).toBe(false);
+      expect(lookupTab!.attributes('aria-selected')).toBe('true');
+
+      // ArrowRight switches to Flashcards and moves focus and tabindex=0 there.
+      const arrowRight = new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true});
+      lookupTab!.element.dispatchEvent(arrowRight);
+      await nextTick();
+      expect(arrowRight.defaultPrevented).toBe(true);
+      expect(flashTab!.attributes('aria-selected')).toBe('true');
+      expect(flashTab!.attributes('tabindex')).toBe('0');
+      expect(lookupTab!.attributes('tabindex')).toBe('-1');
+      expect(document.activeElement).toBe(flashTab!.element);
+
+      // ArrowLeft wraps back to Lookup.
+      const arrowLeft = new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true});
+      flashTab!.element.dispatchEvent(arrowLeft);
+      await nextTick();
+      expect(arrowLeft.defaultPrevented).toBe(true);
+      expect(lookupTab!.attributes('aria-selected')).toBe('true');
+      expect(document.activeElement).toBe(lookupTab!.element);
+
+      // End selects Flashcards; Home selects Lookup.
+      const endEv = new KeyboardEvent('keydown', {key: 'End', bubbles: true, cancelable: true});
+      lookupTab!.element.dispatchEvent(endEv);
+      await nextTick();
+      expect(endEv.defaultPrevented).toBe(true);
+      expect(flashTab!.attributes('aria-selected')).toBe('true');
+      expect(document.activeElement).toBe(flashTab!.element);
+
+      const homeEv = new KeyboardEvent('keydown', {key: 'Home', bubbles: true, cancelable: true});
+      flashTab!.element.dispatchEvent(homeEv);
+      await nextTick();
+      expect(homeEv.defaultPrevented).toBe(true);
+      expect(lookupTab!.attributes('aria-selected')).toBe('true');
+      expect(document.activeElement).toBe(lookupTab!.element);
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+    }
+  });
 });

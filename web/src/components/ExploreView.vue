@@ -18,7 +18,9 @@
           class="seg-btn"
           :class="{'is-active': exploreMode === 'lookup'}"
           :aria-selected="exploreMode === 'lookup'"
+          :tabindex="exploreMode === 'lookup' ? 0 : -1"
           @click="setExploreMode('lookup')"
+          @keydown="onModeTabKeydown"
         >
           <AppIcon name="search" :size="13" />
           <span>{{ t('explore.modeLookup') }}</span>
@@ -30,7 +32,9 @@
           class="seg-btn"
           :class="{'is-active': exploreMode === 'flashcard'}"
           :aria-selected="exploreMode === 'flashcard'"
+          :tabindex="exploreMode === 'flashcard' ? 0 : -1"
           @click="setExploreMode('flashcard')"
+          @keydown="onModeTabKeydown"
         >
           <AppIcon name="layers" :size="13" />
           <span>{{ t('explore.modeFlashcard') }}</span>
@@ -613,6 +617,38 @@ function setExploreMode(nextMode: 'lookup' | 'flashcard'): void {
   isFlashcardFlipped.value = false;
   pendingFlashcardFocus = false;
   void nextTick(() => syncExploreModeGlider(true));
+}
+
+function onModeTabKeydown(event: KeyboardEvent): void {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  ) {
+    return;
+  }
+  if (
+    event.key !== 'ArrowLeft' &&
+    event.key !== 'ArrowRight' &&
+    event.key !== 'Home' &&
+    event.key !== 'End'
+  ) {
+    return;
+  }
+  event.preventDefault();
+  const nextMode: 'lookup' | 'flashcard' =
+    event.key === 'Home'
+      ? 'lookup'
+      : event.key === 'End'
+        ? 'flashcard'
+        : exploreMode.value === 'lookup'
+          ? 'flashcard'
+          : 'lookup';
+  setExploreMode(nextMode);
+  (nextMode === 'lookup' ? lookupModeBtnRef.value : flashModeBtnRef.value)?.focus();
 }
 
 function toggleFlashcardFlip(): void {
