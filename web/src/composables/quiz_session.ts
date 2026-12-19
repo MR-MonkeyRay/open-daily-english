@@ -398,7 +398,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     if (deck === null) {
       return 'none';
     }
-    return deck.nextOffset === null ? 'exhausted' : `offset:${deck.nextOffset}`;
+    const cursor = deck.nextOffset === null ? 'exhausted' : `offset:${deck.nextOffset}`;
+    return `${deck.seed}|${deck.revision}|${cursor}`;
   }
 
   function hasPersistedSessionChanged(

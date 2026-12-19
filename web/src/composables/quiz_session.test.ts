@@ -3044,4 +3044,119 @@ describe('quiz_session', () => {
       engine2.dispose();
     }
   });
+
+  it('detects seed and revision changes on the same sessionId after a 409 restart without false positives in one tab', async () => {
+    const clock = makeClock('2026-12-16T08:00:00.000Z');
+    const backend = createMemoryStorage();
+    const storageA = createQuizStorage({storage: backend, now: clock.now});
+    const storageB = createQuizStorage({storage: backend, now: clock.now});
+    const seedA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const seedB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+    const page1Old = Array.from({length: 3}, (_, idx) => makeQuestion(100 + idx, `old-${idx}`));
+    const page1New = Array.from({length: 3}, (_, idx) => makeQuestion(200 + idx, `new-${idx}`));
+    const page2New = Array.from({length: 7}, (_, idx) => makeQuestion(300 + idx, `next-${idx}`));
+
+    let aCalls = 0;
+    const fetchPageA = vi.fn<FetchQuizPageFn>(async () => {
+      aCalls += 1;
+      if (aCalls === 1) {
+        return makeRandomOk(
+          page1Old,
+          {offset: 0, next_offset: 3, candidate_total: 50, skipped: 0},
+          {revision: 'q1.42'},
+        );
+      }
+      return {kind: 'error', message: rawMessage('offline')};
+    });
+
+    let bCalls = 0;
+    let allowPage2 = false;
+    const fetchPageB = vi.fn<FetchQuizPageFn>(async (req) => {
+      bCalls += 1;
+      if (bCalls === 1) {
+        return {kind: 'revision-changed', message: rawMessage('revision changed')};
+      }
+      if (req.offset === 0) {
+        return makeRandomOk(
+          page1New,
+          {offset: 0, next_offset: 3, candidate_total: 50, skipped: 0},
+          {revision: 'q1.43'},
+        );
+      }
+      if (!allowPage2) {
+        return {kind: 'error', message: rawMessage('pause prefetch')};
+      }
+      return makeRandomOk(
+        page2New,
+        {offset: 3, next_offset: null, candidate_total: 10, skipped: 0},
+        {revision: 'q1.43'},
+      );
+    });
+
+    const engineA = createQuizSession({
+      storage: storageA,
+      fetchPage: fetchPageA,
+      now: clock.now,
+      generateSeed: () => seedA,
+      generateSessionId: () => 'same-round-409',
+    });
+    const engineB = createQuizSession({
+      storage: storageB,
+      fetchPage: fetchPageB,
+      now: clock.now,
+      generateSeed: () => seedB,
+    });
+
+    try {
+      // Tab A loads page 1 (3 questions, offset 3, 0 answers, seedA, q1.42).
+      await engineA.startRandomRound();
+      await flushMicrotasks();
+      expect(engineA.phase.value).toBe('answering');
+      const staleSnapshot = JSON.parse(JSON.stringify(engineA.session.value!)) as QuizSessionData;
+      expect(staleSnapshot.deck?.seed).toBe(seedA);
+      expect(staleSnapshot.deck?.revision).toBe('q1.42');
+      expect(staleSnapshot.deck?.nextOffset).toBe(3);
+
+      // Tab B resumes the same sessionId; its background prefetch hits 409 with 0 answers
+      // and restarts into a new deck (3 questions, offset 3, 0 answers, seedB, q1.43).
+      storageB.reloadSession();
+      await engineB.resume();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(engineB.session.value?.sessionId).toBe('same-round-409');
+      expect(engineB.session.value?.questions).toHaveLength(3);
+      expect(engineB.session.value?.answers).toHaveLength(0);
+      expect(engineB.session.value?.deck?.seed).toBe(seedB);
+      expect(engineB.session.value?.deck?.revision).toBe('q1.43');
+      expect(engineB.session.value?.deck?.nextOffset).toBe(3);
+
+      // Tab A tries to answer using its stale deck -> must detect seed/revision mismatch and stop without overwriting Tab B.
+      expect(engineA.answer(page1Old[0]!.answer_id)).toBe(false);
+      expect(engineA.phase.value).toBe('idle');
+      expect(engineA.notice.value).toEqual({code: 'session-changed-externally'});
+      expect(storageB.reloadSession().status).toBe('ok');
+      expect(storageB.session.value?.deck?.seed).toBe(seedB);
+      expect(storageB.session.value?.deck?.revision).toBe('q1.43');
+
+      // Discarding with the stale snapshot also refuses to remove Tab B's new-revision deck.
+      expect(engineA.discardResumable(staleSnapshot)).toBe(false);
+      storageB.reloadSession();
+      expect(storageB.session.value?.deck?.seed).toBe(seedB);
+
+      // Ordinary single-tab flow across multiple pages never false-triggers against its own stored deck.
+      allowPage2 = true;
+      for (let i = 0; i < 10; i += 1) {
+        const q = engineB.currentQuestion.value!;
+        expect(engineB.answer(q.answer_id)).toBe(true);
+        await engineB.next();
+      }
+      expect(engineB.phase.value).toBe('summary');
+      expect(engineB.notice.value).not.toEqual({code: 'session-changed-externally'});
+    } finally {
+      engineA.dispose();
+      engineB.dispose();
+      storageA.dispose();
+      storageB.dispose();
+    }
+  });
 });
