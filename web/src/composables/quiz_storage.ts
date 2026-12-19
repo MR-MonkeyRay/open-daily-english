@@ -2022,6 +2022,11 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
 
   function clearSession(): QuizClearResult {
     session.value = null;
+    if (storageMode.value !== 'persistent') {
+      // Never delete a persisted session (such as an unsettled recovery copy or another
+      // tab's round) from localStorage once degraded to memory or readonly mode.
+      return resolveBackingStorage(options.storage).kind === 'none' ? 'ok' : 'failed';
+    }
     return removeKeysFromBackend(['session'], false);
   }
 

@@ -2949,4 +2949,99 @@ describe('quiz_session', () => {
       engineB.dispose();
     }
   });
+
+  it('keeps an unsettled recovery session in storage across next round, retry, review, and abandon after a failed history write', async () => {
+    const map = new Map<string, string>();
+    let failHistoryWrite = true;
+    const flakyBackend: Storage = {
+      get length(): number {
+        return map.size;
+      },
+      clear(): void {
+        map.clear();
+      },
+      getItem(key: string): string | null {
+        return map.has(key) ? (map.get(key) ?? null) : null;
+      },
+      key(index: number): string | null {
+        return Array.from(map.keys())[index] ?? null;
+      },
+      removeItem(key: string): void {
+        map.delete(key);
+      },
+      setItem(key: string, value: string): void {
+        if (failHistoryWrite && key === QUIZ_STORAGE_KEYS.history) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        map.set(key, value);
+      },
+    };
+
+    const clock = makeClock();
+    const storage1 = createQuizStorage({storage: flakyBackend, now: clock.now});
+    storage1.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10});
+
+    const q0 = makeQuestion(1, 'harbor', 3);
+    const wrongOpt = q0.options.find((o) => o.id !== q0.answer_id)!.id;
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk([q0], {offset: 0, next_offset: null, candidate_total: 1, skipped: 0}),
+    );
+    const fetchReview = vi.fn<FetchQuizReviewFn>(async () => makeReviewOk([q0], []));
+
+    const engine1 = createQuizSession({
+      storage: storage1,
+      fetchPage,
+      fetchReview,
+      now: clock.now,
+      generateSessionId: () => 'round-1-unpersisted',
+    });
+
+    try {
+      // Finish round 1 with history write failing -> recovery copy kept in backend.
+      await engine1.startRandomRound();
+      engine1.answer(wrongOpt);
+      await engine1.next();
+      expect(engine1.phase.value).toBe('summary');
+      expect(storage1.storageMode.value).toBe('memory');
+      const keptRaw = flakyBackend.getItem(QUIZ_STORAGE_KEYS.session);
+      expect(keptRaw).not.toBeNull();
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.history)).toBeNull();
+
+      // Starting Next round, Retest, Practice, or Abandon in memory mode must NOT erase the recovery copy.
+      expect(engine1.startRetryRound()).toBe(true);
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(keptRaw);
+      engine1.answer(q0.answer_id);
+      await engine1.next();
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(keptRaw);
+
+      await engine1.startRandomRound();
+      expect(engine1.phase.value).toBe('answering');
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(keptRaw);
+
+      engine1.abandon();
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(keptRaw);
+
+      await engine1.startReviewRound(['harbor']);
+      expect(engine1.phase.value).toBe('answering');
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(keptRaw);
+    } finally {
+      engine1.dispose();
+    }
+
+    // Reload after history becomes writable -> recovery copy is offered on resume and settles score cleanly.
+    failHistoryWrite = false;
+    const storage2 = createQuizStorage({storage: flakyBackend, now: clock.now});
+    const engine2 = createQuizSession({storage: storage2, fetchPage, now: clock.now});
+    try {
+      expect(engine2.hasResumableSession.value).toBe(true);
+      expect(engine2.resumableSession.value?.sessionId).toBe('round-1-unpersisted');
+      await engine2.resume();
+      expect(engine2.phase.value).toBe('summary');
+      expect(storage2.history.value.aggregates.totalSessions).toBe(1);
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.history)).not.toBeNull();
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+    } finally {
+      engine2.dispose();
+    }
+  });
 });

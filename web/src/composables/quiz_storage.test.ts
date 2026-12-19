@@ -1777,6 +1777,13 @@ describe('quiz_storage', () => {
         // 3: Later changes in Tab A stay in memory and never overwrite Tab B's newer localStorage prefs.
         tabA.updatePrefs({roundSize: 10, mode: 'en-zh'});
         expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs)).toBe(rawPrefsFromB);
+
+        // 4: Clearing session in memory mode clears only in-memory state, never deleting localStorage's session.
+        tabB.saveSession(makeSampleSession({sessionId: 'tab-b-persisted'}));
+        const rawSessionFromB = window.localStorage.getItem(QUIZ_STORAGE_KEYS.session);
+        expect(tabA.clearSession()).toBe('failed');
+        expect(tabA.session.value).toBeNull();
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawSessionFromB);
       } finally {
         setSpy.mockRestore();
         tabA.dispose();
