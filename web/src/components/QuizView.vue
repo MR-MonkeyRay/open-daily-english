@@ -155,7 +155,7 @@
         :expanded-option-ids="expandedOptionIds"
         :is-last-question="isLastQuestion"
         :focus-prompt-token="focusPromptToken"
-        :shortcuts-disabled="pendingPracticeWords !== null"
+        :shortcuts-disabled="pendingPracticeWords !== null || Boolean(props.modalOpen)"
         :speech="speech"
         :tag="engine.session.value?.source === 'random' ? engine.session.value.tag : undefined"
         @answer="onAnswer"
@@ -257,6 +257,8 @@ const props = defineProps<{
   tab: QuizTab;
   /** Informational dataset version from `/api/v1/meta`, included in exported backups. */
   datasetVersion?: number | null;
+  /** Disables quiz keyboard shortcuts while an app-level modal dialog is open. */
+  modalOpen?: boolean;
   /** Optional injected session controller for component tests (defaults to `useQuizSession()`). */
   session?: QuizSessionController;
   /** Optional injected storage controller for component tests (defaults to `useQuizStorage()`). */

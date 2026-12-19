@@ -3435,4 +3435,179 @@ describe('App.vue integration', () => {
       wrapper.unmount();
     });
   });
+
+  describe('calendar modal keyboard isolation and focus management', () => {
+    it('blocks / and quiz 1-4/Enter behind the open calendar modal while preserving Escape and outside-quiz c', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      await settle();
+
+      // Today view: '/' must NOT leave for Explore while calendar modal is open; 'c' still closes it.
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await settle();
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(true);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '/', cancelable: true}));
+      await settle();
+      expect(window.location.search).toBe('');
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(true);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', cancelable: true}));
+      await settle();
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+
+      // Quiz view: '/' and 1-4/Enter must NOT act on the quiz behind the open calendar modal.
+      await switchView(wrapper, '测验');
+      await settle();
+      await wrapper.find('.quiz-start-btn').trigger('click');
+      await settle();
+      expect(wrapper.find('.quiz-prompt-word').text()).toBe('harbor');
+      expect(wrapper.find('.quiz-option-btn.is-revealed').exists()).toBe(false);
+
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await settle();
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(true);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '/', cancelable: true}));
+      await settle();
+      expect(window.location.search).toBe('?view=quiz');
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(true);
+
+      // 'c' stays a no-op inside Quiz even when the dialog is open.
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', cancelable: true}));
+      await settle();
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(true);
+
+      // Keys 1-4 must not answer the question behind the open dialog.
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '1', cancelable: true}));
+      await settle();
+      expect(wrapper.find('.quiz-option-btn.is-revealed').exists()).toBe(false);
+
+      // Closing with Escape re-enables quiz shortcuts.
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
+      await settle();
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '1', cancelable: true}));
+      await settle();
+      expect(wrapper.find('.quiz-option-btn.is-revealed').exists()).toBe(true);
+
+      // Open calendar modal again while revealed: Enter and 1-4 must NOT advance or toggle details.
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await settle();
+      expect(document.activeElement?.id).toBe('edition-calendar-heading');
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
+      await settle();
+      expect(wrapper.find('.quiz-prompt-word').text()).toBe('harbor');
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '3', cancelable: true}));
+      await settle();
+      expect(wrapper.findAll('.quiz-option-card')[2]!.find('.quiz-option-detail').exists()).toBe(false);
+
+      wrapper.unmount();
+    });
+
+    it('marks background chrome inert and aria-hidden and traps Tab / Shift+Tab inside the calendar dialog', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      await settle();
+
+      const header = wrapper.find('header.topbar');
+      const main = wrapper.find('main.page-container');
+      const footer = wrapper.find('footer.site-footer');
+
+      expect(header.attributes('inert')).toBeUndefined();
+      expect(main.attributes('inert')).toBeUndefined();
+      expect(footer.attributes('inert')).toBeUndefined();
+
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await settle();
+
+      expect(header.attributes('inert')).toBeDefined();
+      expect(header.attributes('aria-hidden')).toBe('true');
+      expect(main.attributes('inert')).toBeDefined();
+      expect(main.attributes('aria-hidden')).toBe('true');
+      expect(footer.attributes('inert')).toBeDefined();
+      expect(footer.attributes('aria-hidden')).toBe('true');
+
+      const firstTabbable = wrapper.find('.cal-mode-seg .seg-btn.is-active').element as HTMLElement;
+      const lastTabbable = wrapper.find('.tearoff-open-btn').element as HTMLElement;
+      expect(document.activeElement?.id).toBe('edition-calendar-heading');
+
+      // Shift+Tab from heading wraps to last visible tabbable inside the dialog (not inert wordlist layer).
+      const shiftFromHeading = new KeyboardEvent('keydown', {
+        key: 'Tab',
+        shiftKey: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(shiftFromHeading);
+      expect(shiftFromHeading.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(lastTabbable);
+
+      // Tab from last tabbable wraps to first tabbable inside the dialog.
+      const tabFromLast = new KeyboardEvent('keydown', {key: 'Tab', cancelable: true});
+      window.dispatchEvent(tabFromLast);
+      expect(tabFromLast.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(firstTabbable);
+
+      // Shift+Tab from first tabbable wraps back to last tabbable.
+      const shiftFromFirst = new KeyboardEvent('keydown', {
+        key: 'Tab',
+        shiftKey: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(shiftFromFirst);
+      expect(shiftFromFirst.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(lastTabbable);
+
+      // Escape closes modal and removes inert / aria-hidden from background.
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
+      await settle();
+      expect(header.attributes('inert')).toBeUndefined();
+      expect(header.attributes('aria-hidden')).toBeUndefined();
+      expect(main.attributes('inert')).toBeUndefined();
+      expect(main.attributes('aria-hidden')).toBeUndefined();
+      expect(footer.attributes('inert')).toBeUndefined();
+      expect(footer.attributes('aria-hidden')).toBeUndefined();
+
+      wrapper.unmount();
+    });
+
+    it('restores focus to the previously focused element when opened and closed with c/Escape', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      await settle();
+
+      const quizCta = wrapper.find('.word-quiz-btn').element as HTMLButtonElement;
+      quizCta.focus();
+      expect(document.activeElement).toBe(quizCta);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', cancelable: true}));
+      await settle();
+      expect(document.activeElement?.id).toBe('edition-calendar-heading');
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
+      await settle();
+      expect(document.activeElement).toBe(quizCta);
+
+      wrapper.unmount();
+    });
+
+    it('moves focus to the new view heading instead of document.body when picking a word closes the dialog', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      await settle();
+
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await settle();
+      const openDetailsBtn = wrapper.find('.tearoff-open-btn');
+      (openDetailsBtn.element as HTMLButtonElement).focus();
+      await openDetailsBtn.trigger('click');
+      await settle();
+
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+      expect(window.location.search).toBe('?view=explore&word=serendipity');
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).toBe(wrapper.find('main h1').element);
+
+      wrapper.unmount();
+    });
+  });
 });

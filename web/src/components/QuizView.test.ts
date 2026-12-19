@@ -1342,6 +1342,89 @@ describe('QuizView.vue', () => {
       engineB.dispose();
     });
 
+    it('disables 1-4, R, and Enter shortcuts in QuizArena while modalOpen is true', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      const q1 = makeLongLabelQuestion();
+      const q2 = cloneJson((randomFixture as unknown as QuizEnvelope<QuizRandomData>).data.questions[0]!);
+      const fetchPage: FetchQuizPageFn = vi.fn(async () => ({
+        kind: 'ok' as const,
+        data: {
+          questions: [q1, q2],
+          page: {offset: 0, next_offset: null, candidate_total: 2, skipped: 0},
+        },
+        meta: makeMeta({count: 2}),
+      }));
+      const engine = createQuizSession({storage, fetchPage});
+      const speechEnv = makeSpeechEnv([
+        makeVoice('en-US', 'Samantha'),
+        makeVoice('en-GB', 'Daniel'),
+      ]);
+
+      const wrapper = mount(QuizView, {
+        props: {
+          tab: 'start',
+          modalOpen: false,
+          session: engine,
+          storage,
+          speech: speechEnv.controller,
+        },
+        attachTo: document.body,
+      });
+
+      try {
+        await wrapper.find('.quiz-choice-pill[data-quiz-mode="listen-zh"]').trigger('click');
+        await wrapper.find('.quiz-start-btn').trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('answering');
+        const spokenAfterStart = speechEnv.spoken.length;
+
+        // While a modal is open, R and 1-4 must not act on the quiz behind it.
+        await wrapper.setProps({modalOpen: true});
+        await nextTick();
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'r', cancelable: true}));
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: '1', cancelable: true}));
+        await nextTick();
+        expect(speechEnv.spoken).toHaveLength(spokenAfterStart);
+        expect(engine.phase.value).toBe('answering');
+
+        // Closing the modal re-enables answering by keyboard.
+        await wrapper.setProps({modalOpen: false});
+        await nextTick();
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: '1', cancelable: true}));
+        await nextTick();
+        expect(engine.phase.value).toBe('revealed');
+
+        // Re-opening the modal while revealed blocks 1-4 detail toggle, R replay, and Enter advance.
+        await wrapper.setProps({modalOpen: true});
+        await nextTick();
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        const spokenBeforeRevealedModal = speechEnv.spoken.length;
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'R', cancelable: true}));
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: '3', cancelable: true}));
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
+        await nextTick();
+        expect(speechEnv.spoken).toHaveLength(spokenBeforeRevealedModal);
+        expect(wrapper.findAll('.quiz-option-card')[2]!.find('.quiz-option-detail').exists()).toBe(false);
+        expect(engine.progress.value.index).toBe(0);
+
+        // Closing the modal allows Enter to advance to Q2.
+        await wrapper.setProps({modalOpen: false});
+        await nextTick();
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
+        await flushPromises();
+        await nextTick();
+        expect(engine.progress.value.index).toBe(1);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+        speechEnv.controller.dispose();
+      }
+    });
+
     it('masks whole-word prompt occurrences in Listening options and ZH->EN prompt before reveal without mutating stored data', async () => {
       const makeMaskQuestion = (
         id: number,

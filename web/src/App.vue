@@ -1,6 +1,10 @@
 <template>
   <div class="app-root">
-    <header class="topbar">
+    <header
+      class="topbar"
+      :inert="calendarModalOpen || undefined"
+      :aria-hidden="calendarModalOpen ? 'true' : undefined"
+    >
       <div class="topbar-inner">
         <a
           href="/"
@@ -52,7 +56,7 @@
             :aria-expanded="calendarModalOpen"
             aria-haspopup="dialog"
             :title="t('topbar.calendarTitle')"
-            @click="toggleCalendarModal"
+            @click="toggleCalendarModal('trigger')"
           >
             <AppIcon name="calendar" :size="16" />
           </button>
@@ -87,8 +91,12 @@
       </div>
     </header>
 
-    <main class="page-container">
-      <h1 class="sr-only">{{ pageHeading }}</h1>
+    <main
+      class="page-container"
+      :inert="calendarModalOpen || undefined"
+      :aria-hidden="calendarModalOpen ? 'true' : undefined"
+    >
+      <h1 ref="pageHeadingRef" class="sr-only" tabindex="-1">{{ pageHeading }}</h1>
       <div
         v-if="showPreloadErrorBanner"
         class="alert-banner preload-error-banner"
@@ -145,6 +153,7 @@
           :key="asyncViews.viewKey('quiz')"
           :tab="quizTab"
           :dataset-version="serviceMeta?.dataset_version ?? null"
+          :modal-open="calendarModalOpen"
           @tab-change="onQuizTabChange"
           @open-word="onQuizOpenWord"
         />
@@ -168,11 +177,12 @@
     <Transition name="cal-modal-fade">
       <div
         v-if="calendarModalOpen"
+        ref="calendarModalBackdropRef"
         class="cal-modal-backdrop"
         role="dialog"
         aria-modal="true"
         :aria-label="t('calendar.eyebrow')"
-        @click.self="closeCalendarModal(true)"
+        @click.self="closeCalendarModal('restore')"
       >
         <div class="cal-modal-sheet">
           <EditionCalendar
@@ -182,13 +192,17 @@
             :seed-word="today.dailyEdition.value?.word ?? null"
             :closable="true"
             @lookup-word="onCalendarLookupWord"
-            @close="closeCalendarModal(true)"
+            @close="closeCalendarModal('restore')"
           />
         </div>
       </div>
     </Transition>
 
-    <footer class="site-footer">
+    <footer
+      class="site-footer"
+      :inert="calendarModalOpen || undefined"
+      :aria-hidden="calendarModalOpen ? 'true' : undefined"
+    >
       <div class="footer-inner">
         <template v-if="serviceVersion">
           <span class="footer-version tabular-nums">{{ serviceVersion }}</span>
@@ -418,9 +432,12 @@ const calendarModalOpen = ref<boolean>(false);
 
 const primaryNavRef = ref<HTMLElement | null>(null);
 const primaryGliderRef = ref<HTMLElement | null>(null);
+const pageHeadingRef = ref<HTMLElement | null>(null);
 const calendarTriggerRef = ref<HTMLButtonElement | null>(null);
 const localeBtnRef = ref<HTMLButtonElement | null>(null);
+const calendarModalBackdropRef = ref<HTMLElement | null>(null);
 const calendarModalRef = ref<InstanceType<typeof EditionCalendar> | null>(null);
+let calendarReturnFocus: HTMLElement | null = null;
 const navBtnMap = new Map<ActiveView, HTMLButtonElement>();
 let navResizeObserver: ResizeObserver | null = null;
 
@@ -635,23 +652,126 @@ function onToggleLocale(): void {
   void nextTick(() => pulseVerbIcon(localeBtnRef.value, 'slot'));
 }
 
-function toggleCalendarModal(): void {
-  if (calendarModalOpen.value) {
-    closeCalendarModal(true);
+const MODAL_TABBABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  'summary',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+function getTabbableElements(container: HTMLElement): HTMLElement[] {
+  const result: HTMLElement[] = [];
+  for (const node of container.querySelectorAll(MODAL_TABBABLE_SELECTOR)) {
+    if (!(node instanceof HTMLElement)) {
+      continue;
+    }
+    // Skip controls inside hidden/inert subtrees (e.g. the inactive calendar grid/list layer).
+    if (
+      node.tabIndex < 0 ||
+      node.hasAttribute('disabled') ||
+      node.closest('[inert], [hidden], [aria-hidden="true"]')
+    ) {
+      continue;
+    }
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const style = window.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') {
+        continue;
+      }
+    }
+    result.push(node);
+  }
+  return result;
+}
+
+function trapModalTabKey(event: KeyboardEvent, container: HTMLElement | null): void {
+  if (!container) {
+    return;
+  }
+  const tabbables = getTabbableElements(container);
+  if (tabbables.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = tabbables[0]!;
+  const last = tabbables[tabbables.length - 1]!;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+  if (!active || !container.contains(active)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+    return;
+  }
+
+  if (event.shiftKey) {
+    const beforeOrAtFirst =
+      active === first ||
+      Boolean(active.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING);
+    if (beforeOrAtFirst) {
+      event.preventDefault();
+      last.focus();
+    }
   } else {
+    const afterOrAtLast =
+      active === last ||
+      Boolean(last.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING);
+    if (afterOrAtLast) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+}
+
+function toggleCalendarModal(source: 'trigger' | 'shortcut' = 'trigger'): void {
+  if (calendarModalOpen.value) {
+    closeCalendarModal('restore');
+  } else {
+    if (source === 'trigger') {
+      calendarReturnFocus = calendarTriggerRef.value;
+    } else {
+      const activeEl =
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      calendarReturnFocus =
+        activeEl && activeEl !== document.body ? activeEl : calendarTriggerRef.value;
+    }
     today.ensureLoaded();
     calendarModalOpen.value = true;
     void nextTick(() => calendarModalRef.value?.reveal());
   }
 }
 
-function closeCalendarModal(restoreFocus = false): void {
+function closeCalendarModal(focusTarget: 'restore' | 'view' | 'none' = 'none'): void {
   if (!calendarModalOpen.value) {
     return;
   }
+  const returnEl = calendarReturnFocus;
+  calendarReturnFocus = null;
   calendarModalOpen.value = false;
-  if (restoreFocus) {
-    void nextTick(() => calendarTriggerRef.value?.focus());
+  if (focusTarget === 'restore') {
+    // Wait a tick so inert is cleared from header/main/footer before focusing.
+    void nextTick(() => {
+      if (
+        returnEl &&
+        returnEl.isConnected &&
+        !returnEl.hasAttribute('disabled') &&
+        !returnEl.closest('[inert]')
+      ) {
+        returnEl.focus();
+      } else if (calendarTriggerRef.value?.isConnected) {
+        calendarTriggerRef.value.focus();
+      } else {
+        pageHeadingRef.value?.focus({preventScroll: true});
+      }
+    });
+  } else if (focusTarget === 'view') {
+    void nextTick(() => {
+      pageHeadingRef.value?.focus({preventScroll: true});
+    });
   }
 }
 
@@ -660,7 +780,7 @@ function onCalendarLookupWord(word: string): void {
   if (!trimmed) {
     return;
   }
-  closeCalendarModal(false);
+  closeCalendarModal('view');
   explore.openFromStatsWord(trimmed, (targetWord) =>
     setView('explore', {skipExploreWords: true, word: targetWord}),
   );
@@ -734,7 +854,7 @@ interface SetViewOptions {
 }
 
 function setView(view: ActiveView, options: SetViewOptions = {}): void {
-  closeCalendarModal(false);
+  closeCalendarModal('view');
   if (view !== 'explore') {
     explore.onLeaveView();
     quizReturn.value = null;
@@ -872,9 +992,18 @@ async function loadServiceMeta(): Promise<void> {
 }
 
 function handleGlobalKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && calendarModalOpen.value) {
-    event.preventDefault();
-    closeCalendarModal(true);
+  if (calendarModalOpen.value) {
+    if (event.key === 'Escape' && !event.isComposing) {
+      event.preventDefault();
+      closeCalendarModal('restore');
+      return;
+    }
+    if (event.key === 'Tab' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      trapModalTabKey(event, calendarModalBackdropRef.value);
+      return;
+    }
+  }
+  if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) {
     return;
   }
   const target = event.target as HTMLElement | null;
@@ -884,22 +1013,23 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
     tagName === 'TEXTAREA' ||
     tagName === 'SELECT' ||
     target?.isContentEditable;
-  if (isTyping || event.metaKey || event.ctrlKey || event.altKey) {
-    return;
-  }
-  if (event.key === '/') {
-    event.preventDefault();
-    focusQuickSearch();
+  if (isTyping) {
     return;
   }
   if (event.key === 'c' || event.key === 'C') {
     if (activeView.value !== 'quiz') {
       event.preventDefault();
-      toggleCalendarModal();
+      toggleCalendarModal('shortcut');
       return;
     }
   }
+  // Keep every shortcut of the page behind the open calendar modal inactive.
   if (calendarModalOpen.value) {
+    return;
+  }
+  if (event.key === '/') {
+    event.preventDefault();
+    focusQuickSearch();
     return;
   }
   if (activeView.value === 'explore') {
