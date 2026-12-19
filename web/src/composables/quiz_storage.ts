@@ -622,6 +622,14 @@ function sanitizeWrongBookEntry(expectedKey: string, raw: unknown): WrongBookEnt
   };
 }
 
+/** Reads a wrong-book entry by own property key so prototype names never collide. */
+export function getWrongBookEntry(
+  book: QuizWrongBookData,
+  word: string,
+): WrongBookEntry | undefined {
+  return hasOwn(book.entries, word) ? book.entries[word] : undefined;
+}
+
 /** Returns the logical lifecycle state (`active` | `mastered` | `paused`) of a wrong-book entry. */
 export function getWrongBookEntryState(
   entry: Pick<WrongBookEntry, 'status' | 'paused'>,
