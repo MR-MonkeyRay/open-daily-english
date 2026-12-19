@@ -471,6 +471,16 @@ function setViewMode(nextMode: 'grid' | 'list'): void {
 
 function onModeTabKeydown(event: KeyboardEvent): void {
   if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  ) {
+    return;
+  }
+  if (
     event.key !== 'ArrowLeft' &&
     event.key !== 'ArrowRight' &&
     event.key !== 'Home' &&

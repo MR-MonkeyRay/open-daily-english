@@ -522,4 +522,33 @@ describe('EditionCalendar.vue', () => {
       }
     }
   });
+
+  it('ignores modified Arrow/Home/End keys on Grid/Words tabs (e.g. Alt+ArrowLeft browser back)', async () => {
+    const wrapper = mount(EditionCalendar, {
+      attachTo: document.body,
+      props: {serverDate: '2026-11-29', selectedDate: '2026-11-29'},
+    });
+    try {
+      await flushPromises();
+      const [gridTab, listTab] = wrapper.findAll('.cal-mode-seg [role="tab"]');
+      (gridTab!.element as HTMLButtonElement).focus();
+
+      for (const init of [
+        {key: 'ArrowLeft', altKey: true},
+        {key: 'ArrowRight', altKey: true},
+        {key: 'ArrowRight', ctrlKey: true},
+        {key: 'ArrowRight', metaKey: true},
+        {key: 'ArrowRight', shiftKey: true},
+        {key: 'End', altKey: true},
+      ]) {
+        const ev = new KeyboardEvent('keydown', {...init, bubbles: true, cancelable: true});
+        gridTab!.element.dispatchEvent(ev);
+        expect(ev.defaultPrevented).toBe(false);
+        expect(gridTab!.attributes('aria-selected')).toBe('true');
+        expect(listTab!.attributes('aria-selected')).toBe('false');
+      }
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });
