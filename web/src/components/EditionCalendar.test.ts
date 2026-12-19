@@ -551,4 +551,56 @@ describe('EditionCalendar.vue', () => {
       wrapper.unmount();
     }
   });
+
+  it('revalidates a stale HTTP-cached month on reopen after midnight without bypassing cache on the same day or past months', async () => {
+    const nov30Data: DailyCalendar = {
+      month: '2026-11',
+      first_date: '2026-10-20',
+      last_date: '2026-11-30',
+      days: [
+        ...MONTHS['2026-11']!.days,
+        {date: '2026-11-30', word: 'luminous', cefr: 'C1', zh: '发光的'},
+      ],
+    };
+
+    // 1. Reopened after midnight (serverDate = 2026-11-30): first uncached-flag fetch gets stale 2026-11-29 cache,
+    //    component must revalidate with cache: 'no-cache' and render day 30.
+    fetchMock.mockImplementationOnce(async () => calendarResponse('2026-11', '2026-11-29'));
+    fetchMock.mockImplementationOnce(async () =>
+      new Response(JSON.stringify({data: nov30Data, meta: {server_date: '2026-11-30'}}), {
+        status: 200,
+        headers: {'content-type': 'application/json'},
+      }),
+    );
+
+    const reopened = mountCalendar({serverDate: '2026-11-30', selectedDate: '2026-11-30'});
+    await flushPromises();
+
+    const calCalls = fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/calendar'));
+    expect(calCalls).toHaveLength(2);
+    expect((calCalls[0]![1] as RequestInit | undefined)?.cache).toBeUndefined();
+    expect((calCalls[1]![1] as RequestInit | undefined)?.cache).toBe('no-cache');
+    expect(reopened.findAll('.cal-cell.has-edition')).toHaveLength(4);
+    expect(reopened.find('.cal-cell.is-today .cal-word').text()).toBe('luminous');
+    reopened.unmount();
+
+    // 2. Reopened on the same day: keeps normal HTTP cache (single call, no cache: 'no-cache').
+    fetchMock.mockClear();
+    const sameDay = mountCalendar({serverDate: '2026-11-29', selectedDate: '2026-11-29'});
+    await flushPromises();
+    const sameDayCalls = fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/calendar'));
+    expect(sameDayCalls).toHaveLength(1);
+    expect((sameDayCalls[0]![1] as RequestInit | undefined)?.cache).toBeUndefined();
+    sameDay.unmount();
+
+    // 3. Past historical month (2026-10) cached on 2026-11-29 while today is 2026-11-30: does not revalidate.
+    fetchMock.mockClear();
+    fetchMock.mockImplementationOnce(async () => calendarResponse('2026-10', '2026-11-29'));
+    const pastMonth = mountCalendar({serverDate: '2026-11-30', selectedDate: '2026-10-20'});
+    await flushPromises();
+    const pastCalls = fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/calendar'));
+    expect(pastCalls).toHaveLength(1);
+    expect((pastCalls[0]![1] as RequestInit | undefined)?.cache).toBeUndefined();
+    pastMonth.unmount();
+  });
 });

@@ -879,6 +879,18 @@ async function loadMonth(month: string, revalidate = false): Promise<void> {
       await loadMonth(currentMonth.value, true);
       return;
     }
+    // Revalidate once if the HTTP cache served a previous day's copy for an affected month.
+    if (
+      !revalidate &&
+      typeof serverDate === 'string' &&
+      ISO_DATE_RE.test(serverDate) &&
+      today.value &&
+      serverDate < today.value &&
+      (data.month === currentMonth.value || data.month === monthOf(serverDate))
+    ) {
+      await loadMonth(month, true);
+      return;
+    }
     months.value = {...months.value, [data.month]: data};
     firstDate.value = data.first_date ?? '';
     displayMonth.value = data.month;
@@ -990,10 +1002,11 @@ watch(
 watch(
   () => props.serverDate,
   (next, prev) => {
-    if (!prev || !next || next === prev) {
+    const baseline = prev || responseServerDate.value;
+    if (!baseline || !next || next <= baseline) {
       return;
     }
-    const stale = new Set([monthOf(prev), monthOf(next)]);
+    const stale = new Set([monthOf(baseline), monthOf(next)]);
     const target = targetMonth.value;
     months.value = Object.fromEntries(
       Object.entries(months.value).filter(([m]) => !stale.has(m) || m === displayMonth.value),
