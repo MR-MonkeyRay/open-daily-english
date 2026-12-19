@@ -235,4 +235,60 @@ describe('EndpointDomainChart.vue', () => {
     expect(wrapper.find('.stub-bar-chart').exists()).toBe(true);
     wrapper.unmount();
   });
+
+  it('applies the active domain filter to the table and screen-reader summary, and resets to All when the group disappears', async () => {
+    const wrapper = mount(EndpointDomainChart, {
+      props: {
+        items: SAMPLE_ITEMS,
+        ariaLabel: 'Traffic by endpoint',
+      },
+    });
+
+    const getBarData = () =>
+      wrapper.findComponent({name: 'BarChartStub'}).props('data') as ChartData<'bar', number[], string>;
+
+    // Default aria summary reflects the overall lead endpoint (Daily Word: 400).
+    expect(wrapper.find('.endpoint-canvas-wrap').attributes('aria-label')).toBe(
+      'Traffic by endpoint: Daily Word (400)',
+    );
+
+    // Filter to Lookup: aria summary, sr-only list, and data table all use the filtered rows.
+    await wrapper.get('button.endpoint-domain-pill[data-domain="lookup"]').trigger('click');
+    expect(wrapper.find('.endpoint-canvas-wrap').attributes('aria-label')).toBe(
+      'Traffic by endpoint: Word Lookup (300)',
+    );
+    expect(wrapper.find('.endpoint-domain-body > .sr-only').text()).toBe(
+      'Word Lookup: 300 · Fuzzy Search: 120',
+    );
+
+    await wrapper.get('button.stats-table-toggle').trigger('click');
+    const filteredRows = wrapper.findAll('table.stats-data-table tbody tr');
+    expect(filteredRows).toHaveLength(2);
+    expect(filteredRows.map((r) => r.find('.endpoint-route-tag').text())).toEqual([
+      '/lookup',
+      '/search',
+    ]);
+
+    // Switch back to chart view, then drop all lookup traffic as if the range changed.
+    await wrapper.get('button.stats-table-toggle').trigger('click');
+    await wrapper.setProps({
+      items: SAMPLE_ITEMS.filter((item) => !item.name.startsWith('dictionary_')),
+    });
+
+    expect(wrapper.find('button.endpoint-domain-pill[data-domain="lookup"]').exists()).toBe(false);
+    const allPill = wrapper.findAll('button.endpoint-domain-pill')[0]!;
+    expect(allPill.classes()).toContain('is-active');
+    expect(allPill.attributes('aria-pressed')).toBe('true');
+    expect(getBarData().labels).toEqual(['/daily', '/words', '/quotes', '/history', '/calendar']);
+    expect(wrapper.find('.endpoint-canvas-wrap').attributes('aria-label')).toBe(
+      'Traffic by endpoint: Daily Word (400)',
+    );
+
+    // When lookup traffic returns later, selection remains on All rather than re-filtering.
+    await wrapper.setProps({items: SAMPLE_ITEMS});
+    expect(wrapper.findAll('button.endpoint-domain-pill')[0]!.attributes('aria-pressed')).toBe('true');
+    expect(getBarData().labels).toHaveLength(7);
+
+    wrapper.unmount();
+  });
 });
