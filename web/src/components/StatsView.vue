@@ -230,9 +230,11 @@
               <div class="stats-kpi-head">
                 <span class="stats-kpi-label">{{ t('stats.kpi.exampleCount') }}</span>
               </div>
-              <p class="stats-kpi-value tabular-nums">
-                {{ formatInteger(payload.corpus.example_count, locale) }}
-              </p>
+              <div class="stats-kpi-body-row">
+                <p class="stats-kpi-value tabular-nums">
+                  {{ formatInteger(payload.corpus.example_count, locale) }}
+                </p>
+              </div>
               <div class="kpi-ratio-pill" aria-hidden="true">
                 <span class="kpi-ratio-seg is-examples" :style="{flexGrow: exampleRatioFlex}" />
                 <span class="kpi-ratio-seg is-quotes" :style="{flexGrow: quoteRatioFlex}" />
@@ -363,62 +365,118 @@
           </div>
 
           <div v-else class="stats-popular-bento">
-            <!-- Top lookups: ranks 1–3 as cards, 4–10 as a list with five-dot indicators -->
-            <article class="stats-specimen-board">
-              <div class="stats-panel-head">
-                <h3 class="stats-panel-title">{{ t('stats.panel.hotWords') }}</h3>
-                <div v-if="selectedRadarCefr" class="specimen-filter-status tabular-nums">
-                  <span class="specimen-filter-count">
-                    {{ t('stats.radar.matchedWords', {n: matchedHotWordCount}) }}
-                  </span>
+            <div class="stats-popular-left">
+              <!-- Top lookups: ranks 1–3 as cards, 4–10 as a list with five-dot indicators -->
+              <article class="stats-specimen-board">
+                <div class="stats-panel-head">
+                  <h3 class="stats-panel-title">{{ t('stats.panel.hotWords') }}</h3>
+                  <div v-if="selectedRadarCefr" class="specimen-filter-status tabular-nums">
+                    <span class="specimen-filter-count">
+                      {{ t('stats.radar.matchedWords', {n: matchedHotWordCount}) }}
+                    </span>
+                    <button
+                      type="button"
+                      class="specimen-filter-reset"
+                      @click="selectedRadarCefr = null"
+                    >
+                      <span>{{ t('stats.radar.clearFilter', {cefr: selectedRadarCefr}) }}</span>
+                      <AppIcon name="x" :size="11" />
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  v-if="hotWordItems.length === 0"
+                  class="stats-specimen-empty"
+                  role="status"
+                >
+                  <p class="stats-empty-note">{{ t('stats.emptyPopular') }}</p>
                   <button
                     type="button"
-                    class="specimen-filter-reset"
-                    @click="selectedRadarCefr = null"
+                    class="btn btn-secondary btn-sm"
+                    @click="emit('explore-filter', {})"
                   >
-                    <span>{{ t('stats.radar.clearFilter', {cefr: selectedRadarCefr}) }}</span>
-                    <AppIcon name="x" :size="11" />
+                    <AppIcon name="compass" :size="14" />
+                    <span>{{ t('stats.action.exploreWords') }}</span>
                   </button>
                 </div>
-              </div>
 
-              <div
-                v-if="hotWordItems.length === 0"
-                class="stats-specimen-empty"
-                role="status"
-              >
-                <p class="stats-empty-note">{{ t('stats.emptyPopular') }}</p>
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-sm"
-                  @click="emit('explore-filter', {})"
-                >
-                  <AppIcon name="compass" :size="14" />
-                  <span>{{ t('stats.action.exploreWords') }}</span>
-                </button>
-              </div>
-
-              <template v-else>
-                <ol class="specimen-podium" :aria-label="t('stats.panel.hotWords')">
-                  <li
-                    v-for="(item, idx) in podiumHotWords"
-                    :key="item.name"
-                    class="specimen-podium-slot"
-                  >
-                    <a
-                      :href="buildExploreWordHref(item.name)"
-                      class="specimen-podium-card ranked-row-btn"
-                      :class="{
-                        'is-matched': isHotWordMatched(item.cefr),
-                        'is-dimmed': selectedRadarCefr !== null && !isHotWordMatched(item.cefr),
-                      }"
-                      :title="item.hint"
-                      @click="onHotWordClick($event, item.name)"
+                <template v-else>
+                  <ol class="specimen-podium" :aria-label="t('stats.panel.hotWords')">
+                    <li
+                      v-for="(item, idx) in podiumHotWords"
+                      :key="item.name"
+                      class="specimen-podium-slot"
                     >
-                      <span class="specimen-podium-top">
-                        <span class="specimen-rank-seal tabular-nums">
-                          {{ String(idx + 1).padStart(2, '0') }}
+                      <a
+                        :href="buildExploreWordHref(item.name)"
+                        class="specimen-podium-card ranked-row-btn"
+                        :class="{
+                          'is-matched': isHotWordMatched(item.cefr),
+                          'is-dimmed': selectedRadarCefr !== null && !isHotWordMatched(item.cefr),
+                        }"
+                        :title="item.hint"
+                        @click="onHotWordClick($event, item.name)"
+                      >
+                        <span class="specimen-podium-top">
+                          <span class="specimen-rank-seal tabular-nums">
+                            {{ String(idx + 1).padStart(2, '0') }}
+                          </span>
+                          <span
+                            v-if="item.cefr"
+                            class="meta-badge meta-badge-cefr ranked-cefr"
+                            :data-cefr="item.cefr"
+                          >
+                            {{ item.cefr }}
+                          </span>
                         </span>
+                        <span class="specimen-headword">{{ item.name }}</span>
+                        <span class="specimen-card-foot">
+                          <span class="specimen-count tabular-nums">
+                            {{
+                              t('stats.action.lookupCount', {
+                                count: formatInteger(item.count, locale),
+                              })
+                            }}
+                          </span>
+                          <span class="specimen-dots" aria-hidden="true">
+                            <span
+                              v-for="d in 5"
+                              :key="d"
+                              class="specimen-dot"
+                              :class="{'is-lit': d <= item.intensityDots}"
+                            />
+                          </span>
+                        </span>
+                      </a>
+                    </li>
+                  </ol>
+
+                  <ol
+                    v-if="registerHotWords.length > 0"
+                    class="specimen-register"
+                    :style="{'--register-rows': Math.ceil(registerHotWords.length / 2)}"
+                    :start="4"
+                  >
+                    <li
+                      v-for="(item, idx) in registerHotWords"
+                      :key="item.name"
+                      class="specimen-register-slot"
+                    >
+                      <a
+                        :href="buildExploreWordHref(item.name)"
+                        class="specimen-register-row ranked-row-btn"
+                        :class="{
+                          'is-matched': isHotWordMatched(item.cefr),
+                          'is-dimmed': selectedRadarCefr !== null && !isHotWordMatched(item.cefr),
+                        }"
+                        :title="item.hint"
+                        @click="onHotWordClick($event, item.name)"
+                      >
+                        <span class="specimen-register-rank tabular-nums">
+                          {{ String(idx + 4).padStart(2, '0') }}
+                        </span>
+                        <span class="specimen-register-word">{{ item.name }}</span>
                         <span
                           v-if="item.cefr"
                           class="meta-badge meta-badge-cefr ranked-cefr"
@@ -426,70 +484,36 @@
                         >
                           {{ item.cefr }}
                         </span>
-                      </span>
-                      <span class="specimen-headword">{{ item.name }}</span>
-                      <span class="specimen-card-foot">
-                        <span class="specimen-count tabular-nums">
-                          {{
-                            t('stats.action.lookupCount', {
-                              count: formatInteger(item.count, locale),
-                            })
-                          }}
-                        </span>
-                        <span class="specimen-dots" aria-hidden="true">
-                          <span
-                            v-for="d in 5"
-                            :key="d"
-                            class="specimen-dot"
-                            :class="{'is-lit': d <= item.intensityDots}"
-                          />
-                        </span>
-                      </span>
-                    </a>
-                  </li>
-                </ol>
 
-                <ol
-                  v-if="registerHotWords.length > 0"
-                  class="specimen-register"
-                  :style="{'--register-rows': Math.ceil(registerHotWords.length / 2)}"
-                  :start="4"
-                >
-                  <li
-                    v-for="(item, idx) in registerHotWords"
-                    :key="item.name"
-                    class="specimen-register-slot"
+                        <span class="specimen-register-count tabular-nums">
+                          {{ formatInteger(item.count, locale) }}
+                        </span>
+                      </a>
+                    </li>
+                  </ol>
+                </template>
+              </article>
+
+              <article v-if="hotTagCapsules.length > 0" class="stats-panel stats-tag-companion">
+                <div class="stats-panel-head">
+                  <h3 class="stats-panel-title">{{ t('stats.panel.hotTags') }}</h3>
+                </div>
+                <div class="hot-tag-cloud" role="group" :aria-label="t('stats.panel.hotTags')">
+                  <button
+                    v-for="tag in hotTagCapsules"
+                    :key="tag.name"
+                    type="button"
+                    class="hot-tag-capsule tabular-nums"
+                    :data-heat="tag.heatTier"
+                    :title="tag.hint"
+                    @click="emit('explore-filter', {tag: tag.name})"
                   >
-                    <a
-                      :href="buildExploreWordHref(item.name)"
-                      class="specimen-register-row ranked-row-btn"
-                      :class="{
-                        'is-matched': isHotWordMatched(item.cefr),
-                        'is-dimmed': selectedRadarCefr !== null && !isHotWordMatched(item.cefr),
-                      }"
-                      :title="item.hint"
-                      @click="onHotWordClick($event, item.name)"
-                    >
-                      <span class="specimen-register-rank tabular-nums">
-                        {{ String(idx + 4).padStart(2, '0') }}
-                      </span>
-                      <span class="specimen-register-word">{{ item.name }}</span>
-                      <span
-                        v-if="item.cefr"
-                        class="meta-badge meta-badge-cefr ranked-cefr"
-                        :data-cefr="item.cefr"
-                      >
-                        {{ item.cefr }}
-                      </span>
-
-                      <span class="specimen-register-count tabular-nums">
-                        {{ formatInteger(item.count, locale) }}
-                      </span>
-                    </a>
-                  </li>
-                </ol>
-              </template>
-            </article>
+                    <span class="hot-tag-name">{{ tag.label }}</span>
+                    <span class="hot-tag-count">{{ tag.formattedCount }}</span>
+                  </button>
+                </div>
+              </article>
+            </div>
 
             <!-- Six-axis CEFR chart and popular filter buttons coloured by count -->
             <article class="stats-panel stats-filter-companion">
@@ -514,24 +538,6 @@
                     :aria-label="t('stats.panel.hotCefr')"
                     @explore="(cefr) => emit('explore-filter', {cefr})"
                   />
-                </div>
-
-                <div v-if="hotTagCapsules.length > 0" class="stats-filter-group">
-                  <span class="stats-filter-group-label">{{ t('stats.panel.hotTags') }}</span>
-                  <div class="hot-tag-cloud" role="group" :aria-label="t('stats.panel.hotTags')">
-                    <button
-                      v-for="tag in hotTagCapsules"
-                      :key="tag.name"
-                      type="button"
-                      class="hot-tag-capsule tabular-nums"
-                      :data-heat="tag.heatTier"
-                      :title="tag.hint"
-                      @click="emit('explore-filter', {tag: tag.name})"
-                    >
-                      <span class="hot-tag-name">{{ tag.label }}</span>
-                      <span class="hot-tag-count">{{ tag.formattedCount }}</span>
-                    </button>
-                  </div>
                 </div>
               </div>
             </article>

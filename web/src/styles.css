@@ -6236,8 +6236,8 @@ button.cal-day-stamp:active {
   flex-direction: column;
   gap: 10px;
   /* Exact viewport fit: 61px topbar + 26px main top pad + 22px main bottom pad + 45px footer = 154px */
-  height: calc(100dvh - 154px);
-  min-height: 480px;
+  height: auto;
+  max-height: calc(100dvh - 154px);
   padding: 12px;
   position: sticky;
   /* Matches 61px sticky topbar + 26px .page-container top padding so scroll never shifts sidebar */
@@ -6273,7 +6273,7 @@ button.cal-day-stamp:active {
 .api-route-track {
   border-left: 0;
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   flex-direction: column;
   gap: 2px;
   min-height: 0;
@@ -6419,7 +6419,6 @@ button.cal-day-stamp:active {
   border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-shrink: 0;
-  margin-top: auto;
   padding-top: 8px;
 }
 
@@ -6486,24 +6485,18 @@ button.cal-day-stamp:active {
 
 .api-pane-endpoint .sample-section {
   display: flex;
-  flex: 1 1 auto;
   flex-direction: column;
-  min-height: 260px;
 }
 
 .api-pane-endpoint .sample-code-card,
 .api-pane-guide .guide-code-card {
   display: flex;
-  flex: 1 1 auto;
   flex-direction: column;
-  min-height: 216px;
 }
 
 .api-pane-endpoint .code-viewer-sample,
 .api-pane-guide .guide-code-viewer {
-  flex: 1 1 0px;
-  max-height: none;
-  min-height: 172px;
+  max-height: 360px;
 }
 
 .api-pane-guide .guide-fill-card {
@@ -6764,12 +6757,19 @@ button.cal-day-stamp:active {
   padding: 14px 0;
 }
 
+.code-viewer-numbered,
+.code-viewer-numbered code.hljs,
+.code-line-gutter {
+  line-height: 1.25rem;
+}
+
 .code-line-gutter {
   border-right: 1px solid var(--code-border);
   color: var(--code-muted);
   font-family: var(--font-mono);
   font-size: 0.77rem;
-  line-height: 1.62;
+  line-height: 1.25rem;
+  display: block;
   opacity: 0.72;
   padding: 0 11px 0 13px;
   text-align: right;
@@ -6781,7 +6781,7 @@ button.cal-day-stamp:active {
   display: block;
   font-family: var(--font-mono);
   font-size: 0.8rem;
-  line-height: 1.62;
+  line-height: 1.25rem;
   padding: 0 16px 0 14px;
   white-space: pre;
 }
@@ -6886,6 +6886,63 @@ button.cal-day-stamp:active {
   .api-ide-head .btn-code-copy {
     min-width: 60px;
     padding: 4px 6px;
+  }
+
+  .api-cmd-urlbar .copy-btn {
+    min-width: 54px;
+    padding: 4px 6px;
+  }
+
+  .api-cmd-urlbar .api-url-mono {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+/* Error codes become one block per code; the table roles in the markup keep its semantics */
+@media (max-width: 640px) {
+  .api-error-table,
+  .api-error-table tbody {
+    display: block;
+  }
+
+  .api-error-table thead {
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    width: 1px;
+  }
+
+  .api-error-table tr {
+    align-items: center;
+    border-bottom: 1px solid var(--border-subtle);
+    display: grid;
+    gap: 6px 10px;
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 12px;
+  }
+
+  .api-error-table tr:last-child {
+    border-bottom: 0;
+  }
+
+  .api-error-table td {
+    border: 0;
+    padding: 0;
+  }
+
+  .api-error-table td[data-label] {
+    grid-column: 1 / -1;
+  }
+
+  .api-error-table td[data-label]::before {
+    color: var(--ink-muted);
+    content: attr(data-label);
+    display: block;
+    font-size: 0.72rem;
+    font-weight: 600;
   }
 }
 

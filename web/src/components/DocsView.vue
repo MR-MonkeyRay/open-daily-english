@@ -544,25 +544,25 @@
             </div>
 
             <div class="table-wrap">
-              <table class="doc-table">
-                <thead>
-                  <tr>
-                    <th>{{ t('docs.errors.colCode') }}</th>
-                    <th>{{ t('docs.errors.colTitle') }}</th>
-                    <th>{{ t('docs.errors.colTrigger') }}</th>
-                    <th>{{ t('docs.errors.colAction') }}</th>
+              <table class="doc-table api-error-table" role="table" aria-labelledby="doc-errors-title">
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th role="columnheader">{{ t('docs.errors.colCode') }}</th>
+                    <th role="columnheader">{{ t('docs.errors.colTitle') }}</th>
+                    <th role="columnheader">{{ t('docs.errors.colTrigger') }}</th>
+                    <th role="columnheader">{{ t('docs.errors.colAction') }}</th>
                   </tr>
                 </thead>
-                <tbody>
-                  <tr v-for="err in ERROR_ROWS" :key="err.code">
-                    <td>
+                <tbody role="rowgroup">
+                  <tr v-for="err in ERROR_ROWS" :key="err.code" role="row">
+                    <td role="cell">
                       <span class="http-code-badge tabular-nums" :class="`http-code-${err.tone}`">
                         {{ err.code }}
                       </span>
                     </td>
-                    <td><code class="type-code">{{ err.title }}</code></td>
-                    <td>{{ t(err.triggerKey) }}</td>
-                    <td>{{ t(err.actionKey) }}</td>
+                    <td role="cell"><code class="type-code">{{ err.title }}</code></td>
+                    <td role="cell" :data-label="t('docs.errors.colTrigger')">{{ t(err.triggerKey) }}</td>
+                    <td role="cell" :data-label="t('docs.errors.colAction')">{{ t(err.actionKey) }}</td>
                   </tr>
                 </tbody>
               </table>
