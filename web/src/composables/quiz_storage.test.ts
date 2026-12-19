@@ -789,8 +789,9 @@ describe('quiz_storage', () => {
       expect(store.storageMode.value).toBe('readonly');
       expect(store.storageReason.value).toBe('future-version');
 
-      // Explicit clearHistory deletes history only, keeping future-version prefs intact and staying readonly.
-      expect(store.clearHistory()).toBe('ok');
+      // In readonly mode, clearHistory clears only in-memory history without touching localStorage or leaving readonly.
+      expect(store.clearHistory()).toBe('failed');
+      expect(removeSpy).not.toHaveBeenCalled();
       expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs)).toBe(futureRaw);
       expect(store.storageMode.value).toBe('readonly');
 
@@ -1792,6 +1793,118 @@ describe('quiz_storage', () => {
         tabB.dispose();
       }
     });
+
+    it('clears only visible in-memory history on clearHistory in memory and readonly modes without deleting unseen data or overwriting another tab', () => {
+      const clock = makeClock('2026-12-16T10:00:00.000Z');
+
+      // Part 1: Memory mode — Tab A degrades to memory mode with unsaved data while Tab B writes newer history.
+      const tabA = createQuizStorage({syncAcrossTabs: true, now: clock.now});
+      const tabB = createQuizStorage({syncAcrossTabs: true, now: clock.now});
+      const origSetItem = Storage.prototype.setItem;
+      let failA = true;
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+        this: Storage,
+        key: string,
+        value: string,
+      ) {
+        if (failA && key === QUIZ_STORAGE_KEYS.wrongBook) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        return origSetItem.call(this, key, value);
+      });
+      try {
+        tabA.addToPractice(makeWrongSnapshot('memory-only', {id: 1}));
+        tabA.completeSession(makeCompleteInput('tab-a-mem-round'));
+        expect(tabA.storageMode.value).toBe('memory');
+        expect(tabA.history.value.aggregates.totalSessions).toBe(1);
+
+        // Storage frees up and Tab B records a newer round that Tab A never displays.
+        failA = false;
+        tabB.completeSession(makeCompleteInput('tab-b-stored-round'));
+        const rawHistoryFromB = window.localStorage.getItem(QUIZ_STORAGE_KEYS.history);
+        expect(rawHistoryFromB).toContain('tab-b-stored-round');
+
+        // Clear history in Tab A clears only Tab A's visible in-memory history;
+        // Tab B's stored history, Tab A's memory-only word, and memory mode all stay intact.
+        expect(tabA.clearHistory()).toBe('failed');
+        expect(tabA.history.value.aggregates.totalSessions).toBe(0);
+        expect(tabA.wrongBook.value.entries['memory-only']).toBeDefined();
+        expect(tabA.storageMode.value).toBe('memory');
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.history)).toBe(rawHistoryFromB);
+      } finally {
+        setSpy.mockRestore();
+        tabA.dispose();
+        tabB.dispose();
+      }
+
+      // Part 2: Readonly mode where ode-quiz-history is the ONLY future-version key.
+      window.localStorage.clear();
+      const futureHistoryRaw = JSON.stringify({
+        schemaVersion: QUIZ_SCHEMA_VERSION + 1,
+        updatedAt: '2027-01-01T00:00:00.000Z',
+        data: createDefaultQuizHistory(),
+      });
+      window.localStorage.setItem(QUIZ_STORAGE_KEYS.history, futureHistoryRaw);
+
+      const roTabA = createQuizStorage({syncAcrossTabs: true, now: clock.now});
+      const roTabB = createQuizStorage({syncAcrossTabs: true, now: clock.now});
+      try {
+        expect(roTabA.storageMode.value).toBe('readonly');
+        // Tab A makes a memory-only wrong-book addition while readonly.
+        roTabA.addToPractice(makeWrongSnapshot('ro-local-word', {id: 2}));
+
+        // Another tab updates v1 prefs (deck cursor) and wrongBook in localStorage directly.
+        const cursorFromB: DeckCursor = {
+          seed: '11223344556677889900aabbccddeeff',
+          revision: 'q1.50',
+          nextOffset: 20,
+          candidateTotal: 100,
+          updatedAt: clock.now().toISOString(),
+        };
+        window.localStorage.setItem(
+          QUIZ_STORAGE_KEYS.prefs,
+          JSON.stringify({
+            schemaVersion: QUIZ_SCHEMA_VERSION,
+            updatedAt: clock.now().toISOString(),
+            data: {...createDefaultQuizPrefs(), decks: {'3': cursorFromB}},
+          }),
+        );
+        const prefsBeforeClear = window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs);
+
+        // Clear history in readonly Tab A must NOT delete the future-version history key,
+        // must NOT switch to persistent with stale prefs/wrongBook, and must keep ro-local-word.
+        expect(roTabA.clearHistory()).toBe('failed');
+        expect(roTabA.storageMode.value).toBe('readonly');
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.history)).toBe(futureHistoryRaw);
+        expect(roTabA.wrongBook.value.entries['ro-local-word']).toBeDefined();
+
+        // Subsequent deck cursor writes in Tab A still stay in memory and never overwrite Tab B's cursor.
+        roTabA.saveDeckCursor(3, {
+          seed: 'ffeeddccbbaa99887766554433221100',
+          revision: 'q1.1',
+          nextOffset: 5,
+          candidateTotal: 100,
+          updatedAt: clock.now().toISOString(),
+        });
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.prefs)).toBe(prefsBeforeClear);
+      } finally {
+        roTabA.dispose();
+        roTabB.dispose();
+      }
+
+      // Part 3: Persistent tab encounters a future-version history written after load -> refuses to delete it.
+      window.localStorage.clear();
+      const persistentTab = createQuizStorage({now: clock.now});
+      try {
+        expect(persistentTab.storageMode.value).toBe('persistent');
+        window.localStorage.setItem(QUIZ_STORAGE_KEYS.history, futureHistoryRaw);
+        expect(persistentTab.clearHistory()).toBe('failed');
+        expect(persistentTab.storageMode.value).toBe('readonly');
+        expect(window.localStorage.getItem(QUIZ_STORAGE_KEYS.history)).toBe(futureHistoryRaw);
+      } finally {
+        persistentTab.dispose();
+      }
+    });
   });
 
   describe('manual practice queue and paused entries', () => {
@@ -2083,7 +2196,7 @@ describe('quiz_storage', () => {
       expect(store.wrongBook.value.entries['oneRight']?.paused).toBe(true);
       expect(store.wrongBook.value.entries['oneRight']?.answered).toBe(true);
 
-      // 4. Manually mastered word later answered right in a random quiz (avoidMastered off) becomes answered.
+      // 4. Manually mastered word later answered right in a review round (e.g. marked mastered while already in a running review round) becomes answered.
       store.addToPractice(makeWrongSnapshot('laterAnswered', {id: 24}));
       store.markMastered('laterAnswered');
       expect(store.wrongBook.value.entries['laterAnswered']?.answered).toBe(false);
@@ -2154,6 +2267,22 @@ describe('quiz_storage', () => {
             status: 'mastered',
             answered: false,
           },
+          overThresholdMastered: {
+            ...base,
+            word: 'overThresholdMastered',
+            wrongCount: 0,
+            correctStreak: 3,
+            status: 'mastered',
+            answered: false,
+          },
+          overThresholdActive: {
+            ...base,
+            word: 'overThresholdActive',
+            wrongCount: 0,
+            correctStreak: 3,
+            status: 'active',
+            answered: false,
+          },
           badAnsweredType: {
             ...base,
             word: 'badAnsweredType',
@@ -2192,12 +2321,32 @@ describe('quiz_storage', () => {
         },
       });
       expect(Object.keys(sanitized.entries).sort()).toEqual([
+        'overThresholdActive',
+        'overThresholdMastered',
         'validManualMastered',
         'validPausedAnswered',
       ]);
       expect(sanitized.entries['validPausedAnswered']?.paused).toBe(true);
       expect(sanitized.entries['validPausedAnswered']?.answered).toBe(true);
       expect(sanitized.entries['validManualMastered']?.answered).toBe(false);
+      // Streaks above the mastery threshold can only come from real answers -> normalized to answered: true, never dropped.
+      expect(
+        hasWrongBookQuizRecord({wrongCount: 0, correctStreak: 3, answered: false}),
+      ).toBe(true);
+      expect(sanitized.entries['overThresholdMastered']?.answered).toBe(true);
+      expect(sanitized.entries['overThresholdActive']?.answered).toBe(true);
+      const restoredOver = addWrongBookPracticeWord(
+        sanitized,
+        makeWrongSnapshot('overThresholdMastered', {id: 30}),
+        clock.now,
+      );
+      const toggledOffOver = removeWrongBookPracticeWord(
+        restoredOver,
+        'overThresholdMastered',
+        clock.now,
+      );
+      expect(toggledOffOver.entries['overThresholdMastered']?.paused).toBe(true);
+      expect(toggledOffOver.entries['overThresholdMastered']?.answered).toBe(true);
     });
   });
 });
