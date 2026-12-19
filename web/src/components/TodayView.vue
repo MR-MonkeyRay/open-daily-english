@@ -16,7 +16,13 @@
       <AppIcon name="alert" :size="15" />
       <span>{{ today.dailyErrorText.value }}</span>
       <div class="alert-actions">
-        <button type="button" class="btn-link alert-retry" @click="today.retryDailyEdition">
+        <button
+          ref="retryBtnRef"
+          type="button"
+          class="btn-link alert-retry"
+          @keydown="guardBusyKeydown($event)"
+          @click="onRetry($event)"
+        >
           {{ t('today.retry') }}
         </button>
         <button
@@ -76,6 +82,11 @@
 
 <script setup lang="ts">
 import {computed, nextTick, onMounted, ref, watch} from 'vue';
+import {
+  guardBusyKeydown,
+  injectPageHeadingRef,
+  usePendingFocusRestore,
+} from '../composables/focus_restore';
 import {formatEditionDate} from '../composables/format';
 import {useI18n} from '../composables/i18n';
 import type {TodayEditionController} from '../composables/today_edition';
@@ -102,6 +113,10 @@ const emit = defineEmits<{
 const i18n = useI18n();
 const {t} = i18n;
 const statusAnnouncement = ref<string>('');
+const retryBtnRef = ref<HTMLButtonElement | null>(null);
+const pageHeadingRef = injectPageHeadingRef();
+const retryFocus = usePendingFocusRestore();
+let retrySeq = 0;
 
 const noticeBannerText = computed<string>(() => {
   const fallbackFrom = props.today.dailyFallbackFrom.value;
@@ -130,6 +145,25 @@ function announceReturnIfPending(): void {
     return;
   }
   statusAnnouncement.value = t('today.returnedToToday', {word});
+}
+
+async function onRetry(event: MouseEvent): Promise<void> {
+  const trigger =
+    event.currentTarget instanceof HTMLElement ? event.currentTarget : retryBtnRef.value;
+  retryFocus.arm(trigger);
+  const seq = ++retrySeq;
+  await props.today.retryDailyEdition();
+  await nextTick();
+  if (seq !== retrySeq || !retryFocus.isArmed()) {
+    return;
+  }
+  if (props.today.dailyErrorText.value) {
+    retryFocus.restore(retryBtnRef.value);
+  } else if (props.today.dailyEdition.value) {
+    retryFocus.restore(pageHeadingRef?.value);
+  } else {
+    retryFocus.cancel();
+  }
 }
 
 function onReturnToToday(): void {

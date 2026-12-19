@@ -30,6 +30,16 @@
   margin: 0;
 }
 
+.quiz-page-title:focus {
+  outline: none;
+}
+
+.quiz-page-title:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 4px;
+}
+
 .quiz-subtabs {
   align-items: center;
   background: var(--bg-subtle);
@@ -82,6 +92,15 @@
 .quiz-session-notice {
   align-items: flex-start;
   line-height: 1.5;
+}
+
+.quiz-session-notice:focus {
+  outline: none;
+}
+
+.quiz-session-notice:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
 }
 
 /* --- Shared Quiz Surface Card --- */

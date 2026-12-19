@@ -5,6 +5,7 @@
 
 import {flushPromises, mount, type VueWrapper} from '@vue/test-utils';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {nextTick} from 'vue';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composables/i18n';
 import type {DailyCalendar} from '../types';
 import EditionCalendar from './EditionCalendar.vue';
@@ -638,6 +639,101 @@ describe('EditionCalendar.vue', () => {
       await flushPromises();
       expect((thisMonthBtn!.element as HTMLButtonElement).disabled).toBe(true);
       expect(document.activeElement).toBe(prevBtn!.element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('keeps focus inside the calendar dialog on initial and inline Retry (fail again, success, and moved focus)', async () => {
+    const errResp = (detail: string, status = 500): Response =>
+      new Response(JSON.stringify({detail}), {
+        status,
+        headers: {'content-type': 'application/json'},
+      });
+    let novCalls = 0;
+    let octCalls = 0;
+    let resolveOct: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('month=2026-10')) {
+          octCalls += 1;
+          if (octCalls === 1) {
+            return Promise.resolve(errResp('oct failed'));
+          }
+          return new Promise<Response>((resolve) => {
+            resolveOct = resolve;
+          });
+        }
+        if (url.startsWith('/api/v1/daily/calendar')) {
+          novCalls += 1;
+          if (novCalls <= 2) {
+            return Promise.resolve(errResp('nov failed'));
+          }
+          return Promise.resolve(calendarResponse('2026-11'));
+        }
+        return Promise.resolve(errResp('not found', 404));
+      }),
+    );
+
+    const wrapper = mount(EditionCalendar, {
+      attachTo: document.body,
+      props: {serverDate: '2026-11-29', selectedDate: '2026-11-29', closable: true},
+    });
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // 1. Initial load Retry fails again -> focus returns to Retry button inside dialog.
+      const stateRetry1 = wrapper.get<HTMLButtonElement>('.cal-state button');
+      stateRetry1.element.focus();
+      await stateRetry1.trigger('click');
+      await flushPromises();
+      await nextTick();
+      const stateRetry2 = wrapper.get<HTMLButtonElement>('.cal-state button');
+      expect(document.activeElement).toBe(stateRetry2.element);
+
+      // 2. Initial load Retry succeeds -> focus moves to dialog heading (stays inside dialog).
+      await stateRetry2.trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).toBe(wrapper.get('#edition-calendar-heading').element);
+
+      // 3. Inline month-switch Retry fails again -> focus lands on inline Retry button.
+      await wrapper.get('.cal-nav-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      const inlineRetry1 = wrapper.get<HTMLButtonElement>('.cal-inline-alert .alert-retry');
+      inlineRetry1.element.focus();
+      await inlineRetry1.trigger('click');
+      resolveOct!(errResp('oct failed 2'));
+      resolveOct = null;
+      await flushPromises();
+      await nextTick();
+      const inlineRetry2 = wrapper.get<HTMLButtonElement>('.cal-inline-alert .alert-retry');
+      expect(document.activeElement).toBe(inlineRetry2.element);
+
+      // 4. Moving focus to Close while inline Retry loads keeps focus on Close.
+      await inlineRetry2.trigger('click');
+      const closeBtn = wrapper.get<HTMLButtonElement>('.cal-close-btn').element;
+      closeBtn.focus();
+      resolveOct!(errResp('oct failed 3'));
+      resolveOct = null;
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).toBe(closeBtn);
+
+      // 5. Inline Retry succeeds -> focus moves to dialog heading.
+      const inlineRetry3 = wrapper.get<HTMLButtonElement>('.cal-inline-alert .alert-retry');
+      inlineRetry3.element.focus();
+      await inlineRetry3.trigger('click');
+      resolveOct!(calendarResponse('2026-10'));
+      resolveOct = null;
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.find('.cal-inline-alert').exists()).toBe(false);
+      expect(document.activeElement).toBe(wrapper.get('#edition-calendar-heading').element);
     } finally {
       wrapper.unmount();
     }

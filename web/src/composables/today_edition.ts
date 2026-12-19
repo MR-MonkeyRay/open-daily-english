@@ -98,7 +98,7 @@ export interface TodayEditionController {
     activateToday: (skipTodayEdition: boolean) => void,
   ) => void;
   goToToday: (options?: {historyMode?: 'push' | 'none'}) => void;
-  retryDailyEdition: () => void;
+  retryDailyEdition: () => Promise<void>;
   stepEditionDate: (delta: number, onValidStep?: () => void) => void;
   startClock: () => void;
 }
@@ -472,6 +472,8 @@ export function useTodayEdition(
         selectedDate.value = maxSelectableDate.value;
       } else if (!currentIsToday) {
         dailyTransitionName.value = 'card-fade';
+        dailyEdition.value = null;
+        dailyFallbackFrom.value = '';
         selectedDate.value = maxSelectableDate.value;
         pendingReturnAnnouncement = Boolean(requestedDate.value);
         void loadDailyEdition('');
@@ -517,13 +519,15 @@ export function useTodayEdition(
       return;
     }
     dailyTransitionName.value = 'card-fade';
+    dailyEdition.value = null;
+    dailyFallbackFrom.value = '';
     selectedDate.value = maxSelectableDate.value;
     pendingReturnAnnouncement = wasDated;
     void loadDailyEdition('');
   }
 
-  function retryDailyEdition(): void {
-    void loadDailyEdition(lastDailyRequest.dateParam, lastDailyRequest.options);
+  function retryDailyEdition(): Promise<void> {
+    return loadDailyEdition(lastDailyRequest.dateParam, lastDailyRequest.options);
   }
 
   function stepEditionDate(delta: number, onValidStep?: () => void): void {

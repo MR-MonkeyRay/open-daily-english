@@ -1289,7 +1289,8 @@ html[data-theme='dark'] .filter-count-dot {
   white-space: nowrap;
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled='true'] {
   cursor: not-allowed;
   opacity: 0.45;
 }
@@ -1305,7 +1306,7 @@ html[data-theme='dark'] .filter-count-dot {
   color: var(--btn-primary-ink);
 }
 
-.btn-primary:hover:not(:disabled) {
+.btn-primary:hover:not(:disabled):not([aria-disabled='true']) {
   background: var(--btn-primary-hover);
 }
 
@@ -1315,7 +1316,7 @@ html[data-theme='dark'] .filter-count-dot {
   color: var(--ink-primary);
 }
 
-.btn-secondary:hover:not(:disabled) {
+.btn-secondary:hover:not(:disabled):not([aria-disabled='true']) {
   background: var(--bg-subtle);
   border-color: var(--border-strong);
 }
@@ -1325,7 +1326,7 @@ html[data-theme='dark'] .filter-count-dot {
   color: var(--ink-secondary);
 }
 
-.btn-ghost:hover:not(:disabled) {
+.btn-ghost:hover:not(:disabled):not([aria-disabled='true']) {
   background: var(--bg-subtle);
   color: var(--ink-primary);
 }
@@ -4895,6 +4896,23 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
   }
 }
 
+@media (max-width: 359px) {
+  /* Float the practice badge on the top rim in English so it takes zero inline
+     width and neighbouring tab labels never touch at 320px. */
+  :root:lang(en) .primary-nav .nav-badge-count {
+    background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-surface);
+    font-size: 0.625rem;
+    height: 14px;
+    left: 50%;
+    min-width: 14px;
+    padding: 0 3px;
+    pointer-events: none;
+    position: absolute;
+    top: -7px;
+    transform: translateX(-50%);
+  }
+}
+
 /* --- 2. Seven Differentiated Button Micro-Interaction Archetypes --- */
 
 /* Asymmetric Tactile Press/Release */
@@ -4914,7 +4932,7 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
     color 150ms ease;
 }
 
-.btn:active:not(:disabled),
+.btn:active:not(:disabled):not([aria-disabled='true']),
 .icon-btn:active:not(:disabled),
 .ipa-btn:active:not(:disabled),
 .cefr-pill:active:not(:disabled),
@@ -4953,32 +4971,32 @@ html.is-theme-vt::view-transition-old(root) { z-index: 1; }
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .btn-primary:hover:not(:disabled) {
+  .btn-primary:hover:not(:disabled):not([aria-disabled='true']) {
     background: linear-gradient(180deg, #3476f6 0%, var(--btn-primary-hover) 100%);
     box-shadow: 0 8px 20px -6px var(--fx-aura), 0 0 0 3px var(--fx-aura-soft);
     transform: translate3d(0, -1px, 0);
   }
-  .btn-primary:hover:not(:disabled)::after {
+  .btn-primary:hover:not(:disabled):not([aria-disabled='true'])::after {
     opacity: 1;
     transform: translate3d(115%, 0, 0);
     transition: transform 430ms var(--ease-out-quint), opacity 110ms ease;
   }
-  .btn-primary:hover:not(:disabled) .cta-icon-arrow {
+  .btn-primary:hover:not(:disabled):not([aria-disabled='true']) .cta-icon-arrow {
     transform: translate3d(3px, 0, 0);
   }
-  .btn-primary:hover:not(:disabled) .cta-icon-play {
+  .btn-primary:hover:not(:disabled):not([aria-disabled='true']) .cta-icon-play {
     transform: translate3d(2px, 0, 0) scale(1.08);
   }
   .cal-dock-btn:hover svg {
     transform: translate3d(0, -1px, 0) scale(1.05);
   }
-  .quote-refresh-btn:hover svg {
+  .quote-refresh-btn:hover:not(:disabled):not([aria-disabled='true']) svg {
     transform: rotate(24deg);
   }
   .filter-reset-btn:hover svg {
     transform: rotate(-28deg);
   }
-  .deck-next-btn:hover svg {
+  .deck-next-btn:hover:not(:disabled):not([aria-disabled='true']) svg {
     transform: translate3d(2px, 0, 0);
   }
 }

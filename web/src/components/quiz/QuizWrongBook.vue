@@ -135,7 +135,7 @@
         <button
           type="button"
           class="btn btn-secondary quiz-wrongbook-show-all-btn"
-          @click="setFilter('all')"
+          @click="onShowAllFromEmpty($event)"
         >
           {{ t('quiz.wrongBook.showAllBtn') }}
         </button>
@@ -318,6 +318,7 @@
 <script setup lang="ts">
 import {computed, nextTick, ref} from 'vue';
 import {buildExploreWordHref, isPlainPrimaryClick} from '../../composables/explore_link';
+import {usePendingFocusRestore} from '../../composables/focus_restore';
 import {formatInteger} from '../../composables/format';
 import {useI18n, type MessageKey} from '../../composables/i18n';
 import {guardConfirmKeydown} from '../../composables/quiz_confirm';
@@ -366,6 +367,7 @@ const sectionRef = ref<HTMLElement | null>(null);
 const emptyAllRef = ref<HTMLElement | null>(null);
 const emptyFilterRef = ref<HTMLElement | null>(null);
 const clearBannerRef = ref<HTMLElement | null>(null);
+const filterEmptyFocus = usePendingFocusRestore();
 
 const filter = ref<WrongBookFilter>('active');
 const sortMode = ref<WrongBookSort>('recent');
@@ -489,6 +491,18 @@ const clearBannerClass = computed<string>(() => {
 function setFilter(next: WrongBookFilter): void {
   filter.value = next;
   pendingDeleteWord.value = null;
+}
+
+function onShowAllFromEmpty(event: MouseEvent): void {
+  const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  filterEmptyFocus.arm(trigger);
+  setFilter('all');
+  void nextTick(() => {
+    const allFilterBtn = sectionRef.value?.querySelector<HTMLElement>(
+      '.quiz-filter-btn[data-filter="all"]',
+    );
+    filterEmptyFocus.restore(allFilterBtn);
+  });
 }
 
 function onStartPractice(): void {

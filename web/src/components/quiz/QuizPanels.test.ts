@@ -621,6 +621,30 @@ describe('F7 Quiz panels', () => {
         wrapper.unmount();
       }
     });
+
+    it('moves focus to the All filter button when Show all removes the filtered empty state', async () => {
+      const wrongBook: QuizWrongBookData = {
+        entries: {
+          alpha: makeWrongEntry({word: 'alpha', status: 'mastered', correctStreak: 3}),
+        },
+      };
+      const wrapper = mount(QuizWrongBook, {
+        attachTo: document.body,
+        props: {wrongBook, roundSize: 10, onClearMastered: () => 'ok'},
+      });
+      try {
+        const showAllBtn = wrapper.get<HTMLButtonElement>('.quiz-wrongbook-show-all-btn');
+        showAllBtn.element.focus();
+        await showAllBtn.trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-wrongbook-show-all-btn').exists()).toBe(false);
+        expect(document.activeElement).toBe(
+          wrapper.get('.quiz-filter-btn[data-filter="all"]').element,
+        );
+      } finally {
+        wrapper.unmount();
+      }
+    });
   });
 
   describe('QuizHistoryPanel.vue', () => {
@@ -1243,6 +1267,38 @@ describe('F7 Quiz panels', () => {
         expect(document.activeElement).toBe(
           wrapper.find('.quiz-import-confirm-cancel-btn').element,
         );
+
+        // 4b. If the reader moves focus outside while a slow backup file is being read, focus is not stolen.
+        await wrapper.find('.quiz-import-confirm-cancel-btn').trigger('click');
+        await nextTick();
+        const outsideBtn = document.createElement('button');
+        document.body.append(outsideBtn);
+        try {
+          let resolveRead!: (text: string) => void;
+          const slowFile = {
+            size: jsonText.length,
+            text: () =>
+              new Promise<string>((resolve) => {
+                resolveRead = resolve;
+              }),
+          };
+          const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+          Object.defineProperty(input, 'files', {configurable: true, value: [slowFile]});
+          await wrapper.find('.quiz-import-file-input').trigger('change');
+          outsideBtn.focus();
+          expect(document.activeElement).toBe(outsideBtn);
+          resolveRead(jsonText);
+          await Promise.resolve();
+          await nextTick();
+          await nextTick();
+          expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(true);
+          expect(document.activeElement).toBe(outsideBtn);
+        } finally {
+          outsideBtn.remove();
+        }
+        await wrapper.find('.quiz-import-confirm-cancel-btn').trigger('click');
+        await nextTick();
+        await selectFile({size: jsonText.length, text: async () => jsonText});
 
         // Verify English preview labels and warning too.
         setLocale('en');

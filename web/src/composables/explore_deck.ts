@@ -520,7 +520,9 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     // Show the suggestion immediately; the exact lookup then adds examples.
     lookedUpWord.value = item;
     resolvedLookupWord = '';
-    void performExactLookup(item.word, 'push');
+    activeLookupWord = item.word;
+    syncWordQueryParam?.(item.word, 'push');
+    void performExactLookup(item.word, 'none');
   }
 
   function clearLookup(): void {
@@ -548,9 +550,8 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
       ensureRandomWordIfMissing();
       return;
     }
-    activeLookupWord = query;
-    if (historyMode !== 'none') {
-      syncWordQueryParam?.(query, historyMode);
+    if (historyMode === 'none') {
+      activeLookupWord = query;
     }
     randomTransitionName.value = 'card-fade';
     isLookingUp.value = true;
@@ -592,6 +593,10 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
       }
       lookedUpWord.value = parsed.data;
       resolvedLookupWord = query;
+      activeLookupWord = query;
+      if (historyMode !== 'none') {
+        syncWordQueryParam?.(query, historyMode);
+      }
     } catch {
       if (reqSeq === lookupSeq) {
         lookupError.value = keyedMessage('explore.lookupError');

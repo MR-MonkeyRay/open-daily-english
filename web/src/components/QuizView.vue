@@ -1,10 +1,10 @@
 <template>
-  <section class="quiz-stage" :aria-label="t('quiz.stageAria')">
+  <section ref="stageRef" class="quiz-stage" :aria-label="t('quiz.stageAria')">
     <header
       class="quiz-header"
       :class="{'is-in-round': props.tab === 'start' && (engine.phase.value === 'answering' || engine.phase.value === 'revealed')}"
     >
-      <h2 class="quiz-page-title">{{ t('quiz.title') }}</h2>
+      <h2 ref="quizTitleRef" class="quiz-page-title" tabindex="-1">{{ t('quiz.title') }}</h2>
       <div
         class="quiz-subtabs"
         role="group"
@@ -39,6 +39,7 @@
     <!-- Two-step confirmation before starting practice when an unfinished round exists -->
     <div
       v-if="pendingPracticeWords && unfinishedRoundInfo"
+      ref="practiceConfirmBoxRef"
       class="quiz-confirm-box quiz-practice-confirm-box"
       role="region"
       :aria-label="practiceConfirmPromptText"
@@ -70,8 +71,10 @@
       <!-- Engine notice (exhausted deck, 409 revision change, empty-pages limit, unavailable review words) -->
       <div
         v-if="sessionNoticeText && engine.phase.value !== 'summary'"
+        ref="sessionNoticeRef"
         class="notice-banner quiz-session-notice"
         role="status"
+        tabindex="-1"
       >
         <AppIcon name="alert" :size="15" />
         <span>{{ sessionNoticeText }}</span>
@@ -123,9 +126,11 @@
         <p class="empty-state-text">{{ sessionErrorText }}</p>
         <div class="quiz-error-actions">
           <button
+            ref="retryBtnRef"
             type="button"
             class="btn btn-primary quiz-retry-btn"
-            @click="onRetry"
+            @keydown="guardBusyKeydown($event)"
+            @click="onRetry($event)"
           >
             <AppIcon name="refresh" :size="14" />
             <span>{{ t('quiz.error.retryBtn') }}</span>
@@ -194,7 +199,7 @@
       @delete-word="onDeleteWrongWord"
       @practice="onStartPracticeWords"
       @open-word="onOpenWordFromWrongBook"
-      @go-to-start="selectTab('start')"
+      @go-to-start="onGoToStart"
     />
 
     <!-- History sub-tab -->
@@ -205,7 +210,7 @@
       :on-clear-all-data="onClearAllData"
       :on-export-backup="onExportBackup"
       :on-import-backup="onImportBackup"
-      @go-to-start="selectTab('start')"
+      @go-to-start="onGoToStart"
     />
   </section>
 </template>
@@ -226,6 +231,11 @@ const expansionCacheByEngine = new WeakMap<QuizSessionController, ExpansionCache
 import '../styles/quiz.css';
 
 import {computed, nextTick, ref, shallowRef, toRaw, watch} from 'vue';
+import {
+  guardBusyKeydown,
+  injectPageHeadingRef,
+  usePendingFocusRestore,
+} from '../composables/focus_restore';
 import {formatInteger} from '../composables/format';
 import {useI18n, type MessageKey} from '../composables/i18n';
 import {
@@ -292,6 +302,67 @@ const storage = props.storage ?? useQuizStorage();
 const engine = props.session ?? useQuizSession();
 const speech = props.speech ?? useSpeech();
 const engineCacheKey = toRaw(engine);
+const stageRef = ref<HTMLElement | null>(null);
+const quizTitleRef = ref<HTMLElement | null>(null);
+const sessionNoticeRef = ref<HTMLElement | null>(null);
+const retryBtnRef = ref<HTMLButtonElement | null>(null);
+const pageHeadingRef = injectPageHeadingRef();
+const phaseFocus = usePendingFocusRestore();
+let phaseFocusSeq = 0;
+
+function armPhaseFocusFromStage(fallbackTrigger?: HTMLElement | null): void {
+  const activeEl =
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+  if (activeEl && stageRef.value?.contains(activeEl)) {
+    phaseFocus.arm(activeEl);
+  } else if (fallbackTrigger) {
+    phaseFocus.arm(fallbackTrigger);
+  }
+}
+
+function runPhaseAction(
+  action: () => void | Promise<void>,
+  fallbackTrigger?: HTMLElement | null,
+): void {
+  armPhaseFocusFromStage(fallbackTrigger);
+  const seq = ++phaseFocusSeq;
+  void Promise.resolve(action()).then(async () => {
+    await nextTick();
+    if (seq === phaseFocusSeq) {
+      restorePhaseFocus();
+    }
+  });
+}
+
+function restorePhaseFocus(): void {
+  if (!phaseFocus.isArmed()) {
+    return;
+  }
+  if (props.tab !== 'start') {
+    phaseFocus.cancel();
+    return;
+  }
+  const phase = engine.phase.value;
+  if (phase === 'loading') {
+    return;
+  }
+  if (phase === 'error') {
+    phaseFocus.restore(retryBtnRef.value);
+    return;
+  }
+  if (phase === 'answering' || phase === 'revealed') {
+    const promptEl = stageRef.value?.querySelector<HTMLElement>('.quiz-prompt-focus');
+    phaseFocus.restore(promptEl ?? pageHeadingRef?.value ?? quizTitleRef.value);
+    return;
+  }
+  if (phase === 'idle' && sessionNoticeRef.value) {
+    phaseFocus.restore(sessionNoticeRef.value);
+    return;
+  }
+  phaseFocus.restore(pageHeadingRef?.value ?? quizTitleRef.value);
+}
 
 const isSpeechUnavailable = computed<boolean>(
   () =>
@@ -316,6 +387,7 @@ const summaryNextRoundBlockedReason = computed<string>(() => {
 const focusPromptToken = ref<number>(0);
 const expandedOptionIds = shallowRef<ReadonlySet<number>>(new Set());
 const pendingPracticeWords = ref<string[] | null>(null);
+const practiceConfirmBoxRef = ref<HTMLElement | null>(null);
 const practiceConfirmBtnRef = ref<HTMLButtonElement | null>(null);
 let pendingPracticeSession: QuizSessionData | null = null;
 let practiceConfirmReturnFocus: HTMLElement | null = null;
@@ -383,15 +455,75 @@ const practiceConfirmPromptText = computed<string>(() => {
 
 watch([unfinishedRoundInfo, hasActiveWrongWords], ([info, hasActive]) => {
   if ((!info || !hasActive) && pendingPracticeWords.value !== null) {
+    const returnEl = practiceConfirmReturnFocus;
+    const activeEl =
+      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const focusInConfirm = Boolean(activeEl && practiceConfirmBoxRef.value?.contains(activeEl));
     pendingPracticeWords.value = null;
     pendingPracticeSession = null;
     practiceConfirmReturnFocus = null;
+    if (focusInConfirm && !phaseFocus.isArmed()) {
+      phaseFocus.arm(activeEl);
+      const seq = ++phaseFocusSeq;
+      void nextTick(() => {
+        if (seq === phaseFocusSeq) {
+          const target =
+            returnEl &&
+            returnEl !== document.body &&
+            returnEl !== document.documentElement &&
+            returnEl.isConnected &&
+            !returnEl.hasAttribute('disabled')
+              ? returnEl
+              : (pageHeadingRef?.value ?? quizTitleRef.value);
+          phaseFocus.restore(target);
+        }
+      });
+    }
   }
 });
 
 watch(
+  () => engine.phase.value,
+  (nextPhase, prevPhase) => {
+    if (
+      nextPhase !== 'idle' ||
+      props.tab !== 'start' ||
+      phaseFocus.isArmed() ||
+      (prevPhase !== 'error' &&
+        prevPhase !== 'loading' &&
+        prevPhase !== 'answering' &&
+        prevPhase !== 'revealed')
+    ) {
+      return;
+    }
+    const activeEl =
+      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const leavingPanel = stageRef.value?.querySelector<HTMLElement>(
+      '.quiz-error-card, .quiz-loading-card, .quiz-arena',
+    );
+    if (!activeEl || !leavingPanel?.contains(activeEl)) {
+      return;
+    }
+    phaseFocus.arm(activeEl);
+    const seq = ++phaseFocusSeq;
+    void nextTick(() => {
+      if (seq === phaseFocusSeq) {
+        restorePhaseFocus();
+      }
+    });
+  },
+);
+
+watch(
   () => props.tab,
   (nextTab, prevTab) => {
+    if (nextTab !== prevTab && nextTab !== 'start') {
+      phaseFocus.cancel();
+    }
     // Keep the practice confirmation scoped to the tab where it was opened.
     if (nextTab !== prevTab && pendingPracticeWords.value !== null) {
       pendingPracticeWords.value = null;
@@ -560,6 +692,17 @@ function selectTab(nextTab: QuizTab): void {
   }
 }
 
+function onGoToStart(): void {
+  armPhaseFocusFromStage();
+  const seq = ++phaseFocusSeq;
+  selectTab('start');
+  void nextTick(() => {
+    if (seq === phaseFocusSeq) {
+      phaseFocus.restore(pageHeadingRef?.value ?? quizTitleRef.value);
+    }
+  });
+}
+
 function onUpdatePrefs(patch: QuizPrefsPatch): void {
   storage.updatePrefs(patch);
 }
@@ -568,17 +711,21 @@ function onStartRandomRound(): void {
   if (storage.prefs.value.mode === 'listen-zh' && isSpeechUnavailable.value) {
     // Never silently do nothing if invoked from summary: return to setup where the reason is shown.
     if (engine.phase.value !== 'idle') {
-      engine.abandon();
+      runPhaseAction(() => {
+        engine.abandon();
+      });
     }
     return;
   }
   expansionCacheByEngine.delete(engineCacheKey);
-  void engine.startRandomRound();
+  runPhaseAction(() => engine.startRandomRound());
 }
 
 function onStartRetryRound(): void {
   expansionCacheByEngine.delete(engineCacheKey);
-  engine.startRetryRound();
+  runPhaseAction(() => {
+    engine.startRetryRound();
+  });
 }
 
 function beginPracticeWords(words: string[]): void {
@@ -589,10 +736,12 @@ function beginPracticeWords(words: string[]): void {
   pendingPracticeSession = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
-  if (props.tab !== 'start') {
-    emit('tab-change', 'start');
-  }
-  void engine.startReviewRound(words);
+  runPhaseAction(async () => {
+    if (props.tab !== 'start') {
+      emit('tab-change', 'start');
+    }
+    await engine.startReviewRound(words);
+  });
 }
 
 function onStartPracticeWords(words: string[]): void {
@@ -620,6 +769,8 @@ function onStartPracticeWords(words: string[]): void {
 function confirmStartPractice(): void {
   const confirmedSession = pendingPracticeSession;
   const returnFocus = practiceConfirmReturnFocus;
+  phaseFocus.arm(practiceConfirmBtnRef.value);
+  const seq = ++phaseFocusSeq;
   if (storage.storageMode.value === 'persistent') {
     storage.reload();
   }
@@ -632,6 +783,11 @@ function confirmStartPractice(): void {
     pendingPracticeWords.value = null;
     pendingPracticeSession = null;
     practiceConfirmReturnFocus = null;
+    void nextTick(() => {
+      if (seq === phaseFocusSeq) {
+        phaseFocus.restore(pageHeadingRef?.value ?? quizTitleRef.value);
+      }
+    });
     return;
   }
   let discardAllowed = true;
@@ -654,7 +810,9 @@ function confirmStartPractice(): void {
     pendingPracticeWords.value = [...words];
     practiceConfirmReturnFocus = returnFocus;
     void nextTick(() => {
-      practiceConfirmBtnRef.value?.focus();
+      if (seq === phaseFocusSeq) {
+        phaseFocus.restore(practiceConfirmBtnRef.value);
+      }
     });
     return;
   }
@@ -668,17 +826,32 @@ function confirmStartPractice(): void {
   if (props.tab !== 'start') {
     emit('tab-change', 'start');
   }
-  void engine.startReviewRound(words);
+  void engine.startReviewRound(words).then(async () => {
+    await nextTick();
+    if (seq === phaseFocusSeq) {
+      restorePhaseFocus();
+    }
+  });
 }
 
 function cancelPracticeConfirm(): void {
+  armPhaseFocusFromStage();
+  const seq = ++phaseFocusSeq;
   pendingPracticeWords.value = null;
   pendingPracticeSession = null;
   const returnEl = practiceConfirmReturnFocus;
   practiceConfirmReturnFocus = null;
   void nextTick(() => {
-    if (returnEl && returnEl.isConnected) {
-      returnEl.focus();
+    if (seq === phaseFocusSeq) {
+      const target =
+        returnEl &&
+        returnEl !== document.body &&
+        returnEl !== document.documentElement &&
+        returnEl.isConnected &&
+        !returnEl.hasAttribute('disabled')
+          ? returnEl
+          : (pageHeadingRef?.value ?? quizTitleRef.value);
+      phaseFocus.restore(target);
     }
   });
 }
@@ -747,7 +920,7 @@ function onImportBackup(payload: QuizBackupPayload): QuizImportResult {
 }
 
 function onResume(): void {
-  void engine.resume();
+  runPhaseAction(() => engine.resume());
 }
 
 function onAnswer(optionId: number): void {
@@ -758,12 +931,23 @@ function onNext(): void {
   if (speech.speaking.value) {
     speech.cancel();
   }
-  focusPromptToken.value += 1;
-  void engine.next();
+  // Clear any prior prompt token so a remounted QuizArena after a slow loading
+  // screen only focuses if focus stayed in the quiz (or was lost with the old card).
+  focusPromptToken.value = 0;
+  phaseFocus.arm(stageRef.value, {allowBody: true});
+  const seq = ++phaseFocusSeq;
+  void Promise.resolve(engine.next()).then(async () => {
+    await nextTick();
+    if (seq === phaseFocusSeq) {
+      restorePhaseFocus();
+    }
+  });
 }
 
-function onRetry(): void {
-  void engine.retry();
+function onRetry(event?: MouseEvent): void {
+  const trigger =
+    event?.currentTarget instanceof HTMLElement ? event.currentTarget : retryBtnRef.value;
+  runPhaseAction(() => engine.retry(), trigger);
 }
 
 function onAbandon(): void {
@@ -774,7 +958,9 @@ function onAbandon(): void {
   if (speech.speaking.value) {
     speech.cancel();
   }
-  engine.abandon();
+  runPhaseAction(() => {
+    engine.abandon();
+  });
 }
 
 function onDiscardResumable(): void {
@@ -785,7 +971,20 @@ function onDiscardResumable(): void {
   if (speech.speaking.value) {
     speech.cancel();
   }
-  engine.discardResumable();
+  armPhaseFocusFromStage();
+  const seq = ++phaseFocusSeq;
+  const discarded = engine.discardResumable();
+  if (!discarded && engine.resumableSession.value !== null) {
+    // Discard was refused because another tab updated the stored round;
+    // the resume card stays mounted with the newer progress, so keep focus on its button.
+    phaseFocus.cancel();
+    return;
+  }
+  void nextTick(() => {
+    if (seq === phaseFocusSeq) {
+      restorePhaseFocus();
+    }
+  });
 }
 
 function onToggleOption(optionId: number): void {

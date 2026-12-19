@@ -92,6 +92,7 @@
     </header>
 
     <main
+      ref="mainRef"
       class="page-container"
       :inert="calendarModalOpen || undefined"
       :aria-hidden="calendarModalOpen ? 'true' : undefined"
@@ -266,6 +267,7 @@ import {
   type AsyncViewId,
 } from './composables/async_view';
 import {useExploreDeck} from './composables/explore_deck';
+import {providePageHeadingRef, usePendingFocusRestore} from './composables/focus_restore';
 import {translateThemeLabel, useI18n, type MessageKey} from './composables/i18n';
 import {pulseVerbIcon, syncGliderTrack} from './composables/motion';
 import {isWrongBookEntryActive, useQuizStorage} from './composables/quiz_storage';
@@ -434,7 +436,12 @@ const calendarModalOpen = ref<boolean>(false);
 
 const primaryNavRef = ref<HTMLElement | null>(null);
 const primaryGliderRef = ref<HTMLElement | null>(null);
+const mainRef = ref<HTMLElement | null>(null);
 const pageHeadingRef = ref<HTMLElement | null>(null);
+providePageHeadingRef(pageHeadingRef);
+const asyncRetryFocus = usePendingFocusRestore();
+const viewFocus = usePendingFocusRestore();
+let pendingAsyncRetryView: AsyncViewId | null = null;
 const calendarTriggerRef = ref<HTMLButtonElement | null>(null);
 const localeBtnRef = ref<HTMLButtonElement | null>(null);
 const calendarModalBackdropRef = ref<HTMLElement | null>(null);
@@ -485,6 +492,16 @@ function reloadPage(): void {
   asyncViewRuntime.reloadPage();
 }
 
+function onAsyncViewRetry(view: AsyncViewId): void {
+  const errorCard = mainRef.value?.querySelector<HTMLElement>('.async-view-error');
+  if (asyncRetryFocus.arm(errorCard)) {
+    pendingAsyncRetryView = view;
+  } else {
+    pendingAsyncRetryView = null;
+  }
+  asyncViews.retryView(view);
+}
+
 function createAsyncView(
   view: AsyncViewId,
   rawLoader: () => Promise<unknown>,
@@ -497,13 +514,33 @@ function createAsyncView(
     h(AsyncViewError, {
       view,
       isPreloadError: asyncViews.isPreloadError(view),
-      onRetry: () => asyncViews.retryView(view),
+      onRetry: () => onAsyncViewRetry(view),
       onReload: reloadPage,
+      onVnodeMounted: () => {
+        if (pendingAsyncRetryView === view && activeView.value === view) {
+          pendingAsyncRetryView = null;
+          const retryBtn = mainRef.value?.querySelector<HTMLButtonElement>(
+            '.async-view-error button.btn-primary',
+          );
+          asyncRetryFocus.restore(retryBtn);
+        }
+      },
     });
   errorFallback.inheritAttrs = false;
 
   return defineAsyncComponent({
-    loader: asyncViews.wrapLoader(view, rawLoader),
+    loader: asyncViews.wrapLoader(view, async () => {
+      const mod = await rawLoader();
+      if (pendingAsyncRetryView === view && activeView.value === view) {
+        pendingAsyncRetryView = null;
+        void nextTick(() => {
+          if (activeView.value === view) {
+            asyncRetryFocus.restore(pageHeadingRef.value);
+          }
+        });
+      }
+      return mod;
+    }),
     loadingComponent: loadingFallback,
     errorComponent: errorFallback,
     delay: ASYNC_VIEW_LOADING_DELAY_MS,
@@ -531,6 +568,8 @@ const showPreloadErrorBanner = asyncViews.standalonePreloadError;
 
 watch(activeView, (next, prev) => {
   if (prev !== next) {
+    pendingAsyncRetryView = null;
+    asyncRetryFocus.cancel();
     if (prev === 'quiz' || prev === 'stats' || prev === 'docs') {
       asyncViews.clearViewError(prev);
     }
@@ -856,17 +895,38 @@ interface SetViewOptions {
   historyMode?: 'push' | 'replace' | 'none';
   skipTodayEdition?: boolean;
   skipExploreWords?: boolean;
+  skipFocusRestore?: boolean;
   date?: string | null;
   word?: string | null;
 }
 
 function setView(view: ActiveView, options: SetViewOptions = {}): void {
   closeCalendarModal('view');
+  const activeEl =
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+  const shouldRestoreViewFocus =
+    !options.skipFocusRestore &&
+    activeView.value !== view &&
+    activeEl !== null &&
+    activeEl !== pageHeadingRef.value &&
+    Boolean(mainRef.value?.contains(activeEl));
+  if (shouldRestoreViewFocus) {
+    viewFocus.arm(activeEl);
+  } else {
+    viewFocus.cancel();
+  }
   if (view !== 'explore') {
     explore.onLeaveView();
     quizReturn.value = null;
   }
   activeView.value = view;
+  if (shouldRestoreViewFocus) {
+    void nextTick(() => {
+      viewFocus.restore(pageHeadingRef.value);
+    });
+  }
 
   const historyMode = options.historyMode ?? 'push';
   if (historyMode !== 'none') {
@@ -1003,7 +1063,7 @@ function focusQuickSearch(): void {
     return;
   }
   explore.requestSearchFocus();
-  setView('explore');
+  setView('explore', {skipFocusRestore: true});
 }
 
 async function loadServiceMeta(): Promise<void> {

@@ -293,6 +293,7 @@
 
     <!-- Local data management (always accessible so users can clear wrong book / prefs too) -->
     <section
+      ref="manageCardRef"
       class="quiz-card quiz-manage-card"
       :aria-label="t('quiz.history.manageHeading')"
     >
@@ -446,6 +447,7 @@
 
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {usePendingFocusRestore} from '../../composables/focus_restore';
 import {formatInteger} from '../../composables/format';
 import {useI18n, type MessageKey} from '../../composables/i18n';
 import {
@@ -577,6 +579,7 @@ const emit = defineEmits<{
 const {locale, t} = useI18n();
 
 const trendWrapRef = ref<HTMLElement | null>(null);
+const manageCardRef = ref<HTMLElement | null>(null);
 const importBackupBtnRef = ref<HTMLButtonElement | null>(null);
 const importFileInputRef = ref<HTMLInputElement | null>(null);
 const importCancelBtnRef = ref<HTMLButtonElement | null>(null);
@@ -585,6 +588,7 @@ const clearHistoryBtnRef = ref<HTMLButtonElement | null>(null);
 const clearAllBtnRef = ref<HTMLButtonElement | null>(null);
 const confirmActionBtnRef = ref<HTMLButtonElement | null>(null);
 const clearBannerRef = ref<HTMLElement | null>(null);
+const importFocus = usePendingFocusRestore();
 
 const chartWidth = ref<number>(DEFAULT_CHART_WIDTH);
 const pendingConfirm = ref<ClearScope | null>(null);
@@ -1114,6 +1118,7 @@ async function onImportFileSelected(event: Event): Promise<void> {
     return;
   }
   const token = ++importReadToken;
+  importFocus.arm(manageCardRef.value, {allowBody: true});
   // Clear any prior preview immediately while the newly chosen file is being read.
   pendingImport.value = null;
   backupOutcome.value = null;
@@ -1127,14 +1132,14 @@ async function onImportFileSelected(event: Event): Promise<void> {
     pendingImport.value = null;
     backupOutcome.value = {tone: 'error', code: parsed.code};
     void nextTick(() => {
-      backupBannerRef.value?.focus();
+      importFocus.restore(backupBannerRef.value);
     });
     return;
   }
   backupOutcome.value = null;
   pendingImport.value = {envelope: parsed.envelope, preview: parsed.preview};
   void nextTick(() => {
-    importCancelBtnRef.value?.focus();
+    importFocus.restore(importCancelBtnRef.value);
   });
 }
 

@@ -96,7 +96,13 @@
       <div v-if="errorText && monthData" class="alert-banner cal-inline-alert" role="alert">
         <AppIcon name="alert" :size="15" />
         <span>{{ errorText }}</span>
-        <button type="button" class="btn-link alert-retry" @click="retry">
+        <button
+          ref="inlineRetryBtnRef"
+          type="button"
+          class="btn-link alert-retry"
+          @keydown="guardBusyKeydown($event)"
+          @click="retry($event)"
+        >
           {{ t('today.retry') }}
         </button>
       </div>
@@ -310,7 +316,13 @@
             <AppIcon name="alert" :size="20" class="empty-state-icon" />
           </span>
           <p class="cal-state-text">{{ errorText }}</p>
-          <button type="button" class="btn btn-secondary btn-sm" @click="retry">
+          <button
+            ref="stateRetryBtnRef"
+            type="button"
+            class="btn btn-secondary btn-sm"
+            @keydown="guardBusyKeydown($event)"
+            @click="retry($event)"
+          >
             {{ t('today.retry') }}
           </button>
         </div>
@@ -345,6 +357,7 @@
 
 <script setup lang="ts">
 import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
+import {guardBusyKeydown, usePendingFocusRestore} from '../composables/focus_restore';
 import {useI18n} from '../composables/i18n';
 import {scrollElementIntoView, syncGliderTrack} from '../composables/motion';
 import {useSpeech} from '../composables/speech';
@@ -419,7 +432,11 @@ const prevMonthBtnRef = ref<HTMLButtonElement | null>(null);
 const thisMonthBtnRef = ref<HTMLButtonElement | null>(null);
 const nextMonthBtnRef = ref<HTMLButtonElement | null>(null);
 const closeBtnRef = ref<HTMLButtonElement | null>(null);
+const inlineRetryBtnRef = ref<HTMLButtonElement | null>(null);
+const stateRetryBtnRef = ref<HTMLButtonElement | null>(null);
 const wordListLayerRef = ref<HTMLElement | null>(null);
+const retryFocus = usePendingFocusRestore();
+let retrySeq = 0;
 
 const viewMode = ref<'grid' | 'list'>('grid');
 const previewDate = ref<string>('');
@@ -945,8 +962,25 @@ function shiftMonth(delta: number): void {
   goToMonth(next);
 }
 
-function retry(): void {
-  void loadMonth(lastRequest.month, lastRequest.revalidate);
+async function retry(event?: MouseEvent): Promise<void> {
+  const trigger =
+    event?.currentTarget instanceof HTMLElement
+      ? event.currentTarget
+      : (inlineRetryBtnRef.value ?? stateRetryBtnRef.value);
+  retryFocus.arm(trigger);
+  const seq = ++retrySeq;
+  await loadMonth(lastRequest.month, lastRequest.revalidate);
+  await nextTick();
+  if (seq !== retrySeq || !retryFocus.isArmed() || isLoading.value) {
+    return;
+  }
+  if (errorText.value) {
+    retryFocus.restore(inlineRetryBtnRef.value ?? stateRetryBtnRef.value);
+  } else if (monthData.value) {
+    retryFocus.restore(headingRef.value);
+  } else {
+    retryFocus.cancel();
+  }
 }
 
 function reveal(): void {

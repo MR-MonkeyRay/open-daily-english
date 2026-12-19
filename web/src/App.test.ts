@@ -1896,6 +1896,67 @@ describe('App.vue integration', () => {
       }
     });
 
+    it('clears the past-edition card into the loading skeleton while returning to today via Back to today or site name and ignores duplicate presses', async () => {
+      let deferToday = false;
+      let todayRequests = 0;
+      let resolveToday: ((resp: Response) => void) | null = null;
+      overrideFetch((url) => {
+        if (url === '/api/v1/daily' && deferToday) {
+          todayRequests += 1;
+          return new Promise<Response>((resolve) => {
+            resolveToday = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const wrapper = mount(App);
+      try {
+        await settle();
+        for (const trigger of ['return-btn', 'brand'] as const) {
+          if (window.location.search !== '?date=2026-11-28') {
+            window.history.replaceState(null, '', '/?date=2026-11-28');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+            await flushPromises();
+          }
+          expect(wrapper.find('.headword').text()).toBe('pragmatic');
+          expect(wrapper.find('.notice-banner').exists()).toBe(true);
+
+          deferToday = true;
+          todayRequests = 0;
+          resolveToday = null;
+          if (trigger === 'return-btn') {
+            await wrapper.find('.today-return-btn').trigger('click');
+          } else {
+            await wrapper.find('.brand-mark').trigger('click');
+          }
+          await flushPromises();
+
+          // Old past card is cleared into the usual loading state; reader cannot start it twice.
+          expect(window.location.search).toBe('');
+          expect(wrapper.find('.notice-banner').exists()).toBe(false);
+          expect(wrapper.find('.today-return-btn').exists()).toBe(false);
+          expect(wrapper.find('.headword').exists()).toBe(false);
+          expect(wrapper.find('.skeleton-word').exists()).toBe(true);
+          expect(todayRequests).toBe(1);
+
+          await wrapper.find('.brand-mark').trigger('click');
+          await flushPromises();
+          expect(todayRequests).toBe(1);
+
+          deferToday = false;
+          resolveToday!(jsonResponse(MOCK_DAILY));
+          resolveToday = null;
+          await flushPromises();
+          expect(wrapper.find('.headword').text()).toBe('serendipity');
+          expect(wrapper.find('.skeleton-word').exists()).toBe(false);
+        }
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
     it('uses server date across midnight so readers following today never see the past-edition notice during rollover', async () => {
       let resolveRolloverDaily!: (resp: Response) => void;
       let dailyCalls = 0;
@@ -3669,7 +3730,8 @@ describe('App.vue integration', () => {
       await input.setValue('beta');
       await wrapper.find('.search-form').trigger('submit');
       await flushPromises();
-      expect(window.location.search).toBe('?view=explore&word=beta');
+      // Pending lookups do not push history until they resolve.
+      expect(window.location.search).toBe('?view=explore&word=alpha');
       expect(betaCalls).toBe(1);
       expect(firstBetaSignal?.aborted).toBe(false);
 
@@ -3691,49 +3753,82 @@ describe('App.vue integration', () => {
       wrapper.unmount();
     });
 
-    it('keeps the URL in step with the shown card when an in-flight lookup is cancelled by typing', async () => {
+    it('keeps the URL in step with the shown card without adding history entries when an in-flight lookup is cancelled by typing', async () => {
+      let resolveApril: ((resp: Response) => void) | null = null;
       overrideFetch((url) => {
         if (url === '/api/v1/dictionary/april.json') {
-          return new Promise<Response>(() => {});
+          return new Promise<Response>((resolve) => {
+            resolveApril = resolve;
+          });
         }
         return undefined;
       });
 
-      // 1. Deep-linked word on screen: cancelling slow "april" restores ?word=alpha.
-      window.history.replaceState(null, '', '/?view=explore&word=alpha');
-      const wWord = mount(App);
-      await settle();
-      expect(wWord.find('.headword').text()).toBe('alpha');
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      try {
+        // 1. Deep-linked word on screen: cancelling slow "april" never pushes a duplicate history stop.
+        window.history.replaceState(null, '', '/?view=explore&word=alpha');
+        const wWord = mount(App);
+        await settle();
+        expect(wWord.find('.headword').text()).toBe('alpha');
 
-      const input1 = wWord.find('.search-input');
-      await input1.setValue('april');
-      await wWord.find('.search-form').trigger('submit');
-      await flushPromises();
-      expect(window.location.search).toBe('?view=explore&word=april');
+        pushSpy.mockClear();
+        const input1 = wWord.find('.search-input');
+        await input1.setValue('april');
+        await wWord.find('.search-form').trigger('submit');
+        await flushPromises();
+        expect(window.location.search).toBe('?view=explore&word=alpha');
+        expect(pushSpy).not.toHaveBeenCalled();
 
-      await input1.setValue('ap');
-      await flushPromises();
-      expect(wWord.find('.headword').text()).toBe('alpha');
-      expect(window.location.search).toBe('?view=explore&word=alpha');
-      wWord.unmount();
+        await input1.setValue('aprilx');
+        await input1.trigger('input');
+        await flushPromises();
+        expect(wWord.find('.headword').text()).toBe('alpha');
+        expect(window.location.search).toBe('?view=explore&word=alpha');
+        expect(pushSpy).not.toHaveBeenCalled();
 
-      // 2. Random word on screen: cancelling slow "april" strips ?word=.
-      window.history.replaceState(null, '', '/?view=explore');
-      const wRandom = mount(App);
-      await settle();
-      expect(wRandom.find('.headword').text()).toBe('resilience');
+        // A finished lookup still pushes its ?word= entry cleanly.
+        await input1.setValue('april');
+        await wWord.find('.search-form').trigger('submit');
+        await flushPromises();
+        expect(pushSpy).not.toHaveBeenCalled();
+        resolveApril!(
+          jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 404, word: 'april'},
+            meta: MOCK_DAILY.meta,
+          }),
+        );
+        resolveApril = null;
+        await flushPromises();
+        expect(wWord.find('.headword').text()).toBe('april');
+        expect(window.location.search).toBe('?view=explore&word=april');
+        expect(pushSpy).toHaveBeenCalledTimes(1);
+        wWord.unmount();
 
-      const input2 = wRandom.find('.search-input');
-      await input2.setValue('april');
-      await wRandom.find('.search-form').trigger('submit');
-      await flushPromises();
-      expect(window.location.search).toBe('?view=explore&word=april');
+        // 2. Random word on screen: cancelling slow "april" leaves ?view=explore untouched with no push.
+        window.history.replaceState(null, '', '/?view=explore');
+        const wRandom = mount(App);
+        await settle();
+        expect(wRandom.find('.headword').text()).toBe('resilience');
 
-      await input2.setValue('ap');
-      await flushPromises();
-      expect(wRandom.find('.headword').text()).toBe('resilience');
-      expect(window.location.search).toBe('?view=explore');
-      wRandom.unmount();
+        pushSpy.mockClear();
+        const input2 = wRandom.find('.search-input');
+        await input2.setValue('april');
+        await wRandom.find('.search-form').trigger('submit');
+        await flushPromises();
+        expect(window.location.search).toBe('?view=explore');
+        expect(pushSpy).not.toHaveBeenCalled();
+
+        await input2.setValue('ap');
+        await input2.trigger('input');
+        await flushPromises();
+        expect(wRandom.find('.headword').text()).toBe('resilience');
+        expect(window.location.search).toBe('?view=explore');
+        expect(pushSpy).not.toHaveBeenCalled();
+        wRandom.unmount();
+      } finally {
+        pushSpy.mockRestore();
+      }
     });
   });
 
@@ -4393,6 +4488,123 @@ describe('App.vue integration', () => {
       expect(document.activeElement).toBe(wrapper.find('#top-calendar-btn').element);
 
       wrapper.unmount();
+    });
+
+    it('restores focus on Today Retry (fail again, success to page heading, and respects opening calendar)', async () => {
+      let dailyCall = 0;
+      let resolveDaily: ((resp: Response) => void) | null = null;
+      overrideFetch((url) => {
+        if (url === '/api/v1/daily') {
+          dailyCall += 1;
+          if (dailyCall === 1) {
+            return Promise.resolve(jsonResponse({detail: 'boom'}, 500));
+          }
+          return new Promise<Response>((resolve) => {
+            resolveDaily = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await settle();
+
+        // 1. Retry fails again -> focus lands on the new Retry button.
+        const retry1 = wrapper.get<HTMLButtonElement>('.alert-retry');
+        retry1.element.focus();
+        await retry1.trigger('click');
+        resolveDaily!(jsonResponse({detail: 'boom again'}, 500));
+        resolveDaily = null;
+        await settle();
+        const retry2 = wrapper.get<HTMLButtonElement>('.alert-retry');
+        expect(document.activeElement).toBe(retry2.element);
+
+        // 2. Opening calendar while Retry is in flight keeps focus inside the calendar.
+        await retry2.trigger('click');
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', cancelable: true}));
+        await settle();
+        expect(document.activeElement?.id).toBe('edition-calendar-heading');
+        resolveDaily!(jsonResponse({detail: 'boom 3'}, 500));
+        resolveDaily = null;
+        await settle();
+        expect(document.activeElement?.id).toBe('edition-calendar-heading');
+
+        // Close calendar, then retry and succeed -> focus moves to main h1.
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
+        await settle();
+        const retry3 = wrapper.get<HTMLButtonElement>('.alert-retry');
+        retry3.element.focus();
+        await retry3.trigger('click');
+        resolveDaily!(jsonResponse(MOCK_DAILY));
+        resolveDaily = null;
+        await settle();
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+        expect(document.activeElement).toBe(wrapper.find('main h1').element);
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('restores focus on AsyncViewError Retry when a lazy tab fails again and when it recovers', async () => {
+      const originalLoadDocs = asyncViewRuntime.loadDocsView;
+      let docsAttempt = 0;
+      const loadSpy = vi.spyOn(asyncViewRuntime, 'loadDocsView').mockImplementation(async () => {
+        docsAttempt += 1;
+        if (docsAttempt <= 2) {
+          throw new Error('chunk failed');
+        }
+        return originalLoadDocs();
+      });
+
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await settle();
+        await switchView(wrapper, '文档');
+        await settle();
+
+        // 1. Retry fails again -> focus moves to the new AsyncViewError Retry button.
+        const retry1 = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-primary');
+        retry1.element.focus();
+        await retry1.trigger('click');
+        await settle();
+        const retry2 = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-primary');
+        expect(document.activeElement).toBe(retry2.element);
+
+        // 2. Retry succeeds -> focus moves to main h1.
+        await retry2.trigger('click');
+        await settle();
+        expect(wrapper.find('.async-view-error').exists()).toBe(false);
+        expect(document.activeElement).toBe(wrapper.find('main h1').element);
+      } finally {
+        wrapper.unmount();
+        loadSpy.mockRestore();
+      }
+    });
+
+    it('moves focus to main h1 when an in-page CTA switches views while keeping focus on top nav clicks', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await settle();
+
+        // 1. Clicking a top nav tab keeps focus on that nav button.
+        const exploreNavBtn = wrapper
+          .findAll('#desktop-primary-nav .nav-link')
+          .find((btn) => btn.text().includes('词库'))!;
+        (exploreNavBtn.element as HTMLButtonElement).focus();
+        await exploreNavBtn.trigger('click');
+        await settle();
+        expect(document.activeElement).toBe(exploreNavBtn.element);
+
+        // 2. Activating the WordCard Quiz button inside <main> moves focus to main h1 instead of body.
+        const wordQuizBtn = wrapper.get<HTMLButtonElement>('.word-quiz-btn');
+        wordQuizBtn.element.focus();
+        await wordQuizBtn.trigger('click');
+        await settle();
+        expect(document.activeElement).toBe(wrapper.find('main h1').element);
+      } finally {
+        wrapper.unmount();
+      }
     });
   });
 });
