@@ -2387,5 +2387,102 @@ describe('QuizView.vue', () => {
         engine.dispose();
       }
     });
+
+    it('restores focus when Quiz Start, Abandon, Discard, Finish, Summary back-to-setup, and empty CTAs unmount', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      const engine = createQuizSession({
+        storage,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+      });
+      const wrapper = mount(QuizView, {
+        attachTo: document.body,
+        props: {tab: 'start', session: engine, storage},
+      });
+      try {
+        // 1. Start quiz -> focus moves to question prompt heading.
+        const startBtn = wrapper.get<HTMLButtonElement>('.quiz-start-btn');
+        startBtn.element.focus();
+        await startBtn.trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(document.activeElement).toBe(wrapper.get('.quiz-prompt-focus').element);
+
+        // 2. Abandon active round -> focus moves to quiz heading.
+        const abandonBtn = wrapper.get<HTMLButtonElement>('.quiz-abandon-btn');
+        abandonBtn.element.focus();
+        await abandonBtn.trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('idle');
+        expect(document.activeElement).toBe(wrapper.get('.quiz-page-title').element);
+
+        // 3. Finish all questions in a round -> focus moves to quiz heading on summary, and stays there on Back to setup.
+        await engine.startRandomRound();
+        await flushPromises();
+        await nextTick();
+        const total = engine.progress.value.total;
+        for (let i = 0; i < total; i += 1) {
+          const q = engine.currentQuestion.value!;
+          engine.answer(q.answer_id);
+          await nextTick();
+          const nextBtn = wrapper.get<HTMLButtonElement>('.quiz-next-btn');
+          nextBtn.element.focus();
+          await nextBtn.trigger('click');
+          await flushPromises();
+          await nextTick();
+        }
+        expect(engine.phase.value).toBe('summary');
+        expect(document.activeElement).toBe(wrapper.get('.quiz-page-title').element);
+
+        const summarySetupBtn = wrapper.get<HTMLButtonElement>('.quiz-summary-setup-btn');
+        summarySetupBtn.element.focus();
+        await summarySetupBtn.trigger('click');
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('idle');
+        expect(document.activeElement).toBe(wrapper.get('.quiz-page-title').element);
+
+        // 4. Discard resumable round -> focus moves to quiz heading.
+        await engine.startRandomRound();
+        engine.answer(engine.currentQuestion.value!.answer_id);
+        await nextTick();
+        wrapper.unmount();
+        const engine2 = createQuizSession({
+          storage,
+          fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+        });
+        const w2 = mount(QuizView, {
+          attachTo: document.body,
+          props: {tab: 'start', session: engine2, storage},
+        });
+        try {
+          await nextTick();
+          const discardBtn = w2.get<HTMLButtonElement>('.quiz-resume-discard-btn');
+          discardBtn.element.focus();
+          await discardBtn.trigger('click');
+          await flushPromises();
+          await nextTick();
+          expect(w2.find('.quiz-resume-card').exists()).toBe(false);
+          expect(document.activeElement).toBe(w2.get('.quiz-page-title').element);
+
+          // 5. WrongBook empty CTA -> switches to start and focuses quiz heading.
+          await w2.setProps({tab: 'wrongbook'});
+          await nextTick();
+          const emptyCta = w2.get<HTMLButtonElement>('.quiz-wrongbook-empty-cta');
+          emptyCta.element.focus();
+          await emptyCta.trigger('click');
+          await nextTick();
+          expect(w2.emitted('tab-change')?.at(-1)).toEqual(['start']);
+          expect(document.activeElement).toBe(w2.get('.quiz-page-title').element);
+        } finally {
+          w2.unmount();
+          engine2.dispose();
+        }
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
   });
 });

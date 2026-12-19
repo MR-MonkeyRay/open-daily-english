@@ -4486,5 +4486,30 @@ describe('App.vue integration', () => {
         loadSpy.mockRestore();
       }
     });
+
+    it('moves focus to main h1 when an in-page CTA switches views while keeping focus on top nav clicks', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await settle();
+
+        // 1. Clicking a top nav tab keeps focus on that nav button.
+        const exploreNavBtn = wrapper
+          .findAll('#desktop-primary-nav .nav-link')
+          .find((btn) => btn.text().includes('词库'))!;
+        (exploreNavBtn.element as HTMLButtonElement).focus();
+        await exploreNavBtn.trigger('click');
+        await settle();
+        expect(document.activeElement).toBe(exploreNavBtn.element);
+
+        // 2. Activating the WordCard Quiz button inside <main> moves focus to main h1 instead of body.
+        const wordQuizBtn = wrapper.get<HTMLButtonElement>('.word-quiz-btn');
+        wordQuizBtn.element.focus();
+        await wordQuizBtn.trigger('click');
+        await settle();
+        expect(document.activeElement).toBe(wrapper.find('main h1').element);
+      } finally {
+        wrapper.unmount();
+      }
+    });
   });
 });

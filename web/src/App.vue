@@ -440,6 +440,7 @@ const mainRef = ref<HTMLElement | null>(null);
 const pageHeadingRef = ref<HTMLElement | null>(null);
 providePageHeadingRef(pageHeadingRef);
 const asyncRetryFocus = usePendingFocusRestore();
+const viewFocus = usePendingFocusRestore();
 let pendingAsyncRetryView: AsyncViewId | null = null;
 const calendarTriggerRef = ref<HTMLButtonElement | null>(null);
 const localeBtnRef = ref<HTMLButtonElement | null>(null);
@@ -894,17 +895,38 @@ interface SetViewOptions {
   historyMode?: 'push' | 'replace' | 'none';
   skipTodayEdition?: boolean;
   skipExploreWords?: boolean;
+  skipFocusRestore?: boolean;
   date?: string | null;
   word?: string | null;
 }
 
 function setView(view: ActiveView, options: SetViewOptions = {}): void {
   closeCalendarModal('view');
+  const activeEl =
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+  const shouldRestoreViewFocus =
+    !options.skipFocusRestore &&
+    activeView.value !== view &&
+    activeEl !== null &&
+    activeEl !== pageHeadingRef.value &&
+    Boolean(mainRef.value?.contains(activeEl));
+  if (shouldRestoreViewFocus) {
+    viewFocus.arm(activeEl);
+  } else {
+    viewFocus.cancel();
+  }
   if (view !== 'explore') {
     explore.onLeaveView();
     quizReturn.value = null;
   }
   activeView.value = view;
+  if (shouldRestoreViewFocus) {
+    void nextTick(() => {
+      viewFocus.restore(pageHeadingRef.value);
+    });
+  }
 
   const historyMode = options.historyMode ?? 'push';
   if (historyMode !== 'none') {
@@ -1041,7 +1063,7 @@ function focusQuickSearch(): void {
     return;
   }
   explore.requestSearchFocus();
-  setView('explore');
+  setView('explore', {skipFocusRestore: true});
 }
 
 async function loadServiceMeta(): Promise<void> {

@@ -196,7 +196,7 @@
       @delete-word="onDeleteWrongWord"
       @practice="onStartPracticeWords"
       @open-word="onOpenWordFromWrongBook"
-      @go-to-start="selectTab('start')"
+      @go-to-start="onGoToStart"
     />
 
     <!-- History sub-tab -->
@@ -207,7 +207,7 @@
       :on-clear-all-data="onClearAllData"
       :on-export-backup="onExportBackup"
       :on-import-backup="onImportBackup"
-      @go-to-start="selectTab('start')"
+      @go-to-start="onGoToStart"
     />
   </section>
 </template>
@@ -305,6 +305,32 @@ const retryBtnRef = ref<HTMLButtonElement | null>(null);
 const pageHeadingRef = injectPageHeadingRef();
 const phaseFocus = usePendingFocusRestore();
 let phaseFocusSeq = 0;
+
+function armPhaseFocusFromStage(fallbackTrigger?: HTMLElement | null): void {
+  const activeEl =
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+  if (activeEl && stageRef.value?.contains(activeEl)) {
+    phaseFocus.arm(activeEl);
+  } else if (fallbackTrigger) {
+    phaseFocus.arm(fallbackTrigger);
+  }
+}
+
+function runPhaseAction(
+  action: () => void | Promise<void>,
+  fallbackTrigger?: HTMLElement | null,
+): void {
+  armPhaseFocusFromStage(fallbackTrigger);
+  const seq = ++phaseFocusSeq;
+  void Promise.resolve(action()).then(async () => {
+    await nextTick();
+    if (seq === phaseFocusSeq) {
+      restorePhaseFocus();
+    }
+  });
+}
 
 function restorePhaseFocus(): void {
   if (!phaseFocus.isArmed()) {
@@ -593,6 +619,17 @@ function selectTab(nextTab: QuizTab): void {
   }
 }
 
+function onGoToStart(): void {
+  armPhaseFocusFromStage();
+  const seq = ++phaseFocusSeq;
+  selectTab('start');
+  void nextTick(() => {
+    if (seq === phaseFocusSeq) {
+      phaseFocus.restore(pageHeadingRef?.value ?? quizTitleRef.value);
+    }
+  });
+}
+
 function onUpdatePrefs(patch: QuizPrefsPatch): void {
   storage.updatePrefs(patch);
 }
@@ -601,17 +638,19 @@ function onStartRandomRound(): void {
   if (storage.prefs.value.mode === 'listen-zh' && isSpeechUnavailable.value) {
     // Never silently do nothing if invoked from summary: return to setup where the reason is shown.
     if (engine.phase.value !== 'idle') {
-      engine.abandon();
+      runPhaseAction(() => engine.abandon());
     }
     return;
   }
   expansionCacheByEngine.delete(engineCacheKey);
-  void engine.startRandomRound();
+  runPhaseAction(() => engine.startRandomRound());
 }
 
 function onStartRetryRound(): void {
   expansionCacheByEngine.delete(engineCacheKey);
-  engine.startRetryRound();
+  runPhaseAction(() => {
+    engine.startRetryRound();
+  });
 }
 
 function beginPracticeWords(words: string[]): void {
@@ -622,10 +661,12 @@ function beginPracticeWords(words: string[]): void {
   pendingPracticeSessionId = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
-  if (props.tab !== 'start') {
-    emit('tab-change', 'start');
-  }
-  void engine.startReviewRound(words);
+  runPhaseAction(async () => {
+    if (props.tab !== 'start') {
+      emit('tab-change', 'start');
+    }
+    await engine.startReviewRound(words);
+  });
 }
 
 function onStartPracticeWords(words: string[]): void {
@@ -652,6 +693,8 @@ function onStartPracticeWords(words: string[]): void {
 }
 
 function confirmStartPractice(): void {
+  armPhaseFocusFromStage(practiceConfirmBtnRef.value);
+  const seq = ++phaseFocusSeq;
   const confirmedSessionId = pendingPracticeSessionId;
   pendingPracticeWords.value = null;
   pendingPracticeSessionId = null;
@@ -665,6 +708,11 @@ function confirmStartPractice(): void {
     storage.prefs.value.roundSize,
   );
   if (words.length === 0) {
+    void nextTick(() => {
+      if (seq === phaseFocusSeq) {
+        phaseFocus.restore(pageHeadingRef?.value ?? quizTitleRef.value);
+      }
+    });
     return;
   }
   expansionCacheByEngine.delete(engineCacheKey);
@@ -679,7 +727,12 @@ function confirmStartPractice(): void {
   if (props.tab !== 'start') {
     emit('tab-change', 'start');
   }
-  void engine.startReviewRound(words);
+  void engine.startReviewRound(words).then(async () => {
+    await nextTick();
+    if (seq === phaseFocusSeq) {
+      restorePhaseFocus();
+    }
+  });
 }
 
 function cancelPracticeConfirm(): void {
@@ -758,7 +811,7 @@ function onImportBackup(payload: QuizBackupPayload): QuizImportResult {
 }
 
 function onResume(): void {
-  void engine.resume();
+  runPhaseAction(() => engine.resume());
 }
 
 function onAnswer(optionId: number): void {
@@ -770,20 +823,13 @@ function onNext(): void {
     speech.cancel();
   }
   focusPromptToken.value += 1;
-  void engine.next();
+  runPhaseAction(() => engine.next());
 }
 
-async function onRetry(event?: MouseEvent): Promise<void> {
+function onRetry(event?: MouseEvent): void {
   const trigger =
     event?.currentTarget instanceof HTMLElement ? event.currentTarget : retryBtnRef.value;
-  phaseFocus.arm(trigger);
-  const seq = ++phaseFocusSeq;
-  await engine.retry();
-  await nextTick();
-  if (seq !== phaseFocusSeq) {
-    return;
-  }
-  restorePhaseFocus();
+  runPhaseAction(() => engine.retry(), trigger);
 }
 
 function onAbandon(): void {
@@ -794,7 +840,9 @@ function onAbandon(): void {
   if (speech.speaking.value) {
     speech.cancel();
   }
-  engine.abandon();
+  runPhaseAction(() => {
+    engine.abandon();
+  });
 }
 
 function onDiscardResumable(): void {
@@ -805,7 +853,9 @@ function onDiscardResumable(): void {
   if (speech.speaking.value) {
     speech.cancel();
   }
-  engine.discardResumable();
+  runPhaseAction(() => {
+    engine.discardResumable();
+  });
 }
 
 function onToggleOption(optionId: number): void {

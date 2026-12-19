@@ -621,6 +621,30 @@ describe('F7 Quiz panels', () => {
         wrapper.unmount();
       }
     });
+
+    it('moves focus to the All filter button when Show all removes the filtered empty state', async () => {
+      const wrongBook: QuizWrongBookData = {
+        entries: {
+          alpha: makeWrongEntry({word: 'alpha', status: 'mastered', correctStreak: 3}),
+        },
+      };
+      const wrapper = mount(QuizWrongBook, {
+        attachTo: document.body,
+        props: {wrongBook, roundSize: 10, onClearMastered: () => 'ok'},
+      });
+      try {
+        const showAllBtn = wrapper.get<HTMLButtonElement>('.quiz-wrongbook-show-all-btn');
+        showAllBtn.element.focus();
+        await showAllBtn.trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-wrongbook-show-all-btn').exists()).toBe(false);
+        expect(document.activeElement).toBe(
+          wrapper.get('.quiz-filter-btn[data-filter="all"]').element,
+        );
+      } finally {
+        wrapper.unmount();
+      }
+    });
   });
 
   describe('QuizHistoryPanel.vue', () => {
