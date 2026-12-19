@@ -118,12 +118,33 @@ export function formatTrendAxisDate(isoDate: string): string {
   return isoDate;
 }
 
+function compareByLastSeenAsc(a: WrongBookEntry, b: WrongBookEntry): number {
+  const seenDiff = Date.parse(a.lastSeenAt) - Date.parse(b.lastSeenAt);
+  if (Number.isFinite(seenDiff) && seenDiff !== 0) {
+    return seenDiff;
+  }
+  if (a.lastSeenAt !== b.lastSeenAt) {
+    return a.lastSeenAt < b.lastSeenAt ? -1 : 1;
+  }
+  return a.word < b.word ? -1 : a.word > b.word ? 1 : 0;
+}
+
+function compareMissedPriority(a: WrongBookEntry, b: WrongBookEntry): number {
+  if (a.wrongCount !== b.wrongCount) {
+    return b.wrongCount - a.wrongCount;
+  }
+  return compareByLastSeenAsc(a, b);
+}
+
 /**
- * Selects up to `limit` active wrong-book headwords for practice, ordered by:
- * 1. lowest `correctStreak`
- * 2. highest `wrongCount`
- * 3. oldest `lastSeenAt`
- * 4. verbatim headword (deterministic tie-break)
+ * Selects up to `limit` active wrong-book headwords for practice.
+ *
+ * Groups active entries by ascending `correctStreak` so untested (0/2) words
+ * precede partially mastered (1/2) words. Within each streak tier, missed words
+ * (`wrongCount > 0`, ordered by highest `wrongCount` then oldest `lastSeenAt`)
+ * and manually added words (`wrongCount === 0`, ordered by oldest `lastSeenAt`)
+ * are interleaved 1:1 so manually added words get their turn behind long missed
+ * lists without starving missed words.
  */
 export function selectPracticeWords(
   entries: Readonly<Record<string, WrongBookEntry>>,
@@ -132,24 +153,41 @@ export function selectPracticeWords(
   if (limit <= 0) {
     return [];
   }
-  return Object.values(entries)
-    .filter(isWrongBookEntryActive)
-    .sort((a, b) => {
-      if (a.correctStreak !== b.correctStreak) {
-        return a.correctStreak - b.correctStreak;
+  const byStreak = new Map<number, {missed: WrongBookEntry[]; manual: WrongBookEntry[]}>();
+  for (const entry of Object.values(entries)) {
+    if (!isWrongBookEntryActive(entry)) {
+      continue;
+    }
+    let bucket = byStreak.get(entry.correctStreak);
+    if (!bucket) {
+      bucket = {missed: [], manual: []};
+      byStreak.set(entry.correctStreak, bucket);
+    }
+    if (entry.wrongCount > 0) {
+      bucket.missed.push(entry);
+    } else {
+      bucket.manual.push(entry);
+    }
+  }
+
+  const result: string[] = [];
+  const streaks = Array.from(byStreak.keys()).sort((a, b) => a - b);
+  for (const streak of streaks) {
+    const bucket = byStreak.get(streak)!;
+    bucket.missed.sort(compareMissedPriority);
+    bucket.manual.sort(compareByLastSeenAsc);
+    const maxLen = Math.max(bucket.missed.length, bucket.manual.length);
+    for (let i = 0; i < maxLen && result.length < limit; i += 1) {
+      if (i < bucket.missed.length) {
+        result.push(bucket.missed[i]!.word);
       }
-      if (a.wrongCount !== b.wrongCount) {
-        return b.wrongCount - a.wrongCount;
+      if (result.length < limit && i < bucket.manual.length) {
+        result.push(bucket.manual[i]!.word);
       }
-      const seenDiff = Date.parse(a.lastSeenAt) - Date.parse(b.lastSeenAt);
-      if (seenDiff !== 0) {
-        return seenDiff;
-      }
-      if (a.lastSeenAt !== b.lastSeenAt) {
-        return a.lastSeenAt < b.lastSeenAt ? -1 : 1;
-      }
-      return a.word < b.word ? -1 : a.word > b.word ? 1 : 0;
-    })
-    .slice(0, limit)
-    .map((entry) => entry.word);
+    }
+    if (result.length >= limit) {
+      break;
+    }
+  }
+  return result;
 }

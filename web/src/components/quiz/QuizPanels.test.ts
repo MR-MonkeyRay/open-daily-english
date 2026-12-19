@@ -1667,5 +1667,109 @@ describe('F7 Quiz panels', () => {
         wrapper.unmount();
       }
     });
+
+    it('interleaves manually added words with missed words in selectPracticeWords so manual words never starve and excludes paused entries', () => {
+      const entries: Record<string, WrongBookEntry> = {};
+      // 15 missed words (wrongCount 1..15, streak 0)
+      for (let i = 1; i <= 15; i += 1) {
+        entries[`missed-${i}`] = makeWrongEntry({
+          word: `missed-${i}`,
+          wrongCount: i,
+          correctStreak: 0,
+          lastSeenAt: `2026-12-${String(i).padStart(2, '0')}T10:00:00.000Z`,
+        });
+      }
+      // 3 manually added words (wrongCount 0, streak 0)
+      for (let i = 1; i <= 3; i += 1) {
+        entries[`manual-${i}`] = {
+          word: `manual-${i}`,
+          id: 500 + i,
+          datasetVersion: 42,
+          diff: 3,
+          senses: [{pos: 'n', zh: '手动'}],
+          wrongCount: 0,
+          correctStreak: 0,
+          status: 'active',
+          lastSeenAt: `2026-12-${String(i).padStart(2, '0')}T08:00:00.000Z`,
+          updatedAt: `2026-12-${String(i).padStart(2, '0')}T08:00:00.000Z`,
+        };
+      }
+      // Paused and mastered entries must never be selected.
+      entries['paused-high'] = makeWrongEntry({
+        word: 'paused-high',
+        wrongCount: 99,
+        correctStreak: 0,
+        status: 'active',
+        paused: true,
+      });
+      entries['mastered-high'] = makeWrongEntry({
+        word: 'mastered-high',
+        wrongCount: 99,
+        correctStreak: 2,
+        status: 'mastered',
+      });
+
+      const picked10 = selectPracticeWords(entries, 10);
+      expect(picked10).toEqual([
+        'missed-15',
+        'manual-1',
+        'missed-14',
+        'manual-2',
+        'missed-13',
+        'manual-3',
+        'missed-12',
+        'missed-11',
+        'missed-10',
+        'missed-9',
+      ]);
+      expect(picked10).not.toContain('paused-high');
+      expect(picked10).not.toContain('mastered-high');
+
+      // When both queues exceed limit (15 missed + 10 manual, limit 10), each gets 5 balanced slots.
+      for (let i = 4; i <= 10; i += 1) {
+        entries[`manual-${i}`] = {
+          word: `manual-${i}`,
+          id: 500 + i,
+          datasetVersion: 42,
+          diff: 3,
+          senses: [{pos: 'n', zh: '手动'}],
+          wrongCount: 0,
+          correctStreak: 0,
+          status: 'active',
+          lastSeenAt: `2026-12-${String(i).padStart(2, '0')}T08:00:00.000Z`,
+          updatedAt: `2026-12-${String(i).padStart(2, '0')}T08:00:00.000Z`,
+        };
+      }
+      expect(selectPracticeWords(entries, 10)).toEqual([
+        'missed-15',
+        'manual-1',
+        'missed-14',
+        'manual-2',
+        'missed-13',
+        'manual-3',
+        'missed-12',
+        'manual-4',
+        'missed-11',
+        'manual-5',
+      ]);
+
+      // Untested (streak 0) manual words precede partially mastered (streak 1) missed words.
+      const mixedStreak: Record<string, WrongBookEntry> = {
+        mStreak1: makeWrongEntry({word: 'mStreak1', wrongCount: 5, correctStreak: 1}),
+        uStreak0: {
+          word: 'uStreak0',
+          id: 900,
+          datasetVersion: 42,
+          diff: 3,
+          senses: [],
+          wrongCount: 0,
+          correctStreak: 0,
+          status: 'active',
+          lastSeenAt: '2026-12-15T08:00:00.000Z',
+          updatedAt: '2026-12-15T08:00:00.000Z',
+        },
+      };
+      expect(selectPracticeWords(mixedStreak, 2)).toEqual(['uStreak0', 'mStreak1']);
+    });
   });
 });
