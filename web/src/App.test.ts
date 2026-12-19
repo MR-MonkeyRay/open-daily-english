@@ -1645,7 +1645,7 @@ describe('App.vue integration', () => {
       await flushPromises();
       expect(topGlider.attributes('style')).toBe(topTransformBefore);
 
-      // True two-sided 3D Flashcard flips in-place on click and Space key
+      // True two-sided 3D Flashcard flips in-place via card surface and semantic flip button
       const flashBody = wrapper.find('.flashcard-3d-body');
       expect(flashBody.exists()).toBe(true);
       expect(flashBody.classes()).not.toContain('is-flipped');
@@ -1653,7 +1653,7 @@ describe('App.vue integration', () => {
       await flashBody.trigger('click');
       expect(flashBody.classes()).toContain('is-flipped');
 
-      await flashBody.trigger('keydown', {key: ' '});
+      await wrapper.find('.flashcard-face-back .flashcard-hint-pill').trigger('click');
       expect(flashBody.classes()).not.toContain('is-flipped');
 
       wrapper.unmount();
