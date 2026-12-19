@@ -870,4 +870,483 @@ describe('ExploreView.vue flashcards', () => {
       scope.stop();
     }
   });
+
+  it('cancels wordsRetryFocus when a newer word load supersedes Retry so a later error cannot steal focus', async () => {
+    let wordsCall = 0;
+    let resolveCall2: ((resp: Response) => void) | null = null;
+    let resolveCall3: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/words/random')) {
+          wordsCall += 1;
+          if (wordsCall === 1) {
+            return Promise.resolve(jsonResponse({detail: 'boom 1'}, 500));
+          }
+          if (wordsCall === 2) {
+            return new Promise<Response>((resolve) => {
+              resolveCall2 = resolve;
+            });
+          }
+          if (wordsCall === 3) {
+            return new Promise<Response>((resolve) => {
+              resolveCall3 = resolve;
+            });
+          }
+          return Promise.resolve(jsonResponse({detail: 'later boom'}, 500));
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return Promise.resolve(jsonResponse({data: []}));
+        }
+        return Promise.resolve(jsonResponse({detail: 'not found'}, 404));
+      }),
+    );
+
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // 1. Focus Retry and click it -> arms wordsRetryFocus and starts call #2 (error card unmounts -> focus on body).
+      const retryBtn = wrapper.get<HTMLButtonElement>('.empty-state-card button');
+      retryBtn.element.focus();
+      await retryBtn.trigger('click');
+      await nextTick();
+      expect(document.activeElement).toBe(document.body);
+
+      // 2. While call #2 is pending, a newer filter load (call #3) starts without moving focus (e.g. pointer click).
+      await wrapper.get('.cefr-pill[data-cefr="B1"]').trigger('click');
+      resolveCall2!(jsonResponse({detail: 'aborted'}, 500));
+      resolveCall2 = null;
+      await flushPromises();
+      await nextTick();
+
+      // 3. Call #3 succeeds, then much later call #4 fails and renders a new Retry button while focus is on body.
+      resolveCall3!(jsonResponse({data: FLASHCARD_WORDS, meta: {dataset_version: 20}}));
+      resolveCall3 = null;
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.find('.headword').text()).toBe('resilience');
+
+      await wrapper.get('.cefr-pill[data-cefr="C1"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+      const laterRetryBtn = wrapper.get<HTMLButtonElement>('.empty-state-card button');
+      // Because wordsRetryFocus was cancelled on the superseded early return, it must NOT steal focus later.
+      expect(document.activeElement).not.toBe(laterRetryBtn.element);
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+    }
+  });
+
+  it('disarms flashcardFocus and restores visible focus when a flashcard gives way to error/empty or typing leaves Flashcards', async () => {
+    let mode: 'ok' | 'error' | 'empty' = 'ok';
+    let resolveSlow: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/words/random')) {
+          if (mode === 'error') {
+            return Promise.resolve(jsonResponse({detail: 'boom'}, 500));
+          }
+          if (mode === 'empty') {
+            return Promise.resolve(jsonResponse({data: [], meta: {dataset_version: 20}}));
+          }
+          if (url.includes('cefr=A2')) {
+            return new Promise<Response>((resolve) => {
+              resolveSlow = resolve;
+            });
+          }
+          return Promise.resolve(jsonResponse({data: FLASHCARD_WORDS, meta: {dataset_version: 20}}));
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return Promise.resolve(jsonResponse({data: []}));
+        }
+        return Promise.resolve(jsonResponse({detail: 'not found'}, 404));
+      }),
+    );
+
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // Switch to Flashcards mode.
+      await wrapper.findAll('.explore-mode-seg [role="tab"]')[1]!.trigger('click');
+      await nextTick();
+
+      // 1. Focus inside flashcard -> filter load fails -> moves focus to Retry (not body) and disarms flashcardFocus.
+      wrapper.get<HTMLButtonElement>('.flashcard-face-front .flashcard-hint-pill').element.focus();
+      mode = 'error';
+      await wrapper.get('.cefr-pill[data-cefr="B1"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+      const retryBtn = wrapper.get<HTMLButtonElement>('.empty-state-card button');
+      expect(document.activeElement).toBe(retryBtn.element);
+
+      // Recover via a pointer click (focus on body) -> flashcardFocus must NOT still be armed to grab focus.
+      mode = 'ok';
+      retryBtn.element.blur();
+      expect(document.activeElement).toBe(document.body);
+      await wrapper.get('.cefr-pill[data-cefr="B1"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).not.toBe(
+        wrapper.get<HTMLButtonElement>('.flashcard-face-front .flashcard-hint-pill').element,
+      );
+
+      // 2. Focus inside flashcard -> filter load returns empty -> moves focus to Reset filters (not body).
+      wrapper.get<HTMLButtonElement>('.flashcard-face-front .flashcard-hint-pill').element.focus();
+      mode = 'empty';
+      await wrapper.get('.cefr-pill[data-cefr="C2"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+      const emptyResetBtn = wrapper.get<HTMLButtonElement>('.empty-state-card button');
+      expect(document.activeElement).toBe(emptyResetBtn.element);
+
+      // Recover back to a flashcard.
+      mode = 'ok';
+      await emptyResetBtn.trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      // 3. Focus inside flashcard -> slow load arms flashcardFocus -> typing/lookupQuery leaves Flashcards mode ->
+      //    flashcardFocus must be cancelled so switching back to Flashcards later cannot steal focus.
+      wrapper.get<HTMLButtonElement>('.flashcard-face-front .flashcard-hint-pill').element.focus();
+      await wrapper.get('.cefr-pill[data-cefr="A2"]').trigger('click');
+      await nextTick();
+      // Typing / programmatic lookupQuery switches Explore back to lookup mode while load is in flight.
+      explore.setLookupQuery('apple');
+      await nextTick();
+      expect(wrapper.findAll('.explore-mode-seg [role="tab"]')[0]!.attributes('aria-selected')).toBe(
+        'true',
+      );
+      // Clear query, blur to body, switch back to Flashcards, and resolve the slow load -> must NOT steal focus!
+      explore.setLookupQuery('');
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      await wrapper.findAll('.explore-mode-seg [role="tab"]')[1]!.trigger('click');
+      await nextTick();
+      expect(document.activeElement).toBe(document.body);
+      resolveSlow!(jsonResponse({data: FLASHCARD_WORDS, meta: {dataset_version: 20}}));
+      resolveSlow = null;
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).not.toBe(
+        wrapper.get<HTMLButtonElement>('.flashcard-face-front .flashcard-hint-pill').element,
+      );
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+    }
+  });
+
+  it('prevents held keys and duplicate in-flight requests on exact search, CEFR pills, and word retry while allowing a new lookup word immediately', async () => {
+    let appleCalls = 0;
+    let aprilCalls = 0;
+    let appleSignal: AbortSignal | undefined;
+    let resolveApple: ((resp: Response) => void) | null = null;
+    let resolveApril: ((resp: Response) => void) | null = null;
+    let randomUrls: string[] = [];
+    let deferRandom = false;
+    let resolveRandom: ((resp: Response) => void) | null = null;
+    let failInitialRandom = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/dictionary/apple.json')) {
+          appleCalls += 1;
+          appleSignal = init?.signal ?? undefined;
+          return new Promise<Response>((resolve) => {
+            resolveApple = resolve;
+          });
+        }
+        if (url.startsWith('/api/v1/dictionary/april.json')) {
+          aprilCalls += 1;
+          return new Promise<Response>((resolve) => {
+            resolveApril = resolve;
+          });
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          randomUrls.push(url);
+          if (failInitialRandom) {
+            return Promise.resolve(jsonResponse({detail: 'boom'}, 500));
+          }
+          if (deferRandom) {
+            return new Promise<Response>((resolve) => {
+              resolveRandom = resolve;
+            });
+          }
+          return Promise.resolve(jsonResponse({data: FLASHCARD_WORDS, meta: {dataset_version: 20}}));
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return Promise.resolve(jsonResponse({data: []}));
+        }
+        return Promise.resolve(jsonResponse({detail: 'not found'}, 404));
+      }),
+    );
+
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // 1. Exact search: held Enter in field & on button are suppressed; second submit for same in-flight word is ignored.
+      const input = wrapper.get<HTMLInputElement>('.search-input');
+      const submitBtn = wrapper.get<HTMLButtonElement>('.search-form button[type="submit"]');
+      await input.setValue('apple');
+
+      const repeatInputEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        cancelable: true,
+      });
+      input.element.dispatchEvent(repeatInputEnter);
+      expect(repeatInputEnter.defaultPrevented).toBe(true);
+
+      const repeatBtnEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        cancelable: true,
+      });
+      submitBtn.element.dispatchEvent(repeatBtnEnter);
+      expect(repeatBtnEnter.defaultPrevented).toBe(true);
+
+      await wrapper.find('.search-form').trigger('submit');
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(appleCalls).toBe(1);
+      expect(appleSignal?.aborted).toBe(false);
+
+      // A new, different word while "apple" is still running aborts "apple" and starts immediately.
+      explore.setLookupQuery('april');
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(appleSignal?.aborted).toBe(true);
+      expect(aprilCalls).toBe(1);
+
+      resolveApril!(
+        jsonResponse({data: {...FLASHCARD_WORDS[0]!, id: 501, word: 'april'}, meta: {dataset_version: 20}}),
+      );
+      resolveApple!(jsonResponse({detail: 'aborted'}, 500));
+      resolveApril = null;
+      resolveApple = null;
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.find('.headword').text()).toBe('april');
+
+      // 2. CEFR pills: held Enter/Space is prevented, and a second click on the active loading pill does not toggle/refetch.
+      const b1Pill = wrapper.get<HTMLButtonElement>('.cefr-pill[data-cefr="B1"]');
+      const repeatCefrEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        cancelable: true,
+      });
+      b1Pill.element.dispatchEvent(repeatCefrEnter);
+      expect(repeatCefrEnter.defaultPrevented).toBe(true);
+
+      const allPill = wrapper.get<HTMLButtonElement>('.explore-cefr-rail .cefr-pill');
+      const repeatAllSpace = new KeyboardEvent('keydown', {
+        key: ' ',
+        repeat: true,
+        cancelable: true,
+      });
+      allPill.element.dispatchEvent(repeatAllSpace);
+      expect(repeatAllSpace.defaultPrevented).toBe(true);
+
+      randomUrls = [];
+      deferRandom = true;
+      await b1Pill.trigger('click');
+      await b1Pill.trigger('click');
+      expect(randomUrls).toHaveLength(1);
+      expect(randomUrls[0]).toContain('cefr=B1');
+
+      resolveRandom!(jsonResponse({data: FLASHCARD_WORDS, meta: {dataset_version: 20}}));
+      resolveRandom = null;
+      deferRandom = false;
+      await flushPromises();
+      await nextTick();
+
+      // After loading finishes, clicking B1 again still toggles it off back to All.
+      randomUrls = [];
+      await b1Pill.trigger('click');
+      await flushPromises();
+      expect(randomUrls).toHaveLength(1);
+      expect(randomUrls[0]).not.toContain('cefr=');
+
+      // 3. onRetryWords: a second click while loading does not fire a second request.
+      failInitialRandom = true;
+      await wrapper.get('.cefr-pill[data-cefr="C1"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+      failInitialRandom = false;
+      deferRandom = true;
+      randomUrls = [];
+
+      const retryBtn = wrapper.get<HTMLButtonElement>('.empty-state-card button');
+      // Dispatch two synchronous clicks before the error card unmounts.
+      retryBtn.element.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      retryBtn.element.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      expect(randomUrls).toHaveLength(1);
+
+      resolveRandom!(jsonResponse({data: FLASHCARD_WORDS, meta: {dataset_version: 20}}));
+      resolveRandom = null;
+      await flushPromises();
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+    }
+  });
+
+  it('moves focus from Next word to Reset filters (or heading) when Next ends with an empty result, unless focus moved away', async () => {
+    let phase: 'fail' | 'empty' | 'slow-empty' = 'fail';
+    let resolveSlowEmpty: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/words/random')) {
+          if (phase === 'fail') {
+            return Promise.resolve(jsonResponse({detail: 'boom'}, 500));
+          }
+          if (phase === 'slow-empty') {
+            return new Promise<Response>((resolve) => {
+              resolveSlowEmpty = resolve;
+            });
+          }
+          return Promise.resolve(jsonResponse({data: [], meta: {dataset_version: 20}}));
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return Promise.resolve(jsonResponse({data: []}));
+        }
+        return Promise.resolve(jsonResponse({detail: 'not found'}, 404));
+      }),
+    );
+
+    const heading = document.createElement('h1');
+    heading.tabIndex = -1;
+    document.body.append(heading);
+
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      global: {provide: {[PAGE_HEADING_REF_KEY as symbol]: ref<HTMLElement | null>(heading)}},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // 1. Active filter (B1) fails, then Next word returns empty -> Next disables and focus moves to Reset filters.
+      await wrapper.get('.cefr-pill[data-cefr="B1"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+      phase = 'empty';
+      const nextBtn = wrapper.get<HTMLButtonElement>('.deck-next-btn');
+      nextBtn.element.focus();
+      expect(document.activeElement).toBe(nextBtn.element);
+      await nextBtn.trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(nextBtn.element.disabled).toBe(true);
+      const resetBtn = wrapper.get<HTMLButtonElement>('.empty-state-card button');
+      expect(document.activeElement).toBe(resetBtn.element);
+
+      // 2. No active filter: initial load fails, then Next returns empty -> Next disables and focus moves to heading.
+      phase = 'fail';
+      await resetBtn.trigger('click');
+      await flushPromises();
+      await nextTick();
+      phase = 'empty';
+      nextBtn.element.focus();
+      await nextBtn.trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(nextBtn.element.disabled).toBe(true);
+      expect(wrapper.find('.empty-state-card button').exists()).toBe(false);
+      expect(document.activeElement).toBe(heading);
+
+      // 3. Reader tabs to a real neighbour (CEFR pill) while slow Next loads empty -> focus stays on the CEFR pill.
+      phase = 'fail';
+      await wrapper.get('.cefr-pill[data-cefr="C1"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+      phase = 'slow-empty';
+      nextBtn.element.focus();
+      await nextBtn.trigger('click');
+      await nextTick();
+      const allCefrPill = wrapper.get<HTMLButtonElement>('.explore-cefr-rail .cefr-pill').element;
+      allCefrPill.focus();
+      expect(document.activeElement).toBe(allCefrPill);
+
+      resolveSlowEmpty!(jsonResponse({data: [], meta: {dataset_version: 20}}));
+      resolveSlowEmpty = null;
+      await flushPromises();
+      await nextTick();
+      expect(nextBtn.element.disabled).toBe(true);
+      expect(document.activeElement).toBe(allCefrPill);
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+      heading.remove();
+    }
+  });
+
+  it('excludes aria-disabled quote refresh buttons from .quote-refresh-btn:hover rules in styles.css', () => {
+    const nodeFs = (
+      globalThis as unknown as {
+        process?: {
+          getBuiltinModule?: (id: string) => {readFileSync: (p: string, enc: string) => string};
+        };
+      }
+    ).process?.getBuiltinModule?.('node:fs');
+    const stylesCss = nodeFs!.readFileSync('src/styles.css', 'utf8');
+    const hoverSelectors = Array.from(
+      stylesCss.matchAll(/([^{}]*\.quote-refresh-btn:hover[^{},]*)(?=\s*[,{])/g),
+      (m) => m[1]!.trim(),
+    );
+    expect(hoverSelectors.length).toBeGreaterThan(0);
+
+    const enabledBtn = document.createElement('button');
+    enabledBtn.className = 'btn btn-ghost btn-sm quote-refresh-btn';
+    const busyBtn = document.createElement('button');
+    busyBtn.className = 'btn btn-ghost btn-sm quote-refresh-btn';
+    busyBtn.setAttribute('aria-disabled', 'true');
+    const disabledBtn = document.createElement('button');
+    disabledBtn.className = 'btn btn-ghost btn-sm quote-refresh-btn';
+    disabledBtn.disabled = true;
+
+    for (const sel of hoverSelectors) {
+      // Strip descendant part (e.g. ` svg`) and `:hover` so we test the button part directly.
+      const btnPart = sel.split(/\s+/).find((part) => part.includes('.quote-refresh-btn'))!;
+      const withoutHover = btnPart.replace(/:hover/g, '');
+      expect(enabledBtn.matches(withoutHover), `enabled should match ${sel}`).toBe(true);
+      expect(busyBtn.matches(withoutHover), `aria-disabled should not match ${sel}`).toBe(false);
+      expect(disabledBtn.matches(withoutHover), `disabled should not match ${sel}`).toBe(false);
+    }
+  });
 });

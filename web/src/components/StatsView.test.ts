@@ -1131,4 +1131,141 @@ describe('StatsView.vue', () => {
       wrapper.unmount();
     }
   });
+
+  it('disarms retryFocus when a range switch supersedes an in-flight inline Retry', async () => {
+    clearStatsCache();
+    let range30Calls = 0;
+    let resolveRange30Retry: ((resp: Response) => void) | null = null;
+    let resolveRange24h: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('range=30d')) {
+          range30Calls += 1;
+          if (range30Calls === 1) {
+            return Promise.resolve(jsonResp({detail: 'range 30d failed'}, 500));
+          }
+          return new Promise<Response>((resolve) => {
+            resolveRange30Retry = resolve;
+          });
+        }
+        if (url.includes('range=24h')) {
+          return new Promise<Response>((resolve) => {
+            resolveRange24h = resolve;
+          });
+        }
+        return Promise.resolve(jsonResp(makeStatsEnvelope()));
+      }),
+    );
+
+    const addSpy = vi.spyOn(document, 'addEventListener');
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+    const wrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
+      await nextTick();
+
+      await wrapper.get('.stats-range-pill[data-range="30d"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      addSpy.mockClear();
+      removeSpy.mockClear();
+
+      const inlineRetry = wrapper.get<HTMLButtonElement>('.alert-banner .alert-retry');
+      inlineRetry.element.focus();
+      await inlineRetry.trigger('click');
+      await nextTick();
+      const addedFocusin = addSpy.mock.calls.filter(([type]) => type === 'focusin').length;
+      expect(addedFocusin).toBe(1);
+
+      // Supersede retry with a 24h range switch without moving focus (focus dropped to body when alert unmounted).
+      await wrapper.get('.stats-range-pill[data-range="24h"]').trigger('click');
+      resolveRange30Retry!(jsonResp({detail: 'aborted'}, 500));
+      resolveRange30Retry = null;
+      await flushPromises();
+      await nextTick();
+
+      const removedFocusin = removeSpy.mock.calls.filter(([type]) => type === 'focusin').length;
+      expect(removedFocusin).toBe(addedFocusin);
+      expect(document.activeElement).not.toBe(wrapper.get('.stats-page-title').element);
+
+      resolveRange24h!(jsonResp(makeStatsEnvelope({range: '24h'})));
+      resolveRange24h = null;
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).not.toBe(wrapper.get('.stats-page-title').element);
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+      wrapper.unmount();
+    }
+  });
+
+  it('guards held Enter/Space and duplicate in-flight clicks on Stats range pills and popover options', async () => {
+    clearStatsCache();
+    let range30Calls = 0;
+    let resolveRange30: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('range=30d')) {
+          range30Calls += 1;
+          return new Promise<Response>((resolve) => {
+            resolveRange30 = resolve;
+          });
+        }
+        return Promise.resolve(jsonResp(makeStatsEnvelope()));
+      }),
+    );
+
+    const wrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
+      await nextTick();
+
+      const pill30d = wrapper.get<HTMLButtonElement>('.stats-range-pill[data-range="30d"]');
+      const repeatEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        cancelable: true,
+      });
+      pill30d.element.dispatchEvent(repeatEnter);
+      expect(repeatEnter.defaultPrevented).toBe(true);
+
+      const repeatSpace = new KeyboardEvent('keydown', {
+        key: ' ',
+        repeat: true,
+        cancelable: true,
+      });
+      pill30d.element.dispatchEvent(repeatSpace);
+      expect(repeatSpace.defaultPrevented).toBe(true);
+
+      // Two clicks while 30d is loading only send one request.
+      await pill30d.trigger('click');
+      await pill30d.trigger('click');
+      expect(range30Calls).toBe(1);
+
+      resolveRange30!(jsonResp(makeStatsEnvelope({range: '30d'})));
+      resolveRange30 = null;
+      await flushPromises();
+      await nextTick();
+
+      // Popover range options also block repeated Enter/Space.
+      await wrapper.get('.stats-range-more-btn').trigger('click');
+      await nextTick();
+      const opt90d = wrapper.get<HTMLButtonElement>('.stats-range-option[data-range="90d"]');
+      const repeatOptEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        cancelable: true,
+      });
+      opt90d.element.dispatchEvent(repeatOptEnter);
+      expect(repeatOptEnter.defaultPrevented).toBe(true);
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

@@ -267,7 +267,11 @@ import {
   type AsyncViewId,
 } from './composables/async_view';
 import {useExploreDeck} from './composables/explore_deck';
-import {providePageHeadingRef, usePendingFocusRestore} from './composables/focus_restore';
+import {
+  isFocusableElement,
+  providePageHeadingRef,
+  usePendingFocusRestore,
+} from './composables/focus_restore';
 import {translateThemeLabel, useI18n, type MessageKey} from './composables/i18n';
 import {pulseVerbIcon, syncGliderTrack} from './composables/motion';
 import {isWrongBookEntryActive, useQuizStorage} from './composables/quiz_storage';
@@ -493,8 +497,10 @@ function reloadPage(): void {
 }
 
 function onAsyncViewRetry(view: AsyncViewId): void {
-  const errorCard = mainRef.value?.querySelector<HTMLElement>('.async-view-error');
-  if (asyncRetryFocus.arm(errorCard)) {
+  const retryBtn = mainRef.value?.querySelector<HTMLButtonElement>(
+    '.async-view-error button.btn-primary',
+  );
+  if (asyncRetryFocus.arm(retryBtn)) {
     pendingAsyncRetryView = view;
   } else {
     pendingAsyncRetryView = null;
@@ -713,18 +719,8 @@ function getTabbableElements(container: HTMLElement): HTMLElement[] {
       continue;
     }
     // Skip controls inside hidden/inert subtrees (e.g. the inactive calendar grid/list layer).
-    if (
-      node.tabIndex < 0 ||
-      node.hasAttribute('disabled') ||
-      node.closest('[inert], [hidden], [aria-hidden="true"]')
-    ) {
+    if (node.tabIndex < 0 || !isFocusableElement(node)) {
       continue;
-    }
-    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
-      const style = window.getComputedStyle(node);
-      if (style.display === 'none' || style.visibility === 'hidden') {
-        continue;
-      }
     }
     result.push(node);
   }

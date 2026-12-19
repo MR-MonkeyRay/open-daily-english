@@ -3368,7 +3368,7 @@ html[data-theme='dark'] body {
   justify-content: center;
 }
 
-.quote-refresh-btn:hover {
+.quote-refresh-btn:hover:not(:disabled):not([aria-disabled='true']) {
   background: var(--literary-soft);
   border-color: var(--literary-border);
   color: var(--literary-text);

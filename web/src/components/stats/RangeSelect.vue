@@ -16,6 +16,7 @@
         :aria-pressed="modelValue === preset"
         :disabled="disabled"
         :title="t(STATS_RANGE_LABEL_KEYS[preset])"
+        @keydown="guardBusyKeydown($event)"
         @click="selectRange(preset)"
       >
         {{ t(QUICK_LABEL_KEYS[preset]) }}
@@ -78,6 +79,7 @@
                 :class="{'is-selected': modelValue === range}"
                 :data-range="range"
                 :aria-pressed="modelValue === range"
+                @keydown="guardBusyKeydown($event)"
                 @click="selectRangeFromMenu(range)"
               >
                 <span>{{ t(STATS_RANGE_LABEL_KEYS[range]) }}</span>
@@ -101,6 +103,7 @@
                 :class="{'is-selected': modelValue === range}"
                 :data-range="range"
                 :aria-pressed="modelValue === range"
+                @keydown="guardBusyKeydown($event)"
                 @click="selectRangeFromMenu(range)"
               >
                 <span>{{ t(STATS_RANGE_LABEL_KEYS[range]) }}</span>
@@ -118,6 +121,7 @@
 import {Check} from '@lucide/vue';
 import {onClickOutside} from '@vueuse/core';
 import {computed, nextTick, ref, watch} from 'vue';
+import {guardBusyKeydown} from '../../composables/focus_restore';
 import {useI18n, type MessageKey} from '../../composables/i18n';
 import {STATS_RANGE_LABEL_KEYS} from '../../composables/stats';
 import {

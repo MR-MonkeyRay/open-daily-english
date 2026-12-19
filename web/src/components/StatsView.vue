@@ -857,7 +857,6 @@ const initialRetryBtnRef = ref<HTMLButtonElement | null>(null);
 const inlineRetryBtnRef = ref<HTMLButtonElement | null>(null);
 const pageHeadingRef = injectPageHeadingRef();
 const retryFocus = usePendingFocusRestore();
-let retrySeq = 0;
 
 function clearRadarCefrFilter(): void {
   selectedRadarCefr.value = null;
@@ -1309,6 +1308,7 @@ const quoteDonutItems = computed<DonutChartDatum[]>(() =>
 );
 
 async function switchRange(next: StatsRange, emitInitial: boolean): Promise<void> {
+  retryFocus.cancel();
   selectedRadarCefr.value = null;
   if (emitInitial) {
     emit('range-change', next);
@@ -1343,40 +1343,44 @@ function onRangeChange(next: StatsRange): void {
 async function onInitialRetry(event: MouseEvent): Promise<void> {
   const trigger =
     event.currentTarget instanceof HTMLElement ? event.currentTarget : initialRetryBtnRef.value;
-  retryFocus.arm(trigger);
-  const seq = ++retrySeq;
-  await stats.retry();
-  await nextTick();
-  if (seq !== retrySeq || !retryFocus.isArmed()) {
-    return;
-  }
-  if (stats.error.value) {
-    retryFocus.restore(initialRetryBtnRef.value ?? inlineRetryBtnRef.value);
-  } else if (stats.data.value) {
-    retryFocus.restore(pageHeadingRef?.value ?? pageTitleRef.value);
-  } else {
-    retryFocus.cancel();
+  const pending = retryFocus.begin(trigger);
+  try {
+    await stats.retry();
+    await nextTick();
+    if (!pending.isActive() || stats.loading.value) {
+      return;
+    }
+    if (stats.error.value) {
+      pending.restore(initialRetryBtnRef.value ?? inlineRetryBtnRef.value);
+    } else if (stats.data.value) {
+      pending.restore(pageHeadingRef?.value ?? pageTitleRef.value);
+    }
+  } finally {
+    pending.cancel();
   }
 }
 
 async function onRetry(event: MouseEvent): Promise<void> {
   const trigger =
     event.currentTarget instanceof HTMLElement ? event.currentTarget : inlineRetryBtnRef.value;
-  retryFocus.arm(trigger);
-  const seq = ++retrySeq;
+  const pending = retryFocus.begin(trigger);
   const target = stats.failedRange.value ?? stats.range.value;
-  await stats.retry();
-  if (stats.error.value === null && stats.range.value === target) {
-    emit('range-change', stats.range.value);
-  }
-  await nextTick();
-  if (seq !== retrySeq || !retryFocus.isArmed()) {
-    return;
-  }
-  if (stats.error.value) {
-    retryFocus.restore(inlineRetryBtnRef.value ?? initialRetryBtnRef.value);
-  } else {
-    retryFocus.restore(pageHeadingRef?.value ?? pageTitleRef.value);
+  try {
+    await stats.retry();
+    if (stats.error.value === null && stats.range.value === target) {
+      emit('range-change', stats.range.value);
+    }
+    await nextTick();
+    if (!pending.isActive() || stats.loading.value) {
+      return;
+    }
+    if (stats.error.value) {
+      pending.restore(inlineRetryBtnRef.value ?? initialRetryBtnRef.value);
+    } else {
+      pending.restore(pageHeadingRef?.value ?? pageTitleRef.value);
+    }
+  } finally {
+    pending.cancel();
   }
 }
 

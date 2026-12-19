@@ -2625,6 +2625,88 @@ describe('QuizView.vue', () => {
       }
     });
 
+    it('keeps focus on a quiz subtab when the reader tabs to Wrong Book while the next batch loads, and still focuses the new prompt on normal Next', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      const baseQ = makeLongLabelQuestion();
+      const q2 = cloneJson(baseQ);
+      q2.prompt.word = 'secondword';
+      const q3 = cloneJson(baseQ);
+      q3.prompt.word = 'thirdword';
+      let reviewCall = 0;
+      let resolveBatch2: ((res: Awaited<ReturnType<FetchQuizReviewFn>>) => void) | null = null;
+      const fetchReview = vi.fn<FetchQuizReviewFn>(() => {
+        reviewCall += 1;
+        if (reviewCall === 1) {
+          return Promise.resolve({
+            kind: 'ok' as const,
+            data: {questions: [baseQ, q2], unavailable: []},
+            meta: makeMeta({count: 2}),
+          });
+        }
+        return new Promise((resolve) => {
+          resolveBatch2 = resolve;
+        });
+      });
+      const engine = createQuizSession({
+        storage,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+        fetchReview,
+      });
+
+      const wrapper = mount(QuizView, {
+        attachTo: document.body,
+        props: {tab: 'start', session: engine, storage},
+      });
+      try {
+        const reviewWords = Array.from({length: 11}, (_, i) => `word${i}`);
+        await engine.startReviewRound(reviewWords);
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('answering');
+
+        // 1. Fast buffered Next (via Enter key from body) moves focus to Q2 prompt through QuizView.onNext.
+        engine.answer(baseQ.answer_id);
+        await nextTick();
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
+        await flushPromises();
+        await nextTick();
+        expect(wrapper.get('.quiz-prompt-focus').text()).toContain('secondword');
+        expect(document.activeElement).toBe(wrapper.get('.quiz-prompt-focus').element);
+
+        // 2. Slow Next entering loading: tabbing to the real Wrong Book subtab inside .quiz-stage keeps focus there.
+        engine.answer(q2.answer_id);
+        await nextTick();
+        const nextBtn = wrapper.get<HTMLButtonElement>('.quiz-next-btn');
+        nextBtn.element.focus();
+        await nextBtn.trigger('click');
+        await nextTick();
+        expect(engine.phase.value).toBe('loading');
+
+        const wrongBookTab = wrapper.get<HTMLButtonElement>(
+          '.quiz-subtab[data-quiz-tab="wrongbook"]',
+        ).element;
+        wrongBookTab.focus();
+        expect(document.activeElement).toBe(wrongBookTab);
+
+        resolveBatch2!({
+          kind: 'ok',
+          data: {questions: [q3], unavailable: []},
+          meta: makeMeta({count: 1}),
+        });
+        resolveBatch2 = null;
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('answering');
+        expect(wrapper.get('.quiz-prompt-focus').text()).toContain('thirdword');
+        expect(document.activeElement).toBe(wrongBookTab);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
+
     it('stops and asks again when confirming practice finds a newer or replaced stored round', async () => {
       const backend = createMemoryStorage();
       const storageA = createQuizStorage({storage: backend});

@@ -533,12 +533,15 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     rawQuery: string,
     historyMode: 'push' | 'replace' | 'none',
   ): Promise<void> {
+    const query = rawQuery.trim();
+    if (query && isLookingUp.value && pendingLookupWord === query) {
+      return;
+    }
     prefetch.cancelPendingNext();
     cancelPendingSuggestionSearch();
     closeSuggestions();
     cancelLookupRequest();
     const reqSeq = lookupSeq;
-    const query = rawQuery.trim();
     clearLookupFeedback();
     if (!query) {
       activeLookupWord = '';

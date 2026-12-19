@@ -1957,6 +1957,63 @@ describe('App.vue integration', () => {
       }
     });
 
+    it('clears the past-edition card into the loading skeleton when browser Back returns from a past date to today', async () => {
+      let deferToday = false;
+      let todayRequests = 0;
+      let resolveToday: ((resp: Response) => void) | null = null;
+      overrideFetch((url) => {
+        if (url === '/api/v1/daily' && deferToday) {
+          todayRequests += 1;
+          return new Promise<Response>((resolve) => {
+            resolveToday = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      window.history.replaceState(null, '', '/');
+      const wrapper = mount(App);
+      try {
+        await settle();
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+
+        // Navigate to a past edition, then simulate browser Back to today while /api/v1/daily is slow.
+        window.history.pushState(null, '', '/?date=2026-11-28');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+        expect(wrapper.find('.notice-banner').exists()).toBe(true);
+
+        deferToday = true;
+        todayRequests = 0;
+        resolveToday = null;
+        window.history.replaceState(null, '', '/');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await flushPromises();
+
+        expect(window.location.search).toBe('');
+        expect(wrapper.find('.notice-banner').exists()).toBe(false);
+        expect(wrapper.find('.headword').exists()).toBe(false);
+        expect(wrapper.find('.skeleton-word').exists()).toBe(true);
+        expect(todayRequests).toBe(1);
+
+        // Pressing the site brand while Back-to-today is in flight must not fire a second request.
+        await wrapper.find('.brand-mark').trigger('click');
+        await flushPromises();
+        expect(todayRequests).toBe(1);
+
+        deferToday = false;
+        resolveToday!(jsonResponse(MOCK_DAILY));
+        resolveToday = null;
+        await flushPromises();
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+        expect(wrapper.find('.skeleton-word').exists()).toBe(false);
+        expect(wrapper.find('.today-live-region').text()).toContain('serendipity');
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
     it('uses server date across midnight so readers following today never see the past-edition notice during rollover', async () => {
       let resolveRolloverDaily!: (resp: Response) => void;
       let dailyCalls = 0;
@@ -3830,6 +3887,171 @@ describe('App.vue integration', () => {
         pushSpy.mockRestore();
       }
     });
+
+    it('preserves URL and history integrity on submitted 404/500 lookups and when leaving and returning to Explore with an in-flight lookup', async () => {
+      let resolveApril: ((resp: Response) => void) | null = null;
+      let resolveAugust: ((resp: Response) => void) | null = null;
+      overrideFetch((url) => {
+        if (url === '/api/v1/dictionary/alpha.json') {
+          return jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 401, word: 'alpha'},
+            meta: MOCK_DAILY.meta,
+          });
+        }
+        if (url === '/api/v1/dictionary/missing.json') {
+          return new Response(JSON.stringify({detail: 'not found'}), {
+            status: 404,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        if (url === '/api/v1/dictionary/broken.json') {
+          return new Response(JSON.stringify({detail: 'database offline'}), {
+            status: 500,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        if (url === '/api/v1/dictionary/april.json') {
+          return new Promise<Response>((resolve) => {
+            resolveApril = resolve;
+          });
+        }
+        if (url === '/api/v1/dictionary/august.json') {
+          return new Promise<Response>((resolve) => {
+            resolveAugust = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      window.history.replaceState(null, '', '/?view=explore&word=alpha');
+      const wrapper = mount(App);
+      try {
+        await settle();
+        expect(wrapper.find('.headword').text()).toBe('alpha');
+
+        // 1. Submitted 404 keeps ?word=alpha with no extra pushState, and stays consistent across leaving/returning.
+        pushSpy.mockClear();
+        const input = wrapper.find('.search-input');
+        await input.setValue('missing');
+        await wrapper.find('.search-form').trigger('submit');
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(window.location.search).toBe('?view=explore&word=alpha');
+        expect(wrapper.find('.notice-banner-inline').text()).toContain('missing');
+        expect(wrapper.find('.headword').text()).toBe('alpha');
+
+        await switchView(wrapper, '文档');
+        expect(window.location.search).toBe('?view=docs');
+        await switchView(wrapper, '词库');
+        await settle();
+        expect(window.location.search).toBe('?view=explore&word=alpha');
+        expect(wrapper.find('.notice-banner-inline').text()).toContain('missing');
+        expect(wrapper.find('.headword').text()).toBe('alpha');
+
+        // 2. Submitted 500 keeps ?word=alpha with no extra pushState, and stays consistent across leaving/returning.
+        pushSpy.mockClear();
+        await wrapper.find('.search-input').setValue('broken');
+        await wrapper.find('.search-form').trigger('submit');
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(window.location.search).toBe('?view=explore&word=alpha');
+        expect(wrapper.find('.alert-banner').text()).toContain('database offline');
+
+        await switchView(wrapper, '文档');
+        await switchView(wrapper, '词库');
+        await settle();
+        expect(window.location.search).toBe('?view=explore&word=alpha');
+        expect(wrapper.find('.alert-banner').text()).toContain('database offline');
+
+        // 3a. In-flight lookup still running when leaving Explore and returning -> keeps loading state, then pushes on resolve.
+        await wrapper.find('.search-input').setValue('april');
+        await wrapper.find('.search-form').trigger('submit');
+        await flushPromises();
+        expect(window.location.search).toBe('?view=explore&word=alpha');
+
+        await switchView(wrapper, '文档');
+        expect(window.location.search).toBe('?view=docs');
+        await switchView(wrapper, '词库');
+        await flushPromises();
+        expect(window.location.search).toBe('?view=explore&word=alpha');
+        expect(wrapper.find('.search-form button[type="submit"]').attributes('aria-busy')).toBe(
+          'true',
+        );
+
+        pushSpy.mockClear();
+        resolveApril!(
+          jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 404, word: 'april'},
+            meta: MOCK_DAILY.meta,
+          }),
+        );
+        resolveApril = null;
+        await flushPromises();
+        expect(wrapper.find('.headword').text()).toBe('april');
+        expect(window.location.search).toBe('?view=explore&word=april');
+        expect(pushSpy).toHaveBeenCalledTimes(1);
+
+        // 3b. In-flight lookup resolves while reader is on Docs -> Docs URL is untouched, and returning to Explore syncs ?word=august.
+        await wrapper.find('.search-input').setValue('august');
+        await wrapper.find('.search-form').trigger('submit');
+        await flushPromises();
+        await switchView(wrapper, '文档');
+        expect(window.location.search).toBe('?view=docs');
+
+        pushSpy.mockClear();
+        resolveAugust!(
+          jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 408, word: 'august'},
+            meta: MOCK_DAILY.meta,
+          }),
+        );
+        resolveAugust = null;
+        await flushPromises();
+        expect(window.location.search).toBe('?view=docs');
+        expect(pushSpy).not.toHaveBeenCalled();
+
+        await switchView(wrapper, '词库');
+        await settle();
+        expect(window.location.search).toBe('?view=explore&word=august');
+        expect(wrapper.find('.headword').text()).toBe('august');
+
+        // 3c. In-flight lookup fails with 500 while reader is on Docs -> Docs URL untouched, return shows alert with ?word=august.
+        let resolveSlowFail: ((resp: Response) => void) | null = null;
+        overrideFetch((url) => {
+          if (url === '/api/v1/dictionary/slowfail.json') {
+            return new Promise<Response>((resolve) => {
+              resolveSlowFail = resolve;
+            });
+          }
+          return undefined;
+        });
+        await wrapper.find('.search-input').setValue('slowfail');
+        await wrapper.find('.search-form').trigger('submit');
+        await flushPromises();
+        await switchView(wrapper, '文档');
+        expect(window.location.search).toBe('?view=docs');
+
+        resolveSlowFail!(
+          new Response(JSON.stringify({detail: 'upstream timeout'}), {
+            status: 500,
+            headers: DEFAULT_HEADERS,
+          }),
+        );
+        resolveSlowFail = null;
+        await flushPromises();
+        expect(window.location.search).toBe('?view=docs');
+
+        await switchView(wrapper, '词库');
+        await settle();
+        expect(window.location.search).toBe('?view=explore&word=august');
+        expect(wrapper.find('.headword').text()).toBe('august');
+        expect(wrapper.find('.alert-banner').text()).toContain('upstream timeout');
+      } finally {
+        wrapper.unmount();
+        pushSpy.mockRestore();
+      }
+    });
   });
 
   describe('quiz view skeleton, routing, and async loading', () => {
@@ -4576,6 +4798,60 @@ describe('App.vue integration', () => {
         await settle();
         expect(wrapper.find('.async-view-error').exists()).toBe(false);
         expect(document.activeElement).toBe(wrapper.find('main h1').element);
+      } finally {
+        wrapper.unmount();
+        loadSpy.mockRestore();
+      }
+    });
+
+    it('does not arm or keep focus restore on the sibling Reload button inside AsyncViewError', async () => {
+      const originalLoadDocs = asyncViewRuntime.loadDocsView;
+      let docsAttempt = 0;
+      let rejectRetry: ((err: Error) => void) | null = null;
+      const loadSpy = vi.spyOn(asyncViewRuntime, 'loadDocsView').mockImplementation(() => {
+        docsAttempt += 1;
+        if (docsAttempt === 1) {
+          return Promise.reject(new Error('chunk failed'));
+        }
+        if (docsAttempt === 2) {
+          return new Promise<Awaited<ReturnType<typeof originalLoadDocs>>>((_resolve, reject) => {
+            rejectRetry = reject;
+          });
+        }
+        return originalLoadDocs();
+      });
+
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await settle();
+        await switchView(wrapper, '文档');
+        await settle();
+
+        const retryBtn = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-primary');
+        const reloadBtn = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-secondary');
+        retryBtn.element.focus();
+        // Dispatch click synchronously so Reload is still mounted when focus moves to it.
+        retryBtn.element.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+        reloadBtn.element.focus();
+        expect(document.activeElement).toBe(reloadBtn.element);
+        await flushPromises();
+
+        rejectRetry!(new Error('chunk failed again'));
+        rejectRetry = null;
+        await settle();
+
+        const retryBtn2 = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-primary');
+        // Focus must NOT have been pulled back onto the Retry button.
+        expect(document.activeElement).not.toBe(retryBtn2.element);
+
+        // Similarly, when focus sits on Reload and Retry is clicked without focusing Retry,
+        // recovery must NOT arm on the error card and steal focus to h1.
+        const reloadBtn2 = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-secondary');
+        reloadBtn2.element.focus();
+        await retryBtn2.trigger('click');
+        await settle();
+        expect(wrapper.find('.async-view-error').exists()).toBe(false);
+        expect(document.activeElement).not.toBe(wrapper.find('main h1').element);
       } finally {
         wrapper.unmount();
         loadSpy.mockRestore();

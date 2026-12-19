@@ -1226,6 +1226,7 @@ describe('F7 Quiz panels', () => {
       });
 
       async function selectFile(file: {size: number; text: () => Promise<string>}): Promise<void> {
+        wrapper.get<HTMLButtonElement>('.quiz-import-backup-btn').element.focus();
         const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
         Object.defineProperty(input, 'files', {configurable: true, value: [file]});
         await wrapper.find('.quiz-import-file-input').trigger('change');
@@ -1296,8 +1297,70 @@ describe('F7 Quiz panels', () => {
         } finally {
           outsideBtn.remove();
         }
+
+        // 4c. Tabbing to a sibling control inside the same manage card ("Export backup") while reading
+        // must disarm importFocus so the resolved preview does not steal focus back.
         await wrapper.find('.quiz-import-confirm-cancel-btn').trigger('click');
         await nextTick();
+        {
+          let resolveSlow2!: (text: string) => void;
+          const slowFile2 = {
+            size: jsonText.length,
+            text: () =>
+              new Promise<string>((resolve) => {
+                resolveSlow2 = resolve;
+              }),
+          };
+          const importBtn = wrapper.get<HTMLButtonElement>('.quiz-import-backup-btn').element;
+          const exportBtn = wrapper.get<HTMLButtonElement>('.quiz-export-backup-btn').element;
+          importBtn.focus();
+          const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+          Object.defineProperty(input, 'files', {configurable: true, value: [slowFile2]});
+          await wrapper.find('.quiz-import-file-input').trigger('change');
+
+          exportBtn.focus();
+          expect(document.activeElement).toBe(exportBtn);
+
+          resolveSlow2(jsonText);
+          await Promise.resolve();
+          await nextTick();
+          await nextTick();
+          expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(true);
+          expect(document.activeElement).toBe(exportBtn);
+        }
+
+        // 4d. A superseded import read (cancelled by opening a clear confirmation) must disarm cleanly.
+        await wrapper.find('.quiz-import-confirm-cancel-btn').trigger('click');
+        await nextTick();
+        {
+          let resolveSuperseded!: (text: string) => void;
+          const slowFile3 = {
+            size: jsonText.length,
+            text: () =>
+              new Promise<string>((resolve) => {
+                resolveSuperseded = resolve;
+              }),
+          };
+          const importBtn = wrapper.get<HTMLButtonElement>('.quiz-import-backup-btn').element;
+          importBtn.focus();
+          const input = wrapper.find('.quiz-import-file-input').element as HTMLInputElement;
+          Object.defineProperty(input, 'files', {configurable: true, value: [slowFile3]});
+          await wrapper.find('.quiz-import-file-input').trigger('change');
+
+          await wrapper.find('.quiz-clear-all-btn').trigger('click');
+          await nextTick();
+          const confirmSubmit = wrapper.get<HTMLButtonElement>('.quiz-confirm-submit-btn').element;
+          expect(document.activeElement).toBe(confirmSubmit);
+
+          resolveSuperseded(jsonText);
+          await Promise.resolve();
+          await nextTick();
+          await nextTick();
+          expect(wrapper.find('.quiz-import-confirm-box').exists()).toBe(false);
+          expect(document.activeElement).toBe(confirmSubmit);
+          await wrapper.find('.quiz-confirm-cancel-btn').trigger('click');
+          await nextTick();
+        }
         await selectFile({size: jsonText.length, text: async () => jsonText});
 
         // Verify English preview labels and warning too.
@@ -1567,6 +1630,7 @@ describe('F7 Quiz panels', () => {
             {now: fixedNow},
           ),
         );
+        historyWrapper.get<HTMLButtonElement>('.quiz-import-backup-btn').element.focus();
         const inputEl = historyWrapper.find('.quiz-import-file-input').element as HTMLInputElement;
         Object.defineProperty(inputEl, 'files', {
           configurable: true,
