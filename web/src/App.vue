@@ -1075,10 +1075,11 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
     focusQuickSearch();
     return;
   }
+  const arrowWidget = targetEl?.closest(ARROW_KEY_WIDGET_SELECTOR);
   if (
     activeView.value === 'explore' &&
     !event.shiftKey &&
-    !targetEl?.closest(ARROW_KEY_WIDGET_SELECTOR)
+    (!arrowWidget || arrowWidget.closest('[data-pointer-focus]'))
   ) {
     if (event.key === 'ArrowRight' && explore.canGoNextRandom.value) {
       event.preventDefault();

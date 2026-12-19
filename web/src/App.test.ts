@@ -808,6 +808,92 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
+  it('lets ArrowLeft/ArrowRight turn words after a pointer click on Explore mode tabs while keeping keyboard tab arrows', async () => {
+    const wrapper = mount(App, {attachTo: document.body});
+    await flushPromises();
+    await switchView(wrapper, '词库');
+    await flushPromises();
+
+    const [lookupTab, flashTab] = wrapper.findAll('.explore-mode-seg [role="tab"]');
+    const lookupEl = lookupTab!.element as HTMLButtonElement;
+    const flashEl = flashTab!.element as HTMLButtonElement;
+    const headword = () => wrapper.find('.headword, .flashcard-headword').text();
+
+    // 1. Mouse click on Flashcards: focus stays on the tab, and ArrowRight / ArrowLeft turn the word.
+    await flashTab!.trigger('pointerdown');
+    await flashTab!.trigger('mousedown');
+    flashEl.focus();
+    await flashTab!.trigger('click', {detail: 1});
+    await flushPromises();
+    expect(flashTab!.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(flashEl);
+
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(flashTab!.attributes('aria-selected')).toBe('true');
+    expect(headword()).toBe('eloquent');
+    expect(document.activeElement).toBe(flashEl);
+
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(flashTab!.attributes('aria-selected')).toBe('true');
+    expect(headword()).toBe('resilience');
+
+    // 2. Mouse click on Lookup: focus stays on Lookup tab, and ArrowRight turns the word.
+    await lookupTab!.trigger('pointerdown');
+    await lookupTab!.trigger('mousedown');
+    lookupEl.focus();
+    await lookupTab!.trigger('click', {detail: 1});
+    await flushPromises();
+    expect(lookupTab!.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(lookupEl);
+
+    lookupEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(lookupTab!.attributes('aria-selected')).toBe('true');
+    expect(headword()).toBe('eloquent');
+    expect(document.activeElement).toBe(lookupEl);
+
+    // 3. Touch tap order (pointerdown -> pointerup -> mousedown -> focus -> click) on Flashcards also lets arrows turn words.
+    await flashTab!.trigger('pointerdown');
+    await flashTab!.trigger('pointerup');
+    await flashTab!.trigger('mousedown');
+    flashEl.focus();
+    await flashTab!.trigger('click', {detail: 1});
+    await flushPromises();
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(flashTab!.attributes('aria-selected')).toBe('true');
+    expect(headword()).toBe('resilience');
+
+    // 4. Pressing Enter or Space on the tab engages keyboard tab mode: arrows now switch tabs without turning the word.
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+    await flashTab!.trigger('click', {detail: 0});
+    await flushPromises();
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(lookupTab!.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(lookupEl);
+    expect(headword()).toBe('resilience');
+
+    // 5. Leaving the tablist and re-entering via keyboard keeps arrow keys switching tabs.
+    await flashTab!.trigger('pointerdown');
+    flashEl.focus();
+    await flashTab!.trigger('click', {detail: 1});
+    await flushPromises();
+    const cefrAll = wrapper.find('.explore-cefr-rail .cefr-pill').element as HTMLButtonElement;
+    cefrAll.focus();
+    flashEl.focus();
+    await flushPromises();
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(lookupTab!.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(lookupEl);
+    expect(headword()).toBe('resilience');
+
+    wrapper.unmount();
+  });
+
   it('automatically refreshes daily edition and history when midnight rollover timer hits zero', async () => {
     let dailyCalls = 0;
     const baseFetch = vi.mocked(fetch);

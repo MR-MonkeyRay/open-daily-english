@@ -9,6 +9,11 @@
         class="seg-track explore-mode-seg"
         role="tablist"
         :aria-label="t('explore.modeAria')"
+        :data-pointer-focus="modeTabPointerFocused ? '' : undefined"
+        @pointerdown="onModeTabsPointerDown"
+        @mousedown="onModeTabsPointerDown"
+        @focusin="onModeTabsFocusIn"
+        @focusout="onModeTabsFocusOut"
       >
         <span ref="modeGliderRef" class="fx-glider" aria-hidden="true" />
         <button
@@ -19,7 +24,7 @@
           :class="{'is-active': exploreMode === 'lookup'}"
           :aria-selected="exploreMode === 'lookup'"
           :tabindex="exploreMode === 'lookup' ? 0 : -1"
-          @click="setExploreMode('lookup')"
+          @click="onModeTabClick('lookup', $event)"
           @keydown="onModeTabKeydown"
         >
           <AppIcon name="search" :size="13" />
@@ -33,7 +38,7 @@
           :class="{'is-active': exploreMode === 'flashcard'}"
           :aria-selected="exploreMode === 'flashcard'"
           :tabindex="exploreMode === 'flashcard' ? 0 : -1"
-          @click="setExploreMode('flashcard')"
+          @click="onModeTabClick('flashcard', $event)"
           @keydown="onModeTabKeydown"
         >
           <AppIcon name="layers" :size="13" />
@@ -611,6 +616,8 @@ const {
 
 const exploreMode = ref<'lookup' | 'flashcard'>('lookup');
 const isFlashcardFlipped = ref<boolean>(false);
+const modeTabPointerFocused = ref<boolean>(false);
+let awaitingModeTabPointerClick = false;
 
 const hasPrimaryCard = computed<boolean>(() =>
   Boolean(
@@ -666,6 +673,35 @@ function setExploreMode(nextMode: 'lookup' | 'flashcard'): void {
   void nextTick(() => syncExploreModeGlider(true));
 }
 
+function onModeTabsPointerDown(event: Event): void {
+  if (!(event.target instanceof Element) || !event.target.closest('[role="tab"]')) {
+    return;
+  }
+  modeTabPointerFocused.value = true;
+  awaitingModeTabPointerClick = true;
+}
+
+function onModeTabsFocusIn(): void {
+  if (!awaitingModeTabPointerClick) {
+    modeTabPointerFocused.value = false;
+  }
+}
+
+function onModeTabsFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget as Node | null;
+  if (!next || !modeTrackRef.value?.contains(next)) {
+    modeTabPointerFocused.value = false;
+    awaitingModeTabPointerClick = false;
+  }
+}
+
+function onModeTabClick(nextMode: 'lookup' | 'flashcard', event: MouseEvent): void {
+  const fromPointer = awaitingModeTabPointerClick || event.detail > 0;
+  awaitingModeTabPointerClick = false;
+  modeTabPointerFocused.value = fromPointer;
+  setExploreMode(nextMode);
+}
+
 function onModeTabKeydown(event: KeyboardEvent): void {
   if (
     event.defaultPrevented ||
@@ -675,6 +711,15 @@ function onModeTabKeydown(event: KeyboardEvent): void {
     event.metaKey ||
     event.shiftKey
   ) {
+    return;
+  }
+  if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+    modeTabPointerFocused.value = false;
+    awaitingModeTabPointerClick = false;
+    return;
+  }
+  if (modeTabPointerFocused.value) {
+    // Let global ArrowLeft/ArrowRight turn the word when focus came from a pointer click.
     return;
   }
   if (
