@@ -90,8 +90,8 @@ func TestDailyCalendarMonths(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET %s status = %d, body %s", tc.path, rec.Code, rec.Body)
 			}
-			if got := rec.Header().Get("Cache-Control"); got != "public, max-age=300" {
-				t.Errorf("Cache-Control = %q, want public, max-age=300", got)
+			if got := rec.Header().Get("Cache-Control"); got != "public, max-age=60, s-maxage=600" {
+				t.Errorf("Cache-Control = %q, want public, max-age=60, s-maxage=600", got)
 			}
 			if rec.Header().Get("ETag") == "" {
 				t.Error("ETag missing")

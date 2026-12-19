@@ -1068,16 +1068,54 @@ func TestEmptyDataset(t *testing.T) {
 func TestDailyCacheControl(t *testing.T) {
 	clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
 	mux := handler.New(newMemStore(), memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{}).Routes()
-	for _, tc := range []struct{ date, cacheControl string }{
-		{"2026-11-29", "public, max-age=43200"},
-		{"2026-11-28", "public, max-age=86400, immutable"},
-		{"2026-10-15", "public, max-age=60"},
-		{"1999-01-01", "public, max-age=60"},
+	for _, tc := range []struct{ path, cacheControl string }{
+		{"/api/v1/daily?date=2026-11-29", "public, max-age=60, s-maxage=600"},
+		{"/api/v1/daily?date=2026-11-28", "public, max-age=86400, immutable"},
+		{"/api/v1/daily?date=2026-10-15", "public, max-age=60"},
+		{"/api/v1/daily?date=1999-01-01", "public, max-age=60"},
+		{"/api/v1/daily/history", "public, max-age=60, s-maxage=600"},
+		{"/api/v1/daily/calendar", "public, max-age=60, s-maxage=600"},
+		{"/api/v1/stats", "private, max-age=60"},
+		{"/api/v1/dictionary/serendipity", "public, max-age=3600, s-maxage=86400"},
+		{"/api/v1/dictionary?q=ser", "public, max-age=300"},
+		{"/api/v1/meta", "public, max-age=60"},
+		{"/api/v1/words/random?seed=test", "public, max-age=86400"},
+		{"/api/v1/words/random", "no-store"},
+		{"/api/v1/quotes/random?seed=test", "public, max-age=86400"},
+		{"/api/v1/quotes/random", "no-store"},
 	} {
-		rec := get(mux, "/api/v1/daily?date="+tc.date)
+		rec := get(mux, tc.path)
 		if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusOK || got != tc.cacheControl {
-			t.Errorf("date %s = status %d, Cache-Control %q; want 200, %q", tc.date, rec.Code, got, tc.cacheControl)
+			t.Errorf("GET %s = status %d, Cache-Control %q; want 200, %q", tc.path, rec.Code, got, tc.cacheControl)
 		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		now  time.Time
+		want string
+	}{
+		{
+			name: "under_600s_to_midnight",
+			now:  time.Date(2026, 11, 29, 23, 55, 0, 0, time.UTC),
+			want: "public, max-age=60, s-maxage=300",
+		},
+		{
+			name: "under_60s_to_midnight",
+			now:  time.Date(2026, 11, 29, 23, 59, 30, 0, time.UTC),
+			want: "public, max-age=30",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nearClk := fakeClock{now: tc.now, tz: "UTC"}
+			nearMux := handler.New(newMemStore(), memSnapProvider{snap: buildMemSnapshot()}, nearClk, handler.Options{}).Routes()
+			for _, path := range []string{"/api/v1/daily", "/api/v1/daily/history", "/api/v1/daily/calendar"} {
+				rec := get(nearMux, path)
+				if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusOK || got != tc.want {
+					t.Errorf("GET %s = status %d, Cache-Control %q; want 200, %q", path, rec.Code, got, tc.want)
+				}
+			}
+		})
 	}
 }
 

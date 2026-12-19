@@ -348,7 +348,7 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request, snap *sampler.
 	nextRollover := clock.NextRollover(now)
 	rollover := clock.SecondsUntilNextMidnight(now)
 	if targetDate == today {
-		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", rollover))
+		w.Header().Set("Cache-Control", publicCache(min(60, rollover), min(600, rollover)))
 	} else if resolved.Persisted && resolved.FallbackFrom == "" && ed.Date == targetDate {
 		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
 	} else {
@@ -407,7 +407,8 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request, snap *s
 		return
 	}
 
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	rollover := clock.SecondsUntilNextMidnight(now)
+	w.Header().Set("Cache-Control", publicCache(min(60, rollover), min(600, rollover)))
 	meta := a.buildMeta(now, snap.Version, len(items), "", "")
 	renderResponse(w, r, format, lexicon.Envelope{Data: items, Meta: meta}, formatter.Options{})
 }
@@ -452,7 +453,8 @@ func (a *API) handleDailyCalendar(w http.ResponseWriter, r *http.Request, snap *
 	}
 	cal.Month = month
 
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	rollover := clock.SecondsUntilNextMidnight(now)
+	w.Header().Set("Cache-Control", publicCache(min(60, rollover), min(600, rollover)))
 	meta := a.buildMeta(now, snap.Version, len(cal.Days), "", "")
 	renderResponse(w, r, format, lexicon.Envelope{Data: &cal, Meta: meta}, formatter.Options{})
 }
@@ -749,12 +751,19 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request, snap *sam
 	}
 
 	projected := lexicon.ProjectWord(*item, includeSet, ipaVar)
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Cache-Control", publicCache(3600, 86400))
 	now := a.clk.Now()
 	meta := a.buildMeta(now, snap.Version, 1, "", "")
 	renderResponse(w, r, format, lexicon.Envelope{Data: &projected, Meta: meta}, formatter.Options{
 		Theme: query.Get("theme"),
 	})
+}
+
+func publicCache(browser, shared int) string {
+	if browser == shared {
+		return fmt.Sprintf("public, max-age=%d", browser)
+	}
+	return fmt.Sprintf("public, max-age=%d, s-maxage=%d", browser, shared)
 }
 
 func (a *API) buildMeta(now time.Time, ver uint64, count int, seed, fallback string) lexicon.ResponseMeta {
