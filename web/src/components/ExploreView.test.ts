@@ -474,4 +474,80 @@ describe('ExploreView.vue flashcards', () => {
       }
     }
   });
+
+  it('moves focus to a sensible neighbour when search clear, filter chips, reset, or prev-word remove or disable themselves', async () => {
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [{name: 'gre', count: 10}], datasetVersion: 20},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+
+      // 1. Search clear button -> moves focus to search input.
+      const input = wrapper.find('.search-input');
+      await input.setValue('ser');
+      await nextTick();
+      const clearBtn = wrapper.find('.search-clear-btn').element as HTMLButtonElement;
+      clearBtn.focus();
+      expect(document.activeElement).toBe(clearBtn);
+      await wrapper.find('.search-clear-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).toBe(input.element);
+
+      // 2. Filter chips: removing first of two focuses the remaining chip; removing the last focuses Filter toggle.
+      await wrapper.find('.filter-toggle-btn').trigger('click');
+      await nextTick();
+      await wrapper.find('#filter-pos').setValue('n');
+      await wrapper.find('#filter-ipa').setValue('us');
+      await flushPromises();
+      await nextTick();
+      const chipsBefore = wrapper.findAll('.filter-chip');
+      expect(chipsBefore).toHaveLength(2);
+      (chipsBefore[0]!.element as HTMLButtonElement).focus();
+      await chipsBefore[0]!.trigger('click');
+      await flushPromises();
+      await nextTick();
+      const chipsAfterFirst = wrapper.findAll('.filter-chip');
+      expect(chipsAfterFirst).toHaveLength(1);
+      expect(document.activeElement).toBe(chipsAfterFirst[0]!.element);
+
+      await chipsAfterFirst[0]!.trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.findAll('.filter-chip')).toHaveLength(0);
+      expect(document.activeElement).toBe(wrapper.find('.filter-toggle-btn').element);
+
+      // 3. Reset button inside filter drawer -> moves focus to #filter-cefr.
+      await wrapper.find('#filter-pos').setValue('v');
+      await flushPromises();
+      await nextTick();
+      const resetBtn = wrapper.find('.filter-reset-btn').element as HTMLButtonElement;
+      resetBtn.focus();
+      await wrapper.find('.filter-reset-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.find('.filter-reset-btn').exists()).toBe(false);
+      expect(document.activeElement).toBe(wrapper.find('#filter-cefr').element);
+
+      // 4. Prev word button disabling at start of history -> moves focus to Next word button.
+      await wrapper.find('.deck-next-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      const prevBtn = wrapper.find('.deck-btn').element as HTMLButtonElement;
+      prevBtn.focus();
+      expect(document.activeElement).toBe(prevBtn);
+      await wrapper.find('.deck-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(prevBtn.disabled).toBe(true);
+      expect(document.activeElement).toBe(wrapper.find('.deck-next-btn').element);
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+    }
+  });
 });

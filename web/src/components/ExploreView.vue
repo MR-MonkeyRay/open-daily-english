@@ -71,7 +71,7 @@
             type="button"
             class="search-clear-btn"
             :aria-label="t('explore.clearSearchAria')"
-            @click="explore.clearLookup"
+            @click="onClearLookup"
           >
             <AppIcon name="x" :size="14" />
           </button>
@@ -135,6 +135,7 @@
       </form>
 
       <button
+        ref="filterToggleBtnRef"
         type="button"
         class="btn btn-secondary filter-toggle-btn"
         :class="{'is-active': explore.filterDrawerOpen.value || explore.activeFilterCount.value > 0}"
@@ -152,6 +153,7 @@
 
     <div class="cefr-rail explore-cefr-rail" role="group" :aria-label="t('explore.cefrAria')">
       <button
+        ref="cefrAllBtnRef"
         type="button"
         class="cefr-pill"
         :class="{'is-active': explore.filters.cefr === ''}"
@@ -188,6 +190,7 @@
             <span class="filter-field-label">{{ t('explore.cefrLabel') }}</span>
             <select
               id="filter-cefr"
+              ref="filterCefrRef"
               v-model="cefrFilter"
               class="control-select"
               @change="explore.applyRandomFilters"
@@ -257,7 +260,7 @@
             ref="resetFilterBtnRef"
             type="button"
             class="btn-link filter-reset-btn"
-            @click="onResetAllFilters"
+            @click="onResetAllFilters('drawer', $event)"
           >
             <AppIcon name="rotate-ccw" :size="13" />
             <span>{{ t('explore.resetFilters') }}</span>
@@ -266,14 +269,18 @@
       </div>
     </Transition>
 
-    <div v-if="explore.activeFilterChips.value.length > 0" class="active-filters-bar">
+    <div
+      v-if="explore.activeFilterChips.value.length > 0"
+      ref="activeFiltersBarRef"
+      class="active-filters-bar"
+    >
       <button
-        v-for="chip in explore.activeFilterChips.value"
+        v-for="(chip, idx) in explore.activeFilterChips.value"
         :key="chip.key"
         type="button"
         class="filter-chip"
         :aria-label="t('explore.removeFilterAria', {label: filterChipLabel(chip)})"
-        @click="explore.removeFilter(chip.key)"
+        @click="onRemoveFilterChip(chip.key, idx, $event)"
       >
         <span>{{ filterChipLabel(chip) }}</span>
         <AppIcon name="x" :size="12" />
@@ -286,7 +293,7 @@
       role="status"
     >
       <span>{{ explore.lookupNotFoundText.value }}</span>
-      <button type="button" class="btn-link" @click="explore.clearLookup">
+      <button type="button" class="btn-link" @click="onClearLookup">
         {{ t('explore.clearLookupBtn') }}
       </button>
     </div>
@@ -473,7 +480,7 @@
               v-if="explore.activeFilterCount.value > 0"
               type="button"
               class="btn btn-primary"
-              @click="onResetAllFilters"
+              @click="onResetAllFilters('empty', $event)"
             >
               {{ t('explore.resetFilters') }}
             </button>
@@ -482,6 +489,7 @@
 
         <div class="explore-action-bar deck-bar">
           <button
+            ref="prevDeckBtnRef"
             type="button"
             class="btn btn-secondary deck-btn"
             :disabled="!explore.canGoBackRandom.value"
@@ -566,7 +574,7 @@
 <script setup lang="ts">
 import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
 import {examTagCodeSuffix, examTagLabel} from '../composables/exam_tags';
-import {CEFR_LEVELS, type ExploreDeckController} from '../composables/explore_deck';
+import {CEFR_LEVELS, type ExploreDeckController, type FilterKey} from '../composables/explore_deck';
 import {useI18n} from '../composables/i18n';
 import {pulseVerbIcon, syncGliderTrack} from '../composables/motion';
 import {useSpeech} from '../composables/speech';
@@ -618,6 +626,11 @@ const modeTrackRef = ref<HTMLElement | null>(null);
 const modeGliderRef = ref<HTMLElement | null>(null);
 const lookupModeBtnRef = ref<HTMLButtonElement | null>(null);
 const flashModeBtnRef = ref<HTMLButtonElement | null>(null);
+const filterToggleBtnRef = ref<HTMLButtonElement | null>(null);
+const cefrAllBtnRef = ref<HTMLButtonElement | null>(null);
+const filterCefrRef = ref<HTMLSelectElement | null>(null);
+const activeFiltersBarRef = ref<HTMLElement | null>(null);
+const prevDeckBtnRef = ref<HTMLButtonElement | null>(null);
 const nextDeckBtnRef = ref<HTMLButtonElement | null>(null);
 const refreshQuoteBtnRef = ref<HTMLButtonElement | null>(null);
 const quoteRetryBtnRef = ref<HTMLButtonElement | null>(null);
@@ -737,10 +750,53 @@ function onRetryQuote(): void {
   void props.explore.loadRandomQuote();
 }
 
-function onResetAllFilters(): void {
+function onClearLookup(): void {
+  props.explore.clearLookup();
+  void nextTick(() => {
+    lookupInputRef.value?.focus({preventScroll: true});
+  });
+}
+
+function onRemoveFilterChip(key: FilterKey, index: number, event: MouseEvent): void {
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  const hadFocus = Boolean(event.currentTarget && activeEl === event.currentTarget);
+  props.explore.removeFilter(key);
+  if (!hadFocus) {
+    return;
+  }
+  void nextTick(() => {
+    const remaining = activeFiltersBarRef.value?.querySelectorAll<HTMLButtonElement>('.filter-chip');
+    if (remaining && remaining.length > 0) {
+      remaining[Math.min(index, remaining.length - 1)]?.focus({preventScroll: true});
+      return;
+    }
+    const fallback =
+      (exploreMode.value === 'lookup' ? filterToggleBtnRef.value : null) ?? cefrAllBtnRef.value;
+    fallback?.focus({preventScroll: true});
+  });
+}
+
+function onResetAllFilters(source: 'drawer' | 'empty' = 'drawer', event?: MouseEvent): void {
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  const triggerEl =
+    event?.currentTarget instanceof HTMLElement ? event.currentTarget : resetFilterBtnRef.value;
+  const hadFocus = Boolean(triggerEl && activeEl === triggerEl);
   isFlashcardFlipped.value = false;
   pulseVerbIcon(resetFilterBtnRef.value, 'spin-ccw');
   props.explore.resetAllFilters();
+  if (!hadFocus) {
+    return;
+  }
+  void nextTick(() => {
+    const fallback =
+      (source === 'drawer' ? filterCefrRef.value : null) ??
+      (exploreMode.value === 'lookup' && props.explore.filterDrawerOpen.value
+        ? filterCefrRef.value
+        : null) ??
+      cefrAllBtnRef.value ??
+      filterToggleBtnRef.value;
+    fallback?.focus({preventScroll: true});
+  });
 }
 
 const codeSuffix = computed(() => examTagCodeSuffix(props.availableTags.map(({name}) => name)));
@@ -990,6 +1046,23 @@ watch(
     }
   },
   {flush: 'post'},
+);
+
+watch(
+  () => props.explore.canGoBackRandom.value,
+  (canGoBack) => {
+    if (canGoBack) {
+      return;
+    }
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (prevDeckBtnRef.value && activeEl === prevDeckBtnRef.value) {
+      void nextTick(() => {
+        if (nextDeckBtnRef.value && !nextDeckBtnRef.value.disabled) {
+          nextDeckBtnRef.value.focus({preventScroll: true});
+        }
+      });
+    }
+  },
 );
 
 watch(exploreMode, () => {

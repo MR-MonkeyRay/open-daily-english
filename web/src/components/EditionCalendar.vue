@@ -47,6 +47,7 @@
 
         <div class="cal-nav" role="group" :aria-label="t('calendar.navAria')">
           <button
+            ref="prevMonthBtnRef"
             type="button"
             class="cal-nav-btn"
             :disabled="!canPrev"
@@ -57,6 +58,7 @@
             <AppIcon name="chevron-left" :size="15" />
           </button>
           <button
+            ref="thisMonthBtnRef"
             type="button"
             class="cal-nav-current"
             :disabled="!canGoCurrent"
@@ -65,6 +67,7 @@
             {{ t('calendar.thisMonth') }}
           </button>
           <button
+            ref="nextMonthBtnRef"
             type="button"
             class="cal-nav-btn"
             :disabled="!canNext"
@@ -78,6 +81,7 @@
 
         <button
           v-if="closable"
+          ref="closeBtnRef"
           type="button"
           class="cal-close-btn"
           :aria-label="t('calendar.closeAria')"
@@ -411,6 +415,10 @@ const modeTrackRef = ref<HTMLElement | null>(null);
 const modeGliderRef = ref<HTMLElement | null>(null);
 const gridModeBtnRef = ref<HTMLButtonElement | null>(null);
 const listModeBtnRef = ref<HTMLButtonElement | null>(null);
+const prevMonthBtnRef = ref<HTMLButtonElement | null>(null);
+const thisMonthBtnRef = ref<HTMLButtonElement | null>(null);
+const nextMonthBtnRef = ref<HTMLButtonElement | null>(null);
+const closeBtnRef = ref<HTMLButtonElement | null>(null);
 const wordListLayerRef = ref<HTMLElement | null>(null);
 
 const viewMode = ref<'grid' | 'list'>('grid');
@@ -970,6 +978,40 @@ watch(
   },
   {immediate: true},
 );
+
+watch([canPrev, canNext, canGoCurrent], ([nextPrev, nextNext, nextCurrent]) => {
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  if (!activeEl) {
+    return;
+  }
+  // Move focus before a nav button disables itself at the first or last month.
+  let fallback: HTMLElement | null = null;
+  if (activeEl === prevMonthBtnRef.value && !nextPrev) {
+    fallback =
+      (nextCurrent ? thisMonthBtnRef.value : null) ??
+      (nextNext ? nextMonthBtnRef.value : null) ??
+      closeBtnRef.value ??
+      headingRef.value;
+  } else if (activeEl === nextMonthBtnRef.value && !nextNext) {
+    fallback =
+      (nextPrev ? prevMonthBtnRef.value : null) ??
+      closeBtnRef.value ??
+      headingRef.value;
+  } else if (activeEl === thisMonthBtnRef.value && !nextCurrent) {
+    fallback =
+      (nextPrev ? prevMonthBtnRef.value : null) ??
+      closeBtnRef.value ??
+      headingRef.value;
+  }
+  if (fallback) {
+    const target = fallback;
+    void nextTick(() => {
+      if (target.isConnected && !target.hasAttribute('disabled')) {
+        target.focus({preventScroll: true});
+      }
+    });
+  }
+});
 
 watch(viewMode, () => {
   if (isSpeakingWord.value) {

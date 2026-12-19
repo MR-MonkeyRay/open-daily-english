@@ -603,4 +603,43 @@ describe('EditionCalendar.vue', () => {
     expect((pastCalls[0]![1] as RequestInit | undefined)?.cache).toBeUndefined();
     pastMonth.unmount();
   });
+
+  it('moves focus to an enabled neighbour when prev, next, or this-month nav buttons become disabled', async () => {
+    const wrapper = mount(EditionCalendar, {
+      attachTo: document.body,
+      props: {serverDate: '2026-11-29', selectedDate: '2026-11-29', closable: true},
+    });
+    try {
+      await flushPromises();
+      const [prevBtn, thisMonthBtn, nextBtn] = wrapper.findAll('.cal-nav button');
+
+      // 1. Stepping to the earliest month disables Prev -> focus moves to This month.
+      (prevBtn!.element as HTMLButtonElement).focus();
+      expect(document.activeElement).toBe(prevBtn!.element);
+      await prevBtn!.trigger('click');
+      await flushPromises();
+      expect((prevBtn!.element as HTMLButtonElement).disabled).toBe(true);
+      expect(document.activeElement).toBe(thisMonthBtn!.element);
+
+      // 2. Stepping to the latest month disables Next (and This month) -> focus moves to Prev.
+      (nextBtn!.element as HTMLButtonElement).focus();
+      expect(document.activeElement).toBe(nextBtn!.element);
+      await nextBtn!.trigger('click');
+      await flushPromises();
+      expect((nextBtn!.element as HTMLButtonElement).disabled).toBe(true);
+      expect(document.activeElement).toBe(prevBtn!.element);
+
+      // 3. Clicking This month from an earlier month disables This month -> focus moves to Prev.
+      await prevBtn!.trigger('click');
+      await flushPromises();
+      (thisMonthBtn!.element as HTMLButtonElement).focus();
+      expect(document.activeElement).toBe(thisMonthBtn!.element);
+      await thisMonthBtn!.trigger('click');
+      await flushPromises();
+      expect((thisMonthBtn!.element as HTMLButtonElement).disabled).toBe(true);
+      expect(document.activeElement).toBe(prevBtn!.element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });
