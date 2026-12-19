@@ -721,7 +721,57 @@ interface EndpointSpec {
   requestExamples?: Readonly<Record<QuickLang, (base: string) => string>>;
   responseJson: string;
   responseVariants?: readonly EndpointResponseVariant[];
+  errorSamples: Readonly<Record<string, string>>;
 }
+
+function problemJson(status: number, title: string, detail: string): string {
+  return JSON.stringify(
+    {
+      type: 'about:blank',
+      title,
+      status,
+      detail,
+    },
+    null,
+    2,
+  );
+}
+
+const PROBLEM_DETAILS_SAMPLE = problemJson(
+  400,
+  'Future Date Forbidden',
+  'requested date 2099-01-01 exceeds server local date 2026-12-06 (Asia/Shanghai)',
+);
+
+const PROBLEM_404_WORD_SAMPLE = problemJson(
+  404,
+  'Word Not Found',
+  'no entry matched "nonexistent"',
+);
+
+const PROBLEM_409_SAMPLE = problemJson(
+  409,
+  'Quiz Revision Changed',
+  'the requested quiz revision does not match the current dataset',
+);
+
+const PROBLEM_429_JSON_SAMPLE = problemJson(
+  429,
+  'Too Many Requests',
+  'rate limit exceeded at gateway; respect Retry-After',
+);
+
+const PROBLEM_503_DATASET_SAMPLE = problemJson(
+  503,
+  'Dataset Not Ready',
+  'The service is temporarily unavailable.',
+);
+
+const PROBLEM_503_SNAPSHOT_SAMPLE = problemJson(
+  503,
+  'Snapshot Not Ready',
+  'lexical snapshot is not initialized',
+);
 
 const SHARED_FORMAT_PARAM: ParamSpec = {
   name: 'format',
@@ -823,6 +873,11 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
 }`,
+    errorSamples: {
+      '400': PROBLEM_DETAILS_SAMPLE,
+      '429': PROBLEM_429_JSON_SAMPLE,
+      '503': PROBLEM_503_DATASET_SAMPLE,
+    },
   },
   {
     id: 'ep-history',
@@ -861,6 +916,11 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   ],
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
+    errorSamples: {
+      '400': problemJson(400, 'Invalid Before Parameter', 'before must be YYYY-MM-DD not exceeding server local date'),
+      '429': PROBLEM_429_JSON_SAMPLE,
+      '503': PROBLEM_503_DATASET_SAMPLE,
+    },
   },
   {
     id: 'ep-calendar',
@@ -888,6 +948,11 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
+    errorSamples: {
+      '400': problemJson(400, 'Invalid Month Parameter', 'month must be YYYY-MM not exceeding server local month'),
+      '429': PROBLEM_429_JSON_SAMPLE,
+      '503': PROBLEM_503_DATASET_SAMPLE,
+    },
   },
   {
     id: 'ep-words-random',
@@ -933,6 +998,11 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   ],
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "seed": "study-01", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
+    errorSamples: {
+      '400': problemJson(400, 'Invalid Count Parameter', 'parameter count must be an integer between 1 and 50'),
+      '429': PROBLEM_429_JSON_SAMPLE,
+      '503': PROBLEM_503_DATASET_SAMPLE,
+    },
   },
   {
     id: 'ep-quiz',
@@ -1081,6 +1151,12 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
 }`,
       },
     ],
+    errorSamples: {
+      '400': problemJson(400, 'Invalid Query Parameter', 'seed must be 32 lowercase hexadecimal digits'),
+      '409': PROBLEM_409_SAMPLE,
+      '429': PROBLEM_429_JSON_SAMPLE,
+      '503': PROBLEM_503_DATASET_SAMPLE,
+    },
   },
   {
     id: 'ep-quotes-random',
@@ -1118,6 +1194,11 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   ],
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
+    errorSamples: {
+      '400': problemJson(400, 'Invalid Count Parameter', 'parameter count must be an integer between 1 and 20'),
+      '429': PROBLEM_429_JSON_SAMPLE,
+      '503': PROBLEM_503_DATASET_SAMPLE,
+    },
   },
   {
     id: 'ep-dictionary-search',
@@ -1155,6 +1236,11 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   ],
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 2, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
+    errorSamples: {
+      '400': problemJson(400, 'Invalid Query Parameter', 'q must contain at least 3 letters'),
+      '429': PROBLEM_429_JSON_SAMPLE,
+      '503': PROBLEM_503_DATASET_SAMPLE,
+    },
   },
   {
     id: 'ep-dictionary',
@@ -1191,6 +1277,12 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
   },
   "meta": { "dataset_version": 1, "server_date": "2026-12-06", "server_timezone": "Asia/Shanghai", "utc_offset": "+08:00", "count": 1, "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence." }
 }`,
+    errorSamples: {
+      '400': problemJson(400, 'Unsupported Format', 'unsupported format parameter: "csv"'),
+      '404': PROBLEM_404_WORD_SAMPLE,
+      '429': PROBLEM_429_JSON_SAMPLE,
+      '503': PROBLEM_503_DATASET_SAMPLE,
+    },
   },
   {
     id: 'ep-meta',
@@ -1237,6 +1329,11 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
 }`,
+    errorSamples: {
+      '400': problemJson(400, 'Unsupported Format', 'unsupported format parameter: "csv"'),
+      '429': PROBLEM_429_JSON_SAMPLE,
+      '503': PROBLEM_503_SNAPSHOT_SAMPLE,
+    },
   },
   {
     id: 'ep-stats',
@@ -1333,6 +1430,15 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
 }`,
+    errorSamples: {
+      '400': problemJson(
+        400,
+        'Invalid Range Parameter',
+        'range must be one of: 24h, 3d, 7d, 14d, 30d, 90d, 180d, 1y, today, week, month, year',
+      ),
+      '429': PROBLEM_429_JSON_SAMPLE,
+      '503': PROBLEM_503_SNAPSHOT_SAMPLE,
+    },
   },
 ];
 
@@ -1358,40 +1464,7 @@ Content-Type: application/problem+json
 Retry-After: 1
 X-Request-ID: 8f3b2c9a1d4e7f0a
 
-{
-  "type": "about:blank",
-  "title": "Too Many Requests",
-  "status": 429,
-  "detail": "rate limit exceeded at gateway; respect Retry-After"
-}`;
-
-const PROBLEM_DETAILS_SAMPLE = `{
-  "type": "about:blank",
-  "title": "Future Date Forbidden",
-  "status": 400,
-  "detail": "requested date 2099-01-01 exceeds server local date 2026-12-06 (Asia/Shanghai)"
-}`;
-
-const PROBLEM_409_SAMPLE = `{
-  "type": "about:blank",
-  "title": "Quiz Revision Changed",
-  "status": 409,
-  "detail": "requested quiz revision q1.41 does not match active snapshot revision q1.42"
-}`;
-
-const PROBLEM_429_JSON_SAMPLE = `{
-  "type": "about:blank",
-  "title": "Too Many Requests",
-  "status": 429,
-  "detail": "rate limit exceeded at gateway; respect Retry-After"
-}`;
-
-const PROBLEM_503_SAMPLE = `{
-  "type": "about:blank",
-  "title": "Dataset Not Ready",
-  "status": 503,
-  "detail": "in-memory corpus snapshot is not initialized yet"
-}`;
+${PROBLEM_429_JSON_SAMPLE}`;
 
 const apiOrigin = computed<string>(() =>
   typeof window !== 'undefined' && /^https?:\/\//.test(window.location.origin)
@@ -1687,19 +1760,7 @@ function selectEndpointRequestLang(epId: string, lang: QuickLang): void {
 }
 
 function getEndpointErrorTabs(ep: EndpointSpec): Array<{id: string; label: string}> {
-  if (ep.id === 'ep-quiz') {
-    return [
-      {id: '400', label: '400'},
-      {id: '409', label: '409'},
-      {id: '429', label: '429'},
-      {id: '503', label: '503'},
-    ];
-  }
-  return [
-    {id: '400', label: '400'},
-    {id: '429', label: '429'},
-    {id: '503', label: '503'},
-  ];
+  return Object.keys(ep.errorSamples).map((code) => ({id: code, label: code}));
 }
 
 function getEndpointStatusTab(ep: EndpointSpec): string {
@@ -1745,10 +1806,10 @@ function getActiveSampleLanguage(ep: EndpointSpec): CodeLanguage {
 function getActiveSampleCode(ep: EndpointSpec): string {
   if (getSampleTab(ep.id) === 'response') {
     const statusId = getEndpointStatusTab(ep);
-    if (statusId === '400') return PROBLEM_DETAILS_SAMPLE;
-    if (statusId === '409') return PROBLEM_409_SAMPLE;
-    if (statusId === '429') return PROBLEM_429_JSON_SAMPLE;
-    if (statusId === '503') return PROBLEM_503_SAMPLE;
+    const errSample = ep.errorSamples[statusId];
+    if (errSample !== undefined) {
+      return errSample;
+    }
     if (ep.responseVariants) {
       const matched = ep.responseVariants.find((v) => v.id === statusId);
       if (matched) {

@@ -653,4 +653,82 @@ describe('DocsView.vue', () => {
     Object.defineProperty(window, 'scrollY', {configurable: true, value: 0});
     wrapper.unmount();
   });
+
+  it('shows endpoint-accurate RFC 9457 error samples matching Go handlers for 400, 404, 409, 429, and 503', async () => {
+    const wrapper = mount(DocsView);
+
+    const readProblem = async (epId: string, status: string) => {
+      await wrapper.get(`#nav-${epId}`).trigger('click');
+      await flushPromises();
+      await wrapper.get(`#${epId}-tab-response`).trigger('click');
+      await flushPromises();
+      await wrapper.get(`#${epId} [data-status-code="${status}"]`).trigger('click');
+      await flushPromises();
+      return JSON.parse(wrapper.get('.code-viewer-sample code.hljs.language-json').text()) as {
+        type: string;
+        title: string;
+        status: number;
+        detail: string;
+      };
+    };
+
+    const expected400: ReadonlyArray<[string, string, string]> = [
+      ['ep-daily', 'Future Date Forbidden', 'requested date 2099-01-01 exceeds server local date'],
+      ['ep-history', 'Invalid Before Parameter', 'before must be YYYY-MM-DD not exceeding server local date'],
+      ['ep-calendar', 'Invalid Month Parameter', 'month must be YYYY-MM not exceeding server local month'],
+      ['ep-words-random', 'Invalid Count Parameter', 'parameter count must be an integer between 1 and 50'],
+      ['ep-quiz', 'Invalid Query Parameter', 'seed must be 32 lowercase hexadecimal digits'],
+      ['ep-quotes-random', 'Invalid Count Parameter', 'parameter count must be an integer between 1 and 20'],
+      ['ep-dictionary-search', 'Invalid Query Parameter', 'q must contain at least 3 letters'],
+      ['ep-dictionary', 'Unsupported Format', 'unsupported format parameter: "csv"'],
+      ['ep-meta', 'Unsupported Format', 'unsupported format parameter: "csv"'],
+      ['ep-stats', 'Invalid Range Parameter', 'range must be one of:'],
+    ];
+
+    for (const [epId, title, detailFragment] of expected400) {
+      const p400 = await readProblem(epId, '400');
+      expect(p400.status).toBe(400);
+      expect(p400.title).toBe(title);
+      expect(p400.detail).toContain(detailFragment);
+      if (epId !== 'ep-daily') {
+        expect(p400.title).not.toBe('Future Date Forbidden');
+      }
+
+      const p503 = await readProblem(epId, '503');
+      expect(p503.status).toBe(503);
+      if (epId === 'ep-meta' || epId === 'ep-stats') {
+        expect(p503.title).toBe('Snapshot Not Ready');
+        expect(p503.detail).toBe('lexical snapshot is not initialized');
+      } else {
+        expect(p503.title).toBe('Dataset Not Ready');
+        expect(p503.detail).toBe('The service is temporarily unavailable.');
+      }
+    }
+
+    // Only dictionary lookup exposes a 404 Word Not Found sample.
+    const p404 = await readProblem('ep-dictionary', '404');
+    expect(p404).toMatchObject({
+      status: 404,
+      title: 'Word Not Found',
+      detail: 'no entry matched "nonexistent"',
+    });
+
+    // Quiz 409 uses the exact detail text returned by handleQuiz.
+    const p409 = await readProblem('ep-quiz', '409');
+    expect(p409).toMatchObject({
+      status: 409,
+      title: 'Quiz Revision Changed',
+      detail: 'the requested quiz revision does not match the current dataset',
+    });
+
+    // Gateway 429 matches the Nginx limit_req Problem JSON.
+    const p429 = await readProblem('ep-stats', '429');
+    expect(p429).toMatchObject({
+      status: 429,
+      title: 'Too Many Requests',
+      detail: 'rate limit exceeded at gateway; respect Retry-After',
+    });
+
+    wrapper.unmount();
+  });
 });
