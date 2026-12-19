@@ -1150,7 +1150,7 @@ describe('ExploreView.vue flashcards', () => {
       resolveApril!(
         jsonResponse({data: {...FLASHCARD_WORDS[0]!, id: 501, word: 'april'}, meta: {dataset_version: 20}}),
       );
-      resolveApple?.(jsonResponse({detail: 'aborted'}, 500));
+      resolveApple!(jsonResponse({detail: 'aborted'}, 500));
       resolveApril = null;
       resolveApple = null;
       await flushPromises();
