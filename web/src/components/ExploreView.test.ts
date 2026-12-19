@@ -1054,4 +1054,169 @@ describe('ExploreView.vue flashcards', () => {
       scope.stop();
     }
   });
+
+  it('prevents held keys and duplicate in-flight requests on exact search, CEFR pills, and word retry while allowing a new lookup word immediately', async () => {
+    let appleCalls = 0;
+    let aprilCalls = 0;
+    let appleSignal: AbortSignal | undefined;
+    let resolveApple: ((resp: Response) => void) | null = null;
+    let resolveApril: ((resp: Response) => void) | null = null;
+    let randomUrls: string[] = [];
+    let deferRandom = false;
+    let resolveRandom: ((resp: Response) => void) | null = null;
+    let failInitialRandom = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/dictionary/apple.json')) {
+          appleCalls += 1;
+          appleSignal = init?.signal ?? undefined;
+          return new Promise<Response>((resolve) => {
+            resolveApple = resolve;
+          });
+        }
+        if (url.startsWith('/api/v1/dictionary/april.json')) {
+          aprilCalls += 1;
+          return new Promise<Response>((resolve) => {
+            resolveApril = resolve;
+          });
+        }
+        if (url.startsWith('/api/v1/words/random')) {
+          randomUrls.push(url);
+          if (failInitialRandom) {
+            return Promise.resolve(jsonResponse({detail: 'boom'}, 500));
+          }
+          if (deferRandom) {
+            return new Promise<Response>((resolve) => {
+              resolveRandom = resolve;
+            });
+          }
+          return Promise.resolve(jsonResponse({data: FLASHCARD_WORDS, meta: {dataset_version: 20}}));
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return Promise.resolve(jsonResponse({data: []}));
+        }
+        return Promise.resolve(jsonResponse({detail: 'not found'}, 404));
+      }),
+    );
+
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // 1. Exact search: held Enter in field & on button are suppressed; second submit for same in-flight word is ignored.
+      const input = wrapper.get<HTMLInputElement>('.search-input');
+      const submitBtn = wrapper.get<HTMLButtonElement>('.search-form button[type="submit"]');
+      await input.setValue('apple');
+
+      const repeatInputEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        cancelable: true,
+      });
+      input.element.dispatchEvent(repeatInputEnter);
+      expect(repeatInputEnter.defaultPrevented).toBe(true);
+
+      const repeatBtnEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        cancelable: true,
+      });
+      submitBtn.element.dispatchEvent(repeatBtnEnter);
+      expect(repeatBtnEnter.defaultPrevented).toBe(true);
+
+      await wrapper.find('.search-form').trigger('submit');
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(appleCalls).toBe(1);
+      expect(appleSignal?.aborted).toBe(false);
+
+      // A new, different word while "apple" is still running aborts "apple" and starts immediately.
+      explore.setLookupQuery('april');
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(appleSignal?.aborted).toBe(true);
+      expect(aprilCalls).toBe(1);
+
+      resolveApril!(
+        jsonResponse({data: {...FLASHCARD_WORDS[0]!, id: 501, word: 'april'}, meta: {dataset_version: 20}}),
+      );
+      resolveApple?.(jsonResponse({detail: 'aborted'}, 500));
+      resolveApril = null;
+      resolveApple = null;
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.find('.headword').text()).toBe('april');
+
+      // 2. CEFR pills: held Enter/Space is prevented, and a second click on the active loading pill does not toggle/refetch.
+      const b1Pill = wrapper.get<HTMLButtonElement>('.cefr-pill[data-cefr="B1"]');
+      const repeatCefrEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        cancelable: true,
+      });
+      b1Pill.element.dispatchEvent(repeatCefrEnter);
+      expect(repeatCefrEnter.defaultPrevented).toBe(true);
+
+      const allPill = wrapper.get<HTMLButtonElement>('.explore-cefr-rail .cefr-pill');
+      const repeatAllSpace = new KeyboardEvent('keydown', {
+        key: ' ',
+        repeat: true,
+        cancelable: true,
+      });
+      allPill.element.dispatchEvent(repeatAllSpace);
+      expect(repeatAllSpace.defaultPrevented).toBe(true);
+
+      randomUrls = [];
+      deferRandom = true;
+      await b1Pill.trigger('click');
+      await b1Pill.trigger('click');
+      expect(randomUrls).toHaveLength(1);
+      expect(randomUrls[0]).toContain('cefr=B1');
+
+      resolveRandom!(jsonResponse({data: FLASHCARD_WORDS, meta: {dataset_version: 20}}));
+      resolveRandom = null;
+      deferRandom = false;
+      await flushPromises();
+      await nextTick();
+
+      // After loading finishes, clicking B1 again still toggles it off back to All.
+      randomUrls = [];
+      await b1Pill.trigger('click');
+      await flushPromises();
+      expect(randomUrls).toHaveLength(1);
+      expect(randomUrls[0]).not.toContain('cefr=');
+
+      // 3. onRetryWords: a second click while loading does not fire a second request.
+      failInitialRandom = true;
+      await wrapper.get('.cefr-pill[data-cefr="C1"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+      failInitialRandom = false;
+      deferRandom = true;
+      randomUrls = [];
+
+      const retryBtn = wrapper.get<HTMLButtonElement>('.empty-state-card button');
+      // Dispatch two synchronous clicks before the error card unmounts.
+      retryBtn.element.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      retryBtn.element.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      expect(randomUrls).toHaveLength(1);
+
+      resolveRandom!(jsonResponse({data: FLASHCARD_WORDS, meta: {dataset_version: 20}}));
+      resolveRandom = null;
+      await flushPromises();
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+    }
+  });
 });

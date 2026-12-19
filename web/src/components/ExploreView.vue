@@ -134,6 +134,7 @@
           type="submit"
           class="btn btn-secondary"
           :aria-busy="explore.isLookingUp.value"
+          @keydown="guardBusyKeydown($event)"
         >
           {{ explore.isLookingUp.value ? t('explore.searchingBtn') : t('explore.searchBtn') }}
         </button>
@@ -163,6 +164,7 @@
         class="cefr-pill"
         :class="{'is-active': explore.filters.cefr === ''}"
         :aria-pressed="explore.filters.cefr === ''"
+        @keydown="guardBusyKeydown($event)"
         @click="onSelectQuickCefr('')"
       >
         {{ t('explore.cefrAll') }}
@@ -175,7 +177,8 @@
         :class="{'is-active': explore.filters.cefr === lvl}"
         :data-cefr="lvl"
         :aria-pressed="explore.filters.cefr === lvl"
-        @click="onSelectQuickCefr(explore.filters.cefr === lvl ? '' : lvl)"
+        @keydown="guardBusyKeydown($event)"
+        @click="onToggleQuickCefr(lvl)"
       >
         <span class="cefr-dot" aria-hidden="true" />
         <span>{{ lvl }}</span>
@@ -467,7 +470,7 @@
               ref="wordsRetryBtnRef"
               type="button"
               class="btn btn-primary"
-              @keydown="guardBusyKeydown($event)"
+              @keydown="guardBusyKeydown($event, explore.prefetch.isLoading.value)"
               @click="onRetryWords($event)"
             >
               {{ t('today.retry') }}
@@ -795,6 +798,13 @@ function onSelectQuickCefr(level: string): void {
   props.explore.selectQuickCefr(level);
 }
 
+function onToggleQuickCefr(level: string): void {
+  if (props.explore.prefetch.isLoading.value && props.explore.filters.cefr === level) {
+    return;
+  }
+  onSelectQuickCefr(props.explore.filters.cefr === level ? '' : level);
+}
+
 function onPrevRandomWord(): void {
   isFlashcardFlipped.value = false;
   props.explore.showPreviousRandomWord();
@@ -846,6 +856,9 @@ async function runQuoteAction(trigger: HTMLButtonElement | null): Promise<void> 
 }
 
 async function onRetryWords(event: MouseEvent): Promise<void> {
+  if (props.explore.prefetch.isLoading.value) {
+    return;
+  }
   const trigger =
     event.currentTarget instanceof HTMLElement ? event.currentTarget : wordsRetryBtnRef.value;
   pendingWordsRetryMount = null;
@@ -1065,6 +1078,10 @@ function onLookupKeydown(event: KeyboardEvent): void {
     event.key === 'Process' ||
     event.keyCode === 229
   ) {
+    return;
+  }
+  if (event.key === 'Enter' && event.repeat) {
+    event.preventDefault();
     return;
   }
   if (event.key === 'Escape') {

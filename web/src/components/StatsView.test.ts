@@ -1202,4 +1202,70 @@ describe('StatsView.vue', () => {
       wrapper.unmount();
     }
   });
+
+  it('guards held Enter/Space and duplicate in-flight clicks on Stats range pills and popover options', async () => {
+    clearStatsCache();
+    let range30Calls = 0;
+    let resolveRange30: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('range=30d')) {
+          range30Calls += 1;
+          return new Promise<Response>((resolve) => {
+            resolveRange30 = resolve;
+          });
+        }
+        return Promise.resolve(jsonResp(makeStatsEnvelope()));
+      }),
+    );
+
+    const wrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
+      await nextTick();
+
+      const pill30d = wrapper.get<HTMLButtonElement>('.stats-range-pill[data-range="30d"]');
+      const repeatEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        cancelable: true,
+      });
+      pill30d.element.dispatchEvent(repeatEnter);
+      expect(repeatEnter.defaultPrevented).toBe(true);
+
+      const repeatSpace = new KeyboardEvent('keydown', {
+        key: ' ',
+        repeat: true,
+        cancelable: true,
+      });
+      pill30d.element.dispatchEvent(repeatSpace);
+      expect(repeatSpace.defaultPrevented).toBe(true);
+
+      // Two clicks while 30d is loading only send one request.
+      await pill30d.trigger('click');
+      await pill30d.trigger('click');
+      expect(range30Calls).toBe(1);
+
+      resolveRange30!(jsonResp(makeStatsEnvelope({range: '30d'})));
+      resolveRange30 = null;
+      await flushPromises();
+      await nextTick();
+
+      // Popover range options also block repeated Enter/Space.
+      await wrapper.get('.stats-range-more-btn').trigger('click');
+      await nextTick();
+      const opt90d = wrapper.get<HTMLButtonElement>('.stats-range-option[data-range="90d"]');
+      const repeatOptEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat: true,
+        cancelable: true,
+      });
+      opt90d.element.dispatchEvent(repeatOptEnter);
+      expect(repeatOptEnter.defaultPrevented).toBe(true);
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

@@ -962,6 +962,9 @@ function shiftMonth(delta: number): void {
 }
 
 async function retry(event?: MouseEvent): Promise<void> {
+  if (isLoading.value) {
+    return;
+  }
   const trigger =
     event?.currentTarget instanceof HTMLElement
       ? event.currentTarget

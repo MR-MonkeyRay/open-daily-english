@@ -147,6 +147,9 @@ function announceReturnIfPending(): void {
 }
 
 async function onRetry(event: MouseEvent): Promise<void> {
+  if (!props.today.dailyErrorText.value) {
+    return;
+  }
   const trigger =
     event.currentTarget instanceof HTMLElement ? event.currentTarget : retryBtnRef.value;
   const pending = retryFocus.begin(trigger);
