@@ -1315,4 +1315,38 @@ describe('ExploreView.vue flashcards', () => {
       heading.remove();
     }
   });
+
+  it('excludes aria-disabled quote refresh buttons from .quote-refresh-btn:hover rules in styles.css', () => {
+    const nodeFs = (
+      globalThis as unknown as {
+        process?: {
+          getBuiltinModule?: (id: string) => {readFileSync: (p: string, enc: string) => string};
+        };
+      }
+    ).process?.getBuiltinModule?.('node:fs');
+    const stylesCss = nodeFs!.readFileSync('src/styles.css', 'utf8');
+    const hoverSelectors = Array.from(
+      stylesCss.matchAll(/([^{}]*\.quote-refresh-btn:hover[^{},]*)(?=\s*[,{])/g),
+      (m) => m[1]!.trim(),
+    );
+    expect(hoverSelectors.length).toBeGreaterThan(0);
+
+    const enabledBtn = document.createElement('button');
+    enabledBtn.className = 'btn btn-ghost btn-sm quote-refresh-btn';
+    const busyBtn = document.createElement('button');
+    busyBtn.className = 'btn btn-ghost btn-sm quote-refresh-btn';
+    busyBtn.setAttribute('aria-disabled', 'true');
+    const disabledBtn = document.createElement('button');
+    disabledBtn.className = 'btn btn-ghost btn-sm quote-refresh-btn';
+    disabledBtn.disabled = true;
+
+    for (const sel of hoverSelectors) {
+      // Strip descendant part (e.g. ` svg`) and `:hover` so we test the button part directly.
+      const btnPart = sel.split(/\s+/).find((part) => part.includes('.quote-refresh-btn'))!;
+      const withoutHover = btnPart.replace(/:hover/g, '');
+      expect(enabledBtn.matches(withoutHover), `enabled should match ${sel}`).toBe(true);
+      expect(busyBtn.matches(withoutHover), `aria-disabled should not match ${sel}`).toBe(false);
+      expect(disabledBtn.matches(withoutHover), `disabled should not match ${sel}`).toBe(false);
+    }
+  });
 });
