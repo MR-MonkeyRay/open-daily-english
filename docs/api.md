@@ -1,6 +1,6 @@
 # Open Daily English HTTP API 参考手册
 
-本文档定义 Open Daily English **`v0.2.4`** 的公共 HTTP API 契约，与仓库内的 OpenAPI 3.1 规范 [`api/openapi.yaml`](../api/openapi.yaml)（网关同步发布于 `GET /openapi.yaml`，`application/yaml`，`max-age=3600`）一一对应。
+本文档定义 Open Daily English **`v0.2.4`** 的公共 HTTP API 契约，与仓库内的 OpenAPI 3.1 规范 [`api/openapi.yaml`](../api/openapi.yaml)（网关同步发布于 `GET /openapi.yaml`，`application/yaml`，`public, max-age=300, s-maxage=600`）一一对应。
 
 ## 目录
 
@@ -27,9 +27,9 @@
 - **Base URL**：默认经前置网关 `http://localhost:10620` 访问（直连 Go 进程为 `http://127.0.0.1:10621`）；业务端点统一挂载于 `/api/v1`。
 - **零鉴权只读**：无需任何凭据。仅支持 `GET`、`HEAD` 与 `OPTIONS`（`204 No Content`）；其他方法返回 `405 Method Not Allowed`（带 `Allow: GET, HEAD, OPTIONS`）。
 - **查询参数白名单**：各业务端点仅接受文档声明的区分大小写参数名；传入未知参数名或无效查询编码（含非法百分号转义与未编码 `;` 分隔符）统一返回 `400 Invalid Query Parameter`。
-- **编码与时区基准**：所有文本响应采用 `UTF-8`。自然日切分、未来日期/月份拦截、`next_rollover_in_sec` 与统计窗口边界均以 `server.timezone`（缺省沿用进程时区，容器默认 `Asia/Shanghai`）为准。
+- **编码与时区基准**：所有文本响应采用 `UTF-8`。自然日切分、未来日期/月份拦截、`next_rollover_at` / `next_rollover_in_sec` 与统计窗口边界均以 `server.timezone`（缺省沿用进程时区，容器默认 `Asia/Shanghai`）为准。
 
-Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` 错误）中下发以下通用头；前置 Nginx 对所有网关响应附加 `Referrer-Policy` 与 `Permissions-Policy`，网关直接拦截生成的 `429` 则携带 `Retry-After: 1`、`X-Request-ID`、`Access-Control-Allow-Origin: *`、`Access-Control-Expose-Headers` 及上述安全头：
+Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` 错误）中下发以下通用头；前置 Nginx 对所有网关响应附加 `Referrer-Policy` 与 `Permissions-Policy`，网关直接拦截生成的 `429` 则携带 `Cache-Control: no-store`、`Retry-After: 1`、`X-Request-ID`、`Access-Control-Allow-Origin: *`、`Access-Control-Expose-Headers` 及上述安全头：
 
 | 响应头 | 示例值 | 输出条件与说明 |
 | :--- | :--- | :--- |
@@ -38,8 +38,8 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 | `X-Server-Timezone` | `Asia/Shanghai` | 服务端活跃 IANA 时区名（始终返回）。 |
 | `X-Request-ID` | `8f3b2c9a1d4e7f0a` | 请求追踪 ID（仅当直连对端命中 `security.trusted_proxy_cidrs` 且传入单值 1–64 位 `[A-Za-z0-9._-]` 时复用，否则随机生成）。 |
 | `X-Content-Type-Options` | `nosniff` | 禁止客户端 MIME 嗅探（始终返回）。 |
-| `Access-Control-*` | `*` | 始终返回 `Allow-Origin`、`Allow-Methods: GET, HEAD, OPTIONS`、`Allow-Headers: Accept, Content-Type, If-None-Match`、`Max-Age: 86400` 与 `Expose-Headers`（暴露自定义头、强 `ETag` 及启用应用层限流时的 `RateLimit-*`/`Retry-After`）。 |
-| `ETag` / `Vary` | `"9f86d08..."` | 可缓存成功响应输出强 `ETag` 与 `Vary: Accept, Accept-Encoding`（`HEAD` 同步携带 `Content-Length`）；测验与无 `seed` 的随机接口不输出 `ETag`，Go 成功响应仅输出 `Vary: Accept`；探针、`/metrics`、`OPTIONS` 与错误响应不输出两者。 |
+| `Access-Control-*` | `*` | 始终返回 `Allow-Origin`、`Allow-Methods: GET, HEAD, OPTIONS`、`Allow-Headers: Accept, Content-Type, If-None-Match`、`Max-Age: 86400` 与 `Expose-Headers`（暴露自定义头、`ETag` 及启用应用层限流时的 `RateLimit-*`/`Retry-After`）。 |
+| `ETag` / `Vary` | `"9f86d08..."` 或 `W/"..."` | 可缓存成功响应输出 `ETag`（`/api/v1/daily` 含 `meta` 的格式为弱 `ETag`，其余为强 `ETag`）与 `Vary: Accept, Accept-Encoding`（`HEAD` 同步携带 `Content-Length`）；测验与无 `seed` 的随机接口不输出 `ETag`，Go 成功响应仅输出 `Vary: Accept`；探针、`/metrics`、`OPTIONS` 与错误响应不输出两者。 |
 | `RateLimit-Limit` / `Remaining` / `Reset` | `50` / `49` / `1` | 仅在开启 Go 应用层限流（`security.rate_limit.enabled: true`）且访问非豁免业务路由时输出；`Reset` 为下一个令牌可用前的秒数（向上取整，至少 `1`），超限时额外输出 `Retry-After`。 |
 
 单次请求内的所有同步数据库操作（含连接池等待、查询与当日刊期补建）共享 `database.query_timeout`。省略时默认 `5s`；若 `server.write_timeout ≤ 5s` 则取写超时的一半。显式值须大于 `0` 且小于 `server.write_timeout`。网关对 `/api/*` 默认设 `10s` 代理读超时。超时沿用各端点的数据库错误响应。
@@ -110,7 +110,8 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 | `server_timezone` / `utc_offset` | `string` | 始终返回 | 服务端 IANA 时区名（如 `"Asia/Shanghai"`）与当前偏移（如 `"+08:00"`）。 |
 | `license_notice` | `string` | 始终返回 | 上游开源语料汇总署名声明；单条记录上的 `license` 与 `attribution` 优先。 |
 | `count` | `int` | 返回记录数 `> 0` 时 | `data` 条目数（单对象端点为 `1`，测验为 `data.questions` 长度；无记录时及 `meta`、`stats` 省略）。 |
-| `next_rollover_in_sec` | `int` | 仅 `/api/v1/daily`（含 `?date=` 历史请求） | 距服务端时区下一个自然日 `00:00:00` 的剩余秒数（`>= 1`）。 |
+| `next_rollover_at` | `string` | 仅 `/api/v1/daily`（含 `?date=` 历史请求） | 服务端时区下一次自然日换日的精确时刻（RFC 3339，如 `"2026-12-07T00:00:00+08:00"`）；推荐用此字段计算倒计时。 |
+| `next_rollover_in_sec` | `int` | 仅 `/api/v1/daily`（含 `?date=` 历史请求） | **已弃用**（请改用 `next_rollover_at`）。距服务端时区下一个自然日 `00:00:00` 的剩余秒数（`>= 1`），不参与 `ETag` 计算。 |
 | `seed` | `string` | 随机抽词、抽名言接口传入去空白后非空的 `seed` 时 | 回显去首尾空白后的随机种子；测验不回显 `seed`。 |
 | `revision` | `string` | 仅 `/api/v1/quiz`，两种模式均返回 | 请求所用的牌组版本（如 `q1.42`），续页时原样传回。 |
 | `fallback_from_date` | `string` | `/api/v1/daily` 历史缺口回退时 | 记录客户端原始请求的 `YYYY-MM-DD`。 |
@@ -131,16 +132,16 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
 
 | 方法与路径 | `200 OK` 缓存头（`Cache-Control`） | 摘要 |
 | :--- | :--- | :--- |
-| `GET /api/v1/daily` | 当日 `public, max-age=<rollover>`；已固化历史日 `public, max-age=86400, immutable`；回退/合成日 `public, max-age=60` | 当日或指定历史日期的每日一词与双语名言。 |
-| `GET /api/v1/daily/history` | `public, max-age=300` | 截至 `before` 最近 `1–30` 期已落库完整刊期（倒序）。 |
-| `GET /api/v1/daily/calendar` | `public, max-age=300` | 指定月份已落库刊期日历摘要与全库归档首末日期。 |
+| `GET /api/v1/daily` | 当日 `public, max-age=min(60,R), s-maxage=min(600,R)`（`R` 为距零点秒数，相等时省略 `s-maxage`）；已固化历史日 `public, max-age=86400, immutable`；回退/合成日 `public, max-age=60` | 当日或指定历史日期的每日一词与双语名言。 |
+| `GET /api/v1/daily/history` | `public, max-age=min(60,R), s-maxage=min(600,R)` | 截至 `before` 最近 `1–30` 期已落库完整刊期（倒序）。 |
+| `GET /api/v1/daily/calendar` | `public, max-age=min(60,R), s-maxage=min(600,R)` | 指定月份已落库刊期日历摘要与全库归档首末日期。 |
 | `GET /api/v1/words/random` | 无 `seed`：`no-store`；有 `seed`：`public, max-age=86400` | 多维条件无放回随机单词抽样（`1–50` 条）。 |
 | `GET /api/v1/quiz` | `no-store` | 按难度随机出题、续页，或按原样词头复习；每题四选一。 |
 | `GET /api/v1/quotes/random` | 无 `seed`：`no-store`；有 `seed`：`public, max-age=86400` | 按分类与长度无放回随机名言抽样（`1–20` 条）。 |
 | `GET /api/v1/dictionary` | `public, max-age=300` | 词典模糊联想搜索（仅 JSON，省略例句）。 |
-| `GET /api/v1/dictionary/{word}` | `public, max-age=86400` | 词头精确查词（旧别名 `/api/v1/words/{word}` 已弃用）。 |
+| `GET /api/v1/dictionary/{word}` | `public, max-age=3600, s-maxage=86400` | 词头精确查词（旧别名 `/api/v1/words/{word}` 已弃用）。 |
 | `GET /api/v1/meta` | `public, max-age=60` | 服务版本、词库快照统计、时钟与开源语料致谢。 |
-| `GET /api/v1/stats` | `public, max-age=300` | 公开词库年鉴、刊期概览与 12 个时间窗口匿名调用统计。 |
+| `GET /api/v1/stats` | `private, max-age=60` | 公开词库年鉴、刊期概览与 12 个时间窗口匿名调用统计（CDN 不缓存）。 |
 | `GET /livez` · `/readyz` · `/healthz` | `no-store` | 进程存活探针与数据库 + 词库快照就绪探针。 |
 | `GET /metrics` | `no-store` | Prometheus 文本指标（仅 `api-server` 端口内部可访问）。 |
 
@@ -212,6 +213,7 @@ Go `api-server` 在所有响应（含 `OPTIONS` 预检、探针与 `4xx`/`5xx` �
     "server_timezone": "Asia/Shanghai",
     "utc_offset": "+08:00",
     "next_rollover_in_sec": 39600,
+    "next_rollover_at": "2026-12-07T00:00:00+08:00",
     "count": 1,
     "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
@@ -557,15 +559,16 @@ curl -fsS -G 'http://localhost:10620/api/v1/quiz' \
 
 ## 5. 缓存、条件请求与限流
 
-- **强 `ETag` 与 `304 Not Modified`**：所有非 `no-store` 的成功响应均对 `Content-Type + "\x00" + 渲染字节流` 计算 SHA-256 强 `ETag`（不同格式、投影或 `theme` 各自独立）。`If-None-Match`（支持多标签列表、剥离 `W/` 弱前缀比较及 `*`）命中时返回无消息体的 `304 Not Modified`，保留 `ETag`、`Cache-Control`、`Vary: Accept, Accept-Encoding` 并移除 `Content-Type`，且不计入 `/api/v1/stats`。
+- **`ETag` 与 `304 Not Modified`**：所有非 `no-store` 的成功响应均对 `Content-Type + "\x00" + 稳定渲染字节流` 计算 SHA-256 `ETag`（不同格式、投影或 `theme` 各自独立）。对于 `/api/v1/daily`，计算哈希时会排除每秒递减的已弃用字段 `next_rollover_in_sec`：包含 `meta` 的格式（JSON、YAML、XML）下发弱 `ETag`（`W/"..."`），其余不含 `meta` 的格式（Text、CSV、Markdown、SVG、JS）及其他所有可缓存端点仍下发强 `ETag`（`"..."`）。`If-None-Match`（支持多标签列表、剥离 `W/` 弱前缀比较及 `*`）命中时返回无消息体的 `304 Not Modified`，保留 `ETag`、`Cache-Control`、`Vary: Accept, Accept-Encoding` 并移除 `Content-Type`，且不计入 `/api/v1/stats`。
+- **浏览器与 CDN 缓存分层**：每日变化接口（当日 `/api/v1/daily`、`/daily/history`、`/daily/calendar`）使用 `public, max-age=min(60,R), s-maxage=min(600,R)`（浏览器最长 1 分钟，CDN 最长 10 分钟且不跨零点）；精确查词使用 `public, max-age=3600, s-maxage=86400`；`/api/v1/stats` 设为 `private, max-age=60`（CDN 不缓存）。CDN 接入细节与缓存规则见 [`docs/cdn.md`](cdn.md)。
 - **双层客户端速率限制**：
-  1. **前置 Nginx 网关（默认启用，反代前执行，含 `OPTIONS` 与非法方法）**：模糊搜索（精确路径 `/api/v1/dictionary`）单 IP `5 req/s`、突发 `10`；精确查词 `/api/v1/dictionary/{word}` 与其余 `/api/*`、`/livez`、`/readyz`、`/healthz` 共用单 IP `25 req/s`、突发 `50`（均设 `nodelay`）。超限返回 `429`（`Retry-After: 1`，`detail: "rate limit exceeded at gateway; respect Retry-After"`）。
+  1. **前置 Nginx 网关（默认启用，反代前执行，含 `OPTIONS` 与非法方法）**：模糊搜索（精确路径 `/api/v1/dictionary`）单 IP `5 req/s`、突发 `10`；精确查词 `/api/v1/dictionary/{word}` 与其余 `/api/*`、`/word/*`、`/robots.txt`、`/sitemap.xml`、`/sitemaps/*`、`/livez`、`/readyz`、`/healthz` 共用单 IP `25 req/s`、突发 `50`（均设 `nodelay`）。超限返回 `429`（`Cache-Control: no-store`、`Retry-After: 1`，`detail: "rate limit exceeded at gateway; respect Retry-After"`）。经 CDN 代理时须按 [`docs/cdn.md`](cdn.md) 配置回源密钥头，网关才会识别真实客户端 IP。
   2. **Go 应用层令牌桶（默认关闭）**：直连暴露 `api-server` 时可设 `security.rate_limit.enabled: true`（默认 `25 req/s`、突发 `50`；探针、`/metrics`、`OPTIONS` 与 `405` 豁免）。IPv4 按单地址、IPv6 按 `/64` 共享令牌桶（上限 8192 个桶，满容时仅驱逐已回满的最久未使用桶）；可信代理 `X-Forwarded-For` 从右往左最多解析 4 KiB、32 个完整跳点。超限返回 `Retry-After` 与 `detail: "rate limit exceeded; respect Retry-After"`。
 - **测验网关日志**：归一化路径以 `/api/v1/quiz` 开头（忽略大小写）的请求，含后缀和网关 `429`，访问日志中的请求行不含查询串，Referer 固定记为 `-`。该路由关闭可能带完整请求行的网关错误日志；通过访问日志的状态码和请求 ID 排查，已到达上游的请求可对照不含查询串的 Go 日志。其他路由保留原日志格式。
 
 ## 6. 错误处理（RFC 9457）
 
-所有已注册路由的业务错误与网关 `429` 均返回 `application/problem+json`（Go 响应附带 `charset=utf-8` 与 `Cache-Control: no-store`；未注册路径返回普通 `404`）。响应体固定含 `type`（`"about:blank"`）、`title`、`status`、`detail` 四项。为防止内部拓扑泄露，所有 `500` 响应固定 `detail: "An internal error occurred."`，可用 `request_id` 查找服务端日志（测验查询错误不打印数据库诊断原文）。`503 Database Unavailable` 与 `503 Dataset Not Ready` 固定 `detail: "The service is temporarily unavailable."`，`503 Snapshot Not Ready` 固定 `detail: "lexical snapshot is not initialized"`。
+所有已注册路由的业务错误与网关 `429` 均返回 `application/problem+json` 与 `Cache-Control: no-store`（Go 响应另附 `charset=utf-8`；未注册路径返回普通 `404`）。响应体固定含 `type`（`"about:blank"`）、`title`、`status`、`detail` 四项。为防止内部拓扑泄露，所有 `500` 响应固定 `detail: "An internal error occurred."`，可用 `request_id` 查找服务端日志（测验查询错误不打印数据库诊断原文）。`503 Database Unavailable` 与 `503 Dataset Not Ready` 固定 `detail: "The service is temporarily unavailable."`，`503 Snapshot Not Ready` 固定 `detail: "lexical snapshot is not initialized"`。
 
 ```json
 {

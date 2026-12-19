@@ -45,7 +45,7 @@ flowchart LR
 | 组件 | 技术栈 | 默认端口 / 运行形态 | 核心职责 |
 | :--- | :--- | :--- | :--- |
 | `web-gateway` | Vue 3.5 + TypeScript 6 + Nginx 1.31 | `:10620`（常驻容器） | 托管 SPA 与 `/openapi.yaml`，反代 API/探针，执行单 IP 限流（模糊搜索 `5 req/s`、突发 `10`；其他 API 与探针 `25 req/s`、突发 `50`）与 Gzip 压缩，拦截外部 `/metrics`。 |
-| `api-server` | Go 1.27 标准库 `net/http` | `127.0.0.1:10621`（常驻容器） | 提供只读 REST API、强 `ETag` 条件缓存、内存快照热重载、匿名统计落盘、JSON 访问日志与 Prometheus 指标。 |
+| `api-server` | Go 1.27 标准库 `net/http` | `127.0.0.1:10621`（常驻容器） | 提供只读 REST API、`ETag` 条件缓存、单词页与站点地图、内存快照热重载、匿名统计落盘、JSON 访问日志与 Prometheus 指标。 |
 | `ode-etl`（内置于 `api-server`） | Go 1.27 | 启动时按需引导，后续手动同步 | 拉取并校验开源语料，执行幂等建表与增量迁移（`001`–`006`），原子替换五张语料表并递增 `dataset_meta.version`。 |
 | 外部数据库 | MySQL 8.0+ / MariaDB 10.6+ | `:3306`（外部独立实例） | 持久化词库、释义、例句、名言、历史刊期 `daily_editions` 与单行版本信标 `dataset_meta`。 |
 
@@ -104,6 +104,10 @@ curl -fsS "http://127.0.0.1:10620/api/v1/stats?range=7d"
 
 浏览器访问 `http://127.0.0.1:10620` 打开 Web 应用，访问 `http://127.0.0.1:10620/openapi.yaml` 获取 OpenAPI 3.1 契约。
 
+### 接入 CDN（可选）
+
+前置 Nginx 网关支持以回源密钥头（`X-ODE-Origin-Auth`）安全识别 Cloudflare 与腾讯云 EdgeOne 的真实客户端 IP，并已分层设置浏览器与 CDN 缓存时长（`s-maxage`）及可缓存页面路由。完整配置与发版清缓存步骤见 [`docs/cdn.md`](docs/cdn.md)。
+
 ### 数据同步与运维
 
 > **升级名言库（破坏性变更）**：已完成上游导入的部署不会因重启自动重导。更新所有 API 实例后，在仓库根目录执行一次 `ETL_MODE=incremental make compose-etl`；离线或仅使用种子语料的部署可改为执行一次 `ETL_MODE=seed make compose-etl`，修正 12 条内置记录。名言分类由主题改为类型，请将旧的 `category=wisdom` 等筛选改为 `quote`（名言）、`proverb`（谚语）或 `idiom`（成语）。可在 `/api/v1/meta` 的 `data.quote_categories` 查看导入结果。
@@ -145,10 +149,10 @@ docker compose run --rm --no-deps --entrypoint ode-etl api-server --mode increme
 | 视图 | 访问路径 / 深链参数 | 功能说明 |
 | :--- | :--- | :--- |
 | **Today（今日）** | `/` 或 `/?date=2026-12-01` | 当日或指定历史日期的双语词卡、英美音标朗读、词形变化、例句、名言、午夜倒计时与月度刊期日历。 |
-| **Explore（探索）** | `/?view=explore` 或 `/?view=explore&word=<headword>` | 按 CEFR `A1`–`C2`、词性、标签与音标偏好随机抽样（含后台预取与回退历史），支持 `≥ 3` 个 ASCII 字母（`≤ 64` 码点）实时联想与回车精确查词。 |
-| **Quiz（测验）** | `/?view=quiz` 及 `&tab=start\|wrongbook\|history` | 支持难度（混合 / `A1`–`C2`）、考试词表（全部 / 中考 / 高考 / 四级 / 六级 / 考研 / IELTS / TOEFL / GRE）、题型（英→中 / 中→英 / 听音选义 / 混合；听音选义为主动开启且不混入「混合」，依赖浏览器语音合成并提供「显示单词」回退）、`10`/`20`/`30` 题配置及默认开启的本地「跳过已掌握错词」（仅在浏览器过滤，绝不向服务端发送词头）；揭晓后可展开每个选项的全部释义并跳转完整词条；内置错题本（含掌握进度）与错题专练、成绩历史及近 90 天趋势，以及纯浏览器内完成的 JSON 备份导出与覆盖导入（不含未完成测验）。服务端不存储作答、正确率、错题本或历史，测验请求不计入公开统计。 |
-| **Stats（统计）** | `/?view=stats&range=30d` 或 `/stats` | 12 个时间窗口的请求趋势、24 小时活跃热力图、格式/端点构成、热门词/筛选榜单与多维词库语料图谱（支持点击联动跳转 `Explore`）。 |
-| **Docs（文档）** | `/?view=docs` | 内置 10 个业务端点的参数说明、`cURL` / `Fetch` / `Python` 示例、限流说明与 RFC 9457 错误码速查。 |
+| **Explore（探索）** | `/explore` 或 `/word/<headword>` | 按 CEFR `A1`–`C2`、词性、标签与音标偏好随机抽样（含后台预取与回退历史），支持 `≥ 3` 个 ASCII 字母（`≤ 64` 码点）实时联想与回车精确查词；独立单词页由服务端注入标题、描述、canonical、JSON-LD 与降级正文（旧 `?view=explore&word=` 链接自动改写）。 |
+| **Quiz（测验）** | `/quiz` 及 `?tab=start\|wrongbook\|history` | 支持难度（混合 / `A1`–`C2`）、考试词表（全部 / 中考 / 高考 / 四级 / 六级 / 考研 / IELTS / TOEFL / GRE）、题型（英→中 / 中→英 / 听音选义 / 混合；听音选义为主动开启且不混入「混合」，依赖浏览器语音合成并提供「显示单词」回退）、`10`/`20`/`30` 题配置及默认开启的本地「跳过已掌握错词」（仅在浏览器过滤，绝不向服务端发送词头）；揭晓后可展开每个选项的全部释义并跳转完整词条；内置错题本（含掌握进度）与错题专练、成绩历史及近 90 天趋势，以及纯浏览器内完成的 JSON 备份导出与覆盖导入（不含未完成测验）。服务端不存储作答、正确率、错题本或历史，测验请求不计入公开统计。 |
+| **Stats（统计）** | `/stats` 及 `?range=30d` | 12 个时间窗口的请求趋势、24 小时活跃热力图、格式/端点构成、热门词/筛选榜单与多维词库语料图谱（支持点击联动跳转 `Explore`）。 |
+| **Docs（文档）** | `/docs` | 内置 10 个业务端点的参数说明、`cURL` / `Fetch` / `Python` / `Go` 示例、限流说明与 RFC 9457 错误码速查。 |
 
 快捷键：`/` 聚焦查词输入框，`←` / `→` 在 `Explore` 切换上/下一词，`Esc` 关闭往期弹层、搜索下拉框与统计浮层。
 
@@ -228,8 +232,10 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 | `stats.flush_interval` / `refresh_interval` | `5m` / `10m` | 脏数据刷盘周期（`>= 30s`）与 `/api/v1/stats` 视图及刊期摘要后台刷新周期（`>= 1m`）。 |
 | `stats.retention_days` / `hourly_retention_hours` | `400` / `168` | 天桶保留天数（`366–3660`）与小时桶保留小时数（`144–744`）。 |
 | `security.cors_allow_origin` | `"*"` | `Access-Control-Allow-Origin` 响应头；修改时须同步调整 `deployments/nginx/nginx.conf` `@rate_limited` 中的同名头。 |
-| `security.trusted_proxy_cidrs` | `[]` | 可信反代 CIDR（禁止 `/0`、主机位非零或 IPv4-mapped IPv6）；仅直连对端命中时才采信 `X-Forwarded-For` 与合法单值 `X-Request-ID`。 |
+| `security.trusted_proxy_cidrs` | `[]`（样例 `["127.0.0.1/32"]`） | 可信反代 CIDR（禁止 `/0`、主机位非零或 IPv4-mapped IPv6）；仅直连对端命中时才采信 `X-Forwarded-For` 与合法单值 `X-Request-ID`。接入前置本机 Nginx 时建议填 `["127.0.0.1/32"]`。 |
 | `security.rate_limit.*` | `enabled: false`（`25` rps / 突发 `50`） | 应用层令牌桶（IPv4 按地址，IPv6 按 `/64`；最多 8192 个桶，活动桶不驱逐；默认交由前置 Nginx 限流）；启用时要求 `requests_per_second > 0` 且 `burst >= 1`。 |
+| `seo.base_url` | `""` | 站点公开访问根地址（如 `"https://ode.example.com"`，不得含路径、查询串或片段）；用于单词页绝对 `canonical`、`og:url`、`/robots.txt` 与 `/sitemap.xml`（留空时站点地图返回 `404`）。 |
+| `seo.shell_url` | `"http://127.0.0.1:10620/index.html"` | 前置网关 HTML 外壳地址，供 `/word/{word}` 注入单词元信息与降级正文（缓存 30 秒，失败回退旧缓存）；留空则关闭服务端注入。 |
 
 ### `etl.yaml` 关键配置项
 
@@ -292,6 +298,7 @@ open-daily-english/
 ├── api/openapi.yaml               # OpenAPI 3.1.0 接口契约（网关同步发布于 /openapi.yaml）
 ├── docs/
 │   ├── api.md                     # 完整 HTTP API 参考手册
+│   ├── cdn.md                     # Cloudflare / EdgeOne CDN 接入、缓存规则与清缓存指南
 │   └── etl.md                     # Go ETL 行为、Schema、解析归一化与原子发布参考
 ├── build/
 │   ├── build.sh                   # Go 二进制、Web 产物、发行归档包与多架构镜像统一构建脚本
@@ -317,7 +324,7 @@ open-daily-english/
 │   │   ├── pipeline/              # 模式编排、bootstrap、管线指纹与跳过判定
 │   │   └── testdata/              # 合成上游夹具与回归测试黄金快照说明
 │   ├── formatter/                 # 8 种输出格式渲染器、Accept 协商与 RFC 9457 错误编码
-│   ├── handler/                   # HTTP 路由、强 ETag、限流、JSON 访问日志与 Prometheus 指标
+│   ├── handler/                   # HTTP 路由、ETag、单词页/站点地图、限流、JSON 访问日志与 Prometheus 指标
 │   ├── lexicon/                   # 领域模型、词性位掩码、响应信封与字段投影
 │   ├── sampler/                   # 无锁内存词库快照与 HMAC-SHA256 / ChaCha8 确定性抽样器
 │   ├── store/                     # MySQL 连接池、REPEATABLE READ 语料读隔离、刊期落库与快照热重载
