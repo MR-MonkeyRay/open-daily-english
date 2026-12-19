@@ -116,7 +116,6 @@ const statusAnnouncement = ref<string>('');
 const retryBtnRef = ref<HTMLButtonElement | null>(null);
 const pageHeadingRef = injectPageHeadingRef();
 const retryFocus = usePendingFocusRestore();
-let retrySeq = 0;
 
 const noticeBannerText = computed<string>(() => {
   const fallbackFrom = props.today.dailyFallbackFrom.value;
@@ -150,19 +149,20 @@ function announceReturnIfPending(): void {
 async function onRetry(event: MouseEvent): Promise<void> {
   const trigger =
     event.currentTarget instanceof HTMLElement ? event.currentTarget : retryBtnRef.value;
-  retryFocus.arm(trigger);
-  const seq = ++retrySeq;
-  await props.today.retryDailyEdition();
-  await nextTick();
-  if (seq !== retrySeq || !retryFocus.isArmed()) {
-    return;
-  }
-  if (props.today.dailyErrorText.value) {
-    retryFocus.restore(retryBtnRef.value);
-  } else if (props.today.dailyEdition.value) {
-    retryFocus.restore(pageHeadingRef?.value);
-  } else {
-    retryFocus.cancel();
+  const pending = retryFocus.begin(trigger);
+  try {
+    await props.today.retryDailyEdition();
+    await nextTick();
+    if (!pending.isActive()) {
+      return;
+    }
+    if (props.today.dailyErrorText.value) {
+      pending.restore(retryBtnRef.value);
+    } else if (props.today.dailyEdition.value) {
+      pending.restore(pageHeadingRef?.value);
+    }
+  } finally {
+    pending.cancel();
   }
 }
 

@@ -316,7 +316,7 @@
       <div class="spread-primary">
         <!-- Mode B: True Two-Sided 3D Physical Flashcard Deck -->
         <template v-if="exploreMode === 'flashcard' && explore.displayedRandomWord.value">
-          <div ref="flashcardDeckRef" class="flashcard-deck-wrap">
+          <div class="flashcard-deck-wrap">
             <span class="flashcard-stack-back layer-2" aria-hidden="true" />
             <span class="flashcard-stack-back layer-1" aria-hidden="true" />
             <Transition :name="explore.randomTransitionName.value" mode="out-in">
@@ -485,6 +485,7 @@
             <p class="empty-state-text">{{ t('explore.emptyFilter') }}</p>
             <button
               v-if="explore.activeFilterCount.value > 0"
+              ref="emptyResetBtnRef"
               type="button"
               class="btn btn-primary"
               @click="onResetAllFilters('empty', $event)"
@@ -593,6 +594,7 @@ import {
   guardBusyKeydown,
   injectPageHeadingRef,
   usePendingFocusRestore,
+  type PendingFocusToken,
 } from '../composables/focus_restore';
 import {useI18n} from '../composables/i18n';
 import {pulseVerbIcon, syncGliderTrack} from '../composables/motion';
@@ -654,10 +656,10 @@ const activeFiltersBarRef = ref<HTMLElement | null>(null);
 const prevDeckBtnRef = ref<HTMLButtonElement | null>(null);
 const nextDeckBtnRef = ref<HTMLButtonElement | null>(null);
 const wordsRetryBtnRef = ref<HTMLButtonElement | null>(null);
+const emptyResetBtnRef = ref<HTMLButtonElement | null>(null);
 const refreshQuoteBtnRef = ref<HTMLButtonElement | null>(null);
 const quoteRetryBtnRef = ref<HTMLButtonElement | null>(null);
 const resetFilterBtnRef = ref<HTMLButtonElement | null>(null);
-const flashcardDeckRef = ref<HTMLElement | null>(null);
 const flashcardFrontRef = ref<HTMLElement | null>(null);
 const flashcardBackRef = ref<HTMLElement | null>(null);
 const flashcardFrontFlipBtnRef = ref<HTMLButtonElement | null>(null);
@@ -665,9 +667,9 @@ const flashcardBackFlipBtnRef = ref<HTMLButtonElement | null>(null);
 const pageHeadingRef = injectPageHeadingRef();
 const flashcardFocus = usePendingFocusRestore();
 const quoteFocus = usePendingFocusRestore();
-let quoteRequestSeq = 0;
+let pendingQuoteMount: PendingFocusToken | null = null;
 const wordsRetryFocus = usePendingFocusRestore();
-let wordsRetrySeq = 0;
+let pendingWordsRetryMount: PendingFocusToken | null = null;
 const clearLookupFocus = usePendingFocusRestore();
 
 function isFocusInsideFlashcard(): boolean {
@@ -812,47 +814,66 @@ async function runQuoteAction(trigger: HTMLButtonElement | null): Promise<void> 
     return;
   }
   const prevQuoteEn = props.explore.randomQuote.value?.en ?? null;
-  quoteFocus.arm(trigger);
-  const seq = ++quoteRequestSeq;
-  pulseVerbIcon(trigger, 'spin-cw');
-  await props.explore.loadRandomQuote();
-  await nextTick();
-  if (seq !== quoteRequestSeq || !quoteFocus.isArmed()) {
-    return;
-  }
-  const nextQuoteEn = props.explore.randomQuote.value?.en ?? null;
-  // If the keyed card did not change (failed quote retry, or identical/kept quote),
-  // the same button stayed mounted and kept focus throughout loading — simply disarm.
-  if (nextQuoteEn === prevQuoteEn) {
-    quoteFocus.cancel();
-    return;
-  }
-  // Key changed: restore now if the replacement button already mounted; if quote-fade
-  // out-in is still leaving the old card, the refreshQuoteBtnRef watcher restores on mount.
-  if (refreshQuoteBtnRef.value && refreshQuoteBtnRef.value !== trigger) {
-    quoteFocus.restore(refreshQuoteBtnRef.value);
+  pendingQuoteMount = null;
+  const pending = quoteFocus.begin(trigger);
+  let handedOffToWatcher = false;
+  try {
+    pulseVerbIcon(trigger, 'spin-cw');
+    await props.explore.loadRandomQuote();
+    await nextTick();
+    if (!pending.isActive() || props.explore.isLoadingQuote.value) {
+      return;
+    }
+    const nextQuoteEn = props.explore.randomQuote.value?.en ?? null;
+    // If the keyed card did not change (failed quote retry, or identical/kept quote),
+    // the same button stayed mounted and kept focus throughout loading — simply disarm.
+    if (nextQuoteEn === prevQuoteEn) {
+      return;
+    }
+    // Key changed: restore now if the replacement button already mounted; if quote-fade
+    // out-in is still leaving the old card, the refreshQuoteBtnRef watcher restores on mount.
+    if (refreshQuoteBtnRef.value && refreshQuoteBtnRef.value !== trigger) {
+      pending.restore(refreshQuoteBtnRef.value);
+    } else if (!refreshQuoteBtnRef.value && nextQuoteEn !== null) {
+      pendingQuoteMount = pending;
+      handedOffToWatcher = true;
+    }
+  } finally {
+    if (!handedOffToWatcher) {
+      pending.cancel();
+    }
   }
 }
 
 async function onRetryWords(event: MouseEvent): Promise<void> {
   const trigger =
     event.currentTarget instanceof HTMLElement ? event.currentTarget : wordsRetryBtnRef.value;
-  wordsRetryFocus.arm(trigger);
-  const seq = ++wordsRetrySeq;
-  await props.explore.applyRandomFilters();
-  await nextTick();
-  if (seq !== wordsRetrySeq || !wordsRetryFocus.isArmed() || props.explore.prefetch.isLoading.value) {
-    return;
-  }
-  if (props.explore.prefetch.errorMessage.value) {
-    // Restore immediately if the error card already mounted; if the card-fade out-in
-    // transition is still leaving the skeleton, the wordsRetryBtnRef watcher handles mount.
-    if (wordsRetryBtnRef.value && wordsRetryBtnRef.value !== trigger) {
-      wordsRetryFocus.restore(wordsRetryBtnRef.value);
+  pendingWordsRetryMount = null;
+  const pending = wordsRetryFocus.begin(trigger);
+  let handedOffToWatcher = false;
+  try {
+    await props.explore.applyRandomFilters();
+    await nextTick();
+    if (!pending.isActive() || props.explore.prefetch.isLoading.value) {
+      return;
     }
-    return;
+    if (props.explore.prefetch.errorMessage.value) {
+      // Restore immediately if the error card already mounted; if the card-fade out-in
+      // transition is still leaving the skeleton, the wordsRetryBtnRef watcher handles mount.
+      if (wordsRetryBtnRef.value && wordsRetryBtnRef.value !== trigger) {
+        pending.restore(wordsRetryBtnRef.value);
+      } else if (!wordsRetryBtnRef.value) {
+        pendingWordsRetryMount = pending;
+        handedOffToWatcher = true;
+      }
+      return;
+    }
+    pending.restore(pageHeadingRef?.value ?? lookupModeBtnRef.value);
+  } finally {
+    if (!handedOffToWatcher) {
+      pending.cancel();
+    }
   }
-  wordsRetryFocus.restore(pageHeadingRef?.value ?? lookupModeBtnRef.value);
 }
 
 function onRefreshQuote(): void {
@@ -1127,13 +1148,14 @@ watch(
       cancelSpeech();
     }
     if (exploreMode.value === 'flashcard') {
-      if (isFocusInsideFlashcard()) {
-        flashcardFocus.arm(flashcardDeckRef.value);
-      } else {
-        const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-        if (activeEl && activeEl !== document.body) {
-          flashcardFocus.cancel();
-        }
+      const activeEl =
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      if (activeEl && isFocusInsideFlashcard()) {
+        flashcardFocus.arm(activeEl);
+      } else if (activeEl && activeEl !== document.body) {
+        flashcardFocus.cancel();
       }
     } else {
       flashcardFocus.cancel();
@@ -1143,40 +1165,95 @@ watch(
 );
 
 watch(
-  flashcardFrontFlipBtnRef,
-  (el) => {
-    if (!el || !flashcardFocus.isArmed() || exploreMode.value !== 'flashcard') {
+  [
+    flashcardFrontFlipBtnRef,
+    wordsRetryBtnRef,
+    emptyResetBtnRef,
+    () => props.explore.displayedRandomWord.value,
+    () => props.explore.prefetch.isLoading.value,
+    () => props.explore.isLookingUp.value,
+    () => props.explore.prefetch.errorMessage.value,
+    () => props.explore.prefetch.isEmpty.value,
+  ],
+  () => {
+    if (!flashcardFocus.isArmed()) {
       return;
     }
-    // Move focus once the new keyed card mounts (including after an out-in transition).
-    flashcardFocus.restore(el);
+    if (exploreMode.value !== 'flashcard') {
+      flashcardFocus.cancel();
+      return;
+    }
+    if (props.explore.prefetch.isLoading.value || props.explore.isLookingUp.value) {
+      return;
+    }
+    if (props.explore.displayedRandomWord.value) {
+      if (flashcardFrontFlipBtnRef.value) {
+        // Move focus once the new keyed card mounts (including after an out-in transition).
+        flashcardFocus.restore(flashcardFrontFlipBtnRef.value);
+      }
+      return;
+    }
+    if (props.explore.prefetch.errorMessage.value) {
+      if (wordsRetryBtnRef.value) {
+        flashcardFocus.restore(wordsRetryBtnRef.value);
+      }
+      return;
+    }
+    if (props.explore.prefetch.isEmpty.value) {
+      if (props.explore.activeFilterCount.value > 0) {
+        if (emptyResetBtnRef.value) {
+          flashcardFocus.restore(emptyResetBtnRef.value);
+        }
+        return;
+      }
+      flashcardFocus.restore(
+        pageHeadingRef?.value ?? cefrAllBtnRef.value ?? flashModeBtnRef.value,
+      );
+      return;
+    }
+    flashcardFocus.restore(pageHeadingRef?.value ?? cefrAllBtnRef.value ?? flashModeBtnRef.value);
   },
   {flush: 'post'},
 );
 
 watch(
-  wordsRetryBtnRef,
-  (el) => {
-    if (
-      !el ||
-      !wordsRetryFocus.isArmed() ||
-      props.explore.prefetch.isLoading.value ||
-      !props.explore.prefetch.errorMessage.value
-    ) {
+  [
+    wordsRetryBtnRef,
+    () => props.explore.prefetch.isLoading.value,
+    () => props.explore.prefetch.errorMessage.value,
+  ],
+  ([el, loading, errorMsg]) => {
+    if (!pendingWordsRetryMount) {
       return;
     }
-    wordsRetryFocus.restore(el);
+    if (loading || !errorMsg) {
+      pendingWordsRetryMount.cancel();
+      pendingWordsRetryMount = null;
+      return;
+    }
+    if (el) {
+      pendingWordsRetryMount.restore(el);
+      pendingWordsRetryMount = null;
+    }
   },
   {flush: 'post'},
 );
 
 watch(
-  refreshQuoteBtnRef,
-  (el) => {
-    if (!el || !quoteFocus.isArmed() || props.explore.isLoadingQuote.value) {
+  [refreshQuoteBtnRef, () => props.explore.isLoadingQuote.value],
+  ([el, loading]) => {
+    if (!pendingQuoteMount) {
       return;
     }
-    quoteFocus.restore(el);
+    if (loading) {
+      pendingQuoteMount.cancel();
+      pendingQuoteMount = null;
+      return;
+    }
+    if (el) {
+      pendingQuoteMount.restore(el);
+      pendingQuoteMount = null;
+    }
   },
   {flush: 'post'},
 );
@@ -1198,9 +1275,12 @@ watch(
   },
 );
 
-watch(exploreMode, () => {
+watch(exploreMode, (mode) => {
   if (isSpeakingWord.value) {
     cancelSpeech();
+  }
+  if (mode !== 'flashcard') {
+    flashcardFocus.cancel();
   }
 });
 

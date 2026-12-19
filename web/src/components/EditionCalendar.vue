@@ -436,7 +436,6 @@ const inlineRetryBtnRef = ref<HTMLButtonElement | null>(null);
 const stateRetryBtnRef = ref<HTMLButtonElement | null>(null);
 const wordListLayerRef = ref<HTMLElement | null>(null);
 const retryFocus = usePendingFocusRestore();
-let retrySeq = 0;
 
 const viewMode = ref<'grid' | 'list'>('grid');
 const previewDate = ref<string>('');
@@ -967,19 +966,20 @@ async function retry(event?: MouseEvent): Promise<void> {
     event?.currentTarget instanceof HTMLElement
       ? event.currentTarget
       : (inlineRetryBtnRef.value ?? stateRetryBtnRef.value);
-  retryFocus.arm(trigger);
-  const seq = ++retrySeq;
-  await loadMonth(lastRequest.month, lastRequest.revalidate);
-  await nextTick();
-  if (seq !== retrySeq || !retryFocus.isArmed() || isLoading.value) {
-    return;
-  }
-  if (errorText.value) {
-    retryFocus.restore(inlineRetryBtnRef.value ?? stateRetryBtnRef.value);
-  } else if (monthData.value) {
-    retryFocus.restore(headingRef.value);
-  } else {
-    retryFocus.cancel();
+  const pending = retryFocus.begin(trigger);
+  try {
+    await loadMonth(lastRequest.month, lastRequest.revalidate);
+    await nextTick();
+    if (!pending.isActive() || isLoading.value) {
+      return;
+    }
+    if (errorText.value) {
+      pending.restore(inlineRetryBtnRef.value ?? stateRetryBtnRef.value);
+    } else if (monthData.value) {
+      pending.restore(headingRef.value);
+    }
+  } finally {
+    pending.cancel();
   }
 }
 

@@ -738,4 +738,99 @@ describe('EditionCalendar.vue', () => {
       wrapper.unmount();
     }
   });
+
+  it('disarms retryFocus when a newer month load supersedes an in-flight Retry', async () => {
+    const makeErrResp = (detail: string, status = 500) =>
+      new Response(JSON.stringify({detail}), {
+        status,
+        headers: {'Content-Type': 'application/json'},
+      });
+    let octCalls = 0;
+    let resolveOctRetry: ((resp: Response) => void) | null = null;
+    let resolveSep: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('month=2026-09')) {
+          return new Promise<Response>((resolve) => {
+            resolveSep = resolve;
+          });
+        }
+        if (url.includes('month=2026-10')) {
+          octCalls += 1;
+          if (octCalls === 1) {
+            return Promise.resolve(makeErrResp('oct failed'));
+          }
+          return new Promise<Response>((resolve) => {
+            resolveOctRetry = resolve;
+          });
+        }
+        if (url.startsWith('/api/v1/daily/calendar')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                data: {
+                  ...MONTHS['2026-11']!,
+                  first_date: '2026-08-01',
+                },
+                meta: {server_date: '2026-11-29'},
+              }),
+              {status: 200, headers: {'content-type': 'application/json'}},
+            ),
+          );
+        }
+        return Promise.resolve(makeErrResp('not found', 404));
+      }),
+    );
+
+    const addSpy = vi.spyOn(document, 'addEventListener');
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+    const wrapper = mount(EditionCalendar, {
+      attachTo: document.body,
+      props: {serverDate: '2026-11-29', selectedDate: '2026-11-29', closable: true},
+    });
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // Switch to 2026-10 (fails -> shows inline Retry alert while 2026-11 stays visible).
+      await wrapper.get('.cal-nav-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      addSpy.mockClear();
+      removeSpy.mockClear();
+
+      // 1. Focus inline Retry and click -> arms retryFocus (attaches capture focusin listener).
+      const inlineRetry = wrapper.get<HTMLButtonElement>('.cal-inline-alert .alert-retry');
+      inlineRetry.element.focus();
+      await inlineRetry.trigger('click');
+      await nextTick();
+      const addedFocusin = addSpy.mock.calls.filter(([type]) => type === 'focusin').length;
+      expect(addedFocusin).toBe(1);
+
+      // 2. While 2026-10 retry is in flight, switch to 2026-09 without moving focus (focus fell to body).
+      await wrapper.get('.cal-nav-btn').trigger('click');
+      resolveOctRetry!(makeErrResp('aborted'));
+      resolveOctRetry = null;
+      await flushPromises();
+      await nextTick();
+
+      // The superseded retry must have disarmed retryFocus and detached its focusin listener.
+      const removedFocusin = removeSpy.mock.calls.filter(([type]) => type === 'focusin').length;
+      expect(removedFocusin).toBe(addedFocusin);
+
+      resolveSep!(calendarResponse('2026-09'));
+      resolveSep = null;
+      await flushPromises();
+      await nextTick();
+      // The newer month load must NOT hijack focus onto the dialog heading.
+      expect(document.activeElement).not.toBe(wrapper.get('#edition-calendar-heading').element);
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+      wrapper.unmount();
+    }
+  });
 });
