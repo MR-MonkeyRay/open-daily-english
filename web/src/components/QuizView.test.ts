@@ -1477,7 +1477,7 @@ describe('QuizView.vue', () => {
       const storage = createQuizStorage({storage: backend});
       const q1 = makeLongLabelQuestion();
       let resolvePage!: (res: Awaited<ReturnType<FetchQuizPageFn>>) => void;
-      const fetchPage: FetchQuizPageFn = vi.fn(
+      const fetchPage = vi.fn<FetchQuizPageFn>(
         () =>
           new Promise((resolve) => {
             resolvePage = resolve;
@@ -1507,11 +1507,12 @@ describe('QuizView.vue', () => {
         await nextTick();
 
         resolvePage({
-          ...makeRandomFixtureOk(),
+          kind: 'ok',
           data: {
             questions: [q1],
             page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
           },
+          meta: makeMeta({count: 1}),
         });
         await flushPromises();
         await nextTick();
@@ -2558,13 +2559,13 @@ describe('QuizView.vue', () => {
       q2.prompt.word = 'secondword';
       let reviewCall = 0;
       let resolveBatch2: ((res: Awaited<ReturnType<FetchQuizReviewFn>>) => void) | null = null;
-      const fetchReview: FetchQuizReviewFn = vi.fn((words) => {
+      const fetchReview = vi.fn<FetchQuizReviewFn>((words) => {
         reviewCall += 1;
         if (reviewCall === 1) {
           return Promise.resolve({
             kind: 'ok' as const,
             data: {questions: [baseQ], unavailable: []},
-            meta: makeRandomFixtureOk().meta,
+            meta: makeMeta({count: 1}),
           });
         }
         return new Promise((resolve) => {
@@ -2609,7 +2610,7 @@ describe('QuizView.vue', () => {
         resolveBatch2!({
           kind: 'ok',
           data: {questions: [q2], unavailable: []},
-          meta: makeRandomFixtureOk().meta,
+          meta: makeMeta({count: 1}),
         });
         resolveBatch2 = null;
         await flushPromises();
