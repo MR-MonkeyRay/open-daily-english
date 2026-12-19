@@ -1046,4 +1046,89 @@ describe('StatsView.vue', () => {
       emptyWrapper.unmount();
     }
   });
+
+  it('restores focus on initial and inline range-switch Retry (fail again, success, and moved focus)', async () => {
+    clearStatsCache();
+    let initialCall = 0;
+    let range30Call = 0;
+    let resolveRange30: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('range=30d')) {
+          range30Call += 1;
+          if (range30Call === 1) {
+            return Promise.resolve(jsonResp({detail: 'range 30d failed'}, 500));
+          }
+          return new Promise<Response>((resolve) => {
+            resolveRange30 = resolve;
+          });
+        }
+        initialCall += 1;
+        if (initialCall <= 2) {
+          return Promise.resolve(jsonResp({detail: 'stats down'}, 500));
+        }
+        return Promise.resolve(jsonResp(makeStatsEnvelope()));
+      }),
+    );
+
+    const wrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // 1. Initial load Retry fails again -> focus lands on the new Retry button.
+      const initRetry1 = wrapper.get<HTMLButtonElement>('.empty-state-card button');
+      initRetry1.element.focus();
+      await initRetry1.trigger('click');
+      await flushPromises();
+      await nextTick();
+      const initRetry2 = wrapper.get<HTMLButtonElement>('.empty-state-card button');
+      expect(document.activeElement).toBe(initRetry2.element);
+
+      // 2. Initial load Retry succeeds -> focus moves to the Stats page heading.
+      await initRetry2.trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).toBe(wrapper.get('.stats-page-title').element);
+
+      // 3. Inline range-switch Retry fails again -> focus lands on inline Retry button.
+      await wrapper.get('.stats-range-pill[data-range="30d"]').trigger('click');
+      await flushPromises();
+      await nextTick();
+      const inlineRetry1 = wrapper.get<HTMLButtonElement>('.alert-banner .alert-retry');
+      inlineRetry1.element.focus();
+      await inlineRetry1.trigger('click');
+      resolveRange30!(jsonResp({detail: 'still failing'}, 500));
+      resolveRange30 = null;
+      await flushPromises();
+      await nextTick();
+      const inlineRetry2 = wrapper.get<HTMLButtonElement>('.alert-banner .alert-retry');
+      expect(document.activeElement).toBe(inlineRetry2.element);
+
+      // 4. Moving focus away while inline Retry is in flight keeps focus where the reader moved it.
+      await inlineRetry2.trigger('click');
+      const pill7d = wrapper.get<HTMLButtonElement>('.stats-range-pill[data-range="7d"]').element;
+      pill7d.focus();
+      resolveRange30!(jsonResp({detail: 'still failing 3'}, 500));
+      resolveRange30 = null;
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).toBe(pill7d);
+
+      // 5. Inline Retry succeeds -> focus moves to the Stats heading (not body).
+      const inlineRetry3 = wrapper.get<HTMLButtonElement>('.alert-banner .alert-retry');
+      inlineRetry3.element.focus();
+      await inlineRetry3.trigger('click');
+      resolveRange30!(jsonResp(makeStatsEnvelope({range: '30d'})));
+      resolveRange30 = null;
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.find('.alert-banner').exists()).toBe(false);
+      expect(document.activeElement).toBe(wrapper.get('.stats-page-title').element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

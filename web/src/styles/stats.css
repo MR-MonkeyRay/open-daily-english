@@ -116,6 +116,16 @@ html[data-theme='dark'] {
   margin: 0;
 }
 
+.stats-page-title:focus {
+  outline: none;
+}
+
+.stats-page-title:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 4px;
+}
+
 .stats-freshness {
   align-items: center;
   color: var(--ink-secondary);

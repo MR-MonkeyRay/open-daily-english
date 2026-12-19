@@ -98,7 +98,7 @@ export interface TodayEditionController {
     activateToday: (skipTodayEdition: boolean) => void,
   ) => void;
   goToToday: (options?: {historyMode?: 'push' | 'none'}) => void;
-  retryDailyEdition: () => void;
+  retryDailyEdition: () => Promise<void>;
   stepEditionDate: (delta: number, onValidStep?: () => void) => void;
   startClock: () => void;
 }
@@ -522,8 +522,8 @@ export function useTodayEdition(
     void loadDailyEdition('');
   }
 
-  function retryDailyEdition(): void {
-    void loadDailyEdition(lastDailyRequest.dateParam, lastDailyRequest.options);
+  function retryDailyEdition(): Promise<void> {
+    return loadDailyEdition(lastDailyRequest.dateParam, lastDailyRequest.options);
   }
 
   function stepEditionDate(delta: number, onValidStep?: () => void): void {

@@ -4394,5 +4394,97 @@ describe('App.vue integration', () => {
 
       wrapper.unmount();
     });
+
+    it('restores focus on Today Retry (fail again, success to page heading, and respects opening calendar)', async () => {
+      let dailyCall = 0;
+      let resolveDaily: ((resp: Response) => void) | null = null;
+      overrideFetch((url) => {
+        if (url === '/api/v1/daily') {
+          dailyCall += 1;
+          if (dailyCall === 1) {
+            return Promise.resolve(jsonResponse({detail: 'boom'}, 500));
+          }
+          return new Promise<Response>((resolve) => {
+            resolveDaily = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await settle();
+
+        // 1. Retry fails again -> focus lands on the new Retry button.
+        const retry1 = wrapper.get<HTMLButtonElement>('.alert-retry');
+        retry1.element.focus();
+        await retry1.trigger('click');
+        resolveDaily!(jsonResponse({detail: 'boom again'}, 500));
+        resolveDaily = null;
+        await settle();
+        const retry2 = wrapper.get<HTMLButtonElement>('.alert-retry');
+        expect(document.activeElement).toBe(retry2.element);
+
+        // 2. Opening calendar while Retry is in flight keeps focus inside the calendar.
+        await retry2.trigger('click');
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', cancelable: true}));
+        await settle();
+        expect(document.activeElement?.id).toBe('edition-calendar-heading');
+        resolveDaily!(jsonResponse({detail: 'boom 3'}, 500));
+        resolveDaily = null;
+        await settle();
+        expect(document.activeElement?.id).toBe('edition-calendar-heading');
+
+        // Close calendar, then retry and succeed -> focus moves to main h1.
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
+        await settle();
+        const retry3 = wrapper.get<HTMLButtonElement>('.alert-retry');
+        retry3.element.focus();
+        await retry3.trigger('click');
+        resolveDaily!(jsonResponse(MOCK_DAILY));
+        resolveDaily = null;
+        await settle();
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+        expect(document.activeElement).toBe(wrapper.find('main h1').element);
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('restores focus on AsyncViewError Retry when a lazy tab fails again and when it recovers', async () => {
+      const originalLoadDocs = asyncViewRuntime.loadDocsView;
+      let docsAttempt = 0;
+      const loadSpy = vi.spyOn(asyncViewRuntime, 'loadDocsView').mockImplementation(async () => {
+        docsAttempt += 1;
+        if (docsAttempt <= 2) {
+          throw new Error('chunk failed');
+        }
+        return originalLoadDocs();
+      });
+
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await settle();
+        await switchView(wrapper, '文档');
+        await settle();
+
+        // 1. Retry fails again -> focus moves to the new AsyncViewError Retry button.
+        const retry1 = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-primary');
+        retry1.element.focus();
+        await retry1.trigger('click');
+        await settle();
+        const retry2 = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-primary');
+        expect(document.activeElement).toBe(retry2.element);
+
+        // 2. Retry succeeds -> focus moves to main h1.
+        await retry2.trigger('click');
+        await settle();
+        expect(wrapper.find('.async-view-error').exists()).toBe(false);
+        expect(document.activeElement).toBe(wrapper.find('main h1').element);
+      } finally {
+        wrapper.unmount();
+        loadSpy.mockRestore();
+      }
+    });
   });
 });

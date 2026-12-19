@@ -5,8 +5,9 @@
 
 import {flushPromises, mount, type VueWrapper} from '@vue/test-utils';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {effectScope, nextTick, type EffectScope} from 'vue';
+import {effectScope, nextTick, ref, type EffectScope} from 'vue';
 import {useExploreDeck} from '../composables/explore_deck';
+import {PAGE_HEADING_REF_KEY} from '../composables/focus_restore';
 import {initLocalePreference, LOCALE_STORAGE_KEY} from '../composables/i18n';
 import {QUIZ_STORAGE_KEYS} from '../composables/quiz_storage';
 import type {LexicalWord} from '../types';
@@ -747,6 +748,83 @@ describe('ExploreView.vue flashcards', () => {
     } finally {
       wrapper.unmount();
       scope.stop();
+    }
+  });
+
+  it('restores focus to Retry on repeated random-word failure, to page heading on recovery, and leaves moved focus alone', async () => {
+    let wordsCall = 0;
+    let resolveWords: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith('/api/v1/words/random')) {
+          wordsCall += 1;
+          if (wordsCall === 1) {
+            return Promise.resolve(jsonResponse({detail: 'boom'}, 500));
+          }
+          return new Promise<Response>((resolve) => {
+            resolveWords = resolve;
+          });
+        }
+        if (url.startsWith('/api/v1/quotes/random')) {
+          return Promise.resolve(jsonResponse({data: []}));
+        }
+        return Promise.resolve(jsonResponse({detail: 'not found'}, 404));
+      }),
+    );
+
+    const heading = document.createElement('h1');
+    heading.tabIndex = -1;
+    document.body.append(heading);
+
+    const scope: EffectScope = effectScope();
+    const explore = scope.run(() => useExploreDeck())!;
+    explore.ensureLoaded();
+    const wrapper = mount(ExploreView, {
+      props: {explore, availableTags: [], datasetVersion: 20},
+      global: {provide: {[PAGE_HEADING_REF_KEY as symbol]: ref<HTMLElement | null>(heading)}},
+      attachTo: document.body,
+    });
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // 1. Retry fails again -> focus lands on the new Retry button.
+      const retry1 = wrapper.find('.empty-state-card button');
+      (retry1.element as HTMLButtonElement).focus();
+      await retry1.trigger('click');
+      resolveWords!(jsonResponse({detail: 'boom again'}, 500));
+      resolveWords = null;
+      await flushPromises();
+      await nextTick();
+      const retry2 = wrapper.find('.empty-state-card button');
+      expect(document.activeElement).toBe(retry2.element);
+
+      // 2. User moves focus away while retrying -> focus is NOT stolen when it recovers.
+      await retry2.trigger('click');
+      const searchInput = wrapper.find('.search-input').element as HTMLInputElement;
+      searchInput.focus();
+      resolveWords!(jsonResponse({detail: 'boom 3'}, 500));
+      resolveWords = null;
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).toBe(searchInput);
+
+      // 3. Retry succeeds while focused -> focus moves to page heading (not body or a button).
+      const retry3 = wrapper.find('.empty-state-card button');
+      (retry3.element as HTMLButtonElement).focus();
+      await retry3.trigger('click');
+      resolveWords!(jsonResponse({data: FLASHCARD_WORDS, meta: {dataset_version: 20}}));
+      resolveWords = null;
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.find('.headword').text()).toBe('resilience');
+      expect(document.activeElement).toBe(heading);
+    } finally {
+      wrapper.unmount();
+      scope.stop();
+      heading.remove();
     }
   });
 });

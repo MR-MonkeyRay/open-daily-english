@@ -30,6 +30,16 @@
   margin: 0;
 }
 
+.quiz-page-title:focus {
+  outline: none;
+}
+
+.quiz-page-title:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 4px;
+}
+
 .quiz-subtabs {
   align-items: center;
   background: var(--bg-subtle);

@@ -2324,5 +2324,68 @@ describe('QuizView.vue', () => {
         engine.dispose();
       }
     });
+
+    it('restores focus on Quiz Retry (fail again, success to question prompt, and moved focus)', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      let calls = 0;
+      let resolveFetch: ((res: Awaited<ReturnType<FetchQuizPageFn>>) => void) | null = null;
+      const engine = createQuizSession({
+        storage,
+        fetchPage: vi.fn<FetchQuizPageFn>(() => {
+          calls += 1;
+          if (calls === 1) {
+            return Promise.resolve({kind: 'error', status: 500, message: rawMessage('boom')});
+          }
+          return new Promise((resolve) => {
+            resolveFetch = resolve;
+          });
+        }),
+      });
+      const wrapper = mount(QuizView, {
+        attachTo: document.body,
+        props: {tab: 'start', session: engine, storage},
+      });
+      try {
+        await engine.startRandomRound();
+        await nextTick();
+        expect(engine.phase.value).toBe('error');
+
+        // 1. Retry fails again -> focus lands on the new Retry button.
+        const retry1 = wrapper.get<HTMLButtonElement>('.quiz-retry-btn');
+        retry1.element.focus();
+        await retry1.trigger('click');
+        resolveFetch!({kind: 'error', status: 500, message: rawMessage('boom 2')});
+        resolveFetch = null;
+        await flushPromises();
+        await nextTick();
+        const retry2 = wrapper.get<HTMLButtonElement>('.quiz-retry-btn');
+        expect(document.activeElement).toBe(retry2.element);
+
+        // 2. Reader moves focus to a subtab while Retry loads -> focus stays on the subtab.
+        await retry2.trigger('click');
+        const wrongTab = wrapper.get<HTMLButtonElement>('.quiz-subtab[data-quiz-tab="wrongbook"]').element;
+        wrongTab.focus();
+        resolveFetch!({kind: 'error', status: 500, message: rawMessage('boom 3')});
+        resolveFetch = null;
+        await flushPromises();
+        await nextTick();
+        expect(document.activeElement).toBe(wrongTab);
+
+        // 3. Retry succeeds while focused -> focus moves to the question prompt heading (not an option button).
+        const retry3 = wrapper.get<HTMLButtonElement>('.quiz-retry-btn');
+        retry3.element.focus();
+        await retry3.trigger('click');
+        resolveFetch!(makeRandomFixtureOk());
+        resolveFetch = null;
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('answering');
+        expect(document.activeElement).toBe(wrapper.get('.quiz-prompt-focus').element);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
   });
 });

@@ -464,9 +464,11 @@
             </span>
             <p class="empty-state-text">{{ explore.prefetch.errorMessage.value }}</p>
             <button
+              ref="wordsRetryBtnRef"
               type="button"
               class="btn btn-primary"
-              @click="explore.applyRandomFilters"
+              @keydown="guardBusyKeydown($event)"
+              @click="onRetryWords($event)"
             >
               {{ t('today.retry') }}
             </button>
@@ -587,7 +589,11 @@
 import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
 import {examTagCodeSuffix, examTagLabel} from '../composables/exam_tags';
 import {CEFR_LEVELS, type ExploreDeckController, type FilterKey} from '../composables/explore_deck';
-import {guardBusyKeydown, usePendingFocusRestore} from '../composables/focus_restore';
+import {
+  guardBusyKeydown,
+  injectPageHeadingRef,
+  usePendingFocusRestore,
+} from '../composables/focus_restore';
 import {useI18n} from '../composables/i18n';
 import {pulseVerbIcon, syncGliderTrack} from '../composables/motion';
 import {useSpeech} from '../composables/speech';
@@ -647,6 +653,7 @@ const filterCefrRef = ref<HTMLSelectElement | null>(null);
 const activeFiltersBarRef = ref<HTMLElement | null>(null);
 const prevDeckBtnRef = ref<HTMLButtonElement | null>(null);
 const nextDeckBtnRef = ref<HTMLButtonElement | null>(null);
+const wordsRetryBtnRef = ref<HTMLButtonElement | null>(null);
 const refreshQuoteBtnRef = ref<HTMLButtonElement | null>(null);
 const quoteRetryBtnRef = ref<HTMLButtonElement | null>(null);
 const resetFilterBtnRef = ref<HTMLButtonElement | null>(null);
@@ -654,9 +661,12 @@ const flashcardFrontRef = ref<HTMLElement | null>(null);
 const flashcardBackRef = ref<HTMLElement | null>(null);
 const flashcardFrontFlipBtnRef = ref<HTMLButtonElement | null>(null);
 const flashcardBackFlipBtnRef = ref<HTMLButtonElement | null>(null);
+const pageHeadingRef = injectPageHeadingRef();
 let pendingFlashcardFocus = false;
 const quoteFocus = usePendingFocusRestore();
 let quoteRequestSeq = 0;
+const wordsRetryFocus = usePendingFocusRestore();
+let wordsRetrySeq = 0;
 
 function isFocusInsideFlashcard(): boolean {
   const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
@@ -820,6 +830,27 @@ async function runQuoteAction(trigger: HTMLButtonElement | null): Promise<void> 
   if (refreshQuoteBtnRef.value && refreshQuoteBtnRef.value !== trigger) {
     quoteFocus.restore(refreshQuoteBtnRef.value);
   }
+}
+
+async function onRetryWords(event: MouseEvent): Promise<void> {
+  const trigger =
+    event.currentTarget instanceof HTMLElement ? event.currentTarget : wordsRetryBtnRef.value;
+  wordsRetryFocus.arm(trigger);
+  const seq = ++wordsRetrySeq;
+  await props.explore.applyRandomFilters();
+  await nextTick();
+  if (seq !== wordsRetrySeq || !wordsRetryFocus.isArmed() || props.explore.prefetch.isLoading.value) {
+    return;
+  }
+  if (props.explore.prefetch.errorMessage.value) {
+    // Restore immediately if the error card already mounted; if the card-fade out-in
+    // transition is still leaving the skeleton, the wordsRetryBtnRef watcher handles mount.
+    if (wordsRetryBtnRef.value && wordsRetryBtnRef.value !== trigger) {
+      wordsRetryFocus.restore(wordsRetryBtnRef.value);
+    }
+    return;
+  }
+  wordsRetryFocus.restore(pageHeadingRef?.value ?? lookupModeBtnRef.value);
 }
 
 function onRefreshQuote(): void {
@@ -1109,6 +1140,22 @@ watch(
     if (!activeEl || activeEl === document.body || isFocusInsideFlashcard()) {
       el.focus({preventScroll: true});
     }
+  },
+  {flush: 'post'},
+);
+
+watch(
+  wordsRetryBtnRef,
+  (el) => {
+    if (
+      !el ||
+      !wordsRetryFocus.isArmed() ||
+      props.explore.prefetch.isLoading.value ||
+      !props.explore.prefetch.errorMessage.value
+    ) {
+      return;
+    }
+    wordsRetryFocus.restore(el);
   },
   {flush: 'post'},
 );

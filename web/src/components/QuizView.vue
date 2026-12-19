@@ -1,10 +1,10 @@
 <template>
-  <section class="quiz-stage" :aria-label="t('quiz.stageAria')">
+  <section ref="stageRef" class="quiz-stage" :aria-label="t('quiz.stageAria')">
     <header
       class="quiz-header"
       :class="{'is-in-round': props.tab === 'start' && (engine.phase.value === 'answering' || engine.phase.value === 'revealed')}"
     >
-      <h2 class="quiz-page-title">{{ t('quiz.title') }}</h2>
+      <h2 ref="quizTitleRef" class="quiz-page-title" tabindex="-1">{{ t('quiz.title') }}</h2>
       <div
         class="quiz-subtabs"
         role="group"
@@ -123,9 +123,11 @@
         <p class="empty-state-text">{{ sessionErrorText }}</p>
         <div class="quiz-error-actions">
           <button
+            ref="retryBtnRef"
             type="button"
             class="btn btn-primary quiz-retry-btn"
-            @click="onRetry"
+            @keydown="guardBusyKeydown($event)"
+            @click="onRetry($event)"
           >
             <AppIcon name="refresh" :size="14" />
             <span>{{ t('quiz.error.retryBtn') }}</span>
@@ -226,6 +228,11 @@ const expansionCacheByEngine = new WeakMap<QuizSessionController, ExpansionCache
 import '../styles/quiz.css';
 
 import {computed, nextTick, ref, shallowRef, toRaw, watch} from 'vue';
+import {
+  guardBusyKeydown,
+  injectPageHeadingRef,
+  usePendingFocusRestore,
+} from '../composables/focus_restore';
 import {formatInteger} from '../composables/format';
 import {useI18n, type MessageKey} from '../composables/i18n';
 import {
@@ -292,6 +299,32 @@ const storage = props.storage ?? useQuizStorage();
 const engine = props.session ?? useQuizSession();
 const speech = props.speech ?? useSpeech();
 const engineCacheKey = toRaw(engine);
+const stageRef = ref<HTMLElement | null>(null);
+const quizTitleRef = ref<HTMLElement | null>(null);
+const retryBtnRef = ref<HTMLButtonElement | null>(null);
+const pageHeadingRef = injectPageHeadingRef();
+const phaseFocus = usePendingFocusRestore();
+let phaseFocusSeq = 0;
+
+function restorePhaseFocus(): void {
+  if (!phaseFocus.isArmed()) {
+    return;
+  }
+  const phase = engine.phase.value;
+  if (phase === 'loading') {
+    return;
+  }
+  if (phase === 'error') {
+    phaseFocus.restore(retryBtnRef.value);
+    return;
+  }
+  if (phase === 'answering' || phase === 'revealed') {
+    const promptEl = stageRef.value?.querySelector<HTMLElement>('.quiz-prompt-focus');
+    phaseFocus.restore(promptEl ?? pageHeadingRef?.value ?? quizTitleRef.value);
+    return;
+  }
+  phaseFocus.restore(pageHeadingRef?.value ?? quizTitleRef.value);
+}
 
 const isSpeechUnavailable = computed<boolean>(
   () =>
@@ -740,8 +773,17 @@ function onNext(): void {
   void engine.next();
 }
 
-function onRetry(): void {
-  void engine.retry();
+async function onRetry(event?: MouseEvent): Promise<void> {
+  const trigger =
+    event?.currentTarget instanceof HTMLElement ? event.currentTarget : retryBtnRef.value;
+  phaseFocus.arm(trigger);
+  const seq = ++phaseFocusSeq;
+  await engine.retry();
+  await nextTick();
+  if (seq !== phaseFocusSeq) {
+    return;
+  }
+  restorePhaseFocus();
 }
 
 function onAbandon(): void {

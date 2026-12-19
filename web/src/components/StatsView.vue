@@ -13,7 +13,13 @@
         <AppIcon name="alert" :size="20" class="empty-state-icon" />
       </span>
       <p class="empty-state-text">{{ stats.errorMessage.value }}</p>
-      <button type="button" class="btn btn-primary" @click="stats.retry()">
+      <button
+        ref="initialRetryBtnRef"
+        type="button"
+        class="btn btn-primary"
+        @keydown="guardBusyKeydown($event)"
+        @click="onInitialRetry($event)"
+      >
         {{ t('stats.retry') }}
       </button>
     </div>
@@ -22,7 +28,7 @@
     <div v-else-if="payload" class="stats-workspace">
       <!-- Page header -->
       <header class="stats-masthead">
-        <h2 class="stats-page-title">{{ t('stats.title') }}</h2>
+        <h2 ref="pageTitleRef" class="stats-page-title" tabindex="-1">{{ t('stats.title') }}</h2>
         <p class="stats-freshness tabular-nums">
           {{ updatedAtText }}
         </p>
@@ -54,7 +60,13 @@
       <div v-if="stats.error.value" class="alert-banner" role="alert">
         <AppIcon name="alert" :size="15" />
         <span>{{ switchErrorText }}</span>
-        <button type="button" class="btn-link alert-retry" @click="onRetry">
+        <button
+          ref="inlineRetryBtnRef"
+          type="button"
+          class="btn-link alert-retry"
+          @keydown="guardBusyKeydown($event)"
+          @click="onRetry($event)"
+        >
           {{ t('stats.retry') }}
         </button>
       </div>
@@ -714,6 +726,11 @@ import {computed, nextTick, ref, watch} from 'vue';
 import {canonicalExamTag, examTagCodeSuffix} from '../composables/exam_tags';
 import {buildExploreWordHref, isPlainPrimaryClick} from '../composables/explore_link';
 import {
+  guardBusyKeydown,
+  injectPageHeadingRef,
+  usePendingFocusRestore,
+} from '../composables/focus_restore';
+import {
   computePercentChange,
   extractLocalHour,
   formatComparisonWindow,
@@ -835,6 +852,12 @@ const quoteDonutRef = ref<InstanceType<typeof InteractiveDonutChart> | null>(nul
 const selectedRadarCefr = ref<string | null>(null);
 const specimenBoardRef = ref<HTMLElement | null>(null);
 const usageZoneRef = ref<HTMLElement | null>(null);
+const pageTitleRef = ref<HTMLElement | null>(null);
+const initialRetryBtnRef = ref<HTMLButtonElement | null>(null);
+const inlineRetryBtnRef = ref<HTMLButtonElement | null>(null);
+const pageHeadingRef = injectPageHeadingRef();
+const retryFocus = usePendingFocusRestore();
+let retrySeq = 0;
 
 function clearRadarCefrFilter(): void {
   selectedRadarCefr.value = null;
@@ -1317,11 +1340,43 @@ function onRangeChange(next: StatsRange): void {
   void switchRange(next, true);
 }
 
-async function onRetry(): Promise<void> {
+async function onInitialRetry(event: MouseEvent): Promise<void> {
+  const trigger =
+    event.currentTarget instanceof HTMLElement ? event.currentTarget : initialRetryBtnRef.value;
+  retryFocus.arm(trigger);
+  const seq = ++retrySeq;
+  await stats.retry();
+  await nextTick();
+  if (seq !== retrySeq || !retryFocus.isArmed()) {
+    return;
+  }
+  if (stats.error.value) {
+    retryFocus.restore(initialRetryBtnRef.value ?? inlineRetryBtnRef.value);
+  } else if (stats.data.value) {
+    retryFocus.restore(pageHeadingRef?.value ?? pageTitleRef.value);
+  } else {
+    retryFocus.cancel();
+  }
+}
+
+async function onRetry(event: MouseEvent): Promise<void> {
+  const trigger =
+    event.currentTarget instanceof HTMLElement ? event.currentTarget : inlineRetryBtnRef.value;
+  retryFocus.arm(trigger);
+  const seq = ++retrySeq;
   const target = stats.failedRange.value ?? stats.range.value;
   await stats.retry();
   if (stats.error.value === null && stats.range.value === target) {
     emit('range-change', stats.range.value);
+  }
+  await nextTick();
+  if (seq !== retrySeq || !retryFocus.isArmed()) {
+    return;
+  }
+  if (stats.error.value) {
+    retryFocus.restore(inlineRetryBtnRef.value ?? initialRetryBtnRef.value);
+  } else {
+    retryFocus.restore(pageHeadingRef?.value ?? pageTitleRef.value);
   }
 }
 
