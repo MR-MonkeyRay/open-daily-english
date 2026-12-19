@@ -731,4 +731,60 @@ describe('DocsView.vue', () => {
 
     wrapper.unmount();
   });
+
+  it('ignores modified navigation keys on both Docs tab lists so browser shortcuts pass through', async () => {
+    const wrapper = mount(DocsView, {attachTo: document.body});
+    try {
+      const reqTab = wrapper.get<HTMLButtonElement>('#ep-daily-tab-request');
+      const respTab = wrapper.get<HTMLButtonElement>('#ep-daily-tab-response');
+      reqTab.element.focus();
+
+      for (const init of [
+        {key: 'ArrowLeft', altKey: true},
+        {key: 'ArrowRight', altKey: true},
+        {key: 'ArrowRight', ctrlKey: true},
+        {key: 'ArrowLeft', metaKey: true},
+        {key: 'End', shiftKey: true},
+      ]) {
+        const ev = new KeyboardEvent('keydown', {bubbles: true, cancelable: true, ...init});
+        reqTab.element.dispatchEvent(ev);
+        await flushPromises();
+        expect(ev.defaultPrevented).toBe(false);
+        expect(reqTab.attributes('aria-selected')).toBe('true');
+        expect(respTab.attributes('aria-selected')).toBe('false');
+        expect(document.activeElement).toBe(reqTab.element);
+      }
+
+      // Quickstart language tab list also ignores modified keys while keeping plain ArrowRight working.
+      await wrapper.get('#nav-quickstart').trigger('click');
+      await flushPromises();
+      const curlTab = wrapper.get<HTMLButtonElement>('#quickstart-tab-curl');
+      const fetchTab = wrapper.get<HTMLButtonElement>('#quickstart-tab-fetch');
+      curlTab.element.focus();
+
+      const altLeft = new KeyboardEvent('keydown', {
+        key: 'ArrowLeft',
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      curlTab.element.dispatchEvent(altLeft);
+      await flushPromises();
+      expect(altLeft.defaultPrevented).toBe(false);
+      expect(curlTab.attributes('aria-selected')).toBe('true');
+
+      const plainRight = new KeyboardEvent('keydown', {
+        key: 'ArrowRight',
+        bubbles: true,
+        cancelable: true,
+      });
+      curlTab.element.dispatchEvent(plainRight);
+      await flushPromises();
+      expect(plainRight.defaultPrevented).toBe(true);
+      expect(fetchTab.attributes('aria-selected')).toBe('true');
+      expect(document.activeElement).toBe(fetchTab.element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

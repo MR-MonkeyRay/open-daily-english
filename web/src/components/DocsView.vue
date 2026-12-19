@@ -1727,18 +1727,20 @@ function setSampleTabRef(
   }
 }
 
-function onSampleTabKeydown(event: KeyboardEvent, epId: string, idx: number): void {
-  const len = SAMPLE_TABS.length;
-  let nextIdx: number | null = null;
-  if (event.key === 'ArrowRight') {
-    nextIdx = (idx + 1) % len;
-  } else if (event.key === 'ArrowLeft') {
-    nextIdx = (idx - 1 + len) % len;
-  } else if (event.key === 'Home') {
-    nextIdx = 0;
-  } else if (event.key === 'End') {
-    nextIdx = len - 1;
+function resolveTabKeyIndex(event: KeyboardEvent, idx: number, len: number): number | null {
+  // Ignore modified keys so browser shortcuts such as Alt+ArrowLeft (Back) pass through.
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+    return null;
   }
+  if (event.key === 'ArrowRight') return (idx + 1) % len;
+  if (event.key === 'ArrowLeft') return (idx - 1 + len) % len;
+  if (event.key === 'Home') return 0;
+  if (event.key === 'End') return len - 1;
+  return null;
+}
+
+function onSampleTabKeydown(event: KeyboardEvent, epId: string, idx: number): void {
+  const nextIdx = resolveTabKeyIndex(event, idx, SAMPLE_TABS.length);
   if (nextIdx === null) {
     return;
   }
@@ -1833,17 +1835,7 @@ function setQuickTabRef(
 }
 
 function onQuickTabKeydown(event: KeyboardEvent, idx: number): void {
-  const len = CODE_LANG_TABS.length;
-  let nextIdx: number | null = null;
-  if (event.key === 'ArrowRight') {
-    nextIdx = (idx + 1) % len;
-  } else if (event.key === 'ArrowLeft') {
-    nextIdx = (idx - 1 + len) % len;
-  } else if (event.key === 'Home') {
-    nextIdx = 0;
-  } else if (event.key === 'End') {
-    nextIdx = len - 1;
-  }
+  const nextIdx = resolveTabKeyIndex(event, idx, CODE_LANG_TABS.length);
   if (nextIdx === null) {
     return;
   }
