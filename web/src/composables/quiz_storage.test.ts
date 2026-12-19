@@ -2196,7 +2196,7 @@ describe('quiz_storage', () => {
       expect(store.wrongBook.value.entries['oneRight']?.paused).toBe(true);
       expect(store.wrongBook.value.entries['oneRight']?.answered).toBe(true);
 
-      // 4. Manually mastered word later answered right in a random quiz (avoidMastered off) becomes answered.
+      // 4. Manually mastered word later answered right in a review round (e.g. marked mastered while already in a running review round) becomes answered.
       store.addToPractice(makeWrongSnapshot('laterAnswered', {id: 24}));
       store.markMastered('laterAnswered');
       expect(store.wrongBook.value.entries['laterAnswered']?.answered).toBe(false);
@@ -2267,6 +2267,22 @@ describe('quiz_storage', () => {
             status: 'mastered',
             answered: false,
           },
+          overThresholdMastered: {
+            ...base,
+            word: 'overThresholdMastered',
+            wrongCount: 0,
+            correctStreak: 3,
+            status: 'mastered',
+            answered: false,
+          },
+          overThresholdActive: {
+            ...base,
+            word: 'overThresholdActive',
+            wrongCount: 0,
+            correctStreak: 3,
+            status: 'active',
+            answered: false,
+          },
           badAnsweredType: {
             ...base,
             word: 'badAnsweredType',
@@ -2305,12 +2321,32 @@ describe('quiz_storage', () => {
         },
       });
       expect(Object.keys(sanitized.entries).sort()).toEqual([
+        'overThresholdActive',
+        'overThresholdMastered',
         'validManualMastered',
         'validPausedAnswered',
       ]);
       expect(sanitized.entries['validPausedAnswered']?.paused).toBe(true);
       expect(sanitized.entries['validPausedAnswered']?.answered).toBe(true);
       expect(sanitized.entries['validManualMastered']?.answered).toBe(false);
+      // Streaks above the mastery threshold can only come from real answers -> normalized to answered: true, never dropped.
+      expect(
+        hasWrongBookQuizRecord({wrongCount: 0, correctStreak: 3, answered: false}),
+      ).toBe(true);
+      expect(sanitized.entries['overThresholdMastered']?.answered).toBe(true);
+      expect(sanitized.entries['overThresholdActive']?.answered).toBe(true);
+      const restoredOver = addWrongBookPracticeWord(
+        sanitized,
+        makeWrongSnapshot('overThresholdMastered', {id: 30}),
+        clock.now,
+      );
+      const toggledOffOver = removeWrongBookPracticeWord(
+        restoredOver,
+        'overThresholdMastered',
+        clock.now,
+      );
+      expect(toggledOffOver.entries['overThresholdMastered']?.paused).toBe(true);
+      expect(toggledOffOver.entries['overThresholdMastered']?.answered).toBe(true);
     });
   });
 });

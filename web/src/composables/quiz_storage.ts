@@ -556,10 +556,14 @@ function sanitizeWrongBookEntry(expectedKey: string, raw: unknown): WrongBookEnt
     return null;
   }
   const paused = raw.paused === true;
-  // Reject contradictory answered=false mixtures on entries that carry quiz answers.
+  // Reject contradictory answered=false mixtures on entries that carry quiz answers,
+  // except streaks above the mastery threshold which can only come from real answers.
   if (
     raw.answered === false &&
-    (raw.wrongCount > 0 || (raw.status === 'active' && raw.correctStreak > 0))
+    (raw.wrongCount > 0 ||
+      (raw.status === 'active' &&
+        raw.correctStreak > 0 &&
+        raw.correctStreak <= MASTERED_STREAK_THRESHOLD))
   ) {
     return null;
   }
@@ -596,7 +600,8 @@ function sanitizeWrongBookEntry(expectedKey: string, raw: unknown): WrongBookEnt
   const senses = sanitizeSenses(raw.senses, MAX_WRONGBOOK_SENSES);
   const answered =
     raw.wrongCount === 0
-      ? raw.answered === true
+      ? raw.answered === true ||
+        (raw.answered === false && raw.correctStreak > MASTERED_STREAK_THRESHOLD)
         ? true
         : raw.answered === false && raw.status === 'mastered'
           ? false
@@ -651,7 +656,7 @@ export function isWrongBookEntryActive(
 export function hasWrongBookQuizRecord(
   entry: Pick<WrongBookEntry, 'wrongCount' | 'correctStreak' | 'answered'>,
 ): boolean {
-  if (entry.wrongCount > 0) {
+  if (entry.wrongCount > 0 || entry.correctStreak > MASTERED_STREAK_THRESHOLD) {
     return true;
   }
   if (entry.answered !== undefined) {
