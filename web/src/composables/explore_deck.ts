@@ -141,6 +141,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
 
   const filterDrawerOpen = ref<boolean>(false);
   const searchSuggestions = ref<LexicalWord[]>([]);
+  const suggestionsQuery = ref<string>('');
   const suggestionsOpen = ref<boolean>(false);
   const isSearchingSuggestions = ref<boolean>(false);
   const activeSuggestionIndex = ref<number>(-1);
@@ -215,8 +216,15 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
       (displayedRandomWord.value !== null ? prefetch.errorMessage.value : ''),
   );
 
+  const suggestionsMatchQuery = computed<boolean>(
+    () => suggestionsQuery.value !== '' && suggestionsQuery.value === lookupQuery.value.trim(),
+  );
+
   const suggestionsListVisible = computed<boolean>(
-    () => suggestionsOpen.value && searchSuggestions.value.length > 0,
+    () =>
+      suggestionsOpen.value &&
+      searchSuggestions.value.length > 0 &&
+      suggestionsMatchQuery.value,
   );
 
   function getUrlWordParam(): string | null {
@@ -278,6 +286,9 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
 
   function setLookupQuery(query: string): void {
     lookupQuery.value = query;
+    if (query.trim() !== suggestionsQuery.value) {
+      activeSuggestionIndex.value = -1;
+    }
   }
 
   function toggleFilterDrawer(): void {
@@ -285,7 +296,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
   }
 
   function setActiveSuggestionIndex(index: number): void {
-    activeSuggestionIndex.value = index;
+    activeSuggestionIndex.value = suggestionsMatchQuery.value ? index : -1;
   }
 
   function setFilter<K extends FilterKey>(key: K, value: RandomFilterOptions[K]): void {
@@ -379,20 +390,23 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
       }
       if (!resp.ok) {
         searchSuggestions.value = [];
+        suggestionsQuery.value = '';
         closeSuggestions();
         return;
       }
       const parsed = (await resp.json().catch(() => null)) as {data?: unknown} | null;
-      if (reqSeq !== searchSuggestSeq) {
+      if (reqSeq !== searchSuggestSeq || query !== lookupQuery.value.trim()) {
         return;
       }
       const items = Array.isArray(parsed?.data) ? parsed.data.filter(isLexicalWord) : [];
       searchSuggestions.value = items;
+      suggestionsQuery.value = items.length > 0 ? query : '';
       suggestionsOpen.value = items.length > 0;
       activeSuggestionIndex.value = -1;
     } catch {
       if (reqSeq === searchSuggestSeq) {
         searchSuggestions.value = [];
+        suggestionsQuery.value = '';
         closeSuggestions();
       }
     } finally {
@@ -415,12 +429,19 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     }
     cancelLookupRequest();
     cancelPendingSuggestionSearch();
+    const snapshotQuery = lookupQuery.value.trim();
+    if (snapshotQuery !== suggestionsQuery.value) {
+      // Suggestions and any highlight only belong to the query they were fetched for.
+      searchSuggestions.value = [];
+      suggestionsQuery.value = '';
+      closeSuggestions();
+    }
     if (!isEligibleSuggestionQuery(lookupQuery.value)) {
       searchSuggestions.value = [];
+      suggestionsQuery.value = '';
       closeSuggestions();
       return;
     }
-    const snapshotQuery = lookupQuery.value.trim();
     searchDebounceTimer = window.setTimeout(() => {
       searchDebounceTimer = null;
       void fetchFuzzySuggestions(snapshotQuery);
@@ -428,7 +449,11 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
   }
 
   function onLookupFocus(): void {
-    if (isEligibleSuggestionQuery(lookupQuery.value) && searchSuggestions.value.length > 0) {
+    if (
+      isEligibleSuggestionQuery(lookupQuery.value) &&
+      searchSuggestions.value.length > 0 &&
+      suggestionsMatchQuery.value
+    ) {
       suggestionsOpen.value = true;
     }
   }
@@ -437,6 +462,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     cancelPendingSuggestionSearch();
     cancelLookupRequest();
     searchSuggestions.value = [];
+    suggestionsQuery.value = '';
     closeSuggestions();
     lookupQuery.value = '';
     clearLookupFeedback();
@@ -472,6 +498,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     cancelPendingSuggestionSearch();
     lookupQuery.value = item.word;
     searchSuggestions.value = [];
+    suggestionsQuery.value = '';
     closeSuggestions();
     // Show the suggestion immediately; the exact lookup then adds examples.
     lookedUpWord.value = item;

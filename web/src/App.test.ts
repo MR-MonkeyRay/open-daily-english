@@ -1798,6 +1798,63 @@ describe('App.vue integration', () => {
       wrapper.unmount();
     });
 
+    it('invalidates a highlighted suggestion when the query changes so Enter looks up the typed word', async () => {
+      overrideFetch((url) => {
+        if (url === '/api/v1/dictionary/seriously.json') {
+          return jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 910, word: 'seriously'},
+            meta: MOCK_DAILY.meta,
+          });
+        }
+        if (url === '/api/v1/dictionary/apple.json') {
+          return jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 911, word: 'apple'},
+            meta: MOCK_DAILY.meta,
+          });
+        }
+        return undefined;
+      });
+      const wrapper = mount(App);
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      const input = wrapper.find('.search-input');
+
+      // Highlight "serendipity" for "ser", then append to "seriously" and submit before debounce settles.
+      await input.setValue('ser');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      await input.trigger('keydown', {key: 'ArrowDown'});
+      expect(input.attributes('aria-activedescendant')).toBe('explore-suggestion-0');
+
+      await input.setValue('seriously');
+      expect(input.attributes('aria-activedescendant')).toBeUndefined();
+      const enterAppend = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
+      input.element.dispatchEvent(enterAppend);
+      expect(enterAppend.defaultPrevented).toBe(false);
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('seriously');
+      expect(window.location.search).toBe('?view=explore&word=seriously');
+
+      // Repeat with direct replacement (paste) from "ser" to "apple".
+      await input.setValue('ser');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      await input.trigger('keydown', {key: 'ArrowDown'});
+      expect(input.attributes('aria-activedescendant')).toBe('explore-suggestion-0');
+
+      await input.setValue('apple');
+      expect(input.attributes('aria-activedescendant')).toBeUndefined();
+      const enterPaste = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
+      input.element.dispatchEvent(enterPaste);
+      expect(enterPaste.defaultPrevented).toBe(false);
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('apple');
+      expect(window.location.search).toBe('?view=explore&word=apple');
+      wrapper.unmount();
+    });
+
     it('guards fuzzy suggestions at 64 trimmed Unicode code points while preserving exact submit', async () => {
       const suggestQueries: string[] = [];
       overrideFetch((url) => {
