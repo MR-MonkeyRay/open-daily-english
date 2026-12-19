@@ -33,12 +33,28 @@ export function guardBusyKeydown(event: KeyboardEvent, busy = false): void {
   }
 }
 
-function isFocusableElement(el: HTMLElement | null | undefined): el is HTMLElement {
+/**
+ * Returns true when `el` is connected, enabled, outside inert/hidden/aria-hidden
+ * subtrees, and not hidden by CSS `display: none` (on self or ancestor) or
+ * `visibility: hidden` / `collapse`.
+ */
+export function isFocusableElement(el: HTMLElement | null | undefined): el is HTMLElement {
   if (!el || !el.isConnected) {
     return false;
   }
   if (el.hasAttribute('disabled') || el.closest('[inert], [hidden], [aria-hidden="true"]')) {
     return false;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const ownStyle = window.getComputedStyle(el);
+    if (ownStyle.visibility === 'hidden' || ownStyle.visibility === 'collapse') {
+      return false;
+    }
+    for (let node: HTMLElement | null = el; node !== null; node = node.parentElement) {
+      if (window.getComputedStyle(node).display === 'none') {
+        return false;
+      }
+    }
   }
   return true;
 }
@@ -64,6 +80,15 @@ export interface PendingFocusArmOptions {
   allowBody?: boolean;
 }
 
+export interface PendingFocusToken {
+  /** True while this specific arming is still active and has not been superseded or cancelled. */
+  isActive: () => boolean;
+  /** Disarms only if this specific arming is still active (never clobbers a newer arming). */
+  cancel: () => void;
+  /** Restores focus to `target` if this specific arming is still active; always disarms it. */
+  restore: (target: HTMLElement | null | undefined) => boolean;
+}
+
 export interface PendingFocusRestore {
   /** True while a focus restoration is still waiting for its target. */
   isArmed: () => boolean;
@@ -74,6 +99,15 @@ export interface PendingFocusRestore {
    * navigation or opening a modal is never interrupted.
    */
   arm: (trigger: HTMLElement | null | undefined, options?: PendingFocusArmOptions) => boolean;
+  /**
+   * Arms focus restoration and returns a scoped token tied to this generation so
+   * `try { ... } finally { token.cancel(); }` disarms early returns without
+   * clobbering a newer arming on the same tracker.
+   */
+  begin: (
+    trigger: HTMLElement | null | undefined,
+    options?: PendingFocusArmOptions,
+  ) => PendingFocusToken;
   /** Disarms and detaches any active `focusin` listener. */
   cancel: () => void;
   /**
@@ -90,6 +124,7 @@ export interface PendingFocusRestore {
 export function usePendingFocusRestore(): PendingFocusRestore {
   let armed = false;
   let armedTrigger: HTMLElement | null = null;
+  let generation = 0;
 
   function onFocusIn(event: FocusEvent): void {
     if (!armed) {
@@ -118,6 +153,7 @@ export function usePendingFocusRestore(): PendingFocusRestore {
     options?: PendingFocusArmOptions,
   ): boolean {
     cancel();
+    generation += 1;
     if (typeof document === 'undefined' || !trigger) {
       return false;
     }
@@ -136,6 +172,28 @@ export function usePendingFocusRestore(): PendingFocusRestore {
     armedTrigger = trigger;
     document.addEventListener('focusin', onFocusIn, true);
     return true;
+  }
+
+  function begin(
+    trigger: HTMLElement | null | undefined,
+    options?: PendingFocusArmOptions,
+  ): PendingFocusToken {
+    const didArm = arm(trigger, options);
+    const tokenGen = generation;
+    return {
+      isActive: () => didArm && armed && generation === tokenGen,
+      cancel: () => {
+        if (didArm && armed && generation === tokenGen) {
+          cancel();
+        }
+      },
+      restore: (target: HTMLElement | null | undefined) => {
+        if (!didArm || !armed || generation !== tokenGen) {
+          return false;
+        }
+        return restore(target);
+      },
+    };
   }
 
   function canTakeFocus(): boolean {
@@ -181,6 +239,7 @@ export function usePendingFocusRestore(): PendingFocusRestore {
   return {
     isArmed: () => armed,
     arm,
+    begin,
     cancel,
     restore,
   };
