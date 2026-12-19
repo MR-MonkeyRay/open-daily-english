@@ -434,6 +434,7 @@ const MESSAGES = {
     'stats.donut.totalLabel': '累计',
     'stats.donut.otherLabel': '其他 ({n})',
     'stats.donut.colItem': '分类',
+    'stats.donut.colQuotes': '名言数',
     'stats.donut.colShare': '占比',
 
     'stats.domain.all': '全部',
@@ -1127,6 +1128,7 @@ const MESSAGES = {
     'stats.donut.totalLabel': 'Total',
     'stats.donut.otherLabel': 'Other ({n})',
     'stats.donut.colItem': 'Category',
+    'stats.donut.colQuotes': 'Quotes',
     'stats.donut.colShare': 'Share',
 
     'stats.domain.all': 'All',

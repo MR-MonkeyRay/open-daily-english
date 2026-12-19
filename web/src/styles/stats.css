@@ -4013,8 +4013,18 @@ html[data-theme='dark'] .stats-help-popover {
   }
 
   .stats-range-popover {
+    min-width: 0;
     right: 0;
     width: min(280px, calc(100vw - 32px));
+  }
+
+  /* Anchor the mobile popover to the full-width command bar so both viewport edges keep margin. */
+  .stats-command-bar .stats-range-more {
+    position: static;
+  }
+
+  .stats-command-bar .stats-range-popover {
+    width: min(280px, 100%);
   }
 
   .pos-rose-body {

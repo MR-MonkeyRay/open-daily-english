@@ -11,8 +11,8 @@
           <button
             type="button"
             class="endpoint-domain-pill"
-            :class="{'is-active': selectedDomain === 'all'}"
-            :aria-pressed="selectedDomain === 'all'"
+            :class="{'is-active': effectiveDomain === 'all'}"
+            :aria-pressed="effectiveDomain === 'all'"
             @click="selectedDomain = 'all'"
           >
             <span>{{ t('stats.domain.all') }}</span>
@@ -22,9 +22,9 @@
             :key="dom.id"
             type="button"
             class="endpoint-domain-pill tabular-nums"
-            :class="{'is-active': selectedDomain === dom.id}"
+            :class="{'is-active': effectiveDomain === dom.id}"
             :data-domain="dom.id"
-            :aria-pressed="selectedDomain === dom.id"
+            :aria-pressed="effectiveDomain === dom.id"
             @click="toggleDomain(dom.id)"
           >
             <span class="endpoint-domain-dot" :data-domain="dom.id" aria-hidden="true" />
@@ -74,7 +74,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in allRows" :key="row.name">
+              <tr v-for="row in visibleRows" :key="row.name">
                 <td>
                   <span>{{ row.label }}</span>
                   <code class="endpoint-route-tag">{{ row.shortRoute }}</code>
@@ -114,7 +114,7 @@ import {
   type ChartData,
   type ChartOptions,
 } from 'chart.js';
-import {computed, ref} from 'vue';
+import {computed, ref, watch} from 'vue';
 import {Bar} from 'vue-chartjs';
 import {colorWithAlpha, useChartTheme} from '../../composables/chart_theme';
 import {formatCompact, formatInteger, formatPercent} from '../../composables/format';
@@ -182,7 +182,7 @@ const selectedDomain = ref<'all' | EndpointDomainId>('all');
 const showTable = ref<boolean>(false);
 
 function toggleDomain(id: EndpointDomainId): void {
-  selectedDomain.value = selectedDomain.value === id ? 'all' : id;
+  selectedDomain.value = effectiveDomain.value === id ? 'all' : id;
 }
 
 const totalCount = computed<number>(() =>
@@ -210,12 +210,6 @@ const allRows = computed<EnrichedEndpointRow[]>(() => {
     }));
 });
 
-const visibleRows = computed<EnrichedEndpointRow[]>(() =>
-  selectedDomain.value === 'all'
-    ? allRows.value
-    : allRows.value.filter((r) => r.domain === selectedDomain.value),
-);
-
 const domainSummaries = computed(() => {
   const total = totalCount.value;
   const order: readonly EndpointDomainId[] = ['daily', 'lookup', 'random'];
@@ -233,6 +227,29 @@ const domainSummaries = computed(() => {
     })
     .filter((d) => d.count > 0);
 });
+
+// Fall back to "all" immediately when the active group has no rows in a new range.
+const effectiveDomain = computed<'all' | EndpointDomainId>(() =>
+  selectedDomain.value !== 'all' &&
+  domainSummaries.value.some((d) => d.id === selectedDomain.value)
+    ? selectedDomain.value
+    : 'all',
+);
+
+watch(domainSummaries, (summaries) => {
+  if (
+    selectedDomain.value !== 'all' &&
+    !summaries.some((d) => d.id === selectedDomain.value)
+  ) {
+    selectedDomain.value = 'all';
+  }
+});
+
+const visibleRows = computed<EnrichedEndpointRow[]>(() =>
+  effectiveDomain.value === 'all'
+    ? allRows.value
+    : allRows.value.filter((r) => r.domain === effectiveDomain.value),
+);
 
 const lookupDepthRatio = computed<string>(() => {
   const map = new Map(props.items.map((i) => [i.name, i.count]));
@@ -359,7 +376,7 @@ const chartOptions = computed<ChartOptions<'bar'>>(() => {
 });
 
 const ariaSummary = computed<string>(() => {
-  const lead = allRows.value[0];
+  const lead = visibleRows.value[0];
   return lead
     ? `${props.ariaLabel}: ${lead.label} (${lead.formattedCount})`
     : props.ariaLabel;

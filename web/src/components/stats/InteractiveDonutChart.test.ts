@@ -191,4 +191,35 @@ describe('InteractiveDonutChart.vue', () => {
 
     wrapper.unmount();
   });
+
+  it('uses countLabel for the data table count column when provided and defaults to Requests', async () => {
+    const custom = mount(InteractiveDonutChart, {
+      props: {
+        items: [{id: 'idiom', label: 'Idiom', count: 42}],
+        ariaLabel: 'Quote categories',
+        countLabel: 'Quotes',
+      },
+    });
+    await custom.get('button.stats-table-toggle').trigger('click');
+    expect(custom.findAll('table.stats-data-table th').map((th) => th.text())).toEqual([
+      'Category',
+      'Quotes',
+      'Share',
+    ]);
+    custom.unmount();
+
+    const fallback = mount(InteractiveDonutChart, {
+      props: {
+        items: [{id: 'json', label: 'JSON', count: 10}],
+        ariaLabel: 'Formats',
+      },
+    });
+    await fallback.get('button.stats-table-toggle').trigger('click');
+    expect(fallback.findAll('table.stats-data-table th').map((th) => th.text())).toEqual([
+      'Category',
+      'Requests',
+      'Share',
+    ]);
+    fallback.unmount();
+  });
 });
