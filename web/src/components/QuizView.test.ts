@@ -3066,5 +3066,379 @@ describe('QuizView.vue', () => {
         window.localStorage.removeItem(QUIZ_STORAGE_KEYS.history);
       }
     });
+
+    it('keeps Discard, Start new, Practice confirmation, and Resume->Abandon working in read-only mode without modifying localStorage', async () => {
+      const fixtureRandom = cloneJson(randomFixture as unknown as QuizEnvelope<QuizRandomData>);
+      const fixtureReview = cloneJson(reviewFixture as unknown as QuizEnvelope<QuizReviewData>);
+      const q0 = fixtureRandom.data.questions[0]!;
+      const q1 = fixtureRandom.data.questions[1]!;
+
+      const seedReadonlyBackend = () => {
+        const backend = createMemoryStorage();
+        const seed = createQuizStorage({storage: backend});
+        seed.recordWrong({
+          word: 'harbor',
+          id: 10421,
+          datasetVersion: 42,
+          diff: 3,
+          senses: [{pos: 'n', zh: '港口'}],
+        });
+        seed.saveSession({
+          sessionId: 'ro-round-1',
+          source: 'random',
+          mode: 'en-zh',
+          diff: 3,
+          roundSize: 10,
+          deck: {
+            seed: '00112233445566778899aabbccddeeff',
+            revision: 'q1.42',
+            nextOffset: 2,
+            candidateTotal: 20,
+          },
+          questions: [
+            {...q0, kind: 'en-zh'},
+            {...q1, kind: 'en-zh'},
+          ],
+          answers: [
+            {
+              selectedOptionId: q0.answer_id,
+              correct: true,
+              answeredAt: '2026-12-16T08:00:01.000Z',
+            },
+          ],
+          currentIndex: 0,
+          revealed: true,
+          pendingReviewWords: [],
+          startedAt: '2026-12-16T08:00:00.000Z',
+          updatedAt: '2026-12-16T08:00:01.000Z',
+          datasetVersion: 42,
+        });
+        seed.dispose();
+        const futureHistory = JSON.stringify({schemaVersion: QUIZ_SCHEMA_VERSION + 1, data: {}});
+        backend.setItem(QUIZ_STORAGE_KEYS.history, futureHistory);
+        return {
+          backend,
+          sessionBefore: backend.getItem(QUIZ_STORAGE_KEYS.session),
+          historyBefore: futureHistory,
+        };
+      };
+
+      const makeFetchers = () => ({
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+        fetchReview: vi.fn<FetchQuizReviewFn>(async () => ({
+          kind: 'ok',
+          data: fixtureReview.data,
+          meta: fixtureReview.meta,
+        })),
+      });
+
+      // 1. Discard on the resume card removes the card in memory while keeping storage untouched.
+      {
+        const {backend, sessionBefore, historyBefore} = seedReadonlyBackend();
+        const storage = createQuizStorage({storage: backend});
+        const engine = createQuizSession({storage, ...makeFetchers()});
+        const wrapper = mount(QuizView, {
+          attachTo: document.body,
+          props: {tab: 'start', session: engine, storage},
+        });
+        try {
+          expect(storage.storageMode.value).toBe('readonly');
+          expect(wrapper.find('.quiz-storage-notice.is-readonly').exists()).toBe(true);
+          expect(wrapper.find('.quiz-resume-card').exists()).toBe(true);
+
+          await wrapper.get('.quiz-resume-discard-btn').trigger('click');
+          await flushPromises();
+          await nextTick();
+          expect(wrapper.find('.quiz-resume-card').exists()).toBe(false);
+          expect(wrapper.find('.quiz-storage-notice.is-readonly').exists()).toBe(true);
+          expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(sessionBefore);
+          expect(backend.getItem(QUIZ_STORAGE_KEYS.history)).toBe(historyBefore);
+        } finally {
+          wrapper.unmount();
+          engine.dispose();
+          storage.dispose();
+        }
+      }
+
+      // 2. "Discard saved progress & start new" starts a new round in memory while keeping storage untouched.
+      {
+        const {backend, sessionBefore, historyBefore} = seedReadonlyBackend();
+        const storage = createQuizStorage({storage: backend});
+        const engine = createQuizSession({storage, ...makeFetchers()});
+        const wrapper = mount(QuizView, {
+          attachTo: document.body,
+          props: {tab: 'start', session: engine, storage},
+        });
+        try {
+          expect(wrapper.find('.quiz-resume-card').exists()).toBe(true);
+          await wrapper.get('.quiz-start-btn').trigger('click');
+          await flushPromises();
+          await nextTick();
+          expect(engine.phase.value).toBe('answering');
+          expect(wrapper.find('.quiz-option-btn').exists()).toBe(true);
+          expect(wrapper.find('.quiz-resume-card').exists()).toBe(false);
+          expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(sessionBefore);
+          expect(backend.getItem(QUIZ_STORAGE_KEYS.history)).toBe(historyBefore);
+        } finally {
+          wrapper.unmount();
+          engine.dispose();
+          storage.dispose();
+        }
+      }
+
+      // 3. Practice -> Confirm closes the confirmation and starts practice in memory while keeping storage untouched.
+      {
+        const {backend, sessionBefore, historyBefore} = seedReadonlyBackend();
+        const storage = createQuizStorage({storage: backend});
+        const fetchers = makeFetchers();
+        const engine = createQuizSession({storage, ...fetchers});
+        const wrapper = mount(QuizView, {
+          attachTo: document.body,
+          props: {tab: 'wrongbook', session: engine, storage},
+        });
+        try {
+          await wrapper.get('.quiz-wrongbook-practice-btn').trigger('click');
+          await nextTick();
+          expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+
+          await wrapper.get('.quiz-practice-confirm-submit-btn').trigger('click');
+          await flushPromises();
+          await nextTick();
+          expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
+          expect(wrapper.emitted('tab-change')).toEqual([['start']]);
+          expect(fetchers.fetchReview).toHaveBeenCalledTimes(1);
+          expect(engine.phase.value).toBe('answering');
+          expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(sessionBefore);
+          expect(backend.getItem(QUIZ_STORAGE_KEYS.history)).toBe(historyBefore);
+        } finally {
+          wrapper.unmount();
+          engine.dispose();
+          storage.dispose();
+        }
+      }
+
+      // 4. Resume -> Abandon returns to setup without the resume card while keeping storage untouched.
+      {
+        const {backend, sessionBefore, historyBefore} = seedReadonlyBackend();
+        const storage = createQuizStorage({storage: backend});
+        const engine = createQuizSession({storage, ...makeFetchers()});
+        const wrapper = mount(QuizView, {
+          attachTo: document.body,
+          props: {tab: 'start', session: engine, storage},
+        });
+        try {
+          await wrapper.get('.quiz-resume-continue-btn').trigger('click');
+          await flushPromises();
+          await nextTick();
+          expect(engine.phase.value).toBe('revealed');
+
+          await wrapper.get('.quiz-abandon-btn').trigger('click');
+          await flushPromises();
+          await nextTick();
+          expect(engine.phase.value).toBe('idle');
+          expect(wrapper.find('.quiz-resume-card').exists()).toBe(false);
+          expect(wrapper.find('.quiz-storage-notice.is-readonly').exists()).toBe(true);
+          expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(sessionBefore);
+          expect(backend.getItem(QUIZ_STORAGE_KEYS.history)).toBe(historyBefore);
+        } finally {
+          wrapper.unmount();
+          engine.dispose();
+          storage.dispose();
+        }
+      }
+    });
+
+    it('continues in memory with the storage notice when removeItem or getItem throws on discard, start, or resume', async () => {
+      const fixtureRandom = cloneJson(randomFixture as unknown as QuizEnvelope<QuizRandomData>);
+      const q0 = fixtureRandom.data.questions[0]!;
+      const q1 = fixtureRandom.data.questions[1]!;
+
+      const makeFlakyBackend = () => {
+        const map = new Map<string, string>();
+        let failRemove = false;
+        let failGet = false;
+        const backend: Storage = {
+          get length(): number {
+            return map.size;
+          },
+          clear(): void {
+            map.clear();
+          },
+          getItem(key: string): string | null {
+            if (failGet) {
+              throw new DOMException('Blocked read', 'SecurityError');
+            }
+            return map.has(key) ? (map.get(key) ?? null) : null;
+          },
+          key(index: number): string | null {
+            return Array.from(map.keys())[index] ?? null;
+          },
+          removeItem(key: string): void {
+            if (failRemove) {
+              throw new DOMException('Blocked remove', 'SecurityError');
+            }
+            map.delete(key);
+          },
+          setItem(key: string, value: string): void {
+            map.set(key, value);
+          },
+        };
+        const seed = createQuizStorage({storage: backend});
+        seed.saveSession({
+          sessionId: 'flaky-round-1',
+          source: 'random',
+          mode: 'en-zh',
+          diff: 3,
+          roundSize: 10,
+          deck: {
+            seed: '00112233445566778899aabbccddeeff',
+            revision: 'q1.42',
+            nextOffset: 2,
+            candidateTotal: 20,
+          },
+          questions: [
+            {...q0, kind: 'en-zh'},
+            {...q1, kind: 'en-zh'},
+          ],
+          answers: [
+            {
+              selectedOptionId: q0.answer_id,
+              correct: true,
+              answeredAt: '2026-12-16T08:00:01.000Z',
+            },
+          ],
+          currentIndex: 0,
+          revealed: true,
+          pendingReviewWords: [],
+          startedAt: '2026-12-16T08:00:00.000Z',
+          updatedAt: '2026-12-16T08:00:01.000Z',
+          datasetVersion: 42,
+        });
+        seed.dispose();
+        return {
+          backend,
+          map,
+          setFailRemove: (next: boolean) => {
+            failRemove = next;
+          },
+          setFailGet: (next: boolean) => {
+            failGet = next;
+          },
+        };
+      };
+
+      // 1. Discard when removeItem throws: card clears in memory, storage notice appears, backing key untouched.
+      {
+        const {backend, map, setFailRemove} = makeFlakyBackend();
+        const rawBefore = map.get(QUIZ_STORAGE_KEYS.session);
+        const storage = createQuizStorage({storage: backend});
+        const engine = createQuizSession({
+          storage,
+          fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+        });
+        const wrapper = mount(QuizView, {
+          attachTo: document.body,
+          props: {tab: 'start', session: engine, storage},
+        });
+        try {
+          setFailRemove(true);
+          await wrapper.get('.quiz-resume-discard-btn').trigger('click');
+          await flushPromises();
+          await nextTick();
+          expect(wrapper.find('.quiz-resume-card').exists()).toBe(false);
+          expect(wrapper.find('.quiz-storage-notice').exists()).toBe(true);
+          expect(storage.storageMode.value).toBe('memory');
+          expect(map.get(QUIZ_STORAGE_KEYS.session)).toBe(rawBefore);
+        } finally {
+          wrapper.unmount();
+          engine.dispose();
+          storage.dispose();
+        }
+      }
+
+      // 2. "Discard saved progress & start new" when removeItem throws: starts in memory and shows storage notice.
+      {
+        const {backend, map, setFailRemove} = makeFlakyBackend();
+        const rawBefore = map.get(QUIZ_STORAGE_KEYS.session);
+        const storage = createQuizStorage({storage: backend});
+        const engine = createQuizSession({
+          storage,
+          fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+        });
+        const wrapper = mount(QuizView, {
+          attachTo: document.body,
+          props: {tab: 'start', session: engine, storage},
+        });
+        try {
+          setFailRemove(true);
+          await wrapper.get('.quiz-start-btn').trigger('click');
+          await flushPromises();
+          await nextTick();
+          expect(engine.phase.value).toBe('answering');
+          expect(wrapper.find('.quiz-option-btn').exists()).toBe(true);
+          expect(wrapper.find('.quiz-storage-notice').exists()).toBe(true);
+          expect(map.get(QUIZ_STORAGE_KEYS.session)).toBe(rawBefore);
+        } finally {
+          wrapper.unmount();
+          engine.dispose();
+          storage.dispose();
+        }
+      }
+
+      // 3. Resume when storage becomes unavailable (getItem throws): resumes in memory and shows storage notice.
+      {
+        const {backend, setFailGet} = makeFlakyBackend();
+        const storage = createQuizStorage({storage: backend});
+        const engine = createQuizSession({
+          storage,
+          fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+        });
+        const wrapper = mount(QuizView, {
+          attachTo: document.body,
+          props: {tab: 'start', session: engine, storage},
+        });
+        try {
+          setFailGet(true);
+          await wrapper.get('.quiz-resume-continue-btn').trigger('click');
+          await flushPromises();
+          await nextTick();
+          expect(engine.phase.value).toBe('revealed');
+          expect(wrapper.find('.quiz-storage-notice').exists()).toBe(true);
+        } finally {
+          wrapper.unmount();
+          engine.dispose();
+          storage.dispose();
+        }
+      }
+
+      // 4. Resume when ode-quiz-session was upgraded to an unparseable future version: enters readonly with visible notices.
+      {
+        const {backend, map} = makeFlakyBackend();
+        const storage = createQuizStorage({storage: backend});
+        const engine = createQuizSession({
+          storage,
+          fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+        });
+        const wrapper = mount(QuizView, {
+          attachTo: document.body,
+          props: {tab: 'start', session: engine, storage},
+        });
+        try {
+          const futureRaw = JSON.stringify({schemaVersion: QUIZ_SCHEMA_VERSION + 1, data: {}});
+          map.set(QUIZ_STORAGE_KEYS.session, futureRaw);
+          await wrapper.get('.quiz-resume-continue-btn').trigger('click');
+          await flushPromises();
+          await nextTick();
+          expect(wrapper.find('.quiz-resume-card').exists()).toBe(false);
+          expect(wrapper.find('.quiz-storage-notice.is-readonly').exists()).toBe(true);
+          expect(wrapper.find('.quiz-session-notice').exists()).toBe(true);
+          expect(map.get(QUIZ_STORAGE_KEYS.session)).toBe(futureRaw);
+        } finally {
+          wrapper.unmount();
+          engine.dispose();
+          storage.dispose();
+        }
+      }
+    });
   });
 });

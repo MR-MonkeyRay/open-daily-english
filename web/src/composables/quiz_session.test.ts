@@ -3345,33 +3345,40 @@ describe('quiz_session', () => {
       storageB.dispose();
     }
 
-    // 5. Failed removal (removeItem throws) or future-version session does NOT report success and keeps the round visible.
+    // 5. Failed removal (removeItem throws) or future-version session degrades storage (showing notice)
+    // and continues in memory without modifying backing storage or wedging buttons.
     failWrites = false;
     const storage5 = createQuizStorage({storage: flakyBackend, now: clock.now});
     const engine5 = createQuizSession({storage: storage5, fetchPage, now: clock.now});
     try {
       expect(engine5.hasResumableSession.value).toBe(true);
+      const rawBeforeFailRemove = flakyBackend.getItem(QUIZ_STORAGE_KEYS.session);
       failRemoves = true;
-      expect(engine5.discardResumable()).toBe(false);
-      expect(engine5.hasResumableSession.value).toBe(true);
-      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).not.toBeNull();
-
-      // "Discard saved progress & start new" also refuses to start when removal fails.
-      await engine5.startRandomRound();
-      expect(engine5.phase.value).toBe('idle');
-      expect(engine5.hasResumableSession.value).toBe(true);
+      expect(engine5.discardResumable()).toBe(true);
+      expect(storage5.storageMode.value).toBe('memory');
+      expect(storage5.storageReason.value).toBe('write-failed');
+      expect(engine5.hasResumableSession.value).toBe(false);
+      expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawBeforeFailRemove);
+      // Direct storage-level removal still reports 'failed' honestly.
+      expect(storage5.clearSession({removeFromBackend: true})).toBe('failed');
       failRemoves = false;
 
-      // Future-version envelope on ode-quiz-session cannot be discarded either.
+      // Future-version envelope on ode-quiz-session switches to readonly without deleting it and clears memory.
+      const storage5b = createQuizStorage({storage: flakyBackend, now: clock.now});
+      const engine5b = createQuizSession({storage: storage5b, fetchPage, now: clock.now});
+      expect(engine5b.hasResumableSession.value).toBe(true);
       const futureRaw = JSON.stringify({
         schemaVersion: QUIZ_SCHEMA_VERSION + 1,
         updatedAt: '2027-01-01T00:00:00.000Z',
         data: {future: true},
       });
       flakyBackend.setItem(QUIZ_STORAGE_KEYS.session, futureRaw);
-      expect(engine5.discardResumable()).toBe(false);
-      expect(storage5.storageMode.value).toBe('readonly');
+      expect(engine5b.discardResumable()).toBe(true);
+      expect(storage5b.storageMode.value).toBe('readonly');
+      expect(engine5b.hasResumableSession.value).toBe(false);
       expect(flakyBackend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(futureRaw);
+      engine5b.dispose();
+      storage5b.dispose();
     } finally {
       failRemoves = false;
       engine5.dispose();

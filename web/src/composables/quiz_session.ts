@@ -1263,7 +1263,8 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     }
     if (shownResumable !== null) {
       const discardOutcome = clearOwnedStoredSession(shownResumable);
-      if (discardOutcome === 'changed' || discardOutcome === 'failed') {
+      if (discardOutcome === 'changed') {
+        noticeState.value = {code: 'session-changed-externally'};
         return;
       }
     }
@@ -1557,13 +1558,23 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     await waitForForegroundLoad(sessionEpoch);
   }
 
-  type ClearOwnedSessionOutcome = 'cleared' | 'not-present' | 'changed' | 'failed';
+  type ClearOwnedSessionOutcome = 'cleared' | 'cleared-in-memory' | 'not-present' | 'changed';
 
   function clearOwnedStoredSession(expected: QuizSessionData): ClearOwnedSessionOutcome {
     if (storage.storageMode.value === 'persistent') {
       const fresh = storage.reloadSession();
-      if (fresh.status === 'future-version' || fresh.status === 'unavailable') {
-        return 'failed';
+      if (fresh.status === 'unavailable') {
+        // `reloadSession()` entered memory mode (showing the storage notice); continue in memory.
+        storage.clearSession();
+        return 'cleared-in-memory';
+      }
+      if (fresh.status === 'future-version') {
+        if (fresh.session !== null && hasPersistedSessionChanged(expected, fresh.session)) {
+          return 'changed';
+        }
+        // `reloadSession()` entered readonly mode (showing the readonly notice); clear memory only.
+        storage.clearSession();
+        return 'cleared-in-memory';
       }
       if (fresh.session === null) {
         return 'not-present';
@@ -1571,10 +1582,30 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       if (hasPersistedSessionChanged(expected, fresh.session)) {
         return 'changed';
       }
-      return storage.clearSession({removeFromBackend: true}) === 'ok' ? 'cleared' : 'failed';
+      if (storage.clearSession({removeFromBackend: true}) === 'ok') {
+        return 'cleared';
+      }
+      // Removal failed or raced with a newer schema version: `clearSession` already entered
+      // memory/readonly mode (showing the storage notice) without modifying localStorage;
+      // clear only this tab's memory copy so buttons never silently stall.
+      storage.clearSession();
+      return 'cleared-in-memory';
     }
 
-    // In degraded mode, inspect backing storage without clobbering in-memory state so
+    if (storage.storageMode.value === 'readonly') {
+      // The reader already sees the readonly notice; keep stored data untouched and
+      // clear only this tab's in-memory session when it still matches `expected`.
+      if (storage.session.value === null) {
+        return 'not-present';
+      }
+      if (!isSameOrEarlierStoredSession(expected, storage.session.value)) {
+        return 'changed';
+      }
+      storage.clearSession();
+      return 'cleared-in-memory';
+    }
+
+    // Memory mode: inspect backing storage without clobbering in-memory state so
     // explicit discard/abandon/retry completion still removes an older copy of this round.
     const peek = storage.peekStoredSession();
     if (peek.status === 'none') {
@@ -1588,23 +1619,20 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       return 'not-present';
     }
     if (peek.status === 'unavailable') {
-      if (storage.storageReason.value === 'unavailable') {
-        // Storage has been blocked outright, so nothing exists on disk to remove.
-        if (
-          storage.session.value !== null &&
-          isSameOrEarlierStoredSession(expected, storage.session.value)
-        ) {
-          storage.clearSession();
-          return 'cleared';
-        }
-        return 'not-present';
+      if (
+        storage.session.value !== null &&
+        isSameOrEarlierStoredSession(expected, storage.session.value)
+      ) {
+        storage.clearSession();
+        return storage.storageReason.value === 'unavailable' ? 'cleared' : 'cleared-in-memory';
       }
-      return 'failed';
+      return 'not-present';
     }
     if (peek.status === 'future-version') {
-      // Trigger readonly mode without deleting the newer-version envelope.
+      // Switch to readonly notice without deleting the newer-version envelope, then clear memory.
       storage.clearSession({removeFromBackend: true});
-      return 'failed';
+      storage.clearSession();
+      return 'cleared-in-memory';
     }
 
     if (peek.session === null) {
@@ -1619,14 +1647,25 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     }
 
     if (isSameOrEarlierStoredSession(expected, peek.session)) {
-      if (storage.storageMode.value === 'readonly') {
-        return 'failed';
+      if (storage.clearSession({removeFromBackend: true}) === 'ok') {
+        return 'cleared';
       }
-      return storage.clearSession({removeFromBackend: true}) === 'ok' ? 'cleared' : 'failed';
+      // Removal failed while in memory mode: storage notice is already shown, so clear memory
+      // without touching localStorage so the reader's action can proceed.
+      storage.clearSession();
+      return 'cleared-in-memory';
     }
 
     // Backing storage holds a newer or diverged state of the same round from another tab.
+    // Never delete backing storage; clear only this tab's stale in-memory copy so buttons
+    // cannot wedge in memory mode, and report `changed` so callers surface the notice.
     if (peek.session.sessionId === expected.sessionId) {
+      if (
+        storage.session.value !== null &&
+        isSameOrEarlierStoredSession(expected, storage.session.value)
+      ) {
+        storage.clearSession();
+      }
       return 'changed';
     }
 
@@ -1660,7 +1699,10 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     let clearedOrNone = true;
     if (ownedSession !== null) {
       const outcome = clearOwnedStoredSession(ownedSession);
-      clearedOrNone = outcome === 'cleared' || outcome === 'not-present';
+      if (outcome === 'changed') {
+        noticeState.value = {code: 'session-changed-externally'};
+        clearedOrNone = false;
+      }
     } else if (storage.storageMode.value === 'persistent') {
       // Leaving a summary does not own a stored round; refresh so setup reflects any external round.
       storage.reloadSession();
@@ -1674,7 +1716,13 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     if (!target) {
       return false;
     }
-    return clearOwnedStoredSession(target) === 'cleared';
+    const outcome = clearOwnedStoredSession(target);
+    if (outcome === 'changed' || outcome === 'not-present') {
+      noticeState.value = {code: 'session-changed-externally'};
+      return false;
+    }
+    noticeState.value = null;
+    return true;
   }
 
   function reset(): void {
@@ -1702,21 +1750,23 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     const shown = storage.session.value;
     if (storage.storageMode.value === 'persistent') {
       const fresh = storage.reloadSession();
-      if (fresh.status === 'future-version' || fresh.status === 'unavailable') {
-        return;
-      }
-      const currentStored = fresh.session;
-      if (currentStored === null) {
-        if (shown !== null) {
-          noticeState.value = {code: 'session-changed-externally'};
+      if (fresh.status === 'ok' || fresh.status === 'future-version') {
+        const currentStored = fresh.session;
+        if (currentStored === null) {
+          if (shown !== null) {
+            noticeState.value = {code: 'session-changed-externally'};
+          }
+          return;
         }
-        return;
+        if (shown !== null && hasPersistedSessionChanged(shown, currentStored)) {
+          // Another tab replaced or advanced the stored round since this resume card rendered.
+          noticeState.value = {code: 'session-changed-externally'};
+          return;
+        }
       }
-      if (shown !== null && hasPersistedSessionChanged(shown, currentStored)) {
-        // Another tab replaced or advanced the stored round since this resume card rendered.
-        noticeState.value = {code: 'session-changed-externally'};
-        return;
-      }
+      // When `fresh.status === 'unavailable'`, `reloadSession()` already entered memory
+      // mode (showing the storage notice) and kept `storage.session.value`; continue
+      // resuming in memory instead of silently doing nothing.
     }
     const stored = storage.session.value;
     if (!stored) {

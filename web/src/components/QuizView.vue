@@ -795,7 +795,10 @@ function confirmStartPractice(): void {
     if (speech.speaking.value) {
       speech.cancel();
     }
-    discardAllowed = engine.abandon();
+    const abandoned = engine.abandon();
+    if (!abandoned && unfinishedRoundInfo.value !== null) {
+      discardAllowed = false;
+    }
   } else if (confirmedSession !== null) {
     const discarded = engine.discardResumable(confirmedSession);
     if (!discarded && unfinishedRoundInfo.value !== null) {
