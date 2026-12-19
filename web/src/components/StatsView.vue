@@ -522,7 +522,7 @@
               </div>
 
               <p
-                v-if="hotCefrRadarItems.length === 0 && hotTagCapsules.length === 0"
+                v-if="hotCefrRadarItems.length === 0"
                 class="stats-empty-note"
                 role="status"
               >
@@ -530,7 +530,7 @@
               </p>
 
               <div v-else class="stats-filter-groups">
-                <div v-if="hotCefrRadarItems.length > 0" class="stats-filter-group">
+                <div class="stats-filter-group">
                   <span class="stats-filter-group-label">{{ t('stats.panel.hotCefr') }}</span>
                   <CefrRadarChart
                     v-model:selected-cefr="selectedRadarCefr"

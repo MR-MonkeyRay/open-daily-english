@@ -780,10 +780,10 @@ html[data-theme='dark'] {
 .specimen-headword {
   color: var(--ink-primary);
   font-family: var(--font-serif);
-  font-size: clamp(1.42rem, 2.1vw, 1.72rem);
+  font-size: clamp(1.16rem, 1.9vw, 1.72rem);
   font-weight: 400;
   letter-spacing: -0.015em;
-  line-height: 1.12;
+  line-height: 1.2;
   margin-top: 2px;
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -1113,7 +1113,6 @@ html[data-theme='dark'] {
 @media (max-width: 640px) {
   .stats-command-bar {
     gap: 8px;
-    top: 98px;
   }
 
   .stats-zone-dynamic,
@@ -1175,7 +1174,8 @@ html[data-theme='dark'] {
     width: 100%;
   }
 
-  .stats-chart-controls {
+  .stats-chart-controls,
+  .stats-chart-toolbar > .stats-mode-seg {
     align-self: flex-end;
   }
 
@@ -1312,10 +1312,10 @@ html[data-theme='dark'] {
 }
 
 .kpi-micro-sparkline {
-  flex-shrink: 0;
+  flex: 0 1 84px;
   height: 28px;
+  min-width: 44px;
   overflow: visible;
-  width: 84px;
 }
 
 .kpi-spark-area {
@@ -2085,6 +2085,11 @@ html[data-theme='dark'] {
   text-align: left;
 }
 
+.cefr-radar-pill:focus-visible,
+.cefr-radar-jump-btn:focus-visible {
+  outline-offset: -2px;
+}
+
 .cefr-radar-pill-desc {
   flex: 1;
   font-weight: 500;
@@ -2393,9 +2398,9 @@ html[data-theme='dark'] {
 }
 
 .exam-baseline-rule {
-  border-top: 1px dashed var(--tech-primary);
+  border-top: 1.5px dashed var(--tech-primary);
   left: 0;
-  opacity: 0.72;
+  opacity: 0.82;
   pointer-events: none;
   position: absolute;
   right: 0;
@@ -2417,17 +2422,19 @@ html[data-theme='dark'] {
 }
 
 .exam-col-btn {
-  align-items: center;
+  align-items: start;
   appearance: none;
   background: transparent;
   border: 1px solid transparent;
   border-radius: 8px;
   cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+  display: grid;
+  grid-row: 1 / 4;
+  grid-template-rows: subgrid;
+  justify-items: center;
   min-width: 0;
   padding: 4px 2px;
+  row-gap: 5px;
   transition: background-color 150ms ease, border-color 150ms ease;
 }
 
@@ -2680,8 +2687,14 @@ html[data-theme='dark'] {
 /* --- 18.12 Collins star ratings and separate unrated count --- */
 .collins-lollipop-card {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 12px;
+}
+
+.collins-lollipop-list {
+  flex: 1;
+  justify-content: center;
 }
 
 .collins-lollipop-track {
@@ -2864,13 +2877,19 @@ html[data-theme='dark'] {
 }
 
 /* --- 18.14 Responsive chart layout --- */
-@media (max-width: 1024px) {
+@media (max-width: 1120px) {
   .stats-atlas-band.is-three-col {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .stats-atlas-band.is-three-col .stats-atlas-card:last-child {
     grid-column: span 2;
+  }
+}
+
+@media (max-width: 1040px) {
+  .stats-atlas-band.is-two-col {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -2890,7 +2909,6 @@ html[data-theme='dark'] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .stats-atlas-band.is-two-col,
   .stats-atlas-band.is-asymmetric-7-5 {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2907,6 +2925,7 @@ html[data-theme='dark'] {
 
   .length-readout-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 18px;
   }
 }
 
@@ -2955,6 +2974,16 @@ html[data-theme='dark'] {
 }
 
 @media (max-width: 480px) {
+  .circadian-row {
+    gap: 4px 8px;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .circadian-cells {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
   .stats-kpi-ribbon {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -3057,22 +3086,6 @@ html[data-theme='dark'] {
   z-index: 3;
 }
 
-.exam-baseline-rule {
-  border-top: 1.5px dashed var(--tech-primary);
-  left: 0;
-  opacity: 0.82;
-  position: absolute;
-  right: 0;
-}
-
-.exam-col-btn {
-  display: grid;
-  grid-row: 1 / 4;
-  grid-template-rows: subgrid;
-  justify-items: center;
-  row-gap: 5px;
-}
-
 .exam-col-btn .exam-col-well {
   height: 100%;
   max-width: 34px;
@@ -3149,15 +3162,6 @@ html[data-theme='dark'] {
 }
 
 /* P1-1: Rebalance #stats-popular left/right column heights */
-.stats-specimen-board {
-  display: flex;
-  flex-direction: column;
-}
-
-.specimen-register {
-  align-content: start;
-}
-
 .cefr-radar-pills {
   display: grid;
   gap: 6px;
@@ -3354,6 +3358,7 @@ html[data-theme='dark'] {
 /* Card borders, shadows and hover lift */
 .stats-pulse-folio,
 .stats-specimen-board,
+.stats-tag-companion,
 .stats-filter-companion,
 .stats-atlas-card {
   border-radius: 16px;
@@ -3365,6 +3370,7 @@ html[data-theme='dark'] {
 }
 
 .stats-specimen-board:hover,
+.stats-tag-companion:hover,
 .stats-filter-companion:hover,
 .stats-atlas-card:hover {
   border-color: var(--accent-border);
@@ -3516,7 +3522,7 @@ html[data-theme='dark'] {
 
 @media (max-width: 640px) {
   .stats-command-bar {
-    top: 102px;
+    top: 60px;
   }
 }
 
@@ -3531,6 +3537,7 @@ html[data-theme='dark'] {
   }
 
   .stats-specimen-board:hover,
+  .stats-tag-companion:hover,
   .stats-filter-companion:hover,
   .stats-atlas-card:hover,
   .specimen-podium-card:hover,
@@ -3566,6 +3573,26 @@ html[data-theme='dark'] {
   padding: 0 11px;
   transition: color 150ms ease, background-color 150ms ease;
   white-space: nowrap;
+}
+
+@media (max-width: 400px) {
+  .stats-range-presets {
+    gap: 1px;
+  }
+
+  .stats-range-sep {
+    margin: 0;
+  }
+
+  .stats-range-pill,
+  .stats-range-more-btn {
+    font-size: 0.7rem;
+    padding: 0 5px;
+  }
+
+  .stats-range-more-btn {
+    gap: 2px;
+  }
 }
 
 .stats-range-more-btn:hover:not(:disabled) {
@@ -4007,5 +4034,85 @@ html[data-theme='dark'] .stats-help-popover {
   .range-popover-enter-active,
   .range-popover-leave-active {
     transition: none !important;
+  }
+}
+
+/* --- 21.4 Touch targets on phones and touch screens --- */
+@media (max-width: 640px), (pointer: coarse) {
+  .stats-zone-pill,
+  .stats-ma-toggle,
+  .stats-mode-btn,
+  .stats-mode-seg .stats-table-toggle,
+  .endpoint-domain-pill,
+  .stats-range-option {
+    height: 32px;
+  }
+
+  .stats-table-toggle {
+    height: 32px;
+    width: 32px;
+  }
+
+  .stats-mode-btn,
+  .stats-range-pill,
+  .stats-range-more-btn {
+    min-width: 32px;
+  }
+
+  .stats-donut-chip,
+  .ngsl-tier-btn,
+  .hot-tag-capsule,
+  .specimen-filter-reset {
+    min-height: 32px;
+  }
+
+  .cefr-radar-jump-btn {
+    min-width: 32px;
+  }
+
+  .length-spectrum-track {
+    overflow: visible;
+  }
+
+  .length-spectrum-seg {
+    position: relative;
+  }
+
+  .length-spectrum-seg::after {
+    content: '';
+    inset: -7px 0;
+    position: absolute;
+  }
+
+  .stats-help-btn {
+    background: transparent;
+    border-color: transparent;
+    height: 32px;
+    isolation: isolate;
+    margin: -7px;
+    position: relative;
+    width: 32px;
+  }
+
+  .stats-help-btn::before {
+    background: var(--bg-specimen-head);
+    border: 1px solid var(--border-strong);
+    border-radius: 50%;
+    content: '';
+    inset: 6px;
+    position: absolute;
+    z-index: -1;
+  }
+
+  .stats-help-btn:hover,
+  .stats-help-btn[aria-expanded='true'] {
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .stats-help-btn:hover::before,
+  .stats-help-btn[aria-expanded='true']::before {
+    background: var(--accent-soft);
+    border-color: var(--accent-primary);
   }
 }

@@ -140,12 +140,15 @@ const unlistedRow = computed(() => {
 const tierRows = computed(() =>
   waffle.value.tiers.map((tier) => ({
     ...tier,
-    formattedCount: formatInteger(tier.count, locale.value),
+    formattedCount:
+      tier.count >= 100_000
+        ? formatCompact(tier.count, locale.value)
+        : formatInteger(tier.count, locale.value),
     formattedCoreShare: formatPercent(tier.share, locale.value),
   })),
 );
 
 const ariaSummary = computed<string>(() =>
-  `${props.ariaLabel}: ${tierRows.value.map((r) => `${r.label} ${r.formattedCount}`).join(', ')}`,
+  `${props.ariaLabel}: ${tierRows.value.map((r) => `${r.label} ${formatInteger(r.count, locale.value)}`).join(', ')}`,
 );
 </script>
