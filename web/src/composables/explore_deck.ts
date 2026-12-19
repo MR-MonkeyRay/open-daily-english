@@ -430,14 +430,16 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
   }
 
   function onLookupInput(): void {
+    const hadFeedback = Boolean(lookupError.value || lookupNotFoundQuery.value);
     clearLookupFeedback();
     if (!lookupQuery.value) {
       clearLookup();
       return;
     }
-    // The in-flight result would answer a query the reader has already changed.
-    if (pendingLookupWord !== null) {
-      activeLookupWord = resolvedLookupWord;
+    // Keep the address bar in step with the card on screen when typing abandons a lookup.
+    if (pendingLookupWord !== null || hadFeedback) {
+      activeLookupWord = resolvedLookupWord || lookedUpWord.value?.word || '';
+      syncWordQueryParam?.(activeLookupWord || null, 'replace');
     }
     cancelLookupRequest();
     cancelPendingSuggestionSearch();

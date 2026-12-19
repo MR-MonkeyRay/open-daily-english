@@ -3232,6 +3232,51 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.headword').text()).toBe('beta');
       wrapper.unmount();
     });
+
+    it('keeps the URL in step with the shown card when an in-flight lookup is cancelled by typing', async () => {
+      overrideFetch((url) => {
+        if (url === '/api/v1/dictionary/april.json') {
+          return new Promise<Response>(() => {});
+        }
+        return undefined;
+      });
+
+      // 1. Deep-linked word on screen: cancelling slow "april" restores ?word=alpha.
+      window.history.replaceState(null, '', '/?view=explore&word=alpha');
+      const wWord = mount(App);
+      await settle();
+      expect(wWord.find('.headword').text()).toBe('alpha');
+
+      const input1 = wWord.find('.search-input');
+      await input1.setValue('april');
+      await wWord.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(window.location.search).toBe('?view=explore&word=april');
+
+      await input1.setValue('ap');
+      await flushPromises();
+      expect(wWord.find('.headword').text()).toBe('alpha');
+      expect(window.location.search).toBe('?view=explore&word=alpha');
+      wWord.unmount();
+
+      // 2. Random word on screen: cancelling slow "april" strips ?word=.
+      window.history.replaceState(null, '', '/?view=explore');
+      const wRandom = mount(App);
+      await settle();
+      expect(wRandom.find('.headword').text()).toBe('resilience');
+
+      const input2 = wRandom.find('.search-input');
+      await input2.setValue('april');
+      await wRandom.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(window.location.search).toBe('?view=explore&word=april');
+
+      await input2.setValue('ap');
+      await flushPromises();
+      expect(wRandom.find('.headword').text()).toBe('resilience');
+      expect(window.location.search).toBe('?view=explore');
+      wRandom.unmount();
+    });
   });
 
   describe('quiz view skeleton, routing, and async loading', () => {
