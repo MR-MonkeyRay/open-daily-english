@@ -335,6 +335,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
   let foregroundWaiters: Array<() => void> = [];
   let lastRoundSize: QuizRoundSize | null = null;
   let lastDatasetVersion: number | undefined = undefined;
+  const settledSessionIds = new Set<string>();
 
   function notifyForegroundWaiters(): void {
     if (foregroundWaiters.length === 0) {
@@ -355,6 +356,41 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     prefetchPausedAfterError = false;
     notifyForegroundWaiters();
     return sessionEpoch;
+  }
+
+  function isSessionFullyAnswered(candidate: QuizSessionData): boolean {
+    if (candidate.questions.length === 0 || candidate.answers.length < candidate.questions.length) {
+      return false;
+    }
+    if (candidate.source === 'random') {
+      return (
+        candidate.questions.length >= candidate.roundSize ||
+        candidate.deck === null ||
+        candidate.deck.nextOffset === null
+      );
+    }
+    if (candidate.source === 'review') {
+      return candidate.pendingReviewWords.length === 0;
+    }
+    return true;
+  }
+
+  function isSessionAlreadySettled(candidate: QuizSessionData): boolean {
+    return (
+      settledSessionIds.has(candidate.sessionId) ||
+      storage.history.value.recentSessions.some((item) => item.sessionId === candidate.sessionId)
+    );
+  }
+
+  function isUnfinishedResumableSession(
+    candidate: QuizSessionData | null,
+  ): candidate is QuizSessionData {
+    if (!candidate) {
+      return false;
+    }
+    // Keep sessions whose history write failed for reload recovery, but never offer an
+    // already-settled fully answered round (e.g. in blocked-storage memory mode) as unfinished.
+    return !(isSessionFullyAnswered(candidate) && isSessionAlreadySettled(candidate));
   }
 
   function deckCursorFingerprint(deck: QuizSessionDeck | null): string {
@@ -664,6 +700,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       wrongWords,
     };
 
+    settledSessionIds.add(session.sessionId);
     if (shouldClearSession) {
       storage.clearSession();
     }
@@ -1136,7 +1173,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
       storage.reloadSession();
     }
     const stored = storage.session.value;
-    if (!stored) {
+    if (!isUnfinishedResumableSession(stored)) {
       return false;
     }
     if (shownOrOwned === null || hasPersistedSessionChanged(shownOrOwned, stored)) {
@@ -1519,6 +1556,7 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
     lastWrongQuestionsState.value = [];
     lastRoundSize = null;
     lastDatasetVersion = undefined;
+    settledSessionIds.clear();
     phaseState.value = 'idle';
   }
 
@@ -1599,9 +1637,13 @@ export function createQuizSession(options: CreateQuizSessionOptions = {}): QuizS
 
   // --- Computed Read-Only Projections ---
 
-  const resumableSession = computed<QuizSessionData | null>(() =>
-    activeSession.value === null ? storage.session.value : null,
-  );
+  const resumableSession = computed<QuizSessionData | null>(() => {
+    if (activeSession.value !== null) {
+      return null;
+    }
+    const stored = storage.session.value;
+    return isUnfinishedResumableSession(stored) ? stored : null;
+  });
 
   const hasResumableSession = computed<boolean>(() => resumableSession.value !== null);
 

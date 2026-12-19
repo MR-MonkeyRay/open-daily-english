@@ -2687,4 +2687,47 @@ describe('quiz_session', () => {
       engine.dispose();
     }
   });
+
+  it('does not offer a finished settled round as unfinished when storage is blocked in memory mode', async () => {
+    const clock = makeClock();
+    const blockedStorage = createQuizStorage({storage: null, now: clock.now});
+    blockedStorage.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10});
+
+    const q0 = makeQuestion(1, 'harbor', 3);
+    const wrongOpt = q0.options.find((o) => o.id !== q0.answer_id)!.id;
+    const fetchPage = vi.fn<FetchQuizPageFn>(async () =>
+      makeRandomOk([q0], {offset: 0, next_offset: null, candidate_total: 1, skipped: 0}),
+    );
+    const fetchReview = vi.fn<FetchQuizReviewFn>(async () => makeReviewOk([q0], []));
+
+    const engine = createQuizSession({
+      storage: blockedStorage,
+      fetchPage,
+      fetchReview,
+      now: clock.now,
+    });
+    try {
+      await engine.startRandomRound();
+      engine.answer(wrongOpt);
+      await engine.next();
+
+      expect(engine.phase.value).toBe('summary');
+      // Session is still kept in storage after non-persistent settlement, yet must NOT count as resumable/unfinished.
+      expect(blockedStorage.session.value).not.toBeNull();
+      expect(engine.hasResumableSession.value).toBe(false);
+      expect(engine.resumableSession.value).toBeNull();
+
+      // Even after clearing history in memory mode, that already-settled round must not reappear as unfinished.
+      blockedStorage.clearHistory();
+      expect(engine.hasResumableSession.value).toBe(false);
+      expect(engine.resumableSession.value).toBeNull();
+
+      // Starting a new review round from summary proceeds cleanly without being blocked by the settled session.
+      await engine.startReviewRound(['harbor']);
+      expect(fetchReview).toHaveBeenCalledTimes(1);
+      expect(engine.phase.value).toBe('answering');
+    } finally {
+      engine.dispose();
+    }
+  });
 });

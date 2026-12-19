@@ -2189,5 +2189,41 @@ describe('QuizView.vue', () => {
         engine.dispose();
       }
     });
+
+    it('starts practice from summary without an unfinished-round prompt when storage is blocked', async () => {
+      const blockedStorage = createQuizStorage({storage: null});
+      const fixtureReview = cloneJson(reviewFixture as unknown as QuizEnvelope<QuizReviewData>);
+      const fetchReview = vi.fn<FetchQuizReviewFn>(async () => ({
+        kind: 'ok',
+        data: fixtureReview.data,
+        meta: fixtureReview.meta,
+      }));
+      const engine = createQuizSession({
+        storage: blockedStorage,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+        fetchReview,
+      });
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engine, storage: blockedStorage},
+      });
+      try {
+        await engine.startRandomRound();
+        engine.answer(22507); // wrong answer for harbor
+        await engine.next();
+        engine.answer(engine.currentQuestion.value!.answer_id);
+        await engine.next();
+        await flushPromises();
+        expect(engine.phase.value).toBe('summary');
+
+        await wrapper.find('.quiz-summary-practice-btn').trigger('click');
+        await flushPromises();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
+        expect(fetchReview).toHaveBeenCalledTimes(1);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
   });
 });
