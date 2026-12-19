@@ -89,6 +89,7 @@ export interface ExploreDeckController {
   canGoNextRandom: ComputedRef<boolean>;
   exploreAlertText: ComputedRef<string>;
   suggestionsListVisible: ComputedRef<boolean>;
+  suggestionsPopoverVisible: ComputedRef<boolean>;
   getUrlWordParam: () => string | null;
   ensureLoaded: (options?: {skipWords?: boolean; word?: string}) => void;
   handlePopState: (
@@ -227,6 +228,10 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
       suggestionsMatchQuery.value,
   );
 
+  const suggestionsPopoverVisible = computed<boolean>(
+    () => suggestionsListVisible.value || (suggestionsOpen.value && isSearchingSuggestions.value),
+  );
+
   function getUrlWordParam(): string | null {
     return activeLookupWord || null;
   }
@@ -246,6 +251,10 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
   }
 
   function closeSuggestions(): void {
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
     suggestionsOpen.value = false;
     activeSuggestionIndex.value = -1;
   }
@@ -401,8 +410,11 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
       const items = Array.isArray(parsed?.data) ? parsed.data.filter(isLexicalWord) : [];
       searchSuggestions.value = items;
       suggestionsQuery.value = items.length > 0 ? query : '';
-      suggestionsOpen.value = items.length > 0;
       activeSuggestionIndex.value = -1;
+      // Stay closed if the reader already dismissed the popover while it was loading.
+      if (suggestionsOpen.value) {
+        suggestionsOpen.value = items.length > 0;
+      }
     } catch {
       if (reqSeq === searchSuggestSeq) {
         searchSuggestions.value = [];
@@ -720,6 +732,7 @@ export function useExploreDeck(options: UseExploreDeckOptions = {}): ExploreDeck
     canGoNextRandom,
     exploreAlertText,
     suggestionsListVisible,
+    suggestionsPopoverVisible,
     getUrlWordParam,
     ensureLoaded,
     handlePopState,

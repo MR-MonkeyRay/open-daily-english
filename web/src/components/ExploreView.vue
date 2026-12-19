@@ -43,8 +43,8 @@
     </div>
 
     <div v-show="exploreMode === 'lookup'" class="explorer-toolbar">
-      <form class="search-form" @submit.prevent="explore.lookupExactWord">
-        <div ref="searchBoxRef" class="search-field">
+      <form class="search-form" @submit.prevent="onSearchSubmit">
+        <div ref="searchBoxRef" class="search-field" @focusout="onSearchFocusOut">
           <AppIcon name="search" :size="16" class="search-leading-icon" />
           <input
             ref="lookupInputRef"
@@ -54,13 +54,15 @@
             autocomplete="off"
             role="combobox"
             :aria-expanded="explore.suggestionsListVisible.value"
-            aria-controls="explore-search-suggestions"
+            :aria-controls="explore.suggestionsListVisible.value ? 'explore-search-suggestions' : undefined"
             aria-autocomplete="list"
             :aria-activedescendant="activeSuggestionId"
             :placeholder="t('explore.searchPlaceholder')"
             :aria-label="t('explore.searchAria')"
             @input="explore.onLookupInput"
             @focus="explore.onLookupFocus"
+            @compositionstart="isLookupComposing = true"
+            @compositionend="isLookupComposing = false"
             @keydown="onLookupKeydown"
           >
           <kbd v-if="!lookupQuery" class="search-kbd" aria-hidden="true">/</kbd>
@@ -76,11 +78,12 @@
 
           <Transition name="popover-fade">
             <div
-              v-if="explore.suggestionsOpen.value && (explore.searchSuggestions.value.length > 0 || explore.isSearchingSuggestions.value)"
+              v-if="explore.suggestionsPopoverVisible.value"
+              ref="suggestionsRef"
               class="search-suggestions"
             >
               <div
-                v-if="explore.isSearchingSuggestions.value && explore.searchSuggestions.value.length === 0"
+                v-if="explore.isSearchingSuggestions.value && !explore.suggestionsListVisible.value"
                 class="search-suggestion-status"
                 role="status"
               >
@@ -714,6 +717,8 @@ function filterChipLabel(chip: {key: string; label: string}): string {
 
 const lookupInputRef = ref<HTMLInputElement | null>(null);
 const searchBoxRef = ref<HTMLElement | null>(null);
+const suggestionsRef = ref<HTMLElement | null>(null);
+let isLookupComposing = false;
 
 const lookupQuery = computed<string>({
   get: () => props.explore.lookupQuery.value,
@@ -802,8 +807,43 @@ function moveActiveSuggestion(nextIndex: number): void {
   });
 }
 
+function onSearchSubmit(): void {
+  if (isLookupComposing) {
+    return;
+  }
+  void props.explore.lookupExactWord();
+}
+
+function onSearchFocusOut(event: FocusEvent): void {
+  isLookupComposing = false;
+  const next = event.relatedTarget as Node | null;
+  // Keep open when focus moves into a suggestion row (touch/pointer); close (and cancel debounce) otherwise.
+  if (next && next !== lookupInputRef.value && !suggestionsRef.value?.contains(next)) {
+    props.explore.closeSuggestions();
+  }
+}
+
 function onLookupKeydown(event: KeyboardEvent): void {
+  if (
+    event.defaultPrevented ||
+    isLookupComposing ||
+    event.isComposing ||
+    event.key === 'Process' ||
+    event.keyCode === 229
+  ) {
+    return;
+  }
+  if (event.key === 'Escape') {
+    if (props.explore.suggestionsPopoverVisible.value) {
+      event.preventDefault();
+    }
+    props.explore.closeSuggestions();
+    return;
+  }
   if (!props.explore.suggestionsListVisible.value) {
+    return;
+  }
+  if (event.altKey || event.ctrlKey || event.metaKey) {
     return;
   }
   const total = props.explore.searchSuggestions.value.length;
@@ -812,10 +852,8 @@ function onLookupKeydown(event: KeyboardEvent): void {
     moveActiveSuggestion((props.explore.activeSuggestionIndex.value + 1) % total);
   } else if (event.key === 'ArrowUp') {
     event.preventDefault();
-    moveActiveSuggestion((props.explore.activeSuggestionIndex.value - 1 + total) % total);
-  } else if (event.key === 'Escape') {
-    event.preventDefault();
-    props.explore.closeSuggestions();
+    const current = props.explore.activeSuggestionIndex.value;
+    moveActiveSuggestion(current <= 0 ? total - 1 : current - 1);
   } else if (event.key === 'Enter' && props.explore.activeSuggestionIndex.value >= 0) {
     const picked = props.explore.searchSuggestions.value[props.explore.activeSuggestionIndex.value];
     if (picked) {
@@ -907,12 +945,7 @@ watch(
 
 function handleOutsidePointerDown(event: PointerEvent): void {
   const target = event.target as Node | null;
-  if (
-    props.explore.suggestionsOpen.value &&
-    searchBoxRef.value &&
-    target &&
-    !searchBoxRef.value.contains(target)
-  ) {
+  if (searchBoxRef.value && target && !searchBoxRef.value.contains(target)) {
     props.explore.closeSuggestions();
   }
 }

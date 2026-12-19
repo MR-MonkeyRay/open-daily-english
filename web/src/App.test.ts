@@ -1855,6 +1855,98 @@ describe('App.vue integration', () => {
       wrapper.unmount();
     });
 
+    it('keeps dismissed suggestions closed on late responses, closes on focusout and Escape while loading, wraps first ArrowUp to the last entry, ignores IME composition keys, and keeps click/touch selection working', async () => {
+      const suggestionWords = [
+        {...MOCK_DAILY.data.word, id: 920, word: 'serendipity'},
+        {...MOCK_DAILY.data.word, id: 921, word: 'serene'},
+        {...MOCK_DAILY.data.word, id: 922, word: 'serious'},
+      ];
+      let resolveSlowSuggest: ((resp: Response) => void) | null = null;
+      let holdNextSuggest = true;
+      overrideFetch((url) => {
+        if (url.startsWith('/api/v1/dictionary?')) {
+          if (holdNextSuggest) {
+            holdNextSuggest = false;
+            return new Promise<Response>((resolve) => {
+              resolveSlowSuggest = resolve;
+            });
+          }
+          return jsonResponse({data: suggestionWords, meta: {count: suggestionWords.length}});
+        }
+        if (url === '/api/v1/dictionary/serious.json') {
+          return jsonResponse({data: suggestionWords[2], meta: MOCK_DAILY.meta});
+        }
+        if (url === '/api/v1/dictionary/serene.json') {
+          return jsonResponse({data: suggestionWords[1], meta: MOCK_DAILY.meta});
+        }
+        return undefined;
+      });
+
+      const wrapper = mount(App, {attachTo: document.body});
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      const input = wrapper.find('.search-input');
+
+      // 1. Escape closes the loading popover, and the late response must not reopen it.
+      await input.setValue('ser');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      expect(wrapper.find('.search-suggestion-status').exists()).toBe(true);
+
+      const escWhileLoading = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true});
+      input.element.dispatchEvent(escWhileLoading);
+      await flushPromises();
+      expect(escWhileLoading.defaultPrevented).toBe(true);
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      resolveSlowSuggest!(jsonResponse({data: suggestionWords, meta: {count: suggestionWords.length}}));
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      // 2. Re-focusing shows matching suggestions; first ArrowUp selects the last entry (index 2).
+      await input.trigger('focus');
+      await flushPromises();
+      expect(wrapper.findAll('.search-suggestion-row')).toHaveLength(3);
+      await input.trigger('keydown', {key: 'ArrowUp'});
+      expect(input.attributes('aria-activedescendant')).toBe('explore-suggestion-2');
+
+      // 3. IME composition keys (isComposing / keyCode 229 / compositionstart) must not act on the list.
+      for (const key of ['ArrowDown', 'ArrowUp', 'Escape', 'Enter']) {
+        const ev = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true});
+        Object.defineProperty(ev, 'isComposing', {value: true});
+        input.element.dispatchEvent(ev);
+        expect(ev.defaultPrevented).toBe(false);
+      }
+      expect(wrapper.find('.search-suggestions').exists()).toBe(true);
+      expect(input.attributes('aria-activedescendant')).toBe('explore-suggestion-2');
+
+      const ime229Enter = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
+      Object.defineProperty(ime229Enter, 'keyCode', {value: 229});
+      input.element.dispatchEvent(ime229Enter);
+      expect(ime229Enter.defaultPrevented).toBe(false);
+      expect(wrapper.find('.search-suggestions').exists()).toBe(true);
+
+      // 4. Moving focus outside the field (e.g. Tab to submit button) closes the list.
+      const submitBtn = wrapper.find('.search-form button[type="submit"]').element as HTMLButtonElement;
+      await input.trigger('focusout', {relatedTarget: submitBtn});
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      // 5. Touch/pointer selection (focusout to a suggestion row followed by click) still selects the entry.
+      await input.trigger('focus');
+      await flushPromises();
+      const secondRow = wrapper.findAll('.search-suggestion-row')[1]!;
+      await input.trigger('focusout', {relatedTarget: secondRow.element});
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(true);
+      await secondRow.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('serene');
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      wrapper.unmount();
+    });
+
     it('guards fuzzy suggestions at 64 trimmed Unicode code points while preserving exact submit', async () => {
       const suggestQueries: string[] = [];
       overrideFetch((url) => {
