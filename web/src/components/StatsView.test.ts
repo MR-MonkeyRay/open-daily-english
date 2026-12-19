@@ -925,4 +925,80 @@ describe('StatsView.vue', () => {
 
     wrapper.unmount();
   });
+
+  it('closes a hover-opened NGSL popover on Escape from outside focus without interfering with dialogs above or leaking listeners', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResp(makeStatsEnvelope())),
+    );
+    const outsideBtn = document.createElement('button');
+    outsideBtn.type = 'button';
+    outsideBtn.textContent = 'Outside';
+    document.body.appendChild(outsideBtn);
+
+    const addSpy = vi.spyOn(window, 'addEventListener');
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+    const keydownAdds = () => addSpy.mock.calls.filter(([type]) => type === 'keydown');
+    const keydownRemoves = () => removeSpy.mock.calls.filter(([type]) => type === 'keydown');
+
+    const wrapper = mount(StatsView, {attachTo: document.body});
+    try {
+      await flushPromises();
+      const helpWrap = wrapper.get('.stats-title-with-help');
+      expect(keydownAdds()).toHaveLength(0);
+
+      // Hover opens the popover while focus remains on an unrelated button; Escape closes it.
+      outsideBtn.focus();
+      await helpWrap.trigger('mouseenter');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      expect(keydownAdds()).toHaveLength(1);
+
+      outsideBtn.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(false);
+      expect(keydownRemoves()).toHaveLength(1);
+      expect(keydownRemoves()[0]![1]).toBe(keydownAdds()[0]![1]);
+
+      // When the range dialog is open above the hovered popover, Escape closes only the dialog first.
+      await wrapper.get('button.stats-range-more-btn').trigger('click');
+      await nextTick();
+      const rangeOpt = wrapper.get<HTMLButtonElement>('button.stats-range-option.is-selected');
+      expect(document.activeElement).toBe(rangeOpt.element);
+
+      await helpWrap.trigger('mouseenter');
+      await nextTick();
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+
+      rangeOpt.element.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+      await nextTick();
+      expect(wrapper.find('.stats-range-popover').exists()).toBe(false);
+      expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+
+      // An aria-modal dialog above the hovered popover also keeps Escape for itself.
+      const modal = document.createElement('div');
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      document.body.appendChild(modal);
+      try {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+        await nextTick();
+        expect(wrapper.find('.stats-help-popover').exists()).toBe(true);
+      } finally {
+        modal.remove();
+      }
+
+      // Unmounting while the popover is open removes the global listener cleanly.
+      const addsBeforeUnmount = keydownAdds().length;
+      const removesBeforeUnmount = keydownRemoves().length;
+      expect(addsBeforeUnmount - removesBeforeUnmount).toBe(1);
+      wrapper.unmount();
+      expect(keydownRemoves()).toHaveLength(addsBeforeUnmount);
+    } finally {
+      wrapper.unmount();
+      outsideBtn.remove();
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
+  });
 });

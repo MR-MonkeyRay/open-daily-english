@@ -908,6 +908,38 @@ function onNgslHelpFocusOut(event: FocusEvent): void {
 onClickOutside(ngslHelpRef, () => {
   closeNgslHelp();
 });
+
+// Close hover-opened NGSL help on Escape wherever focus is, without intercepting
+// dialogs/menus above it or leaving a window listener attached while closed.
+watch(ngslHelpOpen, (open, _prev, onCleanup) => {
+  if (!open || typeof window === 'undefined') {
+    return;
+  }
+  const onWindowKeydown = (event: KeyboardEvent) => {
+    if (
+      event.key !== 'Escape' ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      ngslHelpRef.value?.closest('[inert]') ||
+      document.querySelector('[aria-modal="true"], dialog[open]')
+    ) {
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    if (
+      target &&
+      !ngslHelpRef.value?.contains(target) &&
+      target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')
+    ) {
+      return;
+    }
+    closeNgslHelp();
+  };
+  window.addEventListener('keydown', onWindowKeydown);
+  onCleanup(() => {
+    window.removeEventListener('keydown', onWindowKeydown);
+  });
+});
 const corpusZoneRef = ref<HTMLElement | null>(null);
 
 const zoneTargets = computed<HTMLElement[]>(() =>
