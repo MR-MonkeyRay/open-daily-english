@@ -761,7 +761,7 @@ describe('QuizView.vue', () => {
     wrapper.unmount();
   });
 
-  it('requires two-step confirmation before starting practice when an unfinished round exists, disables 1-4 shortcuts while open, and supports Abandon on loading + full engine reset on Clear all', async () => {
+  it('requires two-step confirmation before starting practice when an unfinished round exists, closes it on tab switch, and supports Abandon on loading + full engine reset on Clear all', async () => {
     const backend = createMemoryStorage();
     const storage = createQuizStorage({storage: backend});
     storage.recordWrong({
@@ -813,13 +813,6 @@ describe('QuizView.vue', () => {
       expect(confirmBox.text()).toContain('开始错题专练会放弃未完成的测验（已答 1/2 题）。');
       expect(fetchReview).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(wrapper.find('.quiz-practice-confirm-submit-btn').element);
-
-      // While confirmation is open, even if QuizArena is mounted on the start tab, keys 1-4 are ignored.
-      await wrapper.setProps({tab: 'start'});
-      window.dispatchEvent(new KeyboardEvent('keydown', {key: '1', cancelable: true}));
-      await nextTick();
-      expect(engine.phase.value).toBe('answering');
-      expect(engine.progress.value.answered).toBe(1);
 
       // English wording + Escape cancels confirmation without abandoning the active round.
       setLocale('en');
@@ -1173,18 +1166,19 @@ describe('QuizView.vue', () => {
         input.remove();
         expect(speechEnv.spoken).toHaveLength(3);
 
-        // R ignored while practice confirmation (shortcutsDisabled) is open.
+        // Switching back to start closes practice confirmation; modalOpen still disables R via shortcutsDisabled.
         await wrapper.setProps({tab: 'wrongbook'});
         await nextTick();
         await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
         await nextTick();
         expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
-        await wrapper.setProps({tab: 'start'});
+        await wrapper.setProps({tab: 'start', modalOpen: true});
         await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
         const spokenBeforeConfirmR = speechEnv.spoken.length;
         window.dispatchEvent(new KeyboardEvent('keydown', {key: 'r', cancelable: true}));
         expect(speechEnv.spoken).toHaveLength(spokenBeforeConfirmR);
-        await wrapper.find('.quiz-practice-confirm-cancel-btn').trigger('click');
+        await wrapper.setProps({modalOpen: false});
         await nextTick();
 
         // Switch accent to UK -> speaks immediately in en-GB and persists to Q2.
@@ -2220,6 +2214,58 @@ describe('QuizView.vue', () => {
         await flushPromises();
         expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
         expect(fetchReview).toHaveBeenCalledTimes(1);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+      }
+    });
+
+    it('closes the practice confirmation when switching quiz sub-tabs so it never blocks quiz keys on start', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      storage.recordWrong({
+        word: 'harbor',
+        id: 10421,
+        datasetVersion: 42,
+        diff: 3,
+        senses: [{pos: 'n', zh: '港口'}],
+      });
+      const engine = createQuizSession({
+        storage,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+      });
+      const wrapper = mount(QuizView, {
+        attachTo: document.body,
+        props: {tab: 'start', session: engine, storage},
+      });
+      try {
+        await engine.startRandomRound();
+        expect(engine.phase.value).toBe('answering');
+
+        // Open practice confirmation on wrongbook -> switching to history closes it.
+        await wrapper.setProps({tab: 'wrongbook'});
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+
+        await wrapper.setProps({tab: 'history'});
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
+
+        // Re-open on wrongbook -> switching back to start closes it and leaves 1-4 shortcuts working.
+        await wrapper.setProps({tab: 'wrongbook'});
+        await wrapper.find('.quiz-wrongbook-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+
+        await wrapper.setProps({tab: 'start'});
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(false);
+
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: '1', cancelable: true}));
+        await nextTick();
+        expect(engine.phase.value).toBe('revealed');
+        expect(engine.progress.value.answered).toBe(1);
       } finally {
         wrapper.unmount();
         engine.dispose();

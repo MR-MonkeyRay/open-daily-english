@@ -388,6 +388,18 @@ watch([unfinishedRoundInfo, hasActiveWrongWords], ([info, hasActive]) => {
   }
 });
 
+watch(
+  () => props.tab,
+  (nextTab, prevTab) => {
+    // Keep the practice confirmation scoped to the tab where it was opened.
+    if (nextTab !== prevTab && pendingPracticeWords.value !== null) {
+      pendingPracticeWords.value = null;
+      pendingPracticeSessionId = null;
+      practiceConfirmReturnFocus = null;
+    }
+  },
+);
+
 const activeQuestionKey = computed<string>(() => {
   const s = engine.session.value;
   if (!s) {
