@@ -125,3 +125,59 @@ func TestDateChangesAtMidnightTransitions(t *testing.T) {
 		})
 	}
 }
+
+func TestNextRollover(t *testing.T) {
+	shLoc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("time.LoadLocation(Asia/Shanghai) failed: %v", err)
+	}
+	laLoc, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatalf("time.LoadLocation(America/Los_Angeles) failed: %v", err)
+	}
+	santiagoLoc, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Fatalf("time.LoadLocation(America/Santiago) failed: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		now  time.Time
+		want string
+	}{
+		{
+			name: "utc_midday",
+			now:  time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC),
+			want: "2026-11-30T00:00:00Z",
+		},
+		{
+			name: "shanghai_before_midnight",
+			now:  time.Date(2026, 11, 28, 23, 59, 10, 0, shLoc),
+			want: "2026-11-29T00:00:00+08:00",
+		},
+		{
+			name: "la_spring_forward_day",
+			now:  time.Date(2026, 3, 8, 0, 0, 0, 0, laLoc),
+			want: "2026-03-09T00:00:00-07:00",
+		},
+		{
+			name: "la_fall_back_day",
+			now:  time.Date(2026, 11, 1, 0, 0, 0, 0, laLoc),
+			want: "2026-11-02T00:00:00-08:00",
+		},
+		{
+			name: "santiago_midnight_skipped",
+			now:  time.Date(2024, 9, 7, 23, 30, 0, 0, santiagoLoc),
+			want: "2024-09-08T01:00:00-03:00",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := clock.NextRollover(tc.now).Format(time.RFC3339)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("NextRollover(%v) mismatch (-want +got):\n%s", tc.now, diff)
+			}
+		})
+	}
+}

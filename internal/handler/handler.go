@@ -345,6 +345,7 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request, snap *sampler.
 	ed := resolved.Edition
 	ed.Word = lexicon.ProjectWord(ed.Word, includeSet, ipaVar)
 
+	nextRollover := clock.NextRollover(now)
 	rollover := clock.SecondsUntilNextMidnight(now)
 	if targetDate == today {
 		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", rollover))
@@ -355,7 +356,8 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request, snap *sampler.
 	}
 
 	meta := a.buildMeta(now, snap.Version, 1, "", resolved.FallbackFrom)
-	meta.NextRolloverInSec = rollover
+	meta.NextRolloverInSec = rollover //nolint:staticcheck // Retained for backwards compatibility.
+	meta.NextRolloverAt = nextRollover.Format(time.RFC3339)
 
 	renderResponse(w, r, format, lexicon.Envelope{Data: &ed, Meta: meta}, formatter.Options{
 		Selector: query.Get("select"),
