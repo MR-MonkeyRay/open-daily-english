@@ -6338,7 +6338,7 @@ button.cal-day-stamp:active {
   color: var(--ink-muted);
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: 0.6875rem;
   font-weight: 600;
   line-height: 1;
   padding: 2px 6px;
@@ -6387,7 +6387,7 @@ button.cal-day-stamp:active {
   color: var(--accent-text);
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 0.65rem;
+  font-size: 0.6875rem;
   font-weight: 700;
   line-height: 1.25;
   min-width: 34px;
@@ -6457,7 +6457,7 @@ button.cal-day-stamp:active {
   border-radius: 4px;
   color: var(--ink-muted);
   font-family: var(--font-mono);
-  font-size: 0.64rem;
+  font-size: 0.6875rem;
   font-weight: 600;
   line-height: 1.25;
   padding: 1px 5px;
