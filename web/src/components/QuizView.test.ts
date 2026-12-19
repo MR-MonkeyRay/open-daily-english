@@ -1937,5 +1937,104 @@ describe('QuizView.vue', () => {
         engineB.dispose();
       }
     });
+
+    it('keeps another tab round intact across summary actions (back to settings, next round, retest, practice) and error back-to-settings', async () => {
+      const backend = createMemoryStorage();
+      const storageA = createQuizStorage({storage: backend});
+      const storageB = createQuizStorage({storage: backend});
+
+      let failA = false;
+      const fetchPageA = vi.fn<FetchQuizPageFn>(async () =>
+        failA
+          ? {kind: 'error', message: {key: 'quiz.error.network'}}
+          : makeRandomFixtureOk(),
+      );
+      const fetchPageB = vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk());
+      const engineA = createQuizSession({
+        storage: storageA,
+        fetchPage: fetchPageA,
+        generateSessionId: () => 'summary-tab-a',
+      });
+      const engineB = createQuizSession({
+        storage: storageB,
+        fetchPage: fetchPageB,
+        generateSessionId: () => 'active-tab-b',
+      });
+
+      const wrapper = mount(QuizView, {
+        props: {tab: 'start', session: engineA, storage: storageA},
+      });
+      try {
+        // Helper: finish a 2-question round in Tab A with 1 wrong answer so all summary buttons appear.
+        const reachSummaryInTabA = async () => {
+          backend.removeItem(QUIZ_STORAGE_KEYS.session);
+          storageA.reloadSession();
+          await engineA.startRandomRound();
+          engineA.answer(22507); // wrong answer for harbor -> recorded in wrong book & retry list
+          await engineA.next();
+          engineA.answer(engineA.currentQuestion.value!.answer_id);
+          await engineA.next();
+          await flushPromises();
+          expect(engineA.phase.value).toBe('summary');
+          await engineB.startRandomRound();
+          engineB.answer(10421);
+        };
+
+        // 1. Summary "Back to settings" leaves summary without deleting Tab B's round.
+        await reachSummaryInTabA();
+        const rawB1 = backend.getItem(QUIZ_STORAGE_KEYS.session);
+        await wrapper.find('.quiz-summary-setup-btn').trigger('click');
+        await nextTick();
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawB1);
+        expect(wrapper.find('.quiz-resume-card').exists()).toBe(true);
+
+        // 2. Summary "Next round" refuses to overwrite Tab B's round and shows the resume card.
+        await reachSummaryInTabA();
+        const rawB2 = backend.getItem(QUIZ_STORAGE_KEYS.session);
+        const callsBeforeNext = fetchPageA.mock.calls.length;
+        await wrapper.find('.quiz-summary-next-btn').trigger('click');
+        await flushPromises();
+        expect(fetchPageA).toHaveBeenCalledTimes(callsBeforeNext);
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawB2);
+        expect(wrapper.find('.quiz-resume-card').exists()).toBe(true);
+
+        // 3. Summary "Retest wrong answers" refuses to overwrite Tab B's round and shows the resume card.
+        await reachSummaryInTabA();
+        const rawB3 = backend.getItem(QUIZ_STORAGE_KEYS.session);
+        await wrapper.find('.quiz-summary-retry-wrong-btn').trigger('click');
+        await nextTick();
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawB3);
+        expect(wrapper.find('.quiz-resume-card').exists()).toBe(true);
+
+        // 4. Summary "Practice wrong book" prompts before discarding Tab B's round.
+        await reachSummaryInTabA();
+        const rawB4 = backend.getItem(QUIZ_STORAGE_KEYS.session);
+        await wrapper.find('.quiz-summary-practice-btn').trigger('click');
+        await nextTick();
+        expect(wrapper.find('.quiz-practice-confirm-box').exists()).toBe(true);
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawB4);
+        await wrapper.find('.quiz-practice-confirm-cancel-btn').trigger('click');
+        await nextTick();
+
+        // 5. Error screen "Back to settings" also leaves Tab B's round untouched.
+        backend.removeItem(QUIZ_STORAGE_KEYS.session);
+        storageA.reloadSession();
+        failA = true;
+        await engineA.startRandomRound();
+        await flushPromises();
+        expect(engineA.phase.value).toBe('error');
+        await engineB.startRandomRound();
+        engineB.answer(10421);
+        const rawB5 = backend.getItem(QUIZ_STORAGE_KEYS.session);
+        await wrapper.find('.quiz-error-setup-btn').trigger('click');
+        await nextTick();
+        expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawB5);
+        expect(wrapper.find('.quiz-resume-card').exists()).toBe(true);
+      } finally {
+        wrapper.unmount();
+        engineA.dispose();
+        engineB.dispose();
+      }
+    });
   });
 });

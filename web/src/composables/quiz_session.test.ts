@@ -2524,4 +2524,96 @@ describe('quiz_session', () => {
       engineB.dispose();
     }
   });
+
+  it('never deletes another tab round when abandoning from summary, error, or a superseded active round', async () => {
+    const backend = createMemoryStorage();
+    const clock = makeClock();
+    const storageA = createQuizStorage({storage: backend, now: clock.now});
+    const storageB = createQuizStorage({storage: backend, now: clock.now});
+    storageA.updatePrefs({diff: 3, mode: 'en-zh', roundSize: 10});
+
+    const singleQuestion = makeRandomOk(
+      [makeQuestion(1, 'alpha', 3)],
+      {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+    );
+    const twoQuestions = makeRandomOk(
+      [makeQuestion(1, 'alpha', 3), makeQuestion(2, 'beta', 3)],
+      {offset: 0, next_offset: null, candidate_total: 2, skipped: 0},
+    );
+
+    let failA = false;
+    const engineA = createQuizSession({
+      storage: storageA,
+      fetchPage: vi.fn<FetchQuizPageFn>(async () =>
+        failA
+          ? {kind: 'error', message: keyedMessage('quiz.error.network')}
+          : singleQuestion,
+      ),
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+      generateSessionId: () => 'tab-a-round',
+    });
+    const engineB = createQuizSession({
+      storage: storageB,
+      fetchPage: vi.fn<FetchQuizPageFn>(async () => twoQuestions),
+      now: clock.now,
+      generateSeed: makeSeedGenerator(),
+      generateSessionId: () => 'tab-b-round',
+    });
+
+    try {
+      // 1. Tab A finishes its round and stays on summary; Tab B starts a new round.
+      await engineA.startRandomRound();
+      engineA.answer(engineA.currentQuestion.value!.answer_id);
+      await engineA.next();
+      expect(engineA.phase.value).toBe('summary');
+
+      await engineB.startRandomRound();
+      engineB.answer(engineB.currentQuestion.value!.answer_id);
+      const rawTabB = backend.getItem(QUIZ_STORAGE_KEYS.session);
+      expect(rawTabB).not.toBeNull();
+
+      // Leaving summary via abandon() must NOT delete Tab B's stored round.
+      engineA.abandon();
+      expect(engineA.phase.value).toBe('idle');
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawTabB);
+      expect(engineA.resumableSession.value?.sessionId).toBe('tab-b-round');
+
+      // 2. Error screen: Tab A fails on start, Tab B saves a round -> Tab A Back to settings keeps Tab B's round.
+      backend.removeItem(QUIZ_STORAGE_KEYS.session);
+      storageA.reloadSession();
+      failA = true;
+      await engineA.startRandomRound();
+      expect(engineA.phase.value).toBe('error');
+
+      await engineB.startRandomRound();
+      engineB.answer(engineB.currentQuestion.value!.answer_id);
+      const rawTabB2 = backend.getItem(QUIZ_STORAGE_KEYS.session);
+
+      engineA.abandon();
+      expect(engineA.phase.value).toBe('idle');
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawTabB2);
+      expect(engineA.resumableSession.value?.sessionId).toBe('tab-b-round');
+
+      // 3. Active round superseded in storage: Tab A's abandon() only deletes its own sessionId, not Tab B's.
+      backend.removeItem(QUIZ_STORAGE_KEYS.session);
+      storageA.reloadSession();
+      failA = false;
+      await engineA.startRandomRound();
+      expect(engineA.phase.value).toBe('answering');
+
+      storageB.saveSession(engineB.session.value!);
+      engineA.abandon();
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawTabB2);
+
+      // 4. discardResumable() refuses to delete when expectedSessionId no longer matches storage, and deletes when it matches.
+      expect(engineA.discardResumable('tab-a-round')).toBe(false);
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBe(rawTabB2);
+      expect(engineA.discardResumable('tab-b-round')).toBe(true);
+      expect(backend.getItem(QUIZ_STORAGE_KEYS.session)).toBeNull();
+    } finally {
+      engineA.dispose();
+      engineB.dispose();
+    }
+  });
 });

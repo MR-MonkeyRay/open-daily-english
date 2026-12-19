@@ -87,7 +87,7 @@
         @update-prefs="onUpdatePrefs"
         @start="onStartRandomRound"
         @resume="onResume"
-        @discard="onAbandon"
+        @discard="onDiscardResumable"
       />
 
       <!-- Loading state -->
@@ -314,6 +314,7 @@ const focusPromptToken = ref<number>(0);
 const expandedOptionIds = shallowRef<ReadonlySet<number>>(new Set());
 const pendingPracticeWords = ref<string[] | null>(null);
 const practiceConfirmBtnRef = ref<HTMLButtonElement | null>(null);
+let pendingPracticeSessionId: string | null = null;
 let practiceConfirmReturnFocus: HTMLElement | null = null;
 
 const hasActiveWrongWords = computed<boolean>(() =>
@@ -380,6 +381,7 @@ const practiceConfirmPromptText = computed<string>(() => {
 watch(unfinishedRoundInfo, (info) => {
   if (!info && pendingPracticeWords.value !== null) {
     pendingPracticeWords.value = null;
+    pendingPracticeSessionId = null;
   }
 });
 
@@ -568,6 +570,7 @@ function beginPracticeWords(words: string[]): void {
     return;
   }
   pendingPracticeWords.value = null;
+  pendingPracticeSessionId = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (props.tab !== 'start') {
@@ -588,6 +591,8 @@ function onStartPracticeWords(words: string[]): void {
       typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+    pendingPracticeSessionId =
+      engine.session.value?.sessionId ?? engine.resumableSession.value?.sessionId ?? null;
     pendingPracticeWords.value = [...words];
     void nextTick(() => {
       practiceConfirmBtnRef.value?.focus();
@@ -599,17 +604,24 @@ function onStartPracticeWords(words: string[]): void {
 
 function confirmStartPractice(): void {
   const words = pendingPracticeWords.value;
+  const confirmedSessionId = pendingPracticeSessionId;
   if (!words || words.length === 0) {
     pendingPracticeWords.value = null;
+    pendingPracticeSessionId = null;
     return;
   }
   pendingPracticeWords.value = null;
+  pendingPracticeSessionId = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (speech.speaking.value) {
     speech.cancel();
   }
-  engine.abandon();
+  if (engine.session.value !== null) {
+    engine.abandon();
+  } else if (confirmedSessionId !== null) {
+    engine.discardResumable(confirmedSessionId);
+  }
   if (props.tab !== 'start') {
     emit('tab-change', 'start');
   }
@@ -618,6 +630,7 @@ function confirmStartPractice(): void {
 
 function cancelPracticeConfirm(): void {
   pendingPracticeWords.value = null;
+  pendingPracticeSessionId = null;
   const returnEl = practiceConfirmReturnFocus;
   practiceConfirmReturnFocus = null;
   void nextTick(() => {
@@ -657,6 +670,7 @@ function onClearHistory(): QuizClearResult {
 
 function onClearAllData(): QuizClearResult {
   pendingPracticeWords.value = null;
+  pendingPracticeSessionId = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (speech.speaking.value) {
@@ -678,6 +692,7 @@ function onImportBackup(payload: QuizBackupPayload): QuizImportResult {
   const result = storage.importBackup(payload);
   if (result === 'ok') {
     pendingPracticeWords.value = null;
+    pendingPracticeSessionId = null;
     practiceConfirmReturnFocus = null;
     expansionCacheByEngine.delete(engineCacheKey);
     if (speech.speaking.value) {
@@ -710,12 +725,24 @@ function onRetry(): void {
 
 function onAbandon(): void {
   pendingPracticeWords.value = null;
+  pendingPracticeSessionId = null;
   practiceConfirmReturnFocus = null;
   expansionCacheByEngine.delete(engineCacheKey);
   if (speech.speaking.value) {
     speech.cancel();
   }
   engine.abandon();
+}
+
+function onDiscardResumable(): void {
+  pendingPracticeWords.value = null;
+  pendingPracticeSessionId = null;
+  practiceConfirmReturnFocus = null;
+  expansionCacheByEngine.delete(engineCacheKey);
+  if (speech.speaking.value) {
+    speech.cancel();
+  }
+  engine.discardResumable();
 }
 
 function onToggleOption(optionId: number): void {
