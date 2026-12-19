@@ -417,4 +417,61 @@ describe('ExploreView.vue flashcards', () => {
       scope.stop();
     }
   });
+
+  it('cancels flashcard pronunciation when the word or mode changes', async () => {
+    const cancelSpy = vi.fn();
+    const speakSpy = vi.fn();
+    const originalSpeech = Object.getOwnPropertyDescriptor(window, 'speechSynthesis');
+    vi.stubGlobal(
+      'SpeechSynthesisUtterance',
+      class {
+        text: string;
+        lang = '';
+        rate = 1;
+        onend: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      },
+    );
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {speak: speakSpy, cancel: cancelSpy},
+    });
+
+    const {wrapper, cleanup} = await mountFlashcardExplore();
+    try {
+      // 1. Word change cancels active pronunciation and clears .is-speaking on the new card.
+      await wrapper.find('.flashcard-face-front .ipa-btn').trigger('click');
+      await nextTick();
+      expect(wrapper.find('.flashcard-face-front .ipa-btn.is-speaking').exists()).toBe(true);
+
+      cancelSpy.mockClear();
+      await wrapper.find('.deck-next-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('.flashcard-face-front .ipa-btn.is-speaking').exists()).toBe(false);
+
+      // 2. Mode change (Flashcards -> Lookup) also cancels active pronunciation.
+      await wrapper.find('.flashcard-face-front .ipa-btn').trigger('click');
+      await nextTick();
+      expect(wrapper.find('.flashcard-face-front .ipa-btn.is-speaking').exists()).toBe(true);
+
+      cancelSpy.mockClear();
+      await wrapper.findAll('.explore-mode-seg [role="tab"]')[0]!.trigger('click');
+      await nextTick();
+
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+      if (originalSpeech) {
+        Object.defineProperty(window, 'speechSynthesis', originalSpeech);
+      } else {
+        Reflect.deleteProperty(window, 'speechSynthesis');
+      }
+    }
+  });
 });

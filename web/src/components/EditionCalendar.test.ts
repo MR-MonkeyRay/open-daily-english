@@ -469,4 +469,57 @@ describe('EditionCalendar.vue', () => {
 
     wrapper.unmount();
   });
+
+  it('cancels calendar preview pronunciation when the previewed word or view mode changes', async () => {
+    const cancelSpy = vi.fn();
+    const speakSpy = vi.fn();
+    const originalSpeech = Object.getOwnPropertyDescriptor(window, 'speechSynthesis');
+    vi.stubGlobal(
+      'SpeechSynthesisUtterance',
+      class {
+        text: string;
+        lang = '';
+        rate = 1;
+        onend: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      },
+    );
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {speak: speakSpy, cancel: cancelSpy},
+    });
+
+    const wrapper = mountCalendar();
+    try {
+      await flushPromises();
+      await wrapper.find('.tearoff-ipa-btn').trigger('click');
+      expect(wrapper.find('.tearoff-ipa-btn.is-speaking').exists()).toBe(true);
+
+      // Selecting another day cancels the previous word's pronunciation.
+      cancelSpy.mockClear();
+      await wrapper.findAll('.cal-cell.has-edition button')[0]!.trigger('click');
+      await flushPromises();
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('.tearoff-ipa-btn.is-speaking').exists()).toBe(false);
+
+      // Switching between Grid and Words mode also stops active preview pronunciation.
+      await wrapper.find('.tearoff-ipa-btn').trigger('click');
+      expect(wrapper.find('.tearoff-ipa-btn.is-speaking').exists()).toBe(true);
+      cancelSpy.mockClear();
+      await wrapper.findAll('.cal-mode-seg [role="tab"]')[1]!.trigger('click');
+      await flushPromises();
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('.tearoff-ipa-btn.is-speaking').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+      if (originalSpeech) {
+        Object.defineProperty(window, 'speechSynthesis', originalSpeech);
+      } else {
+        Reflect.deleteProperty(window, 'speechSynthesis');
+      }
+    }
+  });
 });

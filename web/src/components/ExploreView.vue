@@ -594,7 +594,12 @@ const emit = defineEmits<{
 
 const i18n = useI18n();
 const {t} = i18n;
-const {speakingAccent, speak: speakWord} = useSpeech();
+const {
+  speaking: isSpeakingWord,
+  speakingAccent,
+  speak: speakWord,
+  cancel: cancelSpeech,
+} = useSpeech();
 
 const exploreMode = ref<'lookup' | 'flashcard'>('lookup');
 const isFlashcardFlipped = ref<boolean>(false);
@@ -937,6 +942,9 @@ watch(
     () => props.explore.displayedRandomWord.value?.word,
   ],
   () => {
+    if (isSpeakingWord.value) {
+      cancelSpeech();
+    }
     if (exploreMode.value === 'flashcard') {
       if (isFocusInsideFlashcard()) {
         pendingFlashcardFocus = true;
@@ -983,6 +991,12 @@ watch(
   },
   {flush: 'post'},
 );
+
+watch(exploreMode, () => {
+  if (isSpeakingWord.value) {
+    cancelSpeech();
+  }
+});
 
 watch(
   () => i18n.locale.value,

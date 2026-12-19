@@ -398,7 +398,12 @@ const JEWEL_LEGEND_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
 
 const i18n = useI18n();
 const {t} = i18n;
-const {speakingAccent, speak: speakWord} = useSpeech();
+const {
+  speaking: isSpeakingWord,
+  speakingAccent,
+  speak: speakWord,
+  cancel: cancelSpeech,
+} = useSpeech();
 
 const rootRef = ref<HTMLElement | null>(null);
 const headingRef = ref<HTMLElement | null>(null);
@@ -932,14 +937,23 @@ watch(
 );
 
 watch(
-  () => activePreviewDay.value?.word ?? '',
-  (word) => {
+  [() => activePreviewDay.value?.date ?? '', () => activePreviewDay.value?.word ?? ''],
+  ([, word], prev) => {
+    if (prev !== undefined && isSpeakingWord.value) {
+      cancelSpeech();
+    }
     if (word) {
       void ensureWordDetail(word);
     }
   },
   {immediate: true},
 );
+
+watch(viewMode, () => {
+  if (isSpeakingWord.value) {
+    cancelSpeech();
+  }
+});
 
 watch(
   () => props.selectedDate,
