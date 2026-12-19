@@ -372,8 +372,6 @@ const props = withDefaults(
     questionKey: string;
     expandedOptionIds: ReadonlySet<number>;
     isLastQuestion: boolean;
-    /** Monotonic counter incremented when advancing via `next()` so focus moves to the new prompt. */
-    focusPromptToken: number;
     /** Disables keyboard shortcuts while a confirmation overlay/region is open. */
     shortcutsDisabled?: boolean;
     /** Shared speech controller injected from QuizView (defaults to a local `useSpeech()`). */
@@ -417,7 +415,6 @@ const promptFocusRef = ref<HTMLElement | null>(null);
 const listenAccent = ref<SpeechAccent>('en-US');
 const wordFallbackShown = ref<boolean>(false);
 const hasPlayedQuestion = ref<boolean>(false);
-let lastHandledFocusToken = 0;
 let lastAutoPlayedKey = '';
 
 const showsChineseOptions = computed<boolean>(() => props.direction !== 'zh-en');
@@ -615,49 +612,6 @@ function optionBadge(
   return null;
 }
 
-function canFocusQuizPrompt(): boolean {
-  if (props.shortcutsDisabled || typeof document === 'undefined') {
-    return false;
-  }
-  const activeEl = document.activeElement;
-  if (
-    !activeEl ||
-    activeEl === document.body ||
-    activeEl === document.documentElement ||
-    !activeEl.isConnected
-  ) {
-    return true;
-  }
-  const quizScope = arenaRef.value?.closest('.quiz-stage') ?? arenaRef.value;
-  return Boolean(quizScope?.contains(activeEl));
-}
-
-async function maybeFocusPrompt(): Promise<void> {
-  if (
-    props.phase !== 'answering' ||
-    props.focusPromptToken === 0 ||
-    props.focusPromptToken === lastHandledFocusToken
-  ) {
-    return;
-  }
-  lastHandledFocusToken = props.focusPromptToken;
-  await nextTick();
-  if (props.phase !== 'answering' || !canFocusQuizPrompt()) {
-    return;
-  }
-  const target = promptFocusRef.value;
-  if (target && target.isConnected && !target.closest('[inert]')) {
-    target.focus({preventScroll: prefersReducedMotion()});
-  }
-}
-
-watch(
-  [() => props.focusPromptToken, () => props.questionKey, () => props.phase],
-  () => {
-    void maybeFocusPrompt();
-  },
-);
-
 // On reveal, move focus to Next instead of letting it fall to body. Next keeps
 // the "1–4 then Enter" flow: focusing the chosen option would make Enter
 // toggle its details instead of advancing.
@@ -736,7 +690,6 @@ function handleKeydown(event: KeyboardEvent): void {
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown);
-  void maybeFocusPrompt();
 });
 
 onUnmounted(() => {

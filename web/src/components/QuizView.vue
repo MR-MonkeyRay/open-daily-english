@@ -160,7 +160,6 @@
         :question-key="activeQuestionKey"
         :expanded-option-ids="expandedOptionIds"
         :is-last-question="isLastQuestion"
-        :focus-prompt-token="focusPromptToken"
         :shortcuts-disabled="pendingPracticeWords !== null || Boolean(props.modalOpen)"
         :speech="speech"
         :tag="engine.session.value?.source === 'random' ? engine.session.value.tag : undefined"
@@ -346,6 +345,7 @@ function restorePhaseFocus(): void {
   }
   const phase = engine.phase.value;
   if (phase === 'loading') {
+    phaseFocus.cancel();
     return;
   }
   if (phase === 'error') {
@@ -384,7 +384,6 @@ const summaryNextRoundBlockedReason = computed<string>(() => {
   return '';
 });
 
-const focusPromptToken = ref<number>(0);
 const expandedOptionIds = shallowRef<ReadonlySet<number>>(new Set());
 const pendingPracticeWords = ref<string[] | null>(null);
 const practiceConfirmBoxRef = ref<HTMLElement | null>(null);
@@ -931,17 +930,25 @@ function onNext(): void {
   if (speech.speaking.value) {
     speech.cancel();
   }
-  // Clear any prior prompt token so a remounted QuizArena after a slow loading
-  // screen only focuses if focus stayed in the quiz (or was lost with the old card).
-  focusPromptToken.value = 0;
-  phaseFocus.arm(stageRef.value, {allowBody: true});
+  const activeEl =
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+  const arenaEl = stageRef.value?.querySelector<HTMLElement>('.quiz-arena');
+  const nextBtn = arenaEl?.querySelector<HTMLButtonElement>('.quiz-next-btn') ?? null;
+  const trigger = activeEl && arenaEl?.contains(activeEl) ? activeEl : (nextBtn ?? arenaEl);
+  const pending = phaseFocus.begin(trigger, {allowBody: true});
   const seq = ++phaseFocusSeq;
-  void Promise.resolve(engine.next()).then(async () => {
-    await nextTick();
-    if (seq === phaseFocusSeq) {
-      restorePhaseFocus();
-    }
-  });
+  void Promise.resolve(engine.next())
+    .then(async () => {
+      await nextTick();
+      if (seq === phaseFocusSeq && pending.isActive()) {
+        restorePhaseFocus();
+      }
+    })
+    .finally(() => {
+      pending.cancel();
+    });
 }
 
 function onRetry(event?: MouseEvent): void {

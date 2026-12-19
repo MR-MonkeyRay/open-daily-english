@@ -293,7 +293,6 @@
 
     <!-- Local data management (always accessible so users can clear wrong book / prefs too) -->
     <section
-      ref="manageCardRef"
       class="quiz-card quiz-manage-card"
       :aria-label="t('quiz.history.manageHeading')"
     >
@@ -579,7 +578,6 @@ const emit = defineEmits<{
 const {locale, t} = useI18n();
 
 const trendWrapRef = ref<HTMLElement | null>(null);
-const manageCardRef = ref<HTMLElement | null>(null);
 const importBackupBtnRef = ref<HTMLButtonElement | null>(null);
 const importFileInputRef = ref<HTMLInputElement | null>(null);
 const importCancelBtnRef = ref<HTMLButtonElement | null>(null);
@@ -1086,6 +1084,7 @@ const importPreviewAccuracy = computed<string>(() =>
 
 function handleExportBackup(): void {
   importReadToken += 1;
+  importFocus.cancel();
   clearOutcome.value = null;
   pendingConfirm.value = null;
   pendingImport.value = null;
@@ -1118,33 +1117,44 @@ async function onImportFileSelected(event: Event): Promise<void> {
     return;
   }
   const token = ++importReadToken;
-  importFocus.arm(manageCardRef.value, {allowBody: true});
-  // Clear any prior preview immediately while the newly chosen file is being read.
-  pendingImport.value = null;
-  backupOutcome.value = null;
-  clearOutcome.value = null;
-  pendingConfirm.value = null;
-  const parsed = await parseQuizBackupFile(file, props.now ?? DEFAULT_NOW);
-  if (token !== importReadToken) {
-    return;
-  }
-  if (!parsed.ok) {
+  const trigger =
+    typeof document !== 'undefined' && document.activeElement === importFileInputRef.value
+      ? importFileInputRef.value
+      : importBackupBtnRef.value;
+  const pending = importFocus.begin(trigger, {allowBody: true});
+  try {
+    // Clear any prior preview immediately while the newly chosen file is being read.
     pendingImport.value = null;
-    backupOutcome.value = {tone: 'error', code: parsed.code};
-    void nextTick(() => {
-      importFocus.restore(backupBannerRef.value);
-    });
-    return;
+    backupOutcome.value = null;
+    clearOutcome.value = null;
+    pendingConfirm.value = null;
+    const parsed = await parseQuizBackupFile(file, props.now ?? DEFAULT_NOW);
+    if (token !== importReadToken) {
+      return;
+    }
+    if (!parsed.ok) {
+      pendingImport.value = null;
+      backupOutcome.value = {tone: 'error', code: parsed.code};
+      await nextTick();
+      if (token === importReadToken) {
+        pending.restore(backupBannerRef.value);
+      }
+      return;
+    }
+    backupOutcome.value = null;
+    pendingImport.value = {envelope: parsed.envelope, preview: parsed.preview};
+    await nextTick();
+    if (token === importReadToken) {
+      pending.restore(importCancelBtnRef.value);
+    }
+  } finally {
+    pending.cancel();
   }
-  backupOutcome.value = null;
-  pendingImport.value = {envelope: parsed.envelope, preview: parsed.preview};
-  void nextTick(() => {
-    importFocus.restore(importCancelBtnRef.value);
-  });
 }
 
 function cancelImportConfirm(): void {
   importReadToken += 1;
+  importFocus.cancel();
   pendingImport.value = null;
   void nextTick(() => {
     importBackupBtnRef.value?.focus();
@@ -1153,6 +1163,7 @@ function cancelImportConfirm(): void {
 
 function submitImportConfirm(): void {
   importReadToken += 1;
+  importFocus.cancel();
   const candidate = pendingImport.value;
   if (!candidate) {
     return;
@@ -1177,6 +1188,7 @@ function submitImportConfirm(): void {
 
 function openConfirm(scope: ClearScope): void {
   importReadToken += 1;
+  importFocus.cancel();
   backupOutcome.value = null;
   pendingImport.value = null;
   pendingConfirm.value = scope;
@@ -1187,6 +1199,7 @@ function openConfirm(scope: ClearScope): void {
 
 function cancelConfirm(): void {
   importReadToken += 1;
+  importFocus.cancel();
   const scope = pendingConfirm.value;
   pendingConfirm.value = null;
   void nextTick(() => {
@@ -1200,6 +1213,7 @@ function cancelConfirm(): void {
 
 function submitConfirm(): void {
   importReadToken += 1;
+  importFocus.cancel();
   const scope = pendingConfirm.value;
   if (!scope) {
     return;

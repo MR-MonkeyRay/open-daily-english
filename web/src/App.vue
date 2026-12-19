@@ -497,8 +497,10 @@ function reloadPage(): void {
 }
 
 function onAsyncViewRetry(view: AsyncViewId): void {
-  const errorCard = mainRef.value?.querySelector<HTMLElement>('.async-view-error');
-  if (asyncRetryFocus.arm(errorCard)) {
+  const retryBtn = mainRef.value?.querySelector<HTMLButtonElement>(
+    '.async-view-error button.btn-primary',
+  );
+  if (asyncRetryFocus.arm(retryBtn)) {
     pendingAsyncRetryView = view;
   } else {
     pendingAsyncRetryView = null;

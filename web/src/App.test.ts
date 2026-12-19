@@ -4582,6 +4582,60 @@ describe('App.vue integration', () => {
       }
     });
 
+    it('does not arm or keep focus restore on the sibling Reload button inside AsyncViewError', async () => {
+      const originalLoadDocs = asyncViewRuntime.loadDocsView;
+      let docsAttempt = 0;
+      let rejectRetry: ((err: Error) => void) | null = null;
+      const loadSpy = vi.spyOn(asyncViewRuntime, 'loadDocsView').mockImplementation(() => {
+        docsAttempt += 1;
+        if (docsAttempt === 1) {
+          return Promise.reject(new Error('chunk failed'));
+        }
+        if (docsAttempt === 2) {
+          return new Promise<Awaited<ReturnType<typeof originalLoadDocs>>>((_resolve, reject) => {
+            rejectRetry = reject;
+          });
+        }
+        return originalLoadDocs();
+      });
+
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await settle();
+        await switchView(wrapper, '文档');
+        await settle();
+
+        const retryBtn = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-primary');
+        const reloadBtn = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-secondary');
+        retryBtn.element.focus();
+        // Dispatch click synchronously so Reload is still mounted when focus moves to it.
+        retryBtn.element.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+        reloadBtn.element.focus();
+        expect(document.activeElement).toBe(reloadBtn.element);
+        await flushPromises();
+
+        rejectRetry!(new Error('chunk failed again'));
+        rejectRetry = null;
+        await settle();
+
+        const retryBtn2 = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-primary');
+        // Focus must NOT have been pulled back onto the Retry button.
+        expect(document.activeElement).not.toBe(retryBtn2.element);
+
+        // Similarly, when focus sits on Reload and Retry is clicked without focusing Retry,
+        // recovery must NOT arm on the error card and steal focus to h1.
+        const reloadBtn2 = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-secondary');
+        reloadBtn2.element.focus();
+        await retryBtn2.trigger('click');
+        await settle();
+        expect(wrapper.find('.async-view-error').exists()).toBe(false);
+        expect(document.activeElement).not.toBe(wrapper.find('main h1').element);
+      } finally {
+        wrapper.unmount();
+        loadSpy.mockRestore();
+      }
+    });
+
     it('moves focus to main h1 when an in-page CTA switches views while keeping focus on top nav clicks', async () => {
       const wrapper = mount(App, {attachTo: document.body});
       try {
