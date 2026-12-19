@@ -307,7 +307,11 @@ export function createSpeechController(
     utterance.rate = rate;
     const voice = selectVoiceForAccent(voicesRef.value, accent);
     if (voice) {
-      utterance.voice = voice;
+      try {
+        utterance.voice = voice;
+      } catch {
+        // Fall back to utterance.lang if the runtime rejects a non-native voice object.
+      }
     }
 
     activeUtterance = utterance;
