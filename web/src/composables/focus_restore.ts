@@ -55,15 +55,25 @@ export function focusWithoutScroll(el: HTMLElement | null | undefined): boolean 
   return true;
 }
 
+export interface PendingFocusArmOptions {
+  /**
+   * Also arm when focus is already on `document.body` / `document.documentElement`
+   * (e.g., global keyboard shortcuts or native file-picker returns), while still
+   * disarming if focus subsequently moves to any element outside `trigger`.
+   */
+  allowBody?: boolean;
+}
+
 export interface PendingFocusRestore {
   /** True while a focus restoration is still waiting for its target. */
   isArmed: () => boolean;
   /**
-   * Arms focus restoration only when focus currently sits on (or inside)
-   * `trigger`. Any subsequent `focusin` onto another element disarms
-   * immediately so reader navigation or opening a modal is never interrupted.
+   * Arms focus restoration when focus currently sits on (or inside) `trigger`
+   * (or on `document.body` when `options.allowBody` is true). Any subsequent
+   * `focusin` onto an element outside `trigger` disarms immediately so reader
+   * navigation or opening a modal is never interrupted.
    */
-  arm: (trigger: HTMLElement | null | undefined) => boolean;
+  arm: (trigger: HTMLElement | null | undefined, options?: PendingFocusArmOptions) => boolean;
   /** Disarms and detaches any active `focusin` listener. */
   cancel: () => void;
   /**
@@ -103,13 +113,23 @@ export function usePendingFocusRestore(): PendingFocusRestore {
     }
   }
 
-  function arm(trigger: HTMLElement | null | undefined): boolean {
+  function arm(
+    trigger: HTMLElement | null | undefined,
+    options?: PendingFocusArmOptions,
+  ): boolean {
     cancel();
     if (typeof document === 'undefined' || !trigger) {
       return false;
     }
     const activeEl = document.activeElement;
-    if (!(activeEl instanceof Node) || !trigger.contains(activeEl)) {
+    const inTrigger = activeEl instanceof Node && trigger.contains(activeEl);
+    const onLostRoot =
+      Boolean(options?.allowBody) &&
+      (!activeEl ||
+        activeEl === document.body ||
+        activeEl === document.documentElement ||
+        !activeEl.isConnected);
+    if (!inTrigger && !onLostRoot) {
       return false;
     }
     armed = true;

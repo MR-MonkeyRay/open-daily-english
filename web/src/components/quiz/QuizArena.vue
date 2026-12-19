@@ -615,6 +615,23 @@ function optionBadge(
   return null;
 }
 
+function canFocusQuizPrompt(): boolean {
+  if (props.shortcutsDisabled || typeof document === 'undefined') {
+    return false;
+  }
+  const activeEl = document.activeElement;
+  if (
+    !activeEl ||
+    activeEl === document.body ||
+    activeEl === document.documentElement ||
+    !activeEl.isConnected
+  ) {
+    return true;
+  }
+  const quizScope = arenaRef.value?.closest('.quiz-stage') ?? arenaRef.value;
+  return Boolean(quizScope?.contains(activeEl));
+}
+
 async function maybeFocusPrompt(): Promise<void> {
   if (
     props.phase !== 'answering' ||
@@ -625,7 +642,13 @@ async function maybeFocusPrompt(): Promise<void> {
   }
   lastHandledFocusToken = props.focusPromptToken;
   await nextTick();
-  promptFocusRef.value?.focus({preventScroll: prefersReducedMotion()});
+  if (props.phase !== 'answering' || !canFocusQuizPrompt()) {
+    return;
+  }
+  const target = promptFocusRef.value;
+  if (target && target.isConnected && !target.closest('[inert]')) {
+    target.focus({preventScroll: prefersReducedMotion()});
+  }
 }
 
 watch(
@@ -645,12 +668,13 @@ watch(
       return;
     }
     await nextTick();
-    if (props.phase !== 'revealed') {
+    if (props.phase !== 'revealed' || props.shortcutsDisabled) {
       return;
     }
-    arenaRef.value
-      ?.querySelector<HTMLButtonElement>('.quiz-next-btn')
-      ?.focus({preventScroll: prefersReducedMotion()});
+    const nextBtn = arenaRef.value?.querySelector<HTMLButtonElement>('.quiz-next-btn');
+    if (nextBtn && nextBtn.isConnected && !nextBtn.closest('[inert]')) {
+      nextBtn.focus({preventScroll: prefersReducedMotion()});
+    }
   },
 );
 

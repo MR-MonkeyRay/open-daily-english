@@ -316,7 +316,7 @@
       <div class="spread-primary">
         <!-- Mode B: True Two-Sided 3D Physical Flashcard Deck -->
         <template v-if="exploreMode === 'flashcard' && explore.displayedRandomWord.value">
-          <div class="flashcard-deck-wrap">
+          <div ref="flashcardDeckRef" class="flashcard-deck-wrap">
             <span class="flashcard-stack-back layer-2" aria-hidden="true" />
             <span class="flashcard-stack-back layer-1" aria-hidden="true" />
             <Transition :name="explore.randomTransitionName.value" mode="out-in">
@@ -657,12 +657,13 @@ const wordsRetryBtnRef = ref<HTMLButtonElement | null>(null);
 const refreshQuoteBtnRef = ref<HTMLButtonElement | null>(null);
 const quoteRetryBtnRef = ref<HTMLButtonElement | null>(null);
 const resetFilterBtnRef = ref<HTMLButtonElement | null>(null);
+const flashcardDeckRef = ref<HTMLElement | null>(null);
 const flashcardFrontRef = ref<HTMLElement | null>(null);
 const flashcardBackRef = ref<HTMLElement | null>(null);
 const flashcardFrontFlipBtnRef = ref<HTMLButtonElement | null>(null);
 const flashcardBackFlipBtnRef = ref<HTMLButtonElement | null>(null);
 const pageHeadingRef = injectPageHeadingRef();
-let pendingFlashcardFocus = false;
+const flashcardFocus = usePendingFocusRestore();
 const quoteFocus = usePendingFocusRestore();
 let quoteRequestSeq = 0;
 const wordsRetryFocus = usePendingFocusRestore();
@@ -689,7 +690,7 @@ function setExploreMode(nextMode: 'lookup' | 'flashcard'): void {
   }
   exploreMode.value = nextMode;
   isFlashcardFlipped.value = false;
-  pendingFlashcardFocus = false;
+  flashcardFocus.cancel();
   void nextTick(() => syncExploreModeGlider(true));
 }
 
@@ -1076,17 +1077,23 @@ function onLookupKeydown(event: KeyboardEvent): void {
 }
 
 function focusSearchInput(): void {
+  const focusIfVisible = (): void => {
+    const input = lookupInputRef.value;
+    if (!input || !input.isConnected || input.closest('[inert]')) {
+      return;
+    }
+    input.focus();
+    input.select();
+  };
   if (exploreMode.value !== 'lookup') {
     exploreMode.value = 'lookup';
     void nextTick(() => {
       syncExploreModeGlider(false);
-      lookupInputRef.value?.focus();
-      lookupInputRef.value?.select();
+      focusIfVisible();
     });
     return;
   }
-  lookupInputRef.value?.focus();
-  lookupInputRef.value?.select();
+  focusIfVisible();
 }
 
 watch(
@@ -1121,15 +1128,15 @@ watch(
     }
     if (exploreMode.value === 'flashcard') {
       if (isFocusInsideFlashcard()) {
-        pendingFlashcardFocus = true;
+        flashcardFocus.arm(flashcardDeckRef.value);
       } else {
         const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
         if (activeEl && activeEl !== document.body) {
-          pendingFlashcardFocus = false;
+          flashcardFocus.cancel();
         }
       }
     } else {
-      pendingFlashcardFocus = false;
+      flashcardFocus.cancel();
     }
     isFlashcardFlipped.value = false;
   },
@@ -1138,15 +1145,11 @@ watch(
 watch(
   flashcardFrontFlipBtnRef,
   (el) => {
-    if (!el || !pendingFlashcardFocus || exploreMode.value !== 'flashcard') {
+    if (!el || !flashcardFocus.isArmed() || exploreMode.value !== 'flashcard') {
       return;
     }
-    pendingFlashcardFocus = false;
     // Move focus once the new keyed card mounts (including after an out-in transition).
-    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-    if (!activeEl || activeEl === document.body || isFocusInsideFlashcard()) {
-      el.focus({preventScroll: true});
-    }
+    flashcardFocus.restore(el);
   },
   {flush: 'post'},
 );

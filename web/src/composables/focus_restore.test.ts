@@ -114,4 +114,27 @@ describe('focus_restore composable', () => {
     scope.stop();
     expect(tracker.isArmed()).toBe(false);
   });
+
+  it('supports allowBody container arming that stays armed inside the container and disarms on outside focusin', () => {
+    const container = document.createElement('section');
+    const insideBtn = document.createElement('button');
+    const target = document.createElement('h2');
+    target.tabIndex = -1;
+    container.append(insideBtn, target);
+    const outsideBtn = document.createElement('button');
+    document.body.append(container, outsideBtn);
+
+    const tracker = usePendingFocusRestore();
+    // Focus starts on body -> arms when allowBody is true.
+    expect(document.activeElement).toBe(document.body);
+    expect(tracker.arm(container, {allowBody: true})).toBe(true);
+    // Moving focus inside the container keeps it armed.
+    insideBtn.focus();
+    expect(tracker.isArmed()).toBe(true);
+    // Moving focus outside the container disarms immediately.
+    outsideBtn.focus();
+    expect(tracker.isArmed()).toBe(false);
+    expect(tracker.restore(target)).toBe(false);
+    expect(document.activeElement).toBe(outsideBtn);
+  });
 });

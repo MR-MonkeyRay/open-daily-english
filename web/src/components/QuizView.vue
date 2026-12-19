@@ -336,6 +336,10 @@ function restorePhaseFocus(): void {
   if (!phaseFocus.isArmed()) {
     return;
   }
+  if (props.tab !== 'start') {
+    phaseFocus.cancel();
+    return;
+  }
   const phase = engine.phase.value;
   if (phase === 'loading') {
     return;
@@ -451,6 +455,9 @@ watch([unfinishedRoundInfo, hasActiveWrongWords], ([info, hasActive]) => {
 watch(
   () => props.tab,
   (nextTab, prevTab) => {
+    if (nextTab !== prevTab && nextTab !== 'start') {
+      phaseFocus.cancel();
+    }
     // Keep the practice confirmation scoped to the tab where it was opened.
     if (nextTab !== prevTab && pendingPracticeWords.value !== null) {
       pendingPracticeWords.value = null;
@@ -822,8 +829,17 @@ function onNext(): void {
   if (speech.speaking.value) {
     speech.cancel();
   }
-  focusPromptToken.value += 1;
-  runPhaseAction(() => engine.next());
+  // Clear any prior prompt token so a remounted QuizArena after a slow loading
+  // screen only focuses if focus stayed in the quiz (or was lost with the old card).
+  focusPromptToken.value = 0;
+  phaseFocus.arm(stageRef.value, {allowBody: true});
+  const seq = ++phaseFocusSeq;
+  void Promise.resolve(engine.next()).then(async () => {
+    await nextTick();
+    if (seq === phaseFocusSeq) {
+      restorePhaseFocus();
+    }
+  });
 }
 
 function onRetry(event?: MouseEvent): void {

@@ -2549,5 +2549,79 @@ describe('QuizView.vue', () => {
         engine.dispose();
       }
     });
+
+    it('does not steal focus when a slow next quiz batch arrives after the reader moved focus outside the quiz', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      const baseQ = makeLongLabelQuestion();
+      const q2 = cloneJson(baseQ);
+      q2.prompt.word = 'secondword';
+      let reviewCall = 0;
+      let resolveBatch2: ((res: Awaited<ReturnType<FetchQuizReviewFn>>) => void) | null = null;
+      const fetchReview: FetchQuizReviewFn = vi.fn((words) => {
+        reviewCall += 1;
+        if (reviewCall === 1) {
+          return Promise.resolve({
+            kind: 'ok' as const,
+            data: {questions: [baseQ], unavailable: []},
+            meta: makeRandomFixtureOk().meta,
+          });
+        }
+        return new Promise((resolve) => {
+          resolveBatch2 = resolve;
+          void words;
+        });
+      });
+      const engine = createQuizSession({
+        storage,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => makeRandomFixtureOk()),
+        fetchReview,
+      });
+      const outsideBtn = document.createElement('button');
+      outsideBtn.textContent = 'Theme';
+      document.body.append(outsideBtn);
+
+      const wrapper = mount(QuizView, {
+        attachTo: document.body,
+        props: {tab: 'start', session: engine, storage},
+      });
+      try {
+        // 1. Start a 2-batch review round (11 words: first batch of 10 returns 1 question, then 2nd request loads lazily).
+        const reviewWords = Array.from({length: 11}, (_, i) => `word${i}`);
+        await engine.startReviewRound(reviewWords);
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('answering');
+
+        // Answer Q1 and press Next -> enters 'loading' while batch 2 is pending.
+        engine.answer(baseQ.answer_id);
+        await nextTick();
+        const nextBtn = wrapper.get<HTMLButtonElement>('.quiz-next-btn');
+        nextBtn.element.focus();
+        await nextBtn.trigger('click');
+        await nextTick();
+        expect(engine.phase.value).toBe('loading');
+
+        // Reader moves focus outside the quiz (e.g. header theme button) while batch 2 loads.
+        outsideBtn.focus();
+        expect(document.activeElement).toBe(outsideBtn);
+
+        resolveBatch2!({
+          kind: 'ok',
+          data: {questions: [q2], unavailable: []},
+          meta: makeRandomFixtureOk().meta,
+        });
+        resolveBatch2 = null;
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('answering');
+        expect(wrapper.get('.quiz-prompt-focus').text()).toContain('secondword');
+        expect(document.activeElement).toBe(outsideBtn);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+        outsideBtn.remove();
+      }
+    });
   });
 });
