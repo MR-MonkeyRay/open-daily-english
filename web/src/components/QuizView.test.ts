@@ -1185,11 +1185,15 @@ describe('QuizView.vue', () => {
         await wrapper.find('.quiz-listen-accent-btn[data-listen-accent="en-GB"]').trigger('click');
         expect(speechEnv.spoken[speechEnv.spoken.length - 1]!.lang).toBe('en-GB');
 
-        // "Can't hear? Show word" fallback reveals word and IPA inline during answering.
-        await wrapper.find('.quiz-listen-fallback-btn').trigger('click');
+        // "Can't hear? Show word" fallback reveals word and IPA inline during answering and moves focus to the question.
+        const fallbackBtn = wrapper.find('.quiz-listen-fallback-btn');
+        (fallbackBtn.element as HTMLElement).focus();
+        await fallbackBtn.trigger('click');
+        await nextTick();
         expect(wrapper.find('.quiz-listen-word').text()).toBe('lot');
         expect(wrapper.find('.quiz-prompt-card').text()).toContain('/lɑːt/');
         expect(wrapper.find('.quiz-listen-fallback-btn').exists()).toBe(false);
+        expect(document.activeElement).toBe(wrapper.find('.quiz-prompt-focus').element);
 
         // Answering moves to revealed, shows word/IPA/replay, focuses Next, and still allows R replay.
         await wrapper.find('.quiz-option-btn[data-option-id="5001"]').trigger('click');
@@ -1334,6 +1338,55 @@ describe('QuizView.vue', () => {
       wrapperB.unmount();
       speechB.controller.dispose();
       engineB.dispose();
+    });
+
+    it('moves focus to the listening prompt when the show-word fallback button removes itself', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      storage.updatePrefs({mode: 'listen-zh', diff: 2, roundSize: 10});
+      const speechEnv = makeSpeechEnv([makeVoice('en-US', 'US')]);
+      const q1 = makeLongLabelQuestion();
+      const engine = createQuizSession({
+        storage,
+        fetchPage: vi.fn<FetchQuizPageFn>(async () => ({
+          kind: 'ok' as const,
+          data: {
+            questions: [q1],
+            page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+          },
+          meta: {
+            dataset_version: 42,
+            server_date: '2026-12-14',
+            server_timezone: 'Asia/Shanghai',
+            revision: 'q1.42',
+          },
+        })),
+      });
+      const wrapper = mount(QuizView, {
+        attachTo: document.body,
+        props: {tab: 'start', session: engine, storage, speech: speechEnv.controller},
+      });
+      try {
+        await engine.startRandomRound();
+        await flushPromises();
+        await nextTick();
+
+        const fallbackBtn = wrapper.find('.quiz-listen-fallback-btn');
+        expect(fallbackBtn.exists()).toBe(true);
+        (fallbackBtn.element as HTMLElement).focus();
+        expect(document.activeElement).toBe(fallbackBtn.element);
+
+        await fallbackBtn.trigger('click');
+        await nextTick();
+
+        expect(wrapper.find('.quiz-listen-fallback-btn').exists()).toBe(false);
+        expect(wrapper.find('.quiz-listen-word').text()).toBe(q1.prompt.word);
+        expect(document.activeElement).toBe(wrapper.find('.quiz-prompt-focus').element);
+      } finally {
+        wrapper.unmount();
+        speechEnv.controller.dispose();
+        engine.dispose();
+      }
     });
 
     it('disables 1-4, R, and Enter shortcuts in QuizArena while modalOpen is true', async () => {
