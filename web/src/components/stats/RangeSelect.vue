@@ -61,7 +61,9 @@
           ref="popoverRef"
           class="stats-range-popover"
           role="dialog"
+          tabindex="-1"
           :aria-label="t('stats.rangeAria')"
+          @mousedown="onPopoverMouseDown"
         >
           <div class="stats-range-popover-group">
             <span class="stats-range-popover-heading">
@@ -223,6 +225,14 @@ function onEscape(event: KeyboardEvent): void {
   }
   event.stopPropagation();
   closeMenu({restoreFocus: true});
+}
+
+function onPopoverMouseDown(event: MouseEvent): void {
+  // Keep focus inside the menu when clicking its heading, divider, or padding
+  // so focusout does not dismiss it while keyboard Tab and outside clicks still do.
+  if (!(event.target instanceof Element && event.target.closest('button'))) {
+    event.preventDefault();
+  }
 }
 
 function onMenuFocusOut(event: FocusEvent): void {
