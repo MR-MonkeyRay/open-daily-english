@@ -510,8 +510,8 @@ function onAbandonClick(): void {
 }
 
 watch(
-  [() => props.questionKey, () => props.phase, () => props.direction],
-  ([nextKey, nextPhase, nextDir], oldVal) => {
+  [() => props.questionKey, () => props.phase, () => props.direction, () => props.shortcutsDisabled],
+  ([nextKey, nextPhase, nextDir, nextDisabled], oldVal) => {
     const prevKey = oldVal?.[0];
     if (prevKey !== undefined && prevKey !== nextKey) {
       if (speech.speaking.value || speech.lastError.value !== null) {
@@ -523,8 +523,9 @@ watch(
     if (
       nextDir === 'listen-zh' &&
       nextPhase === 'answering' &&
-      !props.shortcutsDisabled &&
+      !nextDisabled &&
       nextKey &&
+      !hasPlayedQuestion.value &&
       lastAutoPlayedKey !== nextKey
     ) {
       lastAutoPlayedKey = nextKey;

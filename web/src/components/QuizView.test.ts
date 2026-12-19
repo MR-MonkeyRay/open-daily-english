@@ -1472,6 +1472,71 @@ describe('QuizView.vue', () => {
       }
     });
 
+    it('plays a listening question once after a blocking modal closes, never behind it and never twice', async () => {
+      const backend = createMemoryStorage();
+      const storage = createQuizStorage({storage: backend});
+      const q1 = makeLongLabelQuestion();
+      let resolvePage!: (res: Awaited<ReturnType<FetchQuizPageFn>>) => void;
+      const fetchPage: FetchQuizPageFn = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolvePage = resolve;
+          }),
+      );
+      const engine = createQuizSession({storage, fetchPage});
+      const speechEnv = makeSpeechEnv([makeVoice('en-US', 'Samantha')]);
+
+      const wrapper = mount(QuizView, {
+        props: {
+          tab: 'start',
+          modalOpen: false,
+          session: engine,
+          storage,
+          speech: speechEnv.controller,
+        },
+        attachTo: document.body,
+      });
+
+      try {
+        await wrapper.find('.quiz-choice-pill[data-quiz-mode="listen-zh"]').trigger('click');
+        await wrapper.find('.quiz-start-btn').trigger('click');
+        expect(engine.phase.value).toBe('loading');
+
+        // Open the calendar modal before the question arrives.
+        await wrapper.setProps({modalOpen: true});
+        await nextTick();
+
+        resolvePage({
+          ...makeRandomFixtureOk(),
+          data: {
+            questions: [q1],
+            page: {offset: 0, next_offset: null, candidate_total: 1, skipped: 0},
+          },
+        });
+        await flushPromises();
+        await nextTick();
+        expect(engine.phase.value).toBe('answering');
+        expect(speechEnv.spoken).toHaveLength(0);
+
+        // Closing the modal plays the waiting question once.
+        await wrapper.setProps({modalOpen: false});
+        await nextTick();
+        expect(speechEnv.spoken).toHaveLength(1);
+        expect(speechEnv.spoken[0]!.text).toBe(q1.prompt.word);
+
+        // Re-opening and closing the modal must not replay it a second time.
+        await wrapper.setProps({modalOpen: true});
+        await nextTick();
+        await wrapper.setProps({modalOpen: false});
+        await nextTick();
+        expect(speechEnv.spoken).toHaveLength(1);
+      } finally {
+        wrapper.unmount();
+        engine.dispose();
+        speechEnv.controller.dispose();
+      }
+    });
+
     it('masks whole-word prompt occurrences in Listening options and ZH->EN prompt before reveal without mutating stored data', async () => {
       const makeMaskQuestion = (
         id: number,
