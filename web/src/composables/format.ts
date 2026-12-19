@@ -15,6 +15,7 @@ const compactCache = new Map<Locale, Intl.NumberFormat>();
 const integerCache = new Map<Locale, Intl.NumberFormat>();
 const percentCache = new Map<string, Intl.NumberFormat>();
 const signedPercentCache = new Map<Locale, Intl.NumberFormat>();
+const editionDateCache = new Map<Locale, Intl.DateTimeFormat>();
 
 function getCompactFormatter(locale: Locale): Intl.NumberFormat {
   let fmt = compactCache.get(locale);
@@ -506,4 +507,37 @@ export function formatUpdatedYmdHm(
     return iso.trim();
   }
   return `${parts.year}/${parts.month}/${parts.day} ${parts.hour}:${parts.minute}`;
+}
+
+/**
+ * Formats a calendar `YYYY-MM-DD` edition date in the page's language using UTC
+ * so browser timezones never shift the day backward or forward.
+ */
+export function formatEditionDate(isoDate: string, locale: Locale): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) {
+    return isoDate;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return isoDate;
+  }
+  let fmt = editionDateCache.get(locale);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale === 'zh-CN' ? 'zh-CN' : 'en-US', {
+      timeZone: 'UTC',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    });
+    editionDateCache.set(locale, fmt);
+  }
+  return fmt.format(dt);
 }

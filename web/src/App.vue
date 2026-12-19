@@ -10,7 +10,7 @@
           href="/"
           class="brand-mark"
           :aria-label="t('brand.homeAria')"
-          @click.prevent="setView('today')"
+          @click.prevent="goHomeToday"
         >
           <span class="brand-badge" aria-hidden="true">
             <AppIcon name="book-open" :size="14" :stroke-width="2.1" />
@@ -134,6 +134,7 @@
           :today="today"
           :dataset-version="serviceMeta?.dataset_version ?? null"
           @start-quiz="setView('quiz')"
+          @return-to-today="onReturnToToday"
         />
 
         <!-- View 2: Explore -->
@@ -581,11 +582,14 @@ function updateHistoryParams(
   }
 }
 
-function syncDateQueryParam(dateStr: string | null): void {
+function syncDateQueryParam(
+  dateStr: string | null,
+  mode: 'push' | 'replace' = 'replace',
+): void {
   if (activeView.value !== 'today') {
     return;
   }
-  updateHistoryParams({date: dateStr}, 'replace');
+  updateHistoryParams({date: dateStr}, mode);
 }
 
 function syncStatsRangeQueryParam(range: StatsRange | null): void {
@@ -850,6 +854,7 @@ interface SetViewOptions {
   historyMode?: 'push' | 'replace' | 'none';
   skipTodayEdition?: boolean;
   skipExploreWords?: boolean;
+  date?: string | null;
   word?: string | null;
 }
 
@@ -867,6 +872,10 @@ function setView(view: ActiveView, options: SetViewOptions = {}): void {
       view === 'explore'
         ? (options.word !== undefined ? options.word : explore.getUrlWordParam())
         : null;
+    const dateParam =
+      view === 'today'
+        ? (options.date !== undefined ? options.date : today.getUrlDateParam())
+        : null;
     const updates: Record<string, string | null> = {
       view: view === 'today' ? null : view,
       tab:
@@ -877,7 +886,7 @@ function setView(view: ActiveView, options: SetViewOptions = {}): void {
         view === 'stats' && statsRange.value !== DEFAULT_STATS_RANGE
           ? statsRange.value
           : null,
-      date: view === 'today' ? today.getUrlDateParam() : null,
+      date: dateParam,
       word: wordParam,
     };
     updateHistoryParams(updates, historyMode);
@@ -888,6 +897,18 @@ function setView(view: ActiveView, options: SetViewOptions = {}): void {
   } else if (view === 'explore') {
     explore.ensureLoaded({skipWords: options.skipExploreWords});
   }
+}
+
+function goHomeToday(): void {
+  setView('today', {skipTodayEdition: true, date: null});
+  today.goToToday({historyMode: 'none'});
+}
+
+function onReturnToToday(): void {
+  today.goToToday();
+  void nextTick(() => {
+    pageHeadingRef.value?.focus({preventScroll: true});
+  });
 }
 
 function handlePopState(): void {

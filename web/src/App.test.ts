@@ -1550,6 +1550,278 @@ describe('App.vue integration', () => {
       visibilitySpy.mockRestore();
     });
 
+    it('shows the localized past-edition date and Back to today action with history, focus, and live announcement', async () => {
+      // Today's edition renders no past-edition notice.
+      const wToday = mount(App);
+      await flushPromises();
+      expect(wToday.find('.notice-banner').exists()).toBe(false);
+      expect(wToday.find('.today-return-btn').exists()).toBe(false);
+      wToday.unmount();
+
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await flushPromises();
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+        expect(wrapper.findAll('.notice-banner')).toHaveLength(1);
+        expect(wrapper.find('.notice-banner').text()).toContain('2026年11月28日');
+        expect(wrapper.find('.today-return-btn').text()).toBe('回到今天');
+
+        // Switching language updates the formatted date and action label in place.
+        await wrapper.find('.locale-toggle-btn').trigger('click');
+        await flushPromises();
+        expect(wrapper.find('.notice-banner').text()).toContain('November 28, 2026');
+        expect(wrapper.find('.today-return-btn').text()).toBe('Back to today');
+
+        const returnBtn = wrapper.find('.today-return-btn');
+        (returnBtn.element as HTMLButtonElement).focus();
+        expect(document.activeElement).toBe(returnBtn.element);
+
+        pushSpy.mockClear();
+        await returnBtn.trigger('click');
+        await flushPromises();
+
+        expect(pushSpy).toHaveBeenCalledWith(null, '', '/');
+        expect(window.location.search).toBe('');
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+        expect(wrapper.find('.notice-banner').exists()).toBe(false);
+        expect(wrapper.find('.today-return-btn').exists()).toBe(false);
+        // Focus moves from the removed button to the page heading rather than body.
+        expect(document.activeElement).not.toBe(document.body);
+        expect(document.activeElement?.tagName).toBe('H1');
+        expect(wrapper.find('.today-live-region').text()).toContain('serendipity');
+
+        // Browser Back returns to the past edition without flashing today's date while loading.
+        let resolveBack!: (resp: Response) => void;
+        overrideFetch((url) =>
+          url.includes('date=2026-11-28')
+            ? new Promise<Response>((resolve) => {
+              resolveBack = resolve;
+            })
+            : undefined,
+        );
+        window.history.replaceState(null, '', '/?date=2026-11-28');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await flushPromises();
+        expect(wrapper.find('.notice-banner').exists()).toBe(false);
+        resolveBack(
+          jsonResponse({
+            data: {
+              ...MOCK_DAILY.data,
+              date: '2026-11-28',
+              word: {...MOCK_DAILY.data.word, id: 102, word: 'pragmatic'},
+            },
+            meta: MOCK_DAILY.meta,
+          }),
+        );
+        await flushPromises();
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+        expect(wrapper.find('.notice-banner').text()).toContain('November 28, 2026');
+
+        // Browser Forward returns to today without the notice.
+        overrideFetch(() => undefined);
+        window.history.replaceState(null, '', '/');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await flushPromises();
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+        expect(wrapper.find('.notice-banner').exists()).toBe(false);
+      } finally {
+        pushSpy.mockRestore();
+        wrapper.unmount();
+      }
+    });
+
+    it('keeps a single notice with a way back on fallback and failed past editions', async () => {
+      window.history.replaceState(null, '', '/?date=2026-10-01');
+      const wGap = mount(App);
+      await flushPromises();
+      expect(wGap.findAll('.notice-banner')).toHaveLength(1);
+      expect(wGap.find('.notice-banner').text()).toContain('2026-10-01');
+      expect(wGap.find('.notice-banner').text()).toContain('2026-09-28');
+      expect(wGap.find('.today-return-btn').exists()).toBe(true);
+
+      await wGap.find('.today-return-btn').trigger('click');
+      await flushPromises();
+      expect(window.location.search).toBe('');
+      expect(wGap.find('.headword').text()).toBe('serendipity');
+      expect(wGap.find('.notice-banner').exists()).toBe(false);
+      wGap.unmount();
+
+      // Today itself falling back shows the fallback notice without a Back to today button.
+      overrideFetch((url) =>
+        url === '/api/v1/daily'
+          ? jsonResponse({
+            data: {...MOCK_DAILY.data, date: '2026-11-28'},
+            meta: {...MOCK_DAILY.meta, fallback_from_date: '2026-11-29'},
+          })
+          : undefined,
+      );
+      window.history.replaceState(null, '', '/');
+      const wTodayGap = mount(App);
+      await flushPromises();
+      expect(wTodayGap.findAll('.notice-banner')).toHaveLength(1);
+      expect(wTodayGap.find('.today-return-btn').exists()).toBe(false);
+      wTodayGap.unmount();
+
+      // Failed past edition (including before server date is known) offers both Retry and Back to today in one alert.
+      let down = true;
+      overrideFetch((url) => {
+        if (url.includes('date=2026-11-28') || (down && url !== '/api/v1/daily')) {
+          return new Response('down', {status: 503});
+        }
+        return undefined;
+      });
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const wErr = mount(App, {attachTo: document.body});
+      try {
+        await flushPromises();
+        expect(wErr.findAll('.alert-banner')).toHaveLength(1);
+        expect(wErr.find('.notice-banner').exists()).toBe(false);
+        expect(wErr.find('.alert-banner .alert-retry').exists()).toBe(true);
+        const errReturnBtn = wErr.find('.alert-banner .today-return-btn');
+        expect(errReturnBtn.exists()).toBe(true);
+
+        down = false;
+        (errReturnBtn.element as HTMLButtonElement).focus();
+        await errReturnBtn.trigger('click');
+        await flushPromises();
+        expect(window.location.search).toBe('');
+        expect(wErr.find('.alert-banner').exists()).toBe(false);
+        expect(wErr.find('.headword').text()).toBe('serendipity');
+        expect(document.activeElement?.tagName).toBe('H1');
+      } finally {
+        wErr.unmount();
+      }
+    });
+
+    it('returns to today when clicking the site name from any view while Today nav keeps the selected date', async () => {
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const wrapper = mount(App);
+      try {
+        await settle();
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+
+        // Leaving Today and returning via the Today nav button keeps the selected past date.
+        await switchView(wrapper, '词库');
+        await switchView(wrapper, '今日');
+        expect(window.location.search).toBe('?date=2026-11-28');
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+
+        // Clicking the site name on Today goes back to today with a history entry.
+        const pushSpy = vi.spyOn(window.history, 'pushState');
+        await wrapper.find('.brand-mark').trigger('click');
+        await flushPromises();
+        expect(pushSpy).toHaveBeenCalledWith(null, '', '/');
+        expect(window.location.search).toBe('');
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+        expect(wrapper.find('.notice-banner').exists()).toBe(false);
+        pushSpy.mockRestore();
+
+        // Selecting a past date again, moving to another view, then clicking the site name resets to today.
+        window.history.replaceState(null, '', '/?date=2026-11-28');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await flushPromises();
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+
+        for (const tabLabel of ['词库', '测验', '统计', '文档'] as const) {
+          await switchView(wrapper, tabLabel);
+          expect(window.location.search).not.toContain('date=');
+
+          await wrapper.find('.brand-mark').trigger('click');
+          await flushPromises();
+          expect(window.location.search).toBe('');
+          expect(wrapper.find('.headword').text()).toBe('serendipity');
+          expect(wrapper.find('.notice-banner').exists()).toBe(false);
+
+          // Re-select past edition before testing the next view.
+          window.history.replaceState(null, '', '/?date=2026-11-28');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+          await flushPromises();
+          expect(wrapper.find('.headword').text()).toBe('pragmatic');
+        }
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('uses server date across midnight so readers following today never see the past-edition notice during rollover', async () => {
+      let resolveRolloverDaily!: (resp: Response) => void;
+      let dailyCalls = 0;
+      let historyCalls = 0;
+      overrideFetch((url) => {
+        if (url.startsWith('/api/v1/daily/history')) {
+          historyCalls += 1;
+          return jsonResponse({
+            data: [{...MOCK_DAILY.data, date: historyCalls === 1 ? '2026-11-29' : '2026-11-30'}],
+            meta: {
+              ...MOCK_DAILY.meta,
+              server_date: historyCalls === 1 ? '2026-11-29' : '2026-11-30',
+            },
+          });
+        }
+        if (url === '/api/v1/daily') {
+          dailyCalls += 1;
+          if (dailyCalls === 1) {
+            return jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 2}});
+          }
+          return new Promise<Response>((resolve) => {
+            resolveRolloverDaily = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      const wrapper = mount(App);
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('serendipity');
+      expect(wrapper.find('.notice-banner').exists()).toBe(false);
+
+      // Midnight fires: history already advances server_date to 2026-11-30 while /api/v1/daily is still pending.
+      await vi.advanceTimersByTimeAsync(2500);
+      await flushPromises();
+      expect(historyCalls).toBe(2);
+      expect(wrapper.find('.notice-banner').exists()).toBe(false);
+      expect(wrapper.find('.today-return-btn').exists()).toBe(false);
+
+      // Even if the rollover daily request fails (keeping the old card), no past-edition return button appears.
+      resolveRolloverDaily(jsonResponse({detail: 'Rollover outage'}, 503));
+      await flushPromises();
+      expect(wrapper.find('.alert-banner').exists()).toBe(true);
+      expect(wrapper.find('.alert-banner .today-return-btn').exists()).toBe(false);
+      expect(wrapper.find('.notice-banner').exists()).toBe(false);
+      wrapper.unmount();
+
+      // Conversely, a cached dated edition whose stale meta matches its date becomes a past edition once the live clock advances server_date.
+      overrideFetch((url) => {
+        if (url.includes('date=2026-11-29')) {
+          return jsonResponse({
+            data: {...MOCK_DAILY.data, date: '2026-11-29'},
+            meta: {...MOCK_DAILY.meta, server_date: '2026-11-29'},
+          });
+        }
+        if (url === '/api/v1/daily') {
+          return jsonResponse({
+            data: {...MOCK_DAILY.data, date: '2026-11-30'},
+            meta: {...MOCK_DAILY.meta, server_date: '2026-11-30', next_rollover_in_sec: 86400},
+          });
+        }
+        if (url.startsWith('/api/v1/meta')) {
+          return jsonResponse({
+            ...MOCK_META,
+            data: {...MOCK_META.data, server_date: '2026-11-29'},
+          });
+        }
+        return undefined;
+      });
+      window.history.replaceState(null, '', '/?date=2026-11-29');
+      const wCached = mount(App);
+      await flushPromises();
+      expect(wCached.find('.notice-banner').text()).toContain('2026年11月29日');
+      expect(wCached.find('.today-return-btn').exists()).toBe(true);
+      wCached.unmount();
+    });
+
     it('isolates Top-Nav glider during Explore Lookup/Flashcards toggles, flips 3D flashcards in place, and syncs QueueToggleButton to Quiz badge', async () => {
       const wrapper = mount(App);
       await flushPromises();

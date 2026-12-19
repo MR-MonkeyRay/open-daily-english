@@ -609,6 +609,18 @@ a {
   margin-left: auto;
 }
 
+.alert-actions {
+  align-items: center;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-left: auto;
+}
+
+.alert-actions .alert-retry {
+  margin-left: 0;
+}
+
 .preload-error-banner {
   margin-bottom: 18px;
 }
@@ -1101,6 +1113,7 @@ details[open] > summary .disclosure-chevron {
   }
 
   .notice-banner-inline .btn-link,
+  .alert-banner .btn-link,
   .alert-retry {
     margin: -4px 0;
     padding: 0;
