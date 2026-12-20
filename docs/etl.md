@@ -1,8 +1,34 @@
 # Open Daily English ETL 行为参考
 
-Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化开源语料，在 MySQL 8.0+ / MariaDB 10.6+ 的 `_staging` 暂存表中构建完整快照，再通过单条 `RENAME TABLE` 原子切换五张语料表并递增 `dataset_meta.version`。快速部署与日常同步命令见 [`README.md`](../README.md#快速开始docker-compose)。
+[`ode-etl`](../cmd/ode-etl/) 是按需运行的 Go 批处理。它在暂存表里构建词库快照，原子切换五张语料表，再用独立事务修复刊期引用并更新 `dataset_meta.version`。
 
-代码包职责：[`cmd/ode-etl`](../cmd/ode-etl/)（CLI 参数、日志与退出码）、[`internal/etl/config`](../internal/etl/config/)（`etl.yaml` 严格解码）、[`internal/etl/seed`](../internal/etl/seed/)（内嵌种子）、[`internal/etl/source`](../internal/etl/source/)（下载缓存与上游解析）、[`internal/etl/quotemerge`](../internal/etl/quotemerge/)（名言合并去重）、[`internal/etl/normalize`](../internal/etl/normalize/) 与 [`pystr`](../internal/etl/pystr/)（文本/词义归一化与评分）、[`internal/etl/publish`](../internal/etl/publish/)（迁移、暂存、换表与校验）、[`internal/etl/pipeline`](../internal/etl/pipeline/)（编排与指纹）、[`internal/bootstrap`](../internal/bootstrap/)（API 启动子进程监督）。
+**运行前**：按 [README](../README.md#快速开始docker-compose) 在 MySQL 8.0+ / MariaDB 10.6+ 建库并为 `ode_etl_rw` [授权](../scripts/grants.example.sql#L23-L28)。`make deploy-init` 只创建目录并复制缺失的配置文件；请在 `deployments/configs/etl.yaml` 填入写库连接信息，指向与 API 相同的库。Compose 将该文件只读挂载到 `/etc/open-daily-english/etl.yaml`，将 `deployments/data/etl` 挂载到 `/work/data`。本机拉取上游时，另用 `--config` 指定一份 `etl.data_dir` 可写的配置。
+
+| 场景 | 命令（仓库根目录） | 说明 |
+| :--- | :--- | :--- |
+| 本机离线种子 | `make etl-seed` | 用本机 Go 强制导入 `seed`。手动导入后，API 重启不会自动补拉上游。 |
+| Compose 同步（默认增量） | `make compose-etl` | 在运行中的 `api-server` 容器内执行，`ETL_MODE` 默认为 `incremental`，覆盖 `etl.mode`。 |
+| Compose 全量裁剪 | `ETL_MODE=full make compose-etl` | 显式选择 `full`；先确认下方风险与滚动升级顺序。 |
+| 独立二进制 | `./bin/ode-etl --config deployments/configs/etl.yaml` | 需先 `make build-etl` 或使用已有二进制；未传 `--mode` 时读 YAML 的 `etl.mode`（默认 `seed`）。 |
+| API 启动引导 | 启动 `api-server` | 默认首次空库先导入种子，再按 `api.yaml` 的 `bootstrap.mode`（默认 `full`）后台同步，不按 `etl.yaml` 的 `etl.mode` 执行。不会定时同步。见[第 8 节](#8-启动引导指纹与恢复)。 |
+
+一次性容器与写凭据隔离挂载见 [`README.md`](../README.md#数据同步与运维)。
+
+**主要风险**：
+- **`full` 与 `incremental`**：`incremental` 复制并替换整套五张表（非行级差量），不删旧词条、释义、例句或名言。`full` 构建五张 `_staging` 表，仅复制四张，`word_senses_staging` 从空表重建，并裁剪未写入的词条、例句、名言与孤立关联；`daily_editions` 仅豁免引用的词条（为本轮未写入的保护词回填旧释义）和名言，**`examples` 无豁免**。
+- **升级顺序、空间与调试上限**：执行 `full` 前先更新所有会写 `daily_editions` 的 API 实例；`full` 禁用 `max_upstream_*` 调试上限；数据库须同时容纳线上表、`_staging`/`_old`、索引与日志。升级后重导策略见[第 8.2 节](#82-管线指纹跳过条件与升级重发)。
+- **`--force` 与 `--allow-shrink`**：前者仅在普通导入跳过指纹判定（不跳过摘要校验、模式/缩减保护或锁）；后者仅允许 `full` 裁掉超 `50%` 的现有词条、例句或名言（不跳过空源或整表清空底线，勿写入日常脚本）。
+
+**只读核查**（脚本推荐；不加锁、不迁移、不恢复，若并发导入正在运行可能看到临时表）：
+
+```bash
+docker compose -f deployments/docker-compose.yml exec -T api-server ode-etl --verify-only
+```
+
+- **看结果**：`--verify-only` 返回 `"status": "OK"` 表示校验通过。普通导入成功时，`"skipped": true` 表示本次未重新发布；否则可用 `dataset_version` 与 `/api/v1/meta` 的 `data.dataset_version` 比对，确认 API 是否已加载新版本。
+- **看退出码**：`ode-etl` 返回 `75` 表示 ETL 锁忙，等当前任务结束后再试。返回 `1` 时查 `stderr`，换表后报错不会回滚，见[第 7 节](#7-崩溃恢复与数据库校验)。脚本应直接调用二进制或使用上面的 `exec -T`，不要依赖 `make` 或 `go run` 透传[原始退出码](#25-标准输出日志与退出码)。
+
+## 目录
 
 - [1. 输入、模式与输出表](#1-输入模式与输出表)
 - [2. CLI 与配置](#2-cli-与配置)
@@ -13,6 +39,8 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 - [7. 崩溃恢复与数据库校验](#7-崩溃恢复与数据库校验)
 - [8. 启动引导、指纹与恢复](#8-启动引导指纹与恢复)
 
+代码包索引：[`cmd/ode-etl`](../cmd/ode-etl/)（CLI、日志与退出码）· [`internal/etl/config`](../internal/etl/config/)（`etl.yaml` 校验）· [`internal/etl/seed`](../internal/etl/seed/)（内嵌种子）· [`internal/etl/source`](../internal/etl/source/)（下载缓存与解析）· [`internal/etl/quotemerge`](../internal/etl/quotemerge/)（名言合并去重）· [`internal/etl/normalize`](../internal/etl/normalize/) / [`pystr`](../internal/etl/pystr/)（归一化与评分）· [`internal/etl/publish`](../internal/etl/publish/)（迁移、暂存、换表与校验）· [`internal/etl/pipeline`](../internal/etl/pipeline/)（编排与指纹）· [`internal/bootstrap`](../internal/bootstrap/)（API 引导监督）。
+
 ## 1. 输入、模式与输出表
 
 ### 1.1 模式与覆盖顺序
@@ -22,11 +50,11 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | 模式 | 词条及释义写入顺序 | 例句写入顺序 | 裁剪与重建行为 |
 | :--- | :--- | :--- | :--- |
 | `seed` | 内置种子 `words`（外部 lemma 为空） | 内置种子 `examples` | 不裁剪既有语料；仅刷新本次写入例句的 `word_example_map` 关联。 |
-| `incremental` | ECDICT → 内置种子 `words` | ManyThings → 内置种子 `examples` | 同 `seed`；仍会复制并替换整套五张语料表，并非仅写入差量。 |
+| `incremental` | ECDICT → 内置种子 `words` | ManyThings → 内置种子 `examples` | 同 `seed`；不删除既有词条、释义、例句或名言，但仍会复制并替换整套五张语料表，并非行级差量写入。 |
 | `full` | ECDICT → Kaikki（配置路径时）→ 内置种子 `words` | ManyThings → 内置种子 `examples` | `word_senses` 从空表重建；裁剪本次未写入的词条、例句、名言与孤立关联，自动保留已发布刊期引用。 |
 
 - **名言、谚语与成语**：`seed` 离线读取 12 条内置记录；`incremental` 与 `full` 将种子和四个名言上游[合并去重](#46-名言谚语与成语)，在词条和例句之后写入 `daily_quotes`。
-- **连库前完整性检查**：上游导入先按清单拉取文件，构建 CEFR 与 lemma 映射，再探读 ECDICT、ManyThings 及启用的本地 Kaikki 英文词条。任一启用的词条、例句或名言上游产出 `0` 条有效记录，或任一名言上游下载失败、解析报错，都会中止整个导入（四个名言上游分别按跨源去重前的有效记录数检查）；词条、例句和名言均不发布，API 继续提供上一版数据。修复网络访问或等待上游恢复后重新运行。`--pending-only` 会先建短连接加锁预检 `dataset_meta`，无需同步时不请求上游。
+- **连库前完整性检查**：上游导入先按清单拉取文件，构建 CEFR 与 lemma 映射，再探读 ECDICT、ManyThings 及启用的本地 Kaikki 英文词条。任一启用的词条、例句或名言上游产出 `0` 条有效记录，或任一名言上游下载失败、解析报错，都会中止整个导入（四个名言上游分别按跨源去重前的有效记录数检查）；词条、例句和名言均不发布，API 继续提供上一版数据。修复网络访问或等待上游恢复后重新运行。`--pending-only` 会先建短连接加锁并执行迁移与 `RecoverSwap` 后预检 `dataset_meta`（无需同步且已发布上游快照时按 `verify_after_import` 校验并提前返回，不请求上游）。
 - **逐列合并与候选重算**：正式发布阶段按序流式读取词条和例句，冲突时按第 6.3 节逐列更新；名言直接使用已在内存中合并好的列表。每次实际发布都会全表重算 `words.is_daily_eligible`。
 
 ### 1.2 数据表与列
@@ -56,9 +84,9 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `--verify-only` | 仅连接数据库执行只读完整性校验（`publish.Verify`），不加锁、不迁移、不导入。 |
 | `--migrate-only` | 获取 ETL 锁并探测迁移（`init_schema: true` 时执行待定迁移与幂等建表），随后无条件执行 `RecoverSwap` 恢复残留换表后退出（不运行只读数据校验）。 |
 | `--bootstrap` | 获取 ETL 锁、执行迁移/建表并恢复残留换表后，仅在 `dataset_meta.version == 0` 时发布内置种子（见第 8.1 节）。 |
-| `--pending-only` | 仅用于导入：持有写锁且恢复后，目标模式不是 `seed` 且来源仍为 `bootstrap:seed` 或 `recovery:unconfirmed` 才继续，否则跳过发布，按 `verify_after_import` 校验已发布的上游快照，成功后返回 `"skipped": true`。 |
-| `--force` | 普通导入时跳过输入指纹一致判定强制重发（不跳过下载校验、模式保护或数据库锁；其他子命令忽略）。 |
-| `--allow-shrink` | 允许 `full` 模式裁掉超过现有表行数 50% 的词条、例句或名言（不跳过空源检查或整表清空保护）。 |
+| `--pending-only` | 仅用于导入：下载前预检与下载后发布前都会加锁执行迁移与 `RecoverSwap`；仅当目标模式不是 `seed` 且来源仍为 `bootstrap:seed` 或 `recovery:unconfirmed` 才继续，否则跳过发布（若来源已是 `mode:full`/`mode:incremental`，按 `verify_after_import` 校验），成功后返回 `"skipped": true`。 |
+| `--force` | 仅普通导入跳过输入指纹一致判定强制重发（不跳过下载/摘要校验、模式保护、缩减保护或数据库锁；`--verify-only`/`--migrate-only` 忽略，`--bootstrap` 在 `version == 0` 时固定强制写入种子）。 |
+| `--allow-shrink` | 仅 `full` 模式生效：允许裁掉超过现有表行数 50% 的词条、例句或名言（不跳过空源检查或整表清空保护）。 |
 | `--lock-timeout SECONDS` | `GET_LOCK` 等待秒数（默认 `0` 立即返回；接受非负十进制整数及位间单下划线，负数或超 Go `int` 报用法错误）。 |
 | `-h`, `--help` / `--version` | 向 `stdout` 打印帮助或构建版本号后立即退出 `0`（不读取配置文件）。 |
 
@@ -89,32 +117,34 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 | `init_schema` | 布尔 / `true` | 导入前是否自动应用迁移与 `schema.sql`；设为 `false` 时仍执行待迁移探测，发现未迁移项即报错中止。 |
 | `verify_after_import` | 布尔 / `true` | 普通导入（含指纹跳过）后、`--bootstrap` 实际写入种子后，以及 `--pending-only` 发现已发布 `mode:full` 或 `mode:incremental` 快照时执行只读校验。 |
 | `max_upstream_words` / `max_upstream_examples` | 整数 / 未设置 | 须为正整数（`<= 0` 报 `must be a positive integer`，超出 Go `int` 报 `etl.<name> exceeds the Go integer range`）；分别限制 ECDICT 原始数据行数与 ManyThings 过滤前原始行数。**最终模式为 `full` 时禁止设置**（报 `debug row limits would prune the corpus in full mode`）。 |
-| `kaikki_jsonl_path` | 字符串 / 未设置 | 非空时同样经 `cleanPath` 归一化（空串视为未设置）；仅 `full` 模式读取，连库前校验必须为现有普通文件（允许符号链接指向普通文件）。 |
+| `kaikki_jsonl_path` | 字符串 / 未设置 | 非空时同样经 `cleanPath` 归一化（空串视为未设置）；仅 `full` 模式读取并在连库前校验必须为现有普通文件（允许符号链接指向普通文件；`seed`/`incremental` 忽略此项且不校验存在性）。 |
 | `http_user_agent` | 字符串 / 未设置 | 去空白后非空则覆盖默认抓取 `User-Agent`，否则使用内置默认值。 |
 | `upstream_sha256` | 映射 / 未设置 | 按第 3.2 节的滚动源清单键固定文件摘要，值须为 64 位小写十六进制字符串 `[0-9a-f]{64}`（不去空白）。未知键或清单已固定摘要的键均报错。 |
 | `manythings_sha256` | 字符串 / 未设置 | `upstream_sha256.manythings_cmn` 的兼容别名，格式相同；同时配置时值必须一致。 |
 
 ### 2.5 标准输出、日志与退出码
 
-成功时（除 `--help` / `--version` 外）`stdout` 仅输出单个 JSON 对象（计数均取自数据库 live 表或既有 `dataset_meta`；前三种模式为 2 空格缩进，后两种为单行紧凑 JSON）：
+成功时（除 `--help` / `--version` 外）`stdout` 仅输出单个 JSON 对象（普通发布与 `--verify-only` 的计数取自数据库 live 表；跳过时返回 JSON 中的计数取自既有 `dataset_meta` 行，但启用 `verify_after_import` 时仍可能执行 `Verify` 扫描 live 表；导入与 `--verify-only` 为 2 空格缩进，`--migrate-only` 与 `--bootstrap` 为单行紧凑 JSON）：
 
-| 执行分支 | `stdout` JSON 结构 |
+| 执行分支 | `stdout` JSON 示例 |
 | :--- | :--- |
 | 普通发布 | `{"dataset_version": 1, "version": 1, "word_count": 50, "example_count": 23, "quote_count": 12}` |
 | 指纹未变或 `--pending-only` 跳过 | `{"skipped": true, "dataset_version": 1, "word_count": 50, "example_count": 23, "quote_count": 12}` |
 | `--verify-only` | `{"status": "OK", "dataset_version": 1, "word_count": 50, "example_count": 23, "quote_count": 12}` |
 | `--migrate-only` | `{"migrated": true}` |
-| `--bootstrap` | `{"bootstrap": "seeded"\|"initialized", "dataset_version": 1, "upstream_pending": true, "upstream_mode": "full"}` |
+| `--bootstrap` | `{"bootstrap": "seeded", "dataset_version": 1, "upstream_pending": true, "upstream_mode": "full"}` |
 
-运行日志与错误信息均输出至 `stderr`（格式 `<时间> <级别> [ode-etl] <消息>`，绝不打印密码或 Go 堆栈；词条暂存每 `100,000` 条打印一次进度）。
+`--bootstrap` 中 `bootstrap` 取 `"seeded"` 或 `"initialized"`，`upstream_pending` 为布尔值，`upstream_mode` 为目标模式。`--pending-only` 返回 `"skipped": true` 可能是已同步上游，也可能是目标为 `seed` 或来源为 `mode:seed`（手动种子），不代表一定同步过上游。
+
+运行日志与运行时错误输出至 `stderr`（格式 `<时间> <级别> [ode-etl] <消息>`，不主动打印密码或 Go 堆栈；词条暂存每 `100,000` 条打印一次进度）；退出码 `2` 的参数错误直接输出 usage 与 `ode-etl: error: <消息>`。`make compose-etl` 与 `go run` 包装会改写输出和退出码（见文首）。
 
 | 退出码 | 触发条件 |
 | :--- | :--- |
 | `0` | 发布成功、指纹或 `--pending-only` 跳过、巡检/迁移/引导完成，或输出帮助/版本。 |
-| `1` | 配置、模式保护、下载、解析、数据库或后置校验等运行时错误（发布已提交后的校验报错不会回滚新版本）。 |
+| `1` | 配置、模式保护、下载、解析、数据库、`ode_day:` 刊期锁超时（固定 `5s`）或后置校验等运行时错误（换表提交后的元数据/清理/校验报错不会回滚新版本）。 |
 | `2` | 命令行参数错误（未知选项、缺值、布尔标志带 `=value`、互斥标志冲突、非法模式或负数 `--lock-timeout`）。 |
-| `75` | `GET_LOCK` 超时返回 `0`（`stderr` 记录 `another ETL run holds the lock`，不输出 JSON；返回 `NULL` 等异常仍归为 `1`）。 |
-| `130` | 提交前被 `SIGINT` / `SIGTERM` 取消并完成清理后退出。快照一旦换表提交，会忽略取消信号直至完成 `_old` 清理与后置校验；但**指纹跳过**（未发生发布）时的后置校验仍响应取消信号并退出 `130`。 |
+| `75` | ETL 锁（`ode_etl:<db>`）`GET_LOCK` 等待 `--lock-timeout` 后超时返回 `0`（`stderr` 记录 `another ETL run holds the lock`，不输出 JSON；返回 `NULL` 等异常仍归为 `1`）。 |
+| `130` | 因 `SIGINT` / `SIGTERM` 取消而返回。若已进入暂存阶段会尝试清理；换表成功后，清理和后置校验不因信号中断。未发生发布的跳过分支仍可能响应取消。 |
 
 ## 3. 内置种子与上游缓存
 
@@ -198,7 +228,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 ## 5. 归一化与评分规则
 
-为保证跨语言迁移后自然键、词义切分与词例对齐 100% 确定性一致，`internal/etl/pystr` 与 `normalize`（当前 `RulesRevision = "3"`）遵循以下四项 Unicode 基线：
+为保证跨语言迁移后自然键、词义切分与词例对齐确定性一致，`internal/etl/pystr` 与 `normalize`（当前 `RulesRevision = "3"`）遵循以下四项 Unicode 基线：
 - **空白与分行**：去空白/切词识别完整 Unicode 空白及 ASCII 分隔符 `U+001C–U+001F`、`U+0085`、`U+2028`、`U+2029`；分行识别 `\r`、`\n`、`\r\n`、`\v`、`\f`、`U+001C–U+001E`、`U+0085`、`U+2028`、`U+2029`（**不含 `U+001F`**）。
 - **大小写与字符类**：`Lower`/`Upper` 执行完整 Unicode 映射（如 `İ → i\u0307`、希腊词尾 `ς`），而显式正则字符类 `[A-Za-z0-9]` 严格限定于 ASCII。
 - **码点计数与截断**：所有长度限制（`96`、`128`、`255`、`word_len`、`char_len`）均按 Unicode 码点（rune）计数，而非 UTF-8 字节数。
@@ -256,7 +286,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 ### 6.1 单会话连接、互斥锁与分块插值
 
-`publish.Open` 与 `Connect` 建立单条专用 `*sql.Conn` 贯穿全程（TCP 拨号超时 `10s`，握手/TLS/认证与 `SET SESSION lock_wait_timeout = 30` 共限 `30s`，启用 `utf8mb4`、`autocommit=0` 与客户端参数插值 `InterpolateParams=true`）。写操作在该会话上执行 `SELECT GET_LOCK(CONCAT('ode_etl:', DATABASE()), ?)` 串行化并发运行，退出时用独立 `30s` 超时执行 `RELEASE_LOCK`。批量写入按 `min(max_allowed_packet - 5, 1,024,000)` 字节动态分块（兼容 `NO_BACKSLASH_ESCAPES`）。
+`publish.Open` 与 `Connect` 在每个数据库会话阶段建立一条专用 `*sql.Conn` 贯穿该阶段（`--pending-only` 在下载前预检与下载后发布各建立一次会话；TCP 拨号超时 `10s`，握手/TLS/认证与 `SET SESSION lock_wait_timeout = 30` 共限 `30s`，启用 `utf8mb4`、`autocommit=0` 与客户端参数插值 `InterpolateParams=true`）。写操作在该会话上执行 `SELECT GET_LOCK(CONCAT('ode_etl:', DATABASE()), ?)` 串行化并发运行（超时返回退出码 `75`），退出时用独立 `30s` 超时执行 `RELEASE_LOCK`。另在 `full` 写入例句非空时，换表瞬间临时申请刊期短时锁 `ode_day:` + `SHA1(DATABASE())`（固定等待上限 `5s`，超时返回退出码 `1`，哈希用于满足 MySQL 64 字符锁名限制）。批量写入按 `min(max_allowed_packet - 5, 1,024,000)` 字节动态分块（兼容 `NO_BACKSLASH_ESCAPES`）。
 
 ### 6.2 增量迁移探测（`001`–`006`）
 
@@ -283,7 +313,7 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 ### 6.4 `full` 模式缩减保护与裁剪
 
 仅在 `mode == "full"` 时按以下严格顺序执行：
-1. **50% 缩减阈值保护（`guardShrink`，未传 `--allow-shrink` 时先执行）**：若本轮写入的词条或名言为 `0`，或 live 表原有例句而本轮未写入例句，直接短路交由下一步报空输入错误（live 表与本轮都没有例句时照常检查词条和名言）；否则分别计算 `words_staging`、`examples_staging` 与 `daily_quotes_staging` 的预定删除数 `deleted = staging总数 - 本轮写入数`（词条和名言扣减未写入但受 `daily_editions` 引用、因而保留的行数）。若原 live 表非空且 `deleted > copied / 2`，拒绝发布并报错：`full import would prune <deleted> of <copied> live <words|examples|quotes> (over 50%); use --allow-shrink to proceed`。
+1. **50% 缩减阈值保护（`guardShrink`，未传 `--allow-shrink` 时先执行）**：若本轮写入的词条或名言为 `0`，或 live 表原有例句而本轮未写入例句，直接短路交由下一步报空输入错误（live 表与本轮都没有例句时照常检查词条和名言）；否则分别计算 `words_staging`、`examples_staging` 与 `daily_quotes_staging` 的预定删除数 `deleted = staging总数 - 本轮写入数`（词条和名言扣减未写入但受 `daily_editions` 引用、因而保留的行数）。若原 live 表非空且 `deleted > copied / 2`（整数除法），拒绝发布并报错：`full import would prune <deleted> of <copied> live <words|examples|quotes> (over 50%); use --allow-shrink to proceed`。
 2. **分页裁剪与非空底线（`pruneFull`）**：
    - 本轮写入词条或名言数为 `0` 时立即报 `a full import must write at least one word and one quote`。
    - 按 `id > after ORDER BY id LIMIT 10000` 分页删除未写入行：`words` 与 `daily_quotes` 自动豁免被 `daily_editions` 引用的 ID；`examples` 无刊期豁免，但若存在待删行且本轮未写入任何例句，报 `a full import cannot remove every example`。
@@ -292,29 +322,29 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 
 ### 6.5 每日候选重算与原子换表
 
-`full` 模式在换表前复查刊期引用。若例句对齐后有新增刊期保护了未参与对齐的词条，导入会在换表前中止，保留线上数据。请重试导入，让该词条参与例句对齐。
+`full` 模式在写入例句非空时会在换表前获取 `ode_day:` 短时锁（`5s` 等待上限）并复查刊期引用。若例句对齐后有新增刊期保护了未参与对齐的词条，导入会在换表前中止，保留线上数据。请重试导入，让该词条参与例句对齐。
 
-从最终复查到 `RENAME TABLE`，ETL 与 API 新增刊期共用同库的短时命名锁（`ode_day:` 加数据库名的 SHA-1），不影响已有刊期的读取。**滚动升级时，先更新所有会新增刊期的 API 实例，再执行全量导入。** 旧版 API 和直接写表的脚本不会自动遵守此锁。
+该短时锁不影响已有刊期的读取。**滚动升级时，先更新所有会新增刊期的 API 实例，再执行全量导入。** 旧版 API 和直接写表的脚本不会自动遵守此锁。
 
 1. **每日候选重算（`recomputeEligibility`）**：每次查询 `id > after` 的首个存在主键 `first`（自动跳过大段 ID 空洞），按 `[first, first + 19999]` ID 跨度分段提交更新。当且仅当词条同时满足以下三项时 `is_daily_eligible = 1`：
    - **权威来源/词表**：`cefr_source IN ('cefrj','octanove','curated')`、`oxford_3000 = 1`、`collins >= 1` 或 `tag_csv` 命中 `(zk|gk|cet4|cet6|ky|kaoyan|ielts|toefl|gre)`；
    - **双语释义完整**：至少存在一条 `zh_def` 与 `en_def` 均非 `NULL` 的词义；
    - **例句或高置信分级**：存在至少一条关联例句，或 `collins >= 3`，或 `cefr IN ('B1','B2','C1') AND cefr_source <> 'inferred'`。
-2. **原子换表与元数据提交（`atomicPublish`）**：单条 `RENAME TABLE` 同时将五张 `<table>` 移至 `<table>_old` 并将 `<table>_staging` 升为 `<table>`；紧接着在不可取消的同一事务内执行 `restoreEditions`（按 `information_schema.COLUMNS` 共有列从 `_old` 补回换表窗口期新建刊期可能引用的缺失释义、词条与名言）、统计 live 三表行数并 upsert `dataset_meta`（首次 `version = 1`，后续 `version = version + 1`）；最后在独立 `30s` 上下文内 `DROP TABLE` 删除五张 `_old` 表。
+2. **原子换表与元数据提交（`atomicPublish`）**：单条 `RENAME TABLE` 将五张 `<table>` 移至 `<table>_old` 并将 `<table>_staging` 升为 `<table>`；**`RENAME TABLE` 会隐式提交，与后续 `dataset_meta` 更新不属于同一原子事务。** 随后在独立的不可取消事务内执行 `restoreEditions`（按 `information_schema.COLUMNS` 共有列从 `_old` 补回换表窗口期新建刊期可能引用的缺失释义、词条与名言）、统计 live 三表行数并 upsert `dataset_meta`（首次 `version = 1`，后续 `version = version + 1`）；最后在独立 `30s` 上下文内 `DROP TABLE` 删除五张 `_old` 表（若删除失败，会返回错误但新版本已提交，`_old` 留待下次写锁恢复清理）。
 
 ## 7. 崩溃恢复与数据库校验
 
 ### 7.1 失败回滚与三阶段崩溃边界
 
-发布中途报错或取消时，在持锁连接上用独立 `30s` 上下文执行 `ROLLBACK` 并 `DROP TABLE IF EXISTS` 清理五张 `_staging` 表，**绝不删除 `_old` 表**。
+发布中途报错或取消且尚未提交新版本时，会在持锁连接上用独立 `30s` 上下文**尝试**执行 `ROLLBACK` 并 `DROP TABLE IF EXISTS` 清理五张 `_staging` 表，**不删除 `_old` 表**（不保证清理一定成功，失败时错误会一并返回；孤立 `_staging` 仅在后续实际导入走到 `createStaging` 且 `RecoverSwap` 完成后才会清理）。
 
-- **换表前中断**：线上 live 表毫发无损；下次运行自动清理残留 `_staging` 重建。
-- **`RENAME` 后、刊期引用修复/元数据提交前崩溃**：新表已上线且 `_old` 保留。下次 `--bootstrap`、`--migrate-only` 或导入获取写锁后，从现存 `_old` 补齐缺失刊期引用。若仍有刊期缺少词条或名言，则回滚恢复事务、保留旧表和版本，须先修复缺失数据。引用完整时才重算行数、递增 `version`、置空 `etl_fingerprint` 并在提交后删除 `_old`。已有版本保留 `etl_source_ts`；缺少元数据或原版本为 `0` 时记为 `recovery:unconfirmed`，触发后台补做上游导入。
-- **元数据已提交、`_old` 删除前崩溃**：新版本已生效；下次写锁操作执行同一恢复清理流程（再递增一次版本并置空指纹，使后续导入重新计算指纹）；`--verify-only` 保持只读，不触发恢复。
+- **换表前中断**：线上 live 表保持不变；下次实际导入走到 `createStaging` 时会自动清理残留 `_staging` 重建（`--migrate-only` 中的 `RecoverSwap` 只处理 `_old`，不清理 `_staging`）。
+- **`RENAME` 后、刊期引用修复/元数据提交前崩溃**：新表已上线且 `_old` 保留。下次 `--bootstrap`、`--migrate-only`、`--pending-only` 或导入获取写锁后，`RecoverSwap` 仅在对应旧表存在时（`words_old` 与 `word_senses_old` 须同时存在；`daily_quotes_old` 单独判定）补齐缺失刊期引用，再执行 `verifyEditions`。若仍有刊期缺少词条或名言，则回滚恢复事务、保留旧表和版本，须先修复缺失数据。引用完整时才重算行数、递增 `version`、置空 `etl_fingerprint`，并在提交后于独立 `30s` 上下文删除 `_old`（若 `DROP TABLE` 失败，元数据已递增且 `_old` 保留）。已有版本保留 `etl_source_ts`；缺少元数据或原版本为 `0` 时记为 `recovery:unconfirmed`，后续启用非 `seed` 引导的 API 启动才会据此触发后台补做上游导入（手动 `--migrate-only` 本身不会启动后台任务）。
+- **元数据已提交、`_old` 删除前崩溃**：新版本已生效；下次写锁操作执行同一恢复清理流程（再递增一次版本并置空指纹，使后续导入重新计算指纹）；`--verify-only` 不加锁、不迁移、不恢复。
 
 ### 7.2 发布后只读校验（`publish.Verify`）
 
-按顺序执行 6 项只读检查，遇首个失败即返回错误：
+`--verify-only` 不加 ETL 锁、不执行迁移、不恢复残留表（可能看到并发导入正在使用的临时表；排查残留前先确认无并发运行）。按顺序执行 6 项只读检查，遇首个失败即返回错误：
 1. `dataset_meta(id=1)` 存在且 `version >= 1`（否则报 `dataset_meta row missing or version < 1`）；
 2. `examples` 与 `daily_quotes` 无任何 `attribution` 或 `license` 为 `NULL`/空串（否则报 `<table> contains rows missing attribution/license`）；
 3. `words` 与 `daily_quotes` 行数均 `> 0`（`examples` 允许为 `0`；否则报 `<table> is empty`）；
@@ -327,18 +357,21 @@ Go 命令 [`ode-etl`](../cmd/ode-etl/) 按固定来源顺序读取并归一化�
 ### 8.1 `--bootstrap` 与 `api-server` 子进程监督
 
 1. **`ode-etl --bootstrap` 契约**：获取 ETL 锁、执行迁移/建表与 `RecoverSwap` 后，**仅凭 `dataset_meta.version == 0` 判断是否首次灌库**——为 `0` 时强制写入内置种子（`etl_source_ts = "bootstrap:seed"`）并返回 `"bootstrap": "seeded"`；已 `>= 1` 时直接返回 `"initialized"`。当且仅当目标 `--mode` 非 `seed` 且库内标记为 `"bootstrap:seed"` 或 `"recovery:unconfirmed"` 时，返回 `"upstream_pending": true`。
-2. **`api-server` 监督与锁超时保护（`internal/bootstrap`）**：当 `bootstrap.enabled: true`、`etl_config` 为普通文件且 `etl_command` 可执行时，API 启动阶段同步运行 `ode-etl --bootstrap --mode <bootstrap.mode>`（覆盖 `etl.yaml` 的 `etl.mode`，并将 `--lock-timeout` **封顶为 `min(lock_timeout, 30s)`** 向上取整为秒）。若退出码为 `75`，仅当库内已有就绪词库（`version >= 1` 且词条、名言均非空）时放行启动；其他引导失败在记录错误日志后仍尝试加载既有库表（仅当库表不可读时中止启动，且不拉起后台同步）。若返回 `upstream_pending: true` 或非 `seed` 模式因退出码 `75` 从就绪词库启动，API 在后台以完整 `lock_timeout` 运行 `ode-etl --pending-only --mode <bootstrap.mode>`（容器内以 `nice -n 10` 运行）：子进程先加写锁检查 `etl_source_ts`，仍待同步时释放锁拉取语料，发布前再次加锁复查；遇锁竞争或失败按 `1m → 5m → 15m → 1h` 间隔退避重试，成功后立即热切换内存快照。停机时向子进程发 `SIGINT`（子进程 `WaitDelay` `15s`，主进程最多等待 `16s`）。
+2. **`api-server` 监督与锁超时保护（`internal/bootstrap`）**：
+   - **同步引导**：当 `bootstrap.enabled: true`、`etl_config` 为普通文件且 `etl_command` 可执行时，API 启动阶段同步运行 `ode-etl --bootstrap --mode <bootstrap.mode>`（覆盖 `etl.yaml` 的 `etl.mode`，并将 `--lock-timeout` **封顶为 `min(lock_timeout, 30s)`** 向上取整为秒）。
+   - **引导失败处理**：若退出码为 `75`，仅当库内已有就绪词库（`version >= 1` 且词条、名言均非空）时放行启动；其他引导失败在记录错误日志后仍尝试加载既有库表（加载成功则启动但不拉起后台同步，加载失败则中止启动）。手动执行 `make etl-seed` 写入 `mode:seed` 后，`--bootstrap` 会返回 `initialized` 与 `"upstream_pending": false`，不会自动补拉上游。
+   - **后台补做与重试**：若返回 `upstream_pending: true`，或非 `seed` 模式因退出码 `75` 从就绪词库启动，API 在后台以完整 `lock_timeout`（向上取整为秒）运行 `ode-etl --pending-only --mode <bootstrap.mode>`（镜像中 `/usr/local/bin/ode-etl` 通过 `build/package/ode-etl` 以 `nice -n 10` 包装）。子进程先加写锁迁移、恢复并检查 `etl_source_ts`，仍待同步时释放锁拉取语料，发布前再次加锁复查；遇锁竞争或失败按 `1m → 5m → 15m → 1h` 间隔退避重试，**仅在后台进程成功退出时**立即调用一次 `CheckAndReloadOnce`。
+   - **停机与手动重试**：停机时向子进程发 `SIGINT`（子进程 `WaitDelay` `15s`，主进程最多等待 `16s`）。日志中的手动重试提示命令（`docker compose exec api-server ode-etl --mode <mode>`）假定工作目录为 `deployments/`，仓库根目录执行请加 `-f deployments/docker-compose.yml`。
 
-3. **发布后校验失败**：上游快照提交后不会因校验失败回滚。启用 `verify_after_import` 时，`--pending-only` 无论在下载前还是发布前发现上游快照已经提交，都会在锁内重新校验当前快照，不重复发布。校验仍失败则退出 `1`，后台继续退避重试，不通知 API 热加载；修复数据后，下次重试只需校验通过，无需重新下载或递增版本。
+3. **发布后校验失败**：上游快照提交后不会因校验失败回滚。启用 `verify_after_import` 时，`--pending-only` 无论在下载前还是发布前发现上游快照已经提交，都会在锁内重新校验当前快照，不重复发布。校验仍失败则退出 `1`，后台继续退避重试，**不会主动通知 API 热加载**（但 API 定期轮询仍可能发现并尝试加载已提交版本）；修复数据后，下次重试只需校验通过，无需重新下载或递增版本。
 
 ### 8.2 管线指纹、跳过条件与升级重发
 
-- **管线版本（`pipelineRevision`）**：按大端长度前缀帧对所有内嵌 SQL（按相对 POSIX 路径排序）、`seed_corpus.json`、`analects_align.json`、`normalize.RulesRevision`、`quotemerge.Revision`、`source.QuoteRulesRevision` 以及构建 `Version` 与 `GitCommit` 计算 SHA-256。修改归一化规则、合并规则或名言解析器的筛选与选取规则时须递增相应版本号。
-- **输入指纹（`etl_fingerprint`）**：对按字典序排列键的紧凑 ASCII JSON `{kaikki, max_upstream_examples, max_upstream_words, mode, pipeline_revision, source_tag, upstream_sha256}` 计算 SHA-256（其中 `upstream_sha256` 记录各清单文件的实际摘要；`kaikki` 仅在 `full` 且配置路径时记录解析符号链接后的 `{mtime_ns, path, size}`，不哈希大文件内容）。
-- **跳过与升级行为**：在完成上游下载、词条与例句探读、名言合并、加锁、迁移与 `RecoverSwap` 后，若未传 `--force`、`dataset_meta.version >= 1`、`etl_fingerprint` 精确匹配且库内无任何五张语料表的 `_staging` / `_old` 残留，则跳过暂存与换表（返回 `"skipped": true`）。管线版本变化会使下次导入重新发布，但不会在服务重启时自动触发导入。升级所有 API 实例后，在仓库根目录执行一次 `ETL_MODE=incremental make compose-etl` 即可导入新名言库并更新种子分类。
-- **重建例句关联**：升级后可执行一次 `full` 导入，按留存词条与历史刊期保护词重新对齐 `word_example_map`（自行构建且版本与提交未变时可加 `--force`）。
+- **管线版本（`pipelineRevision`）**：按大端长度前缀帧对所有内嵌 SQL（按相对 POSIX 路径排序）、`seed_corpus.json`、`analects_align.json`、`normalize.RulesRevision`、`quotemerge.Revision`、`source.QuoteRulesRevision` 以及构建 `Version` 与 `GitCommit` 计算 SHA-256。修改归一化规则、合并规则或名言解析器的筛选与选取规则时须递增相应版本号（自行构建且 `Version`/`GitCommit` 未变时，未纳入哈希的 Go 逻辑改动不会改变 `pipelineRevision`）。
+- **输入指纹（`etl_fingerprint`）**：对按字典序排列键的紧凑 ASCII JSON `{kaikki, max_upstream_examples, max_upstream_words, mode, pipeline_revision, source_tag, upstream_sha256}` 计算 SHA-256（其中 `upstream_sha256` 记录各清单文件的实际摘要；`kaikki` 仅在 `full` 且配置路径时记录解析符号链接后的 `{mtime_ns, path, size}`，不哈希文件内容）。
+- **跳过与升级行为**：在完成上游下载、词条与例句探读、名言合并、加锁、迁移与 `RecoverSwap` 后，若未传 `--force`、`dataset_meta.version >= 1`、`etl_fingerprint` 精确匹配且库内无任何五张语料表的 `_staging` / `_old` 残留，则跳过暂存与换表（返回 `"skipped": true`）。管线版本变化会使下次手动导入重新发布，但不会在服务重启时自动触发导入。升级所有 API 实例后按目标选择：保留旧行并导入新名言库/更新种子分类执行 `ETL_MODE=incremental make compose-etl`；离线或仅用种子语料的部署执行 `ETL_MODE=seed make compose-etl` 修正 12 条内置记录；需要删除旧规则不再产出的旧词条/例句/名言或按留存词条与历史刊期保护词重建 `word_example_map` 对齐时执行 `ETL_MODE=full make compose-etl`（自行构建且版本与提交未变时可按需加 `--force`）。发布完成后，API 在下一个 `lexicon.reload_poll_interval` 周期（默认 `60s`）发现版本变化时会**尝试**加载新快照（加载失败则记录告警并保留旧快照）。
 
 ### 8.3 并发与运行资源基线
 
-- **锁隔离边界**：数据库会话级 `GET_LOCK` 串行化同一目标库上的所有 ETL 写操作与迁移，但不阻塞 `api-server` 的读请求、`daily_editions` 追加写入或无锁的 `--verify-only`，也不跨不同数据库协调共享的 `data_dir` 下载缓存目录。
-- **实测开销**：在 MariaDB 12.3 上导入真实上游语料（约 `77.1` 万词条、`84.6` 万词义、`2.8` 万双语例句、`19.6` 万词例关联），Go `incremental` 与 `full` 全程均约 **`1 分 40 秒–2 分钟`**；`ode-etl` 采用流式解析与按需分配的 `65,536` ID 分页位图，进程峰值 RSS 约 **`170 MB`**。数据库侧需为线上表、`_staging` 暂存表与事务日志预留至少 **`1.0–1.5 GB`** 磁盘空间。
+- **锁隔离边界**：数据库会话级 `GET_LOCK`（`ode_etl:<db>`）串行化同一目标库上的所有 ETL 写操作与迁移，但不阻塞 `api-server` 的读请求、`daily_editions` 追加写入（`full` 仅在写入例句非空时于换表瞬间获取 `ode_day:` 短时锁）或无锁的 `--verify-only`；**该锁也不覆盖上游下载阶段**，因此不仅跨库共享目录，同库的并发运行（如 `--pending-only` 释放锁下载时与手动导入并行）也可能争用同一 `data_dir` 缓存。
+- **既有实测基线与内存/空间特点**：此前在 MariaDB 12.3 上导入真实上游语料（约 `77.1` 万词条、`84.6` 万词义、`2.8` 万双语例句、`19.6` 万词例关联）的参考记录显示，Go `incremental` 与 `full` 全程均约 **`1 分 40 秒–2 分钟`**，进程峰值 RSS 约 **`170 MB`**。`ode-etl` 对词条和例句采用流式解析与按需分配的 `65,536` ID 分页位图，但合并后的名言列表与例句对齐表会在内存中常驻。数据库侧需为线上表、`_staging` / `_old` 暂存表与事务日志预留至少 **`1.0–1.5 GB`** 可用磁盘空间；`etl.data_dir` 另需容纳缓存文件及 `.part` 临时文件（单文件下载上限 `2 GiB`）。
