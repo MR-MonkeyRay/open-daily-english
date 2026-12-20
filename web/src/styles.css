@@ -6550,7 +6550,13 @@ button.cal-day-stamp:active {
   flex-direction: column;
 }
 
-.api-pane-endpoint .code-viewer-sample,
+.api-pane-endpoint .code-viewer-sample {
+  /* Grow with the viewport instead of a fixed 360px cap, so long request/response
+     samples use the free space below. 250px ≈ topbar + page padding + footer +
+     the sample tab bar and IDE header. */
+  max-height: max(360px, calc(100dvh - 250px));
+}
+
 .api-pane-guide .guide-code-viewer {
   max-height: 360px;
 }
