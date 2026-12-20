@@ -45,12 +45,21 @@ var (
 	seoHeadTmpl = template.Must(template.New("seo-head").Parse(
 		`<title>{{.Title}}</title>
     <meta name="description" content="{{.Description}}">
+{{- if .Keywords}}
+    <meta name="keywords" content="{{.Keywords}}">
+{{- end}}
     <link rel="canonical" href="{{.Canonical}}">
     <meta property="og:title" content="{{.Title}}">
     <meta property="og:description" content="{{.Description}}">
     <meta property="og:type" content="website">
 {{- if .OGURL}}
     <meta property="og:url" content="{{.OGURL}}">
+{{- end}}
+{{- if .OGImage}}
+    <meta property="og:image" content="{{.OGImage}}">
+    <meta name="twitter:card" content="summary_large_image">
+{{- else}}
+    <meta name="twitter:card" content="summary">
 {{- end}}
 {{- if .NoIndex}}
     <meta name="robots" content="noindex">
@@ -113,6 +122,7 @@ var (
 type seoState struct {
 	baseURL      string
 	shellURL     string
+	ogImageURL   string
 	shellFetcher func(context.Context) ([]byte, error)
 	client       *http.Client
 
@@ -123,13 +133,21 @@ type seoState struct {
 	expiresAt time.Time
 }
 
-func newSEOState(baseURL, shellURL string, fetcher func(context.Context) ([]byte, error)) seoState {
+func newSEOState(baseURL, shellURL, ogImageURL string, fetcher func(context.Context) ([]byte, error)) seoState {
 	return seoState{
 		baseURL:      strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		shellURL:     strings.TrimSpace(shellURL),
+		ogImageURL:   strings.TrimSpace(ogImageURL),
 		shellFetcher: fetcher,
 		client:       &http.Client{Timeout: 2 * time.Second},
 	}
+}
+
+func (s *seoState) absOrRel(path string) string {
+	if s.baseURL != "" {
+		return s.baseURL + path
+	}
+	return path
 }
 
 func (s *seoState) fetchShell(ctx context.Context, nowFn func() time.Time) ([]byte, error) {
@@ -268,8 +286,10 @@ func injectShell(shell, head, body []byte) ([]byte, bool) {
 type seoHeadData struct {
 	Title       string
 	Description string
+	Keywords    string
 	Canonical   string
 	OGURL       string
+	OGImage     string
 	NoIndex     bool
 	JSONLD      template.JS
 }
@@ -283,18 +303,35 @@ type seoWordBodyData struct {
 	Examples []lexicon.Example
 }
 
+type ldGraph struct {
+	Context string `json:"@context"`
+	Graph   []any  `json:"@graph"`
+}
+
+type breadcrumbItemLD struct {
+	Type     string `json:"@type"`
+	Position int    `json:"position"`
+	Name     string `json:"name"`
+	Item     string `json:"item"`
+}
+
+type breadcrumbListLD struct {
+	Type            string             `json:"@type"`
+	ItemListElement []breadcrumbItemLD `json:"itemListElement"`
+}
+
 type definedTermSetLD struct {
 	Type string `json:"@type"`
 	Name string `json:"name"`
 }
 
 type definedTermLD struct {
-	Context          string           `json:"@context"`
-	Type             string           `json:"@type"`
-	Name             string           `json:"name"`
-	Description      string           `json:"description"`
-	InDefinedTermSet definedTermSetLD `json:"inDefinedTermSet"`
-	URL              string           `json:"url"`
+	Type             string            `json:"@type"`
+	Name             string            `json:"name"`
+	Description      string            `json:"description,omitempty"`
+	InLanguage       string            `json:"inLanguage,omitempty"`
+	InDefinedTermSet *definedTermSetLD `json:"inDefinedTermSet,omitempty"`
+	URL              string            `json:"url"`
 }
 
 func (a *API) handleWordTrailingSlash(w http.ResponseWriter, r *http.Request) {
@@ -344,25 +381,38 @@ func (a *API) handleWordPage(w http.ResponseWriter, r *http.Request, _ *sampler.
 	}
 
 	canonicalPath := "/word/" + url.PathEscape(item.Word)
-	canonical := canonicalPath
+	canonical := a.seo.absOrRel(canonicalPath)
 	ogURL := ""
 	if a.seo.baseURL != "" {
-		canonical = a.seo.baseURL + canonicalPath
 		ogURL = canonical
 	}
 
 	title := fmt.Sprintf("%s — 释义、音标与例句 | Open Daily English", item.Word)
 	desc := buildWordDescription(*item)
-	ldBytes, err := json.Marshal(definedTermLD{
-		Context:     "https://schema.org",
-		Type:        "DefinedTerm",
-		Name:        item.Word,
-		Description: desc,
-		InDefinedTermSet: definedTermSetLD{
-			Type: "DefinedTermSet",
-			Name: "Open Daily English",
+	keywords := fmt.Sprintf("%s,%s 意思,%s 音标,%s 例句,英语单词", item.Word, item.Word, item.Word, item.Word)
+	ldBytes, err := json.Marshal(ldGraph{
+		Context: "https://schema.org",
+		Graph: []any{
+			definedTermLD{
+				Type:        "DefinedTerm",
+				Name:        item.Word,
+				Description: desc,
+				InLanguage:  "en",
+				InDefinedTermSet: &definedTermSetLD{
+					Type: "DefinedTermSet",
+					Name: "Open Daily English",
+				},
+				URL: canonical,
+			},
+			breadcrumbListLD{
+				Type: "BreadcrumbList",
+				ItemListElement: []breadcrumbItemLD{
+					{Type: "ListItem", Position: 1, Name: "首页", Item: a.seo.absOrRel("/")},
+					{Type: "ListItem", Position: 2, Name: "探索", Item: a.seo.absOrRel("/explore")},
+					{Type: "ListItem", Position: 3, Name: item.Word, Item: canonical},
+				},
+			},
 		},
-		URL: canonical,
 	})
 	if err != nil {
 		slog.WarnContext(r.Context(), "Word page JSON-LD marshal failed", "request_id", requestID(r.Context()), "error", err)
@@ -374,8 +424,10 @@ func (a *API) handleWordPage(w http.ResponseWriter, r *http.Request, _ *sampler.
 	if err := seoHeadTmpl.Execute(&headBuf, seoHeadData{
 		Title:       title,
 		Description: desc,
+		Keywords:    keywords,
 		Canonical:   canonical,
 		OGURL:       ogURL,
+		OGImage:     a.seo.ogImageURL,
 		JSONLD:      template.JS(ldBytes), //nolint:gosec // JSON-LD marshaled by encoding/json (escapes <, >, &).
 	}); err != nil {
 		slog.WarnContext(r.Context(), "Word page head template failed", "request_id", requestID(r.Context()), "error", err)
@@ -425,10 +477,9 @@ func (a *API) serveWordNotFoundPage(w http.ResponseWriter, r *http.Request, word
 		desc = truncateRunes(fmt.Sprintf("Open Daily English 词库中未收录“%s”。", display), seoDescMaxRunes)
 		canonicalPath = "/word/" + url.PathEscape(display)
 	}
-	canonical := canonicalPath
+	canonical := a.seo.absOrRel(canonicalPath)
 	ogURL := ""
 	if a.seo.baseURL != "" {
-		canonical = a.seo.baseURL + canonicalPath
 		ogURL = canonical
 	}
 

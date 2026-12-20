@@ -104,5 +104,7 @@ security:
 seo:
   # 站点公开访问根地址（用于单词页 canonical、og:url 与 /sitemap.xml；留空时仅输出相对路径 canonical，站点地图返回 404）
   # base_url: "https://ode.example.com"
-  # 前置网关 index.html 地址，供单词页获取页面外壳；留空则关闭单词页服务端注入（网关将回退至 SPA）
+  # 社交分享预览图绝对地址（可选，建议 1200×630 PNG/JPG；设置后自动输出 og:image 并切换 twitter:card 为 summary_large_image）
+  # og_image_url: "https://ode.example.com/og-image.png"
+  # 前置网关 index.html 地址，供服务端渲染页面获取外壳；留空则关闭服务端注入（网关将回退至 SPA）
   shell_url: "http://127.0.0.1:10620/index.html"

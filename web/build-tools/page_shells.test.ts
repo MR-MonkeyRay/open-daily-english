@@ -31,10 +31,24 @@ describe('page_shells', () => {
     expect(html).toContain('<title>API &lt;Docs&gt; &amp; &quot;Spec&quot;</title>');
     expect(html).toContain('content="Line with &#39;quotes&#39; &amp; &lt;tags&gt;"');
     expect(html).toContain('<link rel="canonical" href="/docs">');
+    expect(html).toContain('<meta name="twitter:card" content="summary">');
     expect(html).toContain('<script type="module" src="/assets/index-123.js"></script>');
     expect(html).toContain('<div id="app"><article class="ode-ssr">Body</article></div>');
     expect(html).not.toContain('<!--ode:head-->');
     expect(html).not.toContain('<!--ode:body-->');
+  });
+
+  it('renders against web/index.html with single twitter:card and applicable-device meta', () => {
+    const indexPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../index.html');
+    const indexHtml = fs.readFileSync(indexPath, 'utf8');
+    const rendered = renderPageShell(indexHtml, {
+      path: '/explore',
+      title: '探索',
+      description: '探索词库',
+      bodyHtml: '<article class="ode-ssr">Explore</article>',
+    });
+    expect(rendered.match(/name="twitter:card"/g)).toHaveLength(1);
+    expect(rendered).toContain('<meta name="applicable-device" content="pc,mobile">');
   });
 
   it('throws when required shell markers are missing', () => {

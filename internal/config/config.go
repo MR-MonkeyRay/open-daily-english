@@ -84,10 +84,11 @@ type BootstrapConfig struct {
 	LockTimeout time.Duration `yaml:"lock_timeout"`
 }
 
-// SEOConfig configures canonical URLs, sitemaps, and HTML shell fetching for word pages.
+// SEOConfig configures canonical URLs, social preview images, sitemaps, and HTML shell fetching.
 type SEOConfig struct {
-	BaseURL  string `yaml:"base_url"`
-	ShellURL string `yaml:"shell_url"`
+	BaseURL    string `yaml:"base_url"`
+	ShellURL   string `yaml:"shell_url"`
+	OGImageURL string `yaml:"og_image_url"`
 }
 
 // Config aggregates all YAML configuration sections for the API server.
@@ -357,6 +358,18 @@ func (c *Config) validateSEO() error {
 		c.SEO.ShellURL = shell
 	} else {
 		c.SEO.ShellURL = ""
+	}
+
+	ogImg := strings.TrimSpace(c.SEO.OGImageURL)
+	if ogImg != "" {
+		u, err := url.Parse(ogImg)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+			u.User != nil || u.Fragment != "" || strings.ContainsAny(ogImg, "# \t\r\n") {
+			return fmt.Errorf("invalid seo.og_image_url %q: must be an http/https absolute URL", c.SEO.OGImageURL)
+		}
+		c.SEO.OGImageURL = ogImg
+	} else {
+		c.SEO.OGImageURL = ""
 	}
 	return nil
 }

@@ -60,8 +60,8 @@ func TestLoadDeploymentExampleConfigAndConnection(t *testing.T) {
 	if db.DBName != "open_daily_english" || db.TLS != nil {
 		t.Error("the example must select open_daily_english with TLS disabled by default")
 	}
-	if cfg.SEO.BaseURL != "" || cfg.SEO.ShellURL != config.DefaultSEOShellURL {
-		t.Errorf("cfg.SEO = %+v, want empty base_url and default shell_url %q", cfg.SEO, config.DefaultSEOShellURL)
+	if cfg.SEO.BaseURL != "" || cfg.SEO.ShellURL != config.DefaultSEOShellURL || cfg.SEO.OGImageURL != "" {
+		t.Errorf("cfg.SEO = %+v, want empty base_url, empty og_image_url, and default shell_url %q", cfg.SEO, config.DefaultSEOShellURL)
 	}
 }
 
@@ -502,23 +502,26 @@ func TestSEOConfigValidation(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name      string
-		yaml      string
-		wantBase  string
-		wantShell string
-		wantErr   string
+		name        string
+		yaml        string
+		wantBase    string
+		wantShell   string
+		wantOGImage string
+		wantErr     string
 	}{
 		{
-			name:      "defaults_when_omitted",
-			yaml:      "",
-			wantBase:  "",
-			wantShell: config.DefaultSEOShellURL,
+			name:        "defaults_when_omitted",
+			yaml:        "",
+			wantBase:    "",
+			wantShell:   config.DefaultSEOShellURL,
+			wantOGImage: "",
 		},
 		{
-			name:      "base_url_trailing_slash_trimmed",
-			yaml:      "seo:\n  base_url: \"https://ode.example.com/\"\n  shell_url: \"http://127.0.0.1:10620/index.html\"\n",
-			wantBase:  "https://ode.example.com",
-			wantShell: "http://127.0.0.1:10620/index.html",
+			name:        "base_url_trailing_slash_trimmed_and_og_image_valid",
+			yaml:        "seo:\n  base_url: \"https://ode.example.com/\"\n  shell_url: \"http://127.0.0.1:10620/index.html\"\n  og_image_url: \"https://ode.example.com/og-image.png\"\n",
+			wantBase:    "https://ode.example.com",
+			wantShell:   "http://127.0.0.1:10620/index.html",
+			wantOGImage: "https://ode.example.com/og-image.png",
 		},
 		{
 			name:      "shell_url_explicitly_disabled",
@@ -586,6 +589,55 @@ func TestSEOConfigValidation(t *testing.T) {
 			yaml:    "seo:\n  shell_url: \"ftp://127.0.0.1/index.html\"\n",
 			wantErr: "seo.shell_url",
 		},
+		{
+			name:    "og_image_url_rejects_relative",
+			yaml:    "seo:\n  og_image_url: \"/og-image.png\"\n",
+			wantErr: "seo.og_image_url",
+		},
+		{
+			name:    "og_image_url_rejects_ftp",
+			yaml:    "seo:\n  og_image_url: \"ftp://ode.example.com/og-image.png\"\n",
+			wantErr: "seo.og_image_url",
+		},
+		{
+			name:    "og_image_url_rejects_empty_hostname",
+			yaml:    "seo:\n  og_image_url: \"https://:8080/og-image.png\"\n",
+			wantErr: "seo.og_image_url",
+		},
+		{
+			name:    "og_image_url_rejects_fragment",
+			yaml:    "seo:\n  og_image_url: \"https://ode.example.com/og-image.png#v1\"\n",
+			wantErr: "seo.og_image_url",
+		},
+		{
+			name:    "og_image_url_rejects_empty_fragment",
+			yaml:    "seo:\n  og_image_url: \"https://ode.example.com/og-image.png#\"\n",
+			wantErr: "seo.og_image_url",
+		},
+		{
+			name:        "og_image_url_http_with_query_and_whitespace",
+			yaml:        "seo:\n  og_image_url: \"  http://ode.example.com/og.png?v=1  \"\n",
+			wantBase:    "",
+			wantShell:   config.DefaultSEOShellURL,
+			wantOGImage: "http://ode.example.com/og.png?v=1",
+		},
+		{
+			name:        "og_image_url_explicitly_empty",
+			yaml:        "seo:\n  og_image_url: \"\"\n",
+			wantBase:    "",
+			wantShell:   config.DefaultSEOShellURL,
+			wantOGImage: "",
+		},
+		{
+			name:    "og_image_url_rejects_unencoded_space",
+			yaml:    "seo:\n  og_image_url: \"https://ode.example.com/og image.png\"\n",
+			wantErr: "seo.og_image_url",
+		},
+		{
+			name:    "og_image_url_rejects_userinfo",
+			yaml:    "seo:\n  og_image_url: \"https://user:pass@ode.example.com/og-image.png\"\n",
+			wantErr: "seo.og_image_url",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "api.yaml")
@@ -600,8 +652,8 @@ func TestSEOConfigValidation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("config.Load unexpected error: %v", err)
 			}
-			if cfg.SEO.BaseURL != tc.wantBase || cfg.SEO.ShellURL != tc.wantShell {
-				t.Errorf("cfg.SEO = %+v, want base=%q shell=%q", cfg.SEO, tc.wantBase, tc.wantShell)
+			if cfg.SEO.BaseURL != tc.wantBase || cfg.SEO.ShellURL != tc.wantShell || cfg.SEO.OGImageURL != tc.wantOGImage {
+				t.Errorf("cfg.SEO = %+v, want base=%q shell=%q og_image=%q", cfg.SEO, tc.wantBase, tc.wantShell, tc.wantOGImage)
 			}
 		})
 	}

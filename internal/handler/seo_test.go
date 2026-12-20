@@ -88,6 +88,7 @@ func TestWordPageRenderAndNegotiation(t *testing.T) {
 	t.Run("200_with_base_url", func(t *testing.T) {
 		mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
 			SEOBaseURL:      "https://ode.example.com",
+			SEOOGImageURL:   "https://ode.example.com/og-image.png",
 			SEOShellFetcher: staticShellFetcher(testSEOShell),
 		}).Routes()
 
@@ -112,8 +113,11 @@ func TestWordPageRenderAndNegotiation(t *testing.T) {
 		body := rec.Body.String()
 		for _, want := range []string{
 			`<title>serendipity — 释义、音标与例句 | Open Daily English</title>`,
+			`<meta name="keywords" content="serendipity,serendipity 意思,serendipity 音标,serendipity 例句,英语单词">`,
 			`<link rel="canonical" href="https://ode.example.com/word/serendipity">`,
 			`<meta property="og:url" content="https://ode.example.com/word/serendipity">`,
+			`<meta property="og:image" content="https://ode.example.com/og-image.png">`,
+			`<meta name="twitter:card" content="summary_large_image">`,
 			`<article class="ode-ssr ode-ssr-word"`,
 			`<h1>serendipity</h1>`,
 			`UK /ˌser.ənˈdɪp.ə.ti/`,
@@ -136,20 +140,60 @@ func TestWordPageRenderAndNegotiation(t *testing.T) {
 
 		rawLD := extractJSONLD(t, body)
 		var ld struct {
-			Context     string `json:"@context"`
-			Type        string `json:"@type"`
-			Name        string `json:"name"`
-			Description string `json:"description"`
-			URL         string `json:"url"`
+			Context string            `json:"@context"`
+			Graph   []json.RawMessage `json:"@graph"`
 		}
 		if err := json.Unmarshal([]byte(rawLD), &ld); err != nil {
 			t.Fatalf("JSON-LD is not valid JSON: %v\nraw: %s", err, rawLD)
 		}
-		if ld.Type != "DefinedTerm" || ld.Name != "serendipity" || ld.URL != "https://ode.example.com/word/serendipity" {
-			t.Errorf("JSON-LD = %+v", ld)
+		if ld.Context != "https://schema.org" || len(ld.Graph) != 2 {
+			t.Fatalf("JSON-LD = %+v, want @context schema.org and 2 @graph nodes", ld)
 		}
-		if strings.Contains(ld.Description, "//") {
-			t.Errorf("JSON-LD description contains duplicate slashes: %q", ld.Description)
+		var term struct {
+			Type        string `json:"@type"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			InLanguage  string `json:"inLanguage"`
+			URL         string `json:"url"`
+		}
+		if err := json.Unmarshal(ld.Graph[0], &term); err != nil {
+			t.Fatalf("unmarshal DefinedTerm: %v", err)
+		}
+		if term.Type != "DefinedTerm" || term.Name != "serendipity" || term.InLanguage != "en" || term.URL != "https://ode.example.com/word/serendipity" {
+			t.Errorf("DefinedTerm = %+v", term)
+		}
+		if strings.Contains(term.Description, "//") {
+			t.Errorf("JSON-LD description contains duplicate slashes: %q", term.Description)
+		}
+		var crumb struct {
+			Type            string `json:"@type"`
+			ItemListElement []struct {
+				Type     string `json:"@type"`
+				Position int    `json:"position"`
+				Name     string `json:"name"`
+				Item     string `json:"item"`
+			} `json:"itemListElement"`
+		}
+		if err := json.Unmarshal(ld.Graph[1], &crumb); err != nil {
+			t.Fatalf("unmarshal BreadcrumbList: %v", err)
+		}
+		if crumb.Type != "BreadcrumbList" || len(crumb.ItemListElement) != 3 {
+			t.Fatalf("BreadcrumbList = %+v", crumb)
+		}
+		wantCrumbs := []struct {
+			pos  int
+			name string
+			item string
+		}{
+			{1, "首页", "https://ode.example.com/"},
+			{2, "探索", "https://ode.example.com/explore"},
+			{3, "serendipity", "https://ode.example.com/word/serendipity"},
+		}
+		for i, want := range wantCrumbs {
+			got := crumb.ItemListElement[i]
+			if got.Type != "ListItem" || got.Position != want.pos || got.Name != want.name || got.Item != want.item {
+				t.Errorf("crumb[%d] = %+v, want %+v", i, got, want)
+			}
 		}
 
 		// Conditional GET 304
@@ -185,6 +229,36 @@ func TestWordPageRenderAndNegotiation(t *testing.T) {
 		}
 		if strings.Contains(body, `property="og:url"`) {
 			t.Error("og:url must be omitted when base_url is empty")
+		}
+		if strings.Contains(body, `property="og:image"`) {
+			t.Error("og:image must be omitted when og_image_url is empty")
+		}
+		if !strings.Contains(body, `<meta name="twitter:card" content="summary">`) {
+			t.Error("twitter:card must default to summary when og_image_url is empty")
+		}
+		rawLD := extractJSONLD(t, body)
+		var ld struct {
+			Graph []json.RawMessage `json:"@graph"`
+		}
+		if err := json.Unmarshal([]byte(rawLD), &ld); err != nil || len(ld.Graph) != 2 {
+			t.Fatalf("JSON-LD parse failed: err=%v len=%d", err, len(ld.Graph))
+		}
+		var crumb struct {
+			ItemListElement []struct {
+				Item string `json:"item"`
+			} `json:"itemListElement"`
+		}
+		if err := json.Unmarshal(ld.Graph[1], &crumb); err != nil {
+			t.Fatalf("unmarshal BreadcrumbList: %v", err)
+		}
+		wantItems := []string{"/", "/explore", "/word/serendipity"}
+		if len(crumb.ItemListElement) != len(wantItems) {
+			t.Fatalf("crumb len = %d, want %d", len(crumb.ItemListElement), len(wantItems))
+		}
+		for i, want := range wantItems {
+			if crumb.ItemListElement[i].Item != want {
+				t.Errorf("relative crumb[%d] = %q, want %q", i, crumb.ItemListElement[i].Item, want)
+			}
 		}
 	})
 
@@ -277,6 +351,7 @@ func TestWordPageRenderAndNegotiation(t *testing.T) {
 
 	t.Run("unknown_word_404_with_noindex", func(t *testing.T) {
 		mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOOGImageURL:   "https://ode.example.com/og-image.png",
 			SEOShellFetcher: staticShellFetcher(testSEOShell),
 		}).Routes()
 
@@ -290,6 +365,18 @@ func TestWordPageRenderAndNegotiation(t *testing.T) {
 		body := rec.Body.String()
 		if !strings.Contains(body, `<meta name="robots" content="noindex">`) {
 			t.Error("404 word page must include noindex")
+		}
+		if strings.Contains(body, `name="keywords"`) {
+			t.Error("404 word page must omit keywords")
+		}
+		if strings.Contains(body, `property="og:image"`) {
+			t.Error("404 word page must omit og:image even when configured")
+		}
+		if !strings.Contains(body, `<meta name="twitter:card" content="summary">`) {
+			t.Error("404 word page must use summary twitter:card")
+		}
+		if strings.Contains(body, `application/ld+json`) {
+			t.Error("404 word page must omit JSON-LD")
 		}
 		if !strings.Contains(body, `词库中没有收录这个词。`) {
 			t.Error("404 word page missing not-found copy")

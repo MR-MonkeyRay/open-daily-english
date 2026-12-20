@@ -51,6 +51,7 @@ export function renderPageShell(shellHtml: string, page: PageShellSpec): string 
     `    <meta property="og:title" content="${escapeHtml(page.title)}">`,
     `    <meta property="og:description" content="${escapeHtml(page.description)}">`,
     `    <meta property="og:type" content="website">`,
+    `    <meta name="twitter:card" content="summary">`,
   ].join('\n');
 
   if (bm > hs) {

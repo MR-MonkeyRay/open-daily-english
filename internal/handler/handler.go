@@ -103,6 +103,7 @@ type Options struct {
 	StatsRefreshInterval time.Duration
 	SEOBaseURL           string
 	SEOShellURL          string
+	SEOOGImageURL        string
 	SEOShellFetcher      func(context.Context) ([]byte, error)
 }
 
@@ -158,7 +159,7 @@ func New(
 		limiter:        lim,
 		usageStats:     opts.UsageStats,
 		stats:          statsState{interval: opts.StatsRefreshInterval},
-		seo:            newSEOState(opts.SEOBaseURL, opts.SEOShellURL, opts.SEOShellFetcher),
+		seo:            newSEOState(opts.SEOBaseURL, opts.SEOShellURL, opts.SEOOGImageURL, opts.SEOShellFetcher),
 		metrics: apiMetrics{
 			requests:  make(map[requestSeries]uint64),
 			durations: make(map[string]*durationHistogram),
