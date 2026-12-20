@@ -21,6 +21,45 @@ if [[ -z "${current}" ]] || ! current_sha="$(git rev-parse --verify -q --end-of-
   exit 1
 fi
 
+find_previous_tag() {
+  local target="$1" target_sha="$2"
+  local parents_line
+  parents_line="$(git rev-list --parents -n 1 --end-of-options "${target_sha}" --)"
+  local -a rev_parents=()
+  read -r -a rev_parents <<< "${parents_line}"
+  if (( ${#rev_parents[@]} <= 1 )); then
+    return 0
+  fi
+
+  local -a describe_args=(--tags --abbrev=0 --match 'v[0-9]*')
+  if [[ ! "${target}" =~ ^(refs/tags/)?v[0-9]+\.[0-9]+\.[0-9]+- ]]; then
+    describe_args+=(--exclude '*-*')
+  fi
+
+  local best_tag="" best_dist=""
+  local parent_sha cand cand_sha dist
+  for parent_sha in "${rev_parents[@]:1}"; do
+    cand="$(git describe "${describe_args[@]}" --end-of-options "${parent_sha}" 2>/dev/null || true)"
+    if [[ -z "${cand}" || "${cand}" == "${best_tag}" ]]; then
+      continue
+    fi
+    cand_sha="$(git rev-parse --verify -q --end-of-options "refs/tags/${cand}^{commit}")"
+    dist="$(git rev-list --count --end-of-options "${cand_sha}..${target_sha}" --)"
+    if [[ -z "${best_tag}" ]] || (( dist < best_dist )); then
+      best_tag="${cand}"
+      best_dist="${dist}"
+    elif (( dist == best_dist )); then
+      local higher
+      higher="$(printf '%s\n%s\n' "${best_tag}" "${cand}" | sort -V | tail -n 1)"
+      best_tag="${higher}"
+    fi
+  done
+
+  if [[ -n "${best_tag}" ]]; then
+    printf '%s\n' "${best_tag}"
+  fi
+}
+
 prev_sha=""
 if [[ $# -eq 2 ]]; then
   prev="$2"
@@ -28,14 +67,10 @@ if [[ $# -eq 2 ]]; then
     echo "Error: unknown previous ref or commit: ${prev}" >&2
     exit 1
   fi
-elif git rev-parse --verify -q --end-of-options "${current_sha}^" >/dev/null; then
-  describe_args=(--tags --abbrev=0 --match 'v[0-9]*')
-  if [[ "${current}" != *-* ]]; then
-    describe_args+=(--exclude '*-*')
-  fi
-  prev="$(git describe "${describe_args[@]}" --end-of-options "${current_sha}^" 2>/dev/null || true)"
+else
+  prev="$(find_previous_tag "${current}" "${current_sha}")"
   if [[ -n "${prev}" ]]; then
-    prev_sha="$(git rev-parse --verify -q --end-of-options "${prev}^{commit}")"
+    prev_sha="$(git rev-parse --verify -q --end-of-options "refs/tags/${prev}^{commit}")"
   fi
 fi
 

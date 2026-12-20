@@ -215,7 +215,65 @@ EOF
 actual_rc="$(cd "${repo}" && env -u GITHUB_REPOSITORY bash "${script_path}" v0.3.0-rc.1 v0.2.1)"
 assert_eq "special chars and edge cases" "${expected_rc}" "${actual_rc}"
 
-# (g) Missing/extra/empty/dash/unknown args all exit non-zero.
+# (g) Prerelease auto-detection (rc.2 -> rc.1) vs stable auto-detection (v0.3.0 skips RCs -> v0.2.1).
+commit_as "Dev" "dev@example.test" 'fix(rc): second rc polish'
+tag_annotated "v0.3.0-rc.2"
+
+expected_rc2_auto="$(cat <<'EOF'
+## What's Changed
+
+### 🐛 Bug Fixes
+
+- fix(rc): second rc polish
+
+**Full Changelog**: https://github.com/o/r/compare/v0.3.0-rc.1...v0.3.0-rc.2
+EOF
+)"
+actual_rc2_auto="$(cd "${repo}" && GITHUB_REPOSITORY="o/r" GITHUB_SERVER_URL="" bash "${script_path}" v0.3.0-rc.2)"
+assert_eq "prerelease auto-detect v0.3.0-rc.2 -> v0.3.0-rc.1" "${expected_rc2_auto}" "${actual_rc2_auto}"
+
+commit_as "Dev" "dev@example.test" 'docs: finalize v0.3.0'
+tag_annotated "v0.3.0"
+actual_v030_auto="$(cd "${repo}" && GITHUB_REPOSITORY="o/r" GITHUB_SERVER_URL="" bash "${script_path}" v0.3.0)"
+if [[ "${actual_v030_auto}" != *"- FEAT(api)!: support %s \n * glob"* ]] || \
+   [[ "${actual_v030_auto}" != *"- fix(rc): second rc polish"* ]] || \
+   [[ "${actual_v030_auto}" != *"- docs: finalize v0.3.0"* ]] || \
+   [[ "${actual_v030_auto}" == *"/compare/v0.3.0-rc"* ]]; then
+  echo "FAIL [stable v0.3.0 skips prereleases]: unexpected output" >&2
+  printf '%s\n' "${actual_v030_auto}" >&2
+  exit 1
+fi
+
+# (h) Merge commit whose latest prior tag lies on the second parent (^2).
+git -C "${repo}" checkout -q -b release/hotfix v0.3.0
+commit_as "Dev" "dev@example.test" 'fix(hotfix): urgent patch'
+tag_annotated "v0.3.1"
+git -C "${repo}" checkout -q main
+commit_as "Dev" "dev@example.test" 'feat(next): post-0.3.0 feature'
+ts=$((ts + 10))
+GIT_AUTHOR_NAME="Dev" \
+GIT_AUTHOR_EMAIL="dev@example.test" \
+GIT_COMMITTER_NAME="Dev" \
+GIT_COMMITTER_EMAIL="dev@example.test" \
+GIT_AUTHOR_DATE="@${ts} +0000" \
+GIT_COMMITTER_DATE="@${ts} +0000" \
+git -C "${repo}" merge -q --no-ff v0.3.1 -m "Merge tag v0.3.1 into main"
+tag_annotated "v0.4.0"
+
+expected_v040="$(cat <<'EOF'
+## What's Changed
+
+### ✨ Features
+
+- feat(next): post-0.3.0 feature
+
+**Full Changelog**: https://github.com/o/r/compare/v0.3.1...v0.4.0
+EOF
+)"
+actual_v040="$(cd "${repo}" && GITHUB_REPOSITORY="o/r" GITHUB_SERVER_URL="" bash "${script_path}" v0.4.0)"
+assert_eq "second-parent tag discovery v0.4.0 -> v0.3.1" "${expected_v040}" "${actual_v040}"
+
+# (i) Missing/extra/empty/dash/unknown args all exit non-zero.
 for bad_case in \
   "" \
   "nope" \
