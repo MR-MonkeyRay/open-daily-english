@@ -145,6 +145,7 @@ jobs:
       - run: build/check-version.sh
       - run: bash build/check-version.test.sh
       - run: bash build/release-image.test.sh
+      - run: bash build/release-notes.test.sh
 
   go-lint:
     name: Go Formatting, Vet & Lint
