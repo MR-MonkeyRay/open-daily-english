@@ -1,11 +1,18 @@
 import {describe, expect, it} from 'vitest';
-import {buildRouteUrl, buildWordPath, pageTitle, readRouteParams} from './route_url';
+import {
+  buildDailyPath,
+  buildRouteUrl,
+  buildWordPath,
+  pageTitle,
+  readRouteParams,
+} from './route_url';
 
 describe('route_url', () => {
   it('round-trips standard pages and query parameters', () => {
     for (const [pathname, search, expected] of [
       ['/', '', '/'],
-      ['/', '?date=2026-11-28', '/?date=2026-11-28'],
+      ['/daily/2026-11-28', '', '/daily/2026-11-28'],
+      ['/daily/2026-11-28', '?ref=nav', '/daily/2026-11-28?ref=nav'],
       ['/explore', '', '/explore'],
       ['/quiz', '?tab=wrong', '/quiz?tab=wrong'],
       ['/stats', '?range=30d', '/stats?range=30d'],
@@ -47,31 +54,69 @@ describe('route_url', () => {
     const bareWord = readRouteParams('/word/', '');
     expect(bareWord.get('view')).toBe('explore');
     expect(buildRouteUrl(bareWord)).toBe('/explore');
+
+    const trailingDaily = readRouteParams('/daily/2026-11-28/', '');
+    expect(trailingDaily.get('date')).toBe('2026-11-28');
+    expect(buildRouteUrl(trailingDaily)).toBe(buildDailyPath('2026-11-28'));
+
+    const bareDaily = readRouteParams('/daily/', '?date=2026-11-28&view=stats');
+    expect(bareDaily.get('view')).toBeNull();
+    expect(bareDaily.get('date')).toBeNull();
+    expect(buildRouteUrl(bareDaily)).toBe('/');
+
+    const bareDailyNoSlash = readRouteParams('/daily', '?date=2026-11-28');
+    expect(bareDailyNoSlash.get('date')).toBeNull();
+    expect(buildRouteUrl(bareDailyNoSlash)).toBe('/');
+
+    const blankDaily = readRouteParams('/daily/%20%20', '');
+    expect(blankDaily.get('date')).toBeNull();
+    expect(buildRouteUrl(blankDaily)).toBe('/');
+
+    const badDailyEscape = readRouteParams('/daily/%E0%A4%A', '?date=2026-11-28');
+    expect(badDailyEscape.get('date')).toBeNull();
+    expect(buildRouteUrl(badDailyEscape)).toBe('/');
+
+    const nestedDaily = readRouteParams('/daily/2026-11-28/extra', '');
+    expect(nestedDaily.get('date')).toBeNull();
+    expect(buildRouteUrl(nestedDaily)).toBe('/');
   });
 
-  it('rewrites legacy ?view= URLs to canonical paths while preserving view params and hash', () => {
+  it('rewrites legacy ?view= and ?date= URLs to canonical paths while preserving other params and hash', () => {
     expect(buildRouteUrl(readRouteParams('/', '?view=explore&word=serendipity'))).toBe(
       '/word/serendipity',
     );
     expect(buildRouteUrl(readRouteParams('/', '?view=explore'))).toBe('/explore');
-    expect(buildRouteUrl(readRouteParams('/', '?view=stats&range=30d'))).toBe('/stats?range=30d');
+    expect(buildRouteUrl(readRouteParams('/', '?view=stats&range=30d&date=2026-11-28'))).toBe(
+      '/stats?range=30d',
+    );
     expect(buildRouteUrl(readRouteParams('/', '?view=quiz&tab=wrong'))).toBe('/quiz?tab=wrong');
     expect(buildRouteUrl(readRouteParams('/', '?view=docs'), '#ep-daily')).toBe('/docs#ep-daily');
-    expect(buildRouteUrl(readRouteParams('/', '?view=today&date=2026-11-28'))).toBe(
-      '/?date=2026-11-28',
+    expect(buildRouteUrl(readRouteParams('/', '?date=2026-11-28'))).toBe('/daily/2026-11-28');
+    expect(buildRouteUrl(readRouteParams('/', '?date='))).toBe('/');
+    expect(buildRouteUrl(readRouteParams('/', '?date=%20&ref=nav'))).toBe('/?ref=nav');
+    expect(buildRouteUrl(readRouteParams('/', '?view=today&date=2026-11-28&ref=nav'), '#top')).toBe(
+      '/daily/2026-11-28?ref=nav#top',
     );
   });
 
-  it('lets path-derived view override conflicting ?view= query parameter', () => {
+  it('lets path-derived route override conflicting query parameters', () => {
     const params = readRouteParams('/word/serendipity', '?view=stats&word=other');
     expect(params.get('view')).toBe('explore');
     expect(params.get('word')).toBe('serendipity');
     expect(buildRouteUrl(params)).toBe('/word/serendipity');
+
+    const dailyParams = readRouteParams('/daily/2026-11-28', '?view=stats&word=foo&date=2026-01-01');
+    expect(dailyParams.get('view')).toBeNull();
+    expect(dailyParams.get('word')).toBeNull();
+    expect(dailyParams.get('date')).toBe('2026-11-28');
+    expect(buildRouteUrl(dailyParams)).toBe('/daily/2026-11-28');
   });
 
   it('builds localized document titles for all views', () => {
     expect(pageTitle('today')).toBe('Open Daily English');
-    expect(pageTitle('explore')).toBe('探索与查词 | Open Daily English');
+    expect(pageTitle('today', null, '   ')).toBe('Open Daily English');
+    expect(pageTitle('today', null, '2026-11-28')).toBe('2026-11-28 每日一词 | Open Daily English');
+    expect(pageTitle('explore', null, '2026-11-28')).toBe('探索与查词 | Open Daily English');
     expect(pageTitle('explore', 'serendipity')).toBe(
       'serendipity — 释义、音标与例句 | Open Daily English',
     );

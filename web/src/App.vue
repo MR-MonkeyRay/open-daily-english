@@ -408,7 +408,11 @@ const quizStorage = useQuizStorage();
 const initialDate = readInitialDateFromUrl();
 const initialRoute = readInitialRouteFromUrl();
 if (typeof document !== 'undefined') {
-  document.title = pageTitle(initialRoute.view, initialRoute.exploreWord);
+  document.title = pageTitle(
+    initialRoute.view,
+    initialRoute.exploreWord,
+    initialRoute.view === 'today' ? initialDate.date : null,
+  );
 }
 interface QuizReturnState {
   tab: QuizTab;
@@ -603,6 +607,7 @@ function updateHistoryParams(
   const rawNextView = params.get('view');
   const nextView: ActiveView = isActiveView(rawNextView) ? rawNextView : 'today';
   const nextWord = nextView === 'explore' ? params.get('word') : null;
+  const nextDate = nextView === 'today' ? params.get('date') : null;
   const nextUrl = buildRouteUrl(params, window.location.hash);
   const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (nextUrl !== currentUrl) {
@@ -613,7 +618,7 @@ function updateHistoryParams(
     }
   }
   if (typeof document !== 'undefined') {
-    document.title = pageTitle(nextView, nextWord);
+    document.title = pageTitle(nextView, nextWord, nextDate);
   }
 }
 

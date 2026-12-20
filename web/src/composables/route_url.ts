@@ -1,7 +1,7 @@
 /**
  * @fileoverview Pure bidirectional mapping between path-based page URLs
- * (`/`, `/explore`, `/word/<headword>`, `/quiz`, `/stats`, `/docs`) and the
- * internal route parameter representation, plus per-page document titles.
+ * (`/`, `/daily/<date>`, `/explore`, `/word/<headword>`, `/quiz`, `/stats`, `/docs`)
+ * and the internal route parameter representation, plus per-page document titles.
  */
 
 import type {ActiveView} from '../types';
@@ -30,13 +30,46 @@ export function buildWordPath(word: string): string {
   return `/word/${encodeURIComponent(word.trim())}`;
 }
 
+/** Builds the canonical path for a daily edition page (`/daily/<encoded>`). */
+export function buildDailyPath(date: string): string {
+  return `/daily/${encodeURIComponent(date.trim())}`;
+}
+
 /**
  * Parses `pathname` and `search` into normalized route parameters.
- * Path-derived view/word values take precedence over legacy `?view=`/`?word=`.
+ * Path-derived view/word/date values take precedence over legacy query parameters.
  */
 export function readRouteParams(pathname: string, search: string): URLSearchParams {
   const params = new URLSearchParams(search);
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+
+  if (normalized === '/daily') {
+    params.delete('view');
+    params.delete('word');
+    params.delete('date');
+    return params;
+  }
+
+  if (normalized.startsWith('/daily/')) {
+    const segment = normalized.slice('/daily/'.length);
+    params.delete('view');
+    params.delete('word');
+    if (segment.length > 0 && !segment.includes('/')) {
+      try {
+        const decoded = decodeURIComponent(segment);
+        if (decoded.trim().length > 0) {
+          params.set('date', decoded);
+        } else {
+          params.delete('date');
+        }
+      } catch {
+        params.delete('date');
+      }
+    } else {
+      params.delete('date');
+    }
+    return params;
+  }
 
   if (normalized === '/word') {
     params.set('view', 'explore');
@@ -86,25 +119,37 @@ export function buildRouteUrl(params: URLSearchParams, hash = ''): string {
   if (rawView === 'explore') {
     const rawWord = next.get('word')?.trim() ?? '';
     next.delete('word');
+    next.delete('date');
     pathname = rawWord.length > 0 ? buildWordPath(rawWord) : '/explore';
   } else if (rawView && PAGE_VIEW_SET.has(rawView)) {
     next.delete('word');
+    next.delete('date');
     pathname = `/${rawView}`;
   } else {
     next.delete('word');
+    const rawDate = next.get('date')?.trim() ?? '';
+    next.delete('date');
+    if (rawDate.length > 0) {
+      pathname = buildDailyPath(rawDate);
+    }
   }
 
   const query = next.toString();
   return `${pathname}${query ? `?${query}` : ''}${hash}`;
 }
 
-/** Returns the document `<title>` for the given view and optional exact-lookup word. */
-export function pageTitle(view: ActiveView, word?: string | null): string {
-  const trimmed = word?.trim() ?? '';
+/** Returns the document `<title>` for the given view and optional word or date. */
+export function pageTitle(
+  view: ActiveView,
+  word?: string | null,
+  date?: string | null,
+): string {
+  const trimmedWord = word?.trim() ?? '';
+  const trimmedDate = date?.trim() ?? '';
   switch (view) {
     case 'explore':
-      return trimmed
-        ? `${trimmed} — 释义、音标与例句 | Open Daily English`
+      return trimmedWord
+        ? `${trimmedWord} — 释义、音标与例句 | Open Daily English`
         : '探索与查词 | Open Daily English';
     case 'quiz':
       return '词汇测验 | Open Daily English';
@@ -114,6 +159,6 @@ export function pageTitle(view: ActiveView, word?: string | null): string {
       return 'API 文档 | Open Daily English';
     case 'today':
     default:
-      return 'Open Daily English';
+      return trimmedDate ? `${trimmedDate} 每日一词 | Open Daily English` : 'Open Daily English';
   }
 }

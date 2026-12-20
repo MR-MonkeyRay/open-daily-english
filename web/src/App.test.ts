@@ -1103,20 +1103,30 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
-  it('reads valid initial ?date=, strips invalid ?date=, and updates URL on history selection', async () => {
+  it('reads valid initial ?date= and /daily/<date>, strips invalid dates, and updates URL and title', async () => {
     window.history.replaceState(null, '', '/?ref=nav&date=2026-11-28#top');
     const wrapper1 = mount(App);
     await flushPromises();
     expect(wrapper1.text()).toContain('pragmatic');
-    expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
+    expect(currentUrl()).toBe('/daily/2026-11-28?ref=nav');
     expect(window.location.hash).toBe('#top');
+    expect(document.title).toBe('2026-11-28 每日一词 | Open Daily English');
     wrapper1.unmount();
+
+    window.history.replaceState(null, '', '/daily/2026-11-28');
+    const wrapperDaily = mount(App);
+    await flushPromises();
+    expect(wrapperDaily.text()).toContain('pragmatic');
+    expect(currentUrl()).toBe('/daily/2026-11-28');
+    expect(document.title).toBe('2026-11-28 每日一词 | Open Daily English');
+    wrapperDaily.unmount();
 
     window.history.replaceState(null, '', '/?date=not-a-date');
     const wrapper2 = mount(App);
     await flushPromises();
-    expect(window.location.search).toBe('');
+    expect(currentUrl()).toBe('/');
     expect(wrapper2.text()).toContain('serendipity');
+    expect(document.title).toBe('Open Daily English');
     wrapper2.unmount();
 
     window.history.replaceState(null, '', '/?ref=nav');
@@ -1130,7 +1140,7 @@ describe('App.vue integration', () => {
     await stamp.trigger('click');
     await flushPromises();
     // Selecting a date inside the calendar previews it on the right without mutating the background URL or showing "回今日"
-    expect(window.location.search).toBe('?ref=nav');
+    expect(currentUrl()).toBe('/?ref=nav');
     expect(wrapper3.find('.edition-today-pill').exists()).toBe(false);
     expect(wrapper3.find('main .headword').text()).toBe('serendipity');
     wrapper3.unmount();
@@ -1403,7 +1413,7 @@ describe('App.vue integration', () => {
 
       expect(wrapper.find('.alert-banner').text()).toContain('加载失败 (HTTP 502)');
       expect(wrapper.find('.headword').exists()).toBe(false);
-      expect(window.location.search).toBe('?date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28');
 
       await wrapper.find('.alert-retry').trigger('click');
       await flushPromises();
@@ -1425,7 +1435,7 @@ describe('App.vue integration', () => {
       await flushPromises();
       expect(fetchedUrls()).toContain('/api/v1/daily.json?date=2026-11-28');
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
-      expect(window.location.search).toBe('?date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28');
       wrapper.unmount();
     });
 
@@ -1473,7 +1483,7 @@ describe('App.vue integration', () => {
       const historyCallsList = vi.mocked(fetch).mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/history'));
       expect(historyCallsList[1]![1]?.cache).toBe('no-cache');
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
-      expect(window.location.search).toBe('?date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28');
       wrapper.unmount();
     });
 
@@ -1507,7 +1517,7 @@ describe('App.vue integration', () => {
       expect(historyCalls[1]![1]?.cache).toBe('no-cache');
 
       await switchView(wrapper, '今日');
-      expect(window.location.search).toBe('?date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28');
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
       wrapper.unmount();
     });
@@ -1536,7 +1546,7 @@ describe('App.vue integration', () => {
         expect(todayCalls).toBe(3);
         expect(wrapper.find('.alert-banner').exists()).toBe(false);
         expect(wrapper.get('.headword').text()).toBe('serendipity');
-        expect(window.location.search).toBe('');
+        expect(currentUrl()).toBe('/');
       } finally {
         wrapper.unmount();
         visibilitySpy.mockRestore();
@@ -1565,7 +1575,8 @@ describe('App.vue integration', () => {
       window.history.pushState(null, '', '/');
       window.dispatchEvent(new PopStateEvent('popstate'));
       await flushPromises();
-      expect(window.location.search).toBe('');
+      expect(currentUrl()).toBe('/');
+      expect(document.title).toBe('Open Daily English');
       expect(wrapper.find('.headword').text()).toBe('serendipity');
       const calDailyCalls = vi.mocked(fetch).mock.calls.filter(
         ([u]) => String(u) === '/api/v1/daily.json' || String(u).startsWith('/api/v1/daily.json?'),
@@ -1637,7 +1648,7 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/?ref=nav&date=2026-11-28#top');
       const wrapper = mount(App);
       await flushPromises();
-      expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28?ref=nav');
 
       await switchView(wrapper, '统计');
       expect(currentUrl()).toBe('/stats?ref=nav');
@@ -1645,7 +1656,7 @@ describe('App.vue integration', () => {
 
       const daily28CountBefore = fetchedUrls().filter((u) => u.includes('date=2026-11-28')).length;
       await switchView(wrapper, '今日');
-      expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28?ref=nav');
       expect(fetchedUrls().filter((u) => u.includes('date=2026-11-28'))).toHaveLength(daily28CountBefore);
 
       await switchView(wrapper, '统计');
@@ -1660,19 +1671,29 @@ describe('App.vue integration', () => {
 
       defer28 = false;
       await switchView(wrapper, '今日');
-      expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28?ref=nav');
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
       wrapper.unmount();
     });
 
-    it('strips invalid or future ?date= params on load while keeping other params and the hash', async () => {
+    it('strips invalid or future ?date= and /daily/ paths on load while keeping other params and the hash', async () => {
       window.history.replaceState(null, '', '/?lang=zh&date=2026-02-30#top');
       const wrapper1 = mount(App);
       await flushPromises();
       expect(wrapper1.find('.headword').text()).toBe('serendipity');
-      expect(window.location.search).toBe('?lang=zh');
+      expect(currentUrl()).toBe('/?lang=zh');
       expect(window.location.hash).toBe('#top');
+      expect(document.title).toBe('Open Daily English');
       wrapper1.unmount();
+
+      window.history.replaceState(null, '', '/daily/not-a-date?lang=zh#top');
+      const wrapperBadDaily = mount(App);
+      await flushPromises();
+      expect(wrapperBadDaily.find('.headword').text()).toBe('serendipity');
+      expect(currentUrl()).toBe('/?lang=zh');
+      expect(window.location.hash).toBe('#top');
+      expect(document.title).toBe('Open Daily English');
+      wrapperBadDaily.unmount();
 
       overrideFetch((url) =>
         url.includes('date=2099-01-01')
@@ -1682,13 +1703,14 @@ describe('App.vue integration', () => {
           )
           : undefined,
       );
-      window.history.replaceState(null, '', '/?keep=1&date=2099-01-01#section');
+      window.history.replaceState(null, '', '/daily/2099-01-01?keep=1#section');
       const wrapper2 = mount(App);
       await flushPromises();
       expect(wrapper2.find('.headword').text()).toBe('serendipity');
       expect(wrapper2.find('.alert-banner').exists()).toBe(false);
-      expect(window.location.search).toBe('?keep=1');
+      expect(currentUrl()).toBe('/?keep=1');
       expect(window.location.hash).toBe('#section');
+      expect(document.title).toBe('Open Daily English');
       wrapper2.unmount();
     });
 
@@ -1784,7 +1806,8 @@ describe('App.vue integration', () => {
         await flushPromises();
 
         expect(pushSpy).toHaveBeenCalledWith(null, '', '/');
-        expect(window.location.search).toBe('');
+        expect(currentUrl()).toBe('/');
+        expect(document.title).toBe('Open Daily English');
         expect(wrapper.find('.headword').text()).toBe('serendipity');
         expect(wrapper.find('.notice-banner').exists()).toBe(false);
         expect(wrapper.find('.today-return-btn').exists()).toBe(false);
@@ -1844,7 +1867,7 @@ describe('App.vue integration', () => {
 
       await wGap.find('.today-return-btn').trigger('click');
       await flushPromises();
-      expect(window.location.search).toBe('');
+      expect(currentUrl()).toBe('/');
       expect(wGap.find('.headword').text()).toBe('serendipity');
       expect(wGap.find('.notice-banner').exists()).toBe(false);
       wGap.unmount();
@@ -1887,7 +1910,7 @@ describe('App.vue integration', () => {
         (errReturnBtn.element as HTMLButtonElement).focus();
         await errReturnBtn.trigger('click');
         await flushPromises();
-        expect(window.location.search).toBe('');
+        expect(currentUrl()).toBe('/');
         expect(wErr.find('.alert-banner').exists()).toBe(false);
         expect(wErr.find('.headword').text()).toBe('serendipity');
         expect(document.activeElement?.tagName).toBe('H1');
@@ -1905,8 +1928,10 @@ describe('App.vue integration', () => {
 
         // Leaving Today and returning via the Today nav button keeps the selected past date.
         await switchView(wrapper, '词库');
+        expect(document.title).toBe('探索与查词 | Open Daily English');
         await switchView(wrapper, '今日');
-        expect(window.location.search).toBe('?date=2026-11-28');
+        expect(currentUrl()).toBe('/daily/2026-11-28');
+        expect(document.title).toBe('2026-11-28 每日一词 | Open Daily English');
         expect(wrapper.find('.headword').text()).toBe('pragmatic');
 
         // Clicking the site name on Today goes back to today with a history entry.
@@ -1914,7 +1939,8 @@ describe('App.vue integration', () => {
         await wrapper.find('.brand-mark').trigger('click');
         await flushPromises();
         expect(pushSpy).toHaveBeenCalledWith(null, '', '/');
-        expect(window.location.search).toBe('');
+        expect(currentUrl()).toBe('/');
+        expect(document.title).toBe('Open Daily English');
         expect(wrapper.find('.headword').text()).toBe('serendipity');
         expect(wrapper.find('.notice-banner').exists()).toBe(false);
         pushSpy.mockRestore();
@@ -1927,11 +1953,12 @@ describe('App.vue integration', () => {
 
         for (const tabLabel of ['词库', '测验', '统计', '文档'] as const) {
           await switchView(wrapper, tabLabel);
-          expect(window.location.search).not.toContain('date=');
+          expect(currentUrl()).not.toContain('date=');
+          expect(currentUrl()).not.toContain('/daily/');
 
           await wrapper.find('.brand-mark').trigger('click');
           await flushPromises();
-          expect(window.location.search).toBe('');
+          expect(currentUrl()).toBe('/');
           expect(wrapper.find('.headword').text()).toBe('serendipity');
           expect(wrapper.find('.notice-banner').exists()).toBe(false);
 
@@ -1965,8 +1992,8 @@ describe('App.vue integration', () => {
       try {
         await settle();
         for (const trigger of ['return-btn', 'brand'] as const) {
-          if (window.location.search !== '?date=2026-11-28') {
-            window.history.replaceState(null, '', '/?date=2026-11-28');
+          if (currentUrl() !== '/daily/2026-11-28') {
+            window.history.replaceState(null, '', '/daily/2026-11-28');
             window.dispatchEvent(new PopStateEvent('popstate'));
             await flushPromises();
           }
@@ -1984,7 +2011,7 @@ describe('App.vue integration', () => {
           await flushPromises();
 
           // Old past card is cleared into the usual loading state; reader cannot start it twice.
-          expect(window.location.search).toBe('');
+          expect(currentUrl()).toBe('/');
           expect(wrapper.find('.notice-banner').exists()).toBe(false);
           expect(wrapper.find('.today-return-btn').exists()).toBe(false);
           expect(wrapper.find('.headword').exists()).toBe(false);
@@ -2041,7 +2068,7 @@ describe('App.vue integration', () => {
         window.dispatchEvent(new PopStateEvent('popstate'));
         await flushPromises();
 
-        expect(window.location.search).toBe('');
+        expect(currentUrl()).toBe('/');
         expect(wrapper.find('.notice-banner').exists()).toBe(false);
         expect(wrapper.find('.headword').exists()).toBe(false);
         expect(wrapper.find('.skeleton-word').exists()).toBe(true);
