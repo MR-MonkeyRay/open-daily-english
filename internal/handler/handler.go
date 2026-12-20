@@ -192,6 +192,8 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/words/{word}", a.requireDataset(a.handleWordLookup))
 
 	mux.HandleFunc("GET /{$}", a.requireDataset(a.handleHomePage))
+	mux.HandleFunc("GET /daily/{date}", a.requireDataset(a.handleDailyPage))
+	mux.HandleFunc("GET /daily/{date}/{$}", a.handleDailyTrailingSlash)
 	mux.HandleFunc("GET /word/{word}", a.requireDataset(a.handleWordPage))
 	mux.HandleFunc("GET /word/{word}/{$}", a.handleWordTrailingSlash)
 	mux.HandleFunc("GET /robots.txt", a.handleRobots)

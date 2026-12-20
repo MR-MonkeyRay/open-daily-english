@@ -1041,3 +1041,373 @@ func TestHomePageRenderAndLegacyRedirects(t *testing.T) {
 		}
 	})
 }
+
+func TestDailyPagesAndDailySitemap(t *testing.T) {
+	t.Run("persisted_daily_page_neighbors_jsonld_etag_and_midnight_ttl", func(t *testing.T) {
+		st := newMemStore()
+		st.calendarDays = []lexicon.CalendarDay{
+			{Date: "2026-11-20", Word: "amber"},
+			{Date: "2026-11-28", Word: "serendipity"},
+			{Date: "2026-11-29", Word: "luminous"},
+		}
+		clk := &mutableClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+		usage := usagestats.New(usagestats.Options{Enabled: true, Clock: clk})
+		mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOBaseURL:      "https://ode.example.com",
+			SEOOGImageURL:   "https://ode.example.com/og-image.png",
+			SEOShellFetcher: staticShellFetcher(testSEOShell),
+			UsageStats:      usage,
+		}).Routes()
+
+		rec := get(mux, "/daily/2026-11-28")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /daily/2026-11-28 = %d, want 200; body=%s", rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+			t.Errorf("Content-Type = %q", got)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "public, max-age=0, s-maxage=600" {
+			t.Errorf("Cache-Control = %q, want s-maxage=600", got)
+		}
+		tag := rec.Header().Get("ETag")
+		if tag == "" {
+			t.Fatal("missing ETag")
+		}
+
+		body := rec.Body.String()
+		for _, want := range []string{
+			`<title>2026-11-28 每日一词：serendipity — 释义、音标与例句 | Open Daily English</title>`,
+			`<link rel="canonical" href="https://ode.example.com/daily/2026-11-28">`,
+			`<meta property="og:url" content="https://ode.example.com/daily/2026-11-28">`,
+			`<meta property="og:image" content="https://ode.example.com/og-image.png">`,
+			`<meta name="twitter:card" content="summary_large_image">`,
+			`<meta name="keywords" content="serendipity,每日一词,2026-11-28,英语单词">`,
+			`<article class="ode-ssr ode-ssr-daily" lang="zh-CN">`,
+			`<h1>2026-11-28 每日一词</h1>`,
+			`<a href="/word/serendipity">查看完整词条</a>`,
+			`Fortune favors the bold.`,
+			`天道酬勇。`,
+			`Virgil`,
+			`<a href="/daily/2026-11-20">上一期（2026-11-20）</a>`,
+			`<a href="/daily/2026-11-29">下一期（2026-11-29）</a>`,
+			`<a href="/">今日单词</a>`,
+			`<a href="/explore">探索词库</a>`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("daily page body missing %q", want)
+			}
+		}
+		if strings.Contains(body, `name="robots" content="noindex"`) {
+			t.Error("persisted daily page must not have noindex")
+		}
+		if strings.Contains(body, `style="`) {
+			t.Error("daily page must not contain inline style attributes")
+		}
+
+		rawLD := extractJSONLD(t, body)
+		var ld struct {
+			Context string            `json:"@context"`
+			Graph   []json.RawMessage `json:"@graph"`
+		}
+		if err := json.Unmarshal([]byte(rawLD), &ld); err != nil {
+			t.Fatalf("daily JSON-LD invalid: %v", err)
+		}
+		if ld.Context != "https://schema.org" || len(ld.Graph) != 2 {
+			t.Fatalf("daily JSON-LD = %+v", ld)
+		}
+		var crumb struct {
+			Type            string `json:"@type"`
+			ItemListElement []struct {
+				Position int    `json:"position"`
+				Name     string `json:"name"`
+				Item     string `json:"item"`
+			} `json:"itemListElement"`
+		}
+		if err := json.Unmarshal(ld.Graph[0], &crumb); err != nil {
+			t.Fatalf("unmarshal BreadcrumbList: %v", err)
+		}
+		if crumb.Type != "BreadcrumbList" || len(crumb.ItemListElement) != 2 ||
+			crumb.ItemListElement[0].Item != "https://ode.example.com/" ||
+			crumb.ItemListElement[1].Item != "https://ode.example.com/daily/2026-11-28" {
+			t.Errorf("BreadcrumbList = %+v", crumb)
+		}
+		var pageLD struct {
+			Type          string `json:"@type"`
+			DatePublished string `json:"datePublished"`
+			InLanguage    string `json:"inLanguage"`
+			About         struct {
+				Type       string `json:"@type"`
+				Name       string `json:"name"`
+				URL        string `json:"url"`
+				InLanguage string `json:"inLanguage"`
+			} `json:"about"`
+			Mentions struct {
+				Type   string `json:"@type"`
+				Text   string `json:"text"`
+				Author struct {
+					Type string `json:"@type"`
+					Name string `json:"name"`
+				} `json:"author"`
+			} `json:"mentions"`
+		}
+		if err := json.Unmarshal(ld.Graph[1], &pageLD); err != nil {
+			t.Fatalf("unmarshal WebPage: %v", err)
+		}
+		if pageLD.Type != "WebPage" || pageLD.DatePublished != "2026-11-28" || pageLD.InLanguage != "zh-CN" ||
+			pageLD.About.Type != "DefinedTerm" || pageLD.About.Name != "serendipity" ||
+			pageLD.About.URL != "https://ode.example.com/word/serendipity" ||
+			pageLD.Mentions.Type != "Quotation" || pageLD.Mentions.Text != "Fortune favors the bold." ||
+			pageLD.Mentions.Author.Name != "Virgil" {
+			t.Errorf("WebPage LD = %+v", pageLD)
+		}
+
+		// Conditional GET 304 and HEAD
+		req304 := httptest.NewRequest(http.MethodGet, "/daily/2026-11-28", nil)
+		req304.Header.Set("If-None-Match", tag)
+		rec304 := httptest.NewRecorder()
+		mux.ServeHTTP(rec304, req304)
+		if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
+			t.Errorf("conditional GET = (%d, %d bytes), want 304 empty", rec304.Code, rec304.Body.Len())
+		}
+		reqHead := httptest.NewRequest(http.MethodHead, "/daily/2026-11-28", nil)
+		recHead := httptest.NewRecorder()
+		mux.ServeHTTP(recHead, reqHead)
+		if recHead.Code != http.StatusOK || recHead.Body.Len() != 0 || recHead.Header().Get("ETag") != tag {
+			t.Errorf("HEAD /daily/2026-11-28 = (%d, %d bytes, %q)", recHead.Code, recHead.Body.Len(), recHead.Header().Get("ETag"))
+		}
+
+		// Near midnight (23:55 -> R = 300s): today and future date cap s-maxage at 300.
+		clk.now = time.Date(2026, 11, 29, 23, 55, 0, 0, time.UTC)
+		recToday := get(mux, "/daily/2026-11-29")
+		if recToday.Code != http.StatusOK || recToday.Header().Get("Cache-Control") != "public, max-age=0, s-maxage=300" {
+			t.Errorf("today near-midnight = (%d, %q)", recToday.Code, recToday.Header().Get("Cache-Control"))
+		}
+
+		recFuture := get(mux, "/daily/2026-11-30")
+		if recFuture.Code != http.StatusNotFound ||
+			recFuture.Header().Get("Cache-Control") != "public, max-age=0, s-maxage=300" ||
+			!strings.Contains(recFuture.Body.String(), `<meta name="robots" content="noindex">`) {
+			t.Errorf("future date = (%d, %q, hasNoindex=%v)", recFuture.Code, recFuture.Header().Get("Cache-Control"), strings.Contains(recFuture.Body.String(), "noindex"))
+		}
+
+		// Must not record usage stats.
+		if got := usage.Snapshot().TodayRequests(clk.Now()); got != 0 {
+			t.Errorf("daily pages recorded usage stats: %d", got)
+		}
+	})
+
+	t.Run("malformed_unpersisted_trailing_slash_and_errors", func(t *testing.T) {
+		st := newMemStore()
+		clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+		mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOShellFetcher: staticShellFetcher(testSEOShell),
+		}).Routes()
+
+		// Malformed dates -> 404 + noindex + s-maxage=600
+		for _, bad := range []string{"2026-1-5", "2026-02-30", "abc"} {
+			rec := get(mux, "/daily/"+bad)
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("GET /daily/%s = %d, want 404", bad, rec.Code)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "public, max-age=0, s-maxage=600" {
+				t.Errorf("GET /daily/%s Cache-Control = %q", bad, got)
+			}
+			if !strings.Contains(rec.Body.String(), `<meta name="robots" content="noindex">`) {
+				t.Errorf("GET /daily/%s missing noindex", bad)
+			}
+		}
+
+		// Fallback (2026-10-15) and synthetic (2026-09-01) -> 200 + noindex + s-maxage=60
+		for _, unpersisted := range []string{"2026-10-15", "2026-09-01"} {
+			rec := get(mux, "/daily/"+unpersisted)
+			if rec.Code != http.StatusOK {
+				t.Errorf("GET /daily/%s = %d, want 200", unpersisted, rec.Code)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "public, max-age=0, s-maxage=60" {
+				t.Errorf("GET /daily/%s Cache-Control = %q, want s-maxage=60", unpersisted, got)
+			}
+			body := rec.Body.String()
+			if !strings.Contains(body, `<meta name="robots" content="noindex">`) || !strings.Contains(body, "该日期无存档") {
+				t.Errorf("GET /daily/%s missing noindex or no-archive copy", unpersisted)
+			}
+			if strings.Contains(body, `application/ld+json`) {
+				t.Errorf("GET /daily/%s must omit JSON-LD", unpersisted)
+			}
+		}
+
+		// Trailing slash 301s
+		for _, tc := range []struct {
+			path string
+			want string
+		}{
+			{"/daily/2026-11-28/", "/daily/2026-11-28"},
+			{"/daily/%20/", "/"},
+			{"/daily/%FF%FE/", "/"},
+		} {
+			rec := get(mux, tc.path)
+			if rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != tc.want || rec.Header().Get("Cache-Control") != "public, max-age=600" {
+				t.Errorf("GET %s = (%d, loc=%q, cc=%q), want 301 -> %q", tc.path, rec.Code, rec.Header().Get("Location"), rec.Header().Get("Cache-Control"), tc.want)
+			}
+		}
+
+		// Calendar neighbor lookup error degrades to 200 without prev/next links.
+		calErrDailySt := newMemStore()
+		calErrDailySt.calendarErr = errors.New("calendar down")
+		recCalErr := get(handler.New(calErrDailySt, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOShellFetcher: staticShellFetcher(testSEOShell),
+		}).Routes(), "/daily/2026-11-28")
+		if recCalErr.Code != http.StatusOK || strings.Contains(recCalErr.Body.String(), "上一期") || strings.Contains(recCalErr.Body.String(), "下一期") {
+			t.Errorf("calendarErr /daily/2026-11-28 = %d, want 200 without neighbor links", recCalErr.Code)
+		}
+
+		// Fatal errors -> 503
+		dailyErrSt := newMemStore()
+		dailyErrSt.dailyErr = errors.New("db down")
+		if rec := get(handler.New(dailyErrSt, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOShellFetcher: staticShellFetcher(testSEOShell),
+		}).Routes(), "/daily/2026-11-28"); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("dailyErr = %d, want 503", rec.Code)
+		}
+
+		if rec := get(handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOShellFetcher: func(context.Context) ([]byte, error) { return nil, errors.New("shell down") },
+		}).Routes(), "/daily/2026-11-28"); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("shellErr = %d, want 503", rec.Code)
+		}
+
+		if rec := get(handler.New(st, memSnapProvider{snap: nil}, clk, handler.Options{
+			SEOShellFetcher: staticShellFetcher(testSEOShell),
+		}).Routes(), "/daily/2026-11-28"); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("unready snapshot = %d, want 503", rec.Code)
+		}
+	})
+
+	t.Run("daily_sitemap_pages_lastmod_and_robots_disallow", func(t *testing.T) {
+		st := newMemStore()
+		st.calendarDays = []lexicon.CalendarDay{
+			{Date: "2026-11-27", Word: "luminous"},
+			{Date: "2026-11-28", Word: "serendipity"},
+		}
+		clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+		mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOBaseURL: "https://ode.example.com",
+		}).Routes()
+
+		// robots.txt disallows /api/v1/quiz
+		robots := get(mux, "/robots.txt")
+		if robots.Code != http.StatusOK || !strings.Contains(robots.Body.String(), "Disallow: /api/v1/quiz\n") {
+			t.Fatalf("robots.txt = (%d, %q)", robots.Code, robots.Body.String())
+		}
+
+		// /sitemaps/daily.xml parses cleanly with loc + lastmod
+		dailyXML := get(mux, "/sitemaps/daily.xml")
+		if dailyXML.Code != http.StatusOK || dailyXML.Header().Get("Content-Type") != "application/xml; charset=utf-8" {
+			t.Fatalf("GET /sitemaps/daily.xml = (%d, %q)", dailyXML.Code, dailyXML.Header().Get("Content-Type"))
+		}
+		var parsedDaily struct {
+			URLs []struct {
+				Loc     string `xml:"loc"`
+				Lastmod string `xml:"lastmod"`
+			} `xml:"url"`
+		}
+		if err := xml.Unmarshal(dailyXML.Body.Bytes(), &parsedDaily); err != nil {
+			t.Fatalf("xml.Unmarshal daily.xml: %v", err)
+		}
+		if len(parsedDaily.URLs) != 2 ||
+			parsedDaily.URLs[0].Loc != "https://ode.example.com/daily/2026-11-27" || parsedDaily.URLs[0].Lastmod != "2026-11-27" ||
+			parsedDaily.URLs[1].Loc != "https://ode.example.com/daily/2026-11-28" || parsedDaily.URLs[1].Lastmod != "2026-11-28" {
+			t.Errorf("parsed daily.xml = %+v", parsedDaily.URLs)
+		}
+
+		// /sitemap.xml lists daily.xml right after pages.xml
+		idx := get(mux, "/sitemap.xml")
+		if idx.Code != http.StatusOK {
+			t.Fatalf("GET /sitemap.xml = %d", idx.Code)
+		}
+		var parsedIdx struct {
+			Sitemaps []struct {
+				Loc string `xml:"loc"`
+			} `xml:"sitemap"`
+		}
+		if err := xml.Unmarshal(idx.Body.Bytes(), &parsedIdx); err != nil {
+			t.Fatalf("xml.Unmarshal sitemap.xml: %v", err)
+		}
+		if len(parsedIdx.Sitemaps) < 2 ||
+			parsedIdx.Sitemaps[0].Loc != "https://ode.example.com/sitemaps/pages.xml" ||
+			parsedIdx.Sitemaps[1].Loc != "https://ode.example.com/sitemaps/daily.xml" {
+			t.Errorf("sitemap index = %+v, want pages.xml then daily.xml", parsedIdx.Sitemaps)
+		}
+
+		// pages.xml includes lastmod on /
+		pages := get(mux, "/sitemaps/pages.xml")
+		if pages.Code != http.StatusOK {
+			t.Fatalf("GET /sitemaps/pages.xml = %d", pages.Code)
+		}
+		var parsedPages struct {
+			URLs []struct {
+				Loc     string `xml:"loc"`
+				Lastmod string `xml:"lastmod"`
+			} `xml:"url"`
+		}
+		if err := xml.Unmarshal(pages.Body.Bytes(), &parsedPages); err != nil {
+			t.Fatalf("xml.Unmarshal pages.xml: %v", err)
+		}
+		if len(parsedPages.URLs) == 0 || parsedPages.URLs[0].Loc != "https://ode.example.com/" || parsedPages.URLs[0].Lastmod != "2026-11-29" {
+			t.Errorf("pages.xml[0] = %+v, want / with lastmod 2026-11-29", parsedPages.URLs)
+		}
+		if len(parsedPages.URLs) > 1 && parsedPages.URLs[1].Lastmod != "" {
+			t.Errorf("pages.xml[1] unexpected lastmod = %q", parsedPages.URLs[1].Lastmod)
+		}
+
+		// Calendar error: index omits daily.xml (200 with short 60s cache), daily.xml returns 503 no-store
+		calErrSt := newMemStore()
+		calErrSt.calendarErr = errors.New("calendar down")
+		calErrMux := handler.New(calErrSt, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOBaseURL: "https://ode.example.com",
+		}).Routes()
+		idxErr := get(calErrMux, "/sitemap.xml")
+		if idxErr.Code != http.StatusOK || strings.Contains(idxErr.Body.String(), "daily.xml") || idxErr.Header().Get("Cache-Control") != "public, max-age=60" {
+			t.Errorf("calendarErr /sitemap.xml = (%d, cc=%q, hasDaily=%v)", idxErr.Code, idxErr.Header().Get("Cache-Control"), strings.Contains(idxErr.Body.String(), "daily.xml"))
+		}
+		dailyErr := get(calErrMux, "/sitemaps/daily.xml")
+		if dailyErr.Code != http.StatusServiceUnavailable || dailyErr.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("calendarErr /sitemaps/daily.xml = (%d, %q)", dailyErr.Code, dailyErr.Header().Get("Cache-Control"))
+		}
+
+		// Empty archive: daily.xml returns 404 no-store
+		emptyMux := handler.New(newMemStore(), memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOBaseURL: "https://ode.example.com",
+		}).Routes()
+		if rec := get(emptyMux, "/sitemaps/daily.xml"); rec.Code != http.StatusNotFound || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("empty archive /sitemaps/daily.xml = (%d, %q), want 404 no-store", rec.Code, rec.Header().Get("Cache-Control"))
+		}
+
+		// >50,000 archive entries: daily.xml caps at latest 50,000
+		bigSt := newMemStore()
+		bigSt.calendarDays = make([]lexicon.CalendarDay, 50002)
+		baseDate := time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
+		for i := range bigSt.calendarDays {
+			bigSt.calendarDays[i] = lexicon.CalendarDay{Date: baseDate.AddDate(0, 0, i).Format(time.DateOnly)}
+		}
+		bigClk := fakeClock{now: baseDate.AddDate(0, 0, 50002), tz: "UTC"}
+		bigMux := handler.New(bigSt, memSnapProvider{snap: buildMemSnapshot()}, bigClk, handler.Options{
+			SEOBaseURL: "https://ode.example.com",
+		}).Routes()
+		bigDaily := get(bigMux, "/sitemaps/daily.xml")
+		if bigDaily.Code != http.StatusOK {
+			t.Fatalf("large daily.xml = %d, want 200", bigDaily.Code)
+		}
+		if strings.Contains(bigDaily.Body.String(), "1970-01-01") || strings.Contains(bigDaily.Body.String(), "1970-01-02") {
+			t.Error("large daily.xml must drop oldest entries beyond 50,000")
+		}
+		if !strings.Contains(bigDaily.Body.String(), "1970-01-03") || !strings.Contains(bigDaily.Body.String(), bigSt.calendarDays[50001].Date) {
+			t.Error("large daily.xml must retain latest 50,000 entries")
+		}
+
+		// Without base_url: daily.xml -> 404
+		noBaseMux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{}).Routes()
+		if rec := get(noBaseMux, "/sitemaps/daily.xml"); rec.Code != http.StatusNotFound {
+			t.Errorf("no base_url /sitemaps/daily.xml = %d, want 404", rec.Code)
+		}
+	})
+}

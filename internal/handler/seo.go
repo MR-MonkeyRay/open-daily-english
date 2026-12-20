@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/MR-MonkeyRay/open-daily-english/internal/clock"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/lexicon"
 	"github.com/MR-MonkeyRay/open-daily-english/internal/sampler"
 )
@@ -156,6 +157,41 @@ var (
     <a href="/quiz">词汇测验</a>
     <a href="/stats">公开统计</a>
     <a href="/docs">API 文档</a>
+  </nav>
+</article>
+{{- end -}}
+
+{{- define "daily-page" -}}
+<article class="ode-ssr ode-ssr-daily" lang="zh-CN">
+  <header class="ode-ssr-head">
+    <h1>{{.Date}} 每日一词</h1>
+  </header>
+  <section class="ode-ssr-word" lang="en">
+    <h2><a href="{{.WordHref}}">{{.Word.Word}}</a></h2>
+{{template "word-details" .Word}}
+    <p lang="zh-CN"><a href="{{.WordHref}}">查看完整词条</a></p>
+  </section>
+{{template "quote-block" .}}
+  <nav class="ode-ssr-nav">
+{{- if .PrevDate}}
+    <a href="/daily/{{.PrevDate}}">上一期（{{.PrevDate}}）</a>
+{{- end}}
+{{- if .NextDate}}
+    <a href="/daily/{{.NextDate}}">下一期（{{.NextDate}}）</a>
+{{- end}}
+    <a href="/">今日单词</a>
+    <a href="/explore">探索词库</a>
+  </nav>
+</article>
+{{- end -}}
+
+{{- define "daily-unavailable-page" -}}
+<article class="ode-ssr ode-ssr-daily ode-ssr-notfound" lang="zh-CN">
+  <h1>{{.Heading}}</h1>
+  <p>{{.Message}}</p>
+  <nav class="ode-ssr-nav">
+    <a href="/">今日单词</a>
+    <a href="/explore">探索词库</a>
   </nav>
 </article>
 {{- end -}}
@@ -668,7 +704,7 @@ func truncateRunes(s string, maxRunes int) string {
 
 func (a *API) handleRobots(w http.ResponseWriter, r *http.Request) {
 	var b strings.Builder
-	b.WriteString("User-agent: *\nAllow: /\n")
+	b.WriteString("User-agent: *\nAllow: /\nDisallow: /api/v1/quiz\n")
 	if a.seo.baseURL != "" {
 		b.WriteString("Sitemap: ")
 		b.WriteString(a.seo.baseURL)
@@ -691,19 +727,38 @@ func (a *API) handleSitemapIndex(w http.ResponseWriter, r *http.Request, snap *s
 		return
 	}
 
+	today := clock.FormatDate(a.clk.Now())
+	hasDaily := false
+	cacheControl := "public, max-age=3600"
+	cal, err := a.db.FetchDailyCalendar(r.Context(), "1970-01-01", today, today)
+	if err != nil {
+		slog.WarnContext(r.Context(), "Sitemap index daily calendar query failed", "request_id", requestID(r.Context()), "error", err)
+		cacheControl = "public, max-age=60"
+	} else if len(cal.Days) > 0 {
+		hasDaily = true
+	}
+
 	words := snap.CoreHeadwords()
 	chunks := (len(words) + sitemapChunkSize - 1) / sitemapChunkSize
 
 	var buf bytes.Buffer
 	buf.WriteString(xml.Header)
 	buf.WriteString(`<sitemapindex xmlns="` + xmlNamespace + `">` + "\n")
-	writeSitemapEntry(&buf, "sitemap", a.seo.baseURL+"/sitemaps/pages.xml")
+	writeSitemapEntry(&buf, "sitemap", a.seo.baseURL+"/sitemaps/pages.xml", "")
+	if hasDaily {
+		writeSitemapEntry(&buf, "sitemap", a.seo.baseURL+"/sitemaps/daily.xml", "")
+	}
 	for i := 1; i <= chunks; i++ {
-		writeSitemapEntry(&buf, "sitemap", fmt.Sprintf("%s/sitemaps/words-%d.xml", a.seo.baseURL, i))
+		writeSitemapEntry(&buf, "sitemap", fmt.Sprintf("%s/sitemaps/words-%d.xml", a.seo.baseURL, i), "")
 	}
 	buf.WriteString("</sitemapindex>\n")
 
-	writeXMLResponse(w, r, buf.Bytes())
+	writeXMLResponse(w, r, buf.Bytes(), cacheControl)
+}
+
+type sitemapURL struct {
+	loc     string
+	lastmod string
 }
 
 func (a *API) handleSitemapFile(w http.ResponseWriter, r *http.Request, snap *sampler.Snapshot) {
@@ -714,12 +769,44 @@ func (a *API) handleSitemapFile(w http.ResponseWriter, r *http.Request, snap *sa
 	}
 
 	file := r.PathValue("file")
-	var urls []string
+	var urls []sitemapURL
 	switch {
 	case file == "pages.xml":
-		urls = make([]string, 0, len(seoStaticPages))
+		today := clock.FormatDate(a.clk.Now())
+		urls = make([]sitemapURL, 0, len(seoStaticPages))
 		for _, p := range seoStaticPages {
-			urls = append(urls, a.seo.baseURL+p)
+			lm := ""
+			if p == "/" {
+				lm = today
+			}
+			urls = append(urls, sitemapURL{loc: a.seo.baseURL + p, lastmod: lm})
+		}
+	case file == "daily.xml":
+		today := clock.FormatDate(a.clk.Now())
+		cal, err := a.db.FetchDailyCalendar(r.Context(), "1970-01-01", today, today)
+		if err != nil {
+			slog.WarnContext(r.Context(), "Daily sitemap calendar query failed", "request_id", requestID(r.Context()), "error", err)
+			writeSEOUnavailable(w, r)
+			return
+		}
+		days := cal.Days
+		if len(days) > sitemapChunkSize {
+			days = days[len(days)-sitemapChunkSize:]
+		}
+		urls = make([]sitemapURL, 0, len(days))
+		for _, d := range days {
+			if d.Date == "" {
+				continue
+			}
+			urls = append(urls, sitemapURL{
+				loc:     a.seo.baseURL + "/daily/" + d.Date,
+				lastmod: d.Date,
+			})
+		}
+		if len(urls) == 0 {
+			w.Header().Set("Cache-Control", "no-store")
+			http.NotFound(w, r)
+			return
 		}
 	case strings.HasPrefix(file, "words-") && strings.HasSuffix(file, ".xml"):
 		numStr := strings.TrimSuffix(strings.TrimPrefix(file, "words-"), ".xml")
@@ -738,9 +825,9 @@ func (a *API) handleSitemapFile(w http.ResponseWriter, r *http.Request, snap *sa
 		}
 		start := (n - 1) * sitemapChunkSize
 		end := min(start+sitemapChunkSize, len(words))
-		urls = make([]string, 0, end-start)
+		urls = make([]sitemapURL, 0, end-start)
 		for _, hw := range words[start:end] {
-			urls = append(urls, a.seo.baseURL+"/word/"+url.PathEscape(hw))
+			urls = append(urls, sitemapURL{loc: a.seo.baseURL + "/word/" + url.PathEscape(hw)})
 		}
 	default:
 		w.Header().Set("Cache-Control", "no-store")
@@ -752,26 +839,32 @@ func (a *API) handleSitemapFile(w http.ResponseWriter, r *http.Request, snap *sa
 	buf.WriteString(xml.Header)
 	buf.WriteString(`<urlset xmlns="` + xmlNamespace + `">` + "\n")
 	for _, u := range urls {
-		writeSitemapEntry(&buf, "url", u)
+		writeSitemapEntry(&buf, "url", u.loc, u.lastmod)
 	}
 	buf.WriteString("</urlset>\n")
 
-	writeXMLResponse(w, r, buf.Bytes())
+	writeXMLResponse(w, r, buf.Bytes(), "public, max-age=3600")
 }
 
-func writeSitemapEntry(buf *bytes.Buffer, tag, loc string) {
+func writeSitemapEntry(buf *bytes.Buffer, tag, loc, lastmod string) {
 	buf.WriteString("  <")
 	buf.WriteString(tag)
 	buf.WriteString("><loc>")
 	_ = xml.EscapeText(buf, []byte(loc))
-	buf.WriteString("</loc></")
+	buf.WriteString("</loc>")
+	if lastmod != "" {
+		buf.WriteString("<lastmod>")
+		_ = xml.EscapeText(buf, []byte(lastmod))
+		buf.WriteString("</lastmod>")
+	}
+	buf.WriteString("</")
 	buf.WriteString(tag)
 	buf.WriteString(">\n")
 }
 
-func writeXMLResponse(w http.ResponseWriter, r *http.Request, body []byte) {
+func writeXMLResponse(w http.ResponseWriter, r *http.Request, body []byte, cacheControl string) {
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("Cache-Control", cacheControl)
 	if r.Method == http.MethodHead {
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 		return
