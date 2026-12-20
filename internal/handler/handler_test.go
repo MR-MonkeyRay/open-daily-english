@@ -89,7 +89,7 @@ func TestLiveEndToEndAndHotSwap(t *testing.T) {
 			}
 			if f == formatter.FormatJSON {
 				gotCC := resp.Header.Get("Cache-Control")
-				wantCC := "public, max-age=50400"
+				wantCC := "public, max-age=60, s-maxage=600"
 				if gotCC != wantCC {
 					t.Errorf("GET /api/v1/daily Header[Cache-Control] = %q, want %q", gotCC, wantCC)
 				}

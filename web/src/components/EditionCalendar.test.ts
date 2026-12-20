@@ -5,6 +5,7 @@
 
 import {flushPromises, mount, type VueWrapper} from '@vue/test-utils';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {nextTick} from 'vue';
 import {initLocalePreference, LOCALE_STORAGE_KEY, setLocale} from '../composables/i18n';
 import type {DailyCalendar} from '../types';
 import EditionCalendar from './EditionCalendar.vue';
@@ -115,7 +116,7 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.find('.cal-summary').exists()).toBe(false);
     await flushPromises();
 
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar?month=2026-11']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json?month=2026-11']);
     expect(wrapper.find('section.edition-calendar').attributes('aria-label')).toBe('日历');
     expect(wrapper.find('#edition-calendar-heading').text()).toBe('2026年11月');
     expect(wrapper.find('.cal-summary').exists()).toBe(false);
@@ -219,8 +220,8 @@ describe('EditionCalendar.vue', () => {
     await flushPromises();
     expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
     expect(calendarUrls()).toEqual([
-      '/api/v1/daily/calendar?month=2026-11',
-      '/api/v1/daily/calendar?month=2026-10',
+      '/api/v1/daily/calendar.json?month=2026-11',
+      '/api/v1/daily/calendar.json?month=2026-10',
     ]);
   });
 
@@ -240,7 +241,7 @@ describe('EditionCalendar.vue', () => {
   it('starts from the server month when the date is unknown or the server rejects the month', async () => {
     const unknown = mountCalendar({serverDate: '', selectedDate: ''});
     await flushPromises();
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json']);
     expect(unknown.find('.cal-title').text()).toBe('2026年11月');
     // The response's server date bounds navigation until the prop arrives.
     expect(unknown.findAll('.cal-nav button')[2]!.attributes('disabled')).toBeDefined();
@@ -249,7 +250,7 @@ describe('EditionCalendar.vue', () => {
     fetchMock.mockClear();
     const future = mountCalendar({serverDate: '', selectedDate: '2027-03-01'});
     await flushPromises();
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar?month=2027-03', '/api/v1/daily/calendar']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json?month=2027-03', '/api/v1/daily/calendar.json']);
     expect(future.find('.cal-title').text()).toBe('2026年11月');
     expect(future.find('[role="alert"]').exists()).toBe(false);
   });
@@ -260,7 +261,7 @@ describe('EditionCalendar.vue', () => {
     await wrapper.setProps({serverDate: '2026-11-30'});
     await flushPromises();
     const lastCall = fetchMock.mock.calls.at(-1)!;
-    expect(String(lastCall[0])).toBe('/api/v1/daily/calendar?month=2026-11');
+    expect(String(lastCall[0])).toBe('/api/v1/daily/calendar.json?month=2026-11');
     expect((lastCall[1] as RequestInit).cache).toBe('no-cache');
     // The grid stays in place while the refresh runs.
     expect(wrapper.find('.cal-grid-skeleton').exists()).toBe(false);
@@ -368,7 +369,7 @@ describe('EditionCalendar.vue', () => {
     resolveInitial(calendarResponse('2026-10', '2026-10-31'));
     await flushPromises();
 
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar', '/api/v1/daily/calendar?month=2026-11']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json', '/api/v1/daily/calendar.json?month=2026-11']);
     expect(wrapper.get('.cal-title').text()).toBe('2026年11月');
     expect(wrapper.get('.cal-cell.is-selected .cal-word').text()).toBe('serendipity');
 
@@ -389,7 +390,7 @@ describe('EditionCalendar.vue', () => {
     await flushPromises();
     resolveInitial(calendarResponse('2026-11'));
     await flushPromises();
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar', '/api/v1/daily/calendar?month=2026-10']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json', '/api/v1/daily/calendar.json?month=2026-10']);
     expect(wrapper.get('.cal-title').text()).toBe('2026年10月');
     expect(wrapper.get('.cal-cell.is-selected .cal-word').text()).toBe('nostalgia');
     wrapper.unmount();
@@ -408,7 +409,7 @@ describe('EditionCalendar.vue', () => {
     );
 
     const wrapper = mountCalendar({serverDate: '', selectedDate: ''});
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json']);
     expect(initialSignal?.aborted).toBe(false);
 
     // Server date and selected date arrive (e.g. from /api/v1/meta) while calendar is still pending.
@@ -416,7 +417,7 @@ describe('EditionCalendar.vue', () => {
     await flushPromises();
 
     expect(initialSignal?.aborted).toBe(false);
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json']);
 
     resolveInitial(calendarResponse('2026-11'));
     await flushPromises();
@@ -424,7 +425,7 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.find('.cal-title').text()).toBe('2026年11月');
     expect(wrapper.find('.cal-cell.is-today .cal-word').text()).toBe('serendipity');
     expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('serendipity');
-    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar']);
+    expect(calendarUrls()).toEqual(['/api/v1/daily/calendar.json']);
   });
 
   it('switches cleanly between grid (月历) and word-list (词单) layers with ARIA keyboard roving and synced selection', async () => {
@@ -468,5 +469,368 @@ describe('EditionCalendar.vue', () => {
     expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('ephemeral');
 
     wrapper.unmount();
+  });
+
+  it('cancels calendar preview pronunciation when the previewed word or view mode changes', async () => {
+    const cancelSpy = vi.fn();
+    const speakSpy = vi.fn();
+    const originalSpeech = Object.getOwnPropertyDescriptor(window, 'speechSynthesis');
+    vi.stubGlobal(
+      'SpeechSynthesisUtterance',
+      class {
+        text: string;
+        lang = '';
+        rate = 1;
+        onend: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      },
+    );
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {speak: speakSpy, cancel: cancelSpy},
+    });
+
+    const wrapper = mountCalendar();
+    try {
+      await flushPromises();
+      await wrapper.find('.tearoff-ipa-btn').trigger('click');
+      expect(wrapper.find('.tearoff-ipa-btn.is-speaking').exists()).toBe(true);
+
+      // Selecting another day cancels the previous word's pronunciation.
+      cancelSpy.mockClear();
+      await wrapper.findAll('.cal-cell.has-edition button')[0]!.trigger('click');
+      await flushPromises();
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('.tearoff-ipa-btn.is-speaking').exists()).toBe(false);
+
+      // Switching between Grid and Words mode also stops active preview pronunciation.
+      await wrapper.find('.tearoff-ipa-btn').trigger('click');
+      expect(wrapper.find('.tearoff-ipa-btn.is-speaking').exists()).toBe(true);
+      cancelSpy.mockClear();
+      await wrapper.findAll('.cal-mode-seg [role="tab"]')[1]!.trigger('click');
+      await flushPromises();
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('.tearoff-ipa-btn.is-speaking').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+      if (originalSpeech) {
+        Object.defineProperty(window, 'speechSynthesis', originalSpeech);
+      } else {
+        Reflect.deleteProperty(window, 'speechSynthesis');
+      }
+    }
+  });
+
+  it('ignores modified Arrow/Home/End keys on Grid/Words tabs (e.g. Alt+ArrowLeft browser back)', async () => {
+    const wrapper = mount(EditionCalendar, {
+      attachTo: document.body,
+      props: {serverDate: '2026-11-29', selectedDate: '2026-11-29'},
+    });
+    try {
+      await flushPromises();
+      const [gridTab, listTab] = wrapper.findAll('.cal-mode-seg [role="tab"]');
+      (gridTab!.element as HTMLButtonElement).focus();
+
+      for (const init of [
+        {key: 'ArrowLeft', altKey: true},
+        {key: 'ArrowRight', altKey: true},
+        {key: 'ArrowRight', ctrlKey: true},
+        {key: 'ArrowRight', metaKey: true},
+        {key: 'ArrowRight', shiftKey: true},
+        {key: 'End', altKey: true},
+      ]) {
+        const ev = new KeyboardEvent('keydown', {...init, bubbles: true, cancelable: true});
+        gridTab!.element.dispatchEvent(ev);
+        expect(ev.defaultPrevented).toBe(false);
+        expect(gridTab!.attributes('aria-selected')).toBe('true');
+        expect(listTab!.attributes('aria-selected')).toBe('false');
+      }
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('revalidates a stale HTTP-cached month on reopen after midnight without bypassing cache on the same day or past months', async () => {
+    const nov30Data: DailyCalendar = {
+      month: '2026-11',
+      first_date: '2026-10-20',
+      last_date: '2026-11-30',
+      days: [
+        ...MONTHS['2026-11']!.days,
+        {date: '2026-11-30', word: 'luminous', cefr: 'C1', zh: '发光的'},
+      ],
+    };
+
+    // 1. Reopened after midnight (serverDate = 2026-11-30): first uncached-flag fetch gets stale 2026-11-29 cache,
+    //    component must revalidate with cache: 'no-cache' and render day 30.
+    fetchMock.mockImplementationOnce(async () => calendarResponse('2026-11', '2026-11-29'));
+    fetchMock.mockImplementationOnce(async () =>
+      new Response(JSON.stringify({data: nov30Data, meta: {server_date: '2026-11-30'}}), {
+        status: 200,
+        headers: {'content-type': 'application/json'},
+      }),
+    );
+
+    const reopened = mountCalendar({serverDate: '2026-11-30', selectedDate: '2026-11-30'});
+    await flushPromises();
+
+    const calCalls = fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/calendar'));
+    expect(calCalls).toHaveLength(2);
+    expect((calCalls[0]![1] as RequestInit | undefined)?.cache).toBeUndefined();
+    expect((calCalls[1]![1] as RequestInit | undefined)?.cache).toBe('no-cache');
+    expect(reopened.findAll('.cal-cell.has-edition')).toHaveLength(4);
+    expect(reopened.find('.cal-cell.is-today .cal-word').text()).toBe('luminous');
+    reopened.unmount();
+
+    // 2. Reopened on the same day: keeps normal HTTP cache (single call, no cache: 'no-cache').
+    fetchMock.mockClear();
+    const sameDay = mountCalendar({serverDate: '2026-11-29', selectedDate: '2026-11-29'});
+    await flushPromises();
+    const sameDayCalls = fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/calendar'));
+    expect(sameDayCalls).toHaveLength(1);
+    expect((sameDayCalls[0]![1] as RequestInit | undefined)?.cache).toBeUndefined();
+    sameDay.unmount();
+
+    // 3. Past historical month (2026-10) cached on 2026-11-29 while today is 2026-11-30: does not revalidate.
+    fetchMock.mockClear();
+    fetchMock.mockImplementationOnce(async () => calendarResponse('2026-10', '2026-11-29'));
+    const pastMonth = mountCalendar({serverDate: '2026-11-30', selectedDate: '2026-10-20'});
+    await flushPromises();
+    const pastCalls = fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/calendar'));
+    expect(pastCalls).toHaveLength(1);
+    expect((pastCalls[0]![1] as RequestInit | undefined)?.cache).toBeUndefined();
+    pastMonth.unmount();
+  });
+
+  it('moves focus to an enabled neighbour when prev, next, or this-month nav buttons become disabled', async () => {
+    const wrapper = mount(EditionCalendar, {
+      attachTo: document.body,
+      props: {serverDate: '2026-11-29', selectedDate: '2026-11-29', closable: true},
+    });
+    try {
+      await flushPromises();
+      const [prevBtn, thisMonthBtn, nextBtn] = wrapper.findAll('.cal-nav button');
+
+      // 1. Stepping to the earliest month disables Prev -> focus moves to This month.
+      (prevBtn!.element as HTMLButtonElement).focus();
+      expect(document.activeElement).toBe(prevBtn!.element);
+      await prevBtn!.trigger('click');
+      await flushPromises();
+      expect((prevBtn!.element as HTMLButtonElement).disabled).toBe(true);
+      expect(document.activeElement).toBe(thisMonthBtn!.element);
+
+      // 2. Stepping to the latest month disables Next (and This month) -> focus moves to Prev.
+      (nextBtn!.element as HTMLButtonElement).focus();
+      expect(document.activeElement).toBe(nextBtn!.element);
+      await nextBtn!.trigger('click');
+      await flushPromises();
+      expect((nextBtn!.element as HTMLButtonElement).disabled).toBe(true);
+      expect(document.activeElement).toBe(prevBtn!.element);
+
+      // 3. Clicking This month from an earlier month disables This month -> focus moves to Prev.
+      await prevBtn!.trigger('click');
+      await flushPromises();
+      (thisMonthBtn!.element as HTMLButtonElement).focus();
+      expect(document.activeElement).toBe(thisMonthBtn!.element);
+      await thisMonthBtn!.trigger('click');
+      await flushPromises();
+      expect((thisMonthBtn!.element as HTMLButtonElement).disabled).toBe(true);
+      expect(document.activeElement).toBe(prevBtn!.element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('keeps focus inside the calendar dialog on initial and inline Retry (fail again, success, and moved focus)', async () => {
+    const errResp = (detail: string, status = 500): Response =>
+      new Response(JSON.stringify({detail}), {
+        status,
+        headers: {'content-type': 'application/json'},
+      });
+    let novCalls = 0;
+    let octCalls = 0;
+    let resolveOct: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('month=2026-10')) {
+          octCalls += 1;
+          if (octCalls === 1) {
+            return Promise.resolve(errResp('oct failed'));
+          }
+          return new Promise<Response>((resolve) => {
+            resolveOct = resolve;
+          });
+        }
+        if (url.startsWith('/api/v1/daily/calendar')) {
+          novCalls += 1;
+          if (novCalls <= 2) {
+            return Promise.resolve(errResp('nov failed'));
+          }
+          return Promise.resolve(calendarResponse('2026-11'));
+        }
+        return Promise.resolve(errResp('not found', 404));
+      }),
+    );
+
+    const wrapper = mount(EditionCalendar, {
+      attachTo: document.body,
+      props: {serverDate: '2026-11-29', selectedDate: '2026-11-29', closable: true},
+    });
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // 1. Initial load Retry fails again -> focus returns to Retry button inside dialog.
+      const stateRetry1 = wrapper.get<HTMLButtonElement>('.cal-state button');
+      stateRetry1.element.focus();
+      await stateRetry1.trigger('click');
+      await flushPromises();
+      await nextTick();
+      const stateRetry2 = wrapper.get<HTMLButtonElement>('.cal-state button');
+      expect(document.activeElement).toBe(stateRetry2.element);
+
+      // 2. Initial load Retry succeeds -> focus moves to dialog heading (stays inside dialog).
+      await stateRetry2.trigger('click');
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).toBe(wrapper.get('#edition-calendar-heading').element);
+
+      // 3. Inline month-switch Retry fails again -> focus lands on inline Retry button.
+      await wrapper.get('.cal-nav-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+      const inlineRetry1 = wrapper.get<HTMLButtonElement>('.cal-inline-alert .alert-retry');
+      inlineRetry1.element.focus();
+      await inlineRetry1.trigger('click');
+      resolveOct!(errResp('oct failed 2'));
+      resolveOct = null;
+      await flushPromises();
+      await nextTick();
+      const inlineRetry2 = wrapper.get<HTMLButtonElement>('.cal-inline-alert .alert-retry');
+      expect(document.activeElement).toBe(inlineRetry2.element);
+
+      // 4. Moving focus to Close while inline Retry loads keeps focus on Close.
+      await inlineRetry2.trigger('click');
+      const closeBtn = wrapper.get<HTMLButtonElement>('.cal-close-btn').element;
+      closeBtn.focus();
+      resolveOct!(errResp('oct failed 3'));
+      resolveOct = null;
+      await flushPromises();
+      await nextTick();
+      expect(document.activeElement).toBe(closeBtn);
+
+      // 5. Inline Retry succeeds -> focus moves to dialog heading.
+      const inlineRetry3 = wrapper.get<HTMLButtonElement>('.cal-inline-alert .alert-retry');
+      inlineRetry3.element.focus();
+      await inlineRetry3.trigger('click');
+      resolveOct!(calendarResponse('2026-10'));
+      resolveOct = null;
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.find('.cal-inline-alert').exists()).toBe(false);
+      expect(document.activeElement).toBe(wrapper.get('#edition-calendar-heading').element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('disarms retryFocus when a newer month load supersedes an in-flight Retry', async () => {
+    const makeErrResp = (detail: string, status = 500) =>
+      new Response(JSON.stringify({detail}), {
+        status,
+        headers: {'Content-Type': 'application/json'},
+      });
+    let octCalls = 0;
+    let resolveOctRetry: ((resp: Response) => void) | null = null;
+    let resolveSep: ((resp: Response) => void) | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('month=2026-09')) {
+          return new Promise<Response>((resolve) => {
+            resolveSep = resolve;
+          });
+        }
+        if (url.includes('month=2026-10')) {
+          octCalls += 1;
+          if (octCalls === 1) {
+            return Promise.resolve(makeErrResp('oct failed'));
+          }
+          return new Promise<Response>((resolve) => {
+            resolveOctRetry = resolve;
+          });
+        }
+        if (url.startsWith('/api/v1/daily/calendar')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                data: {
+                  ...MONTHS['2026-11']!,
+                  first_date: '2026-08-01',
+                },
+                meta: {server_date: '2026-11-29'},
+              }),
+              {status: 200, headers: {'content-type': 'application/json'}},
+            ),
+          );
+        }
+        return Promise.resolve(makeErrResp('not found', 404));
+      }),
+    );
+
+    const addSpy = vi.spyOn(document, 'addEventListener');
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+    const wrapper = mount(EditionCalendar, {
+      attachTo: document.body,
+      props: {serverDate: '2026-11-29', selectedDate: '2026-11-29', closable: true},
+    });
+    try {
+      await flushPromises();
+      await nextTick();
+
+      // Switch to 2026-10 (fails -> shows inline Retry alert while 2026-11 stays visible).
+      await wrapper.get('.cal-nav-btn').trigger('click');
+      await flushPromises();
+      await nextTick();
+
+      addSpy.mockClear();
+      removeSpy.mockClear();
+
+      // 1. Focus inline Retry and click -> arms retryFocus (attaches capture focusin listener).
+      const inlineRetry = wrapper.get<HTMLButtonElement>('.cal-inline-alert .alert-retry');
+      inlineRetry.element.focus();
+      await inlineRetry.trigger('click');
+      await nextTick();
+      const addedFocusin = addSpy.mock.calls.filter(([type]) => type === 'focusin').length;
+      expect(addedFocusin).toBe(1);
+
+      // 2. While 2026-10 retry is in flight, switch to 2026-09 without moving focus (focus fell to body).
+      await wrapper.get('.cal-nav-btn').trigger('click');
+      resolveOctRetry!(makeErrResp('aborted'));
+      resolveOctRetry = null;
+      await flushPromises();
+      await nextTick();
+
+      // The superseded retry must have disarmed retryFocus and detached its focusin listener.
+      const removedFocusin = removeSpy.mock.calls.filter(([type]) => type === 'focusin').length;
+      expect(removedFocusin).toBe(addedFocusin);
+
+      resolveSep!(calendarResponse('2026-09'));
+      resolveSep = null;
+      await flushPromises();
+      await nextTick();
+      // The newer month load must NOT hijack focus onto the dialog heading.
+      expect(document.activeElement).not.toBe(wrapper.get('#edition-calendar-heading').element);
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+      wrapper.unmount();
+    }
   });
 });

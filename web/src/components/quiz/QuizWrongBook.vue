@@ -135,7 +135,7 @@
         <button
           type="button"
           class="btn btn-secondary quiz-wrongbook-show-all-btn"
-          @click="setFilter('all')"
+          @click="onShowAllFromEmpty($event)"
         >
           {{ t('quiz.wrongBook.showAllBtn') }}
         </button>
@@ -147,7 +147,10 @@
           v-for="entry in filteredEntries"
           :key="entry.word"
           class="quiz-card quiz-wrongbook-item"
-          :class="{'is-mastered': entry.status === 'mastered'}"
+          :class="{
+            'is-mastered': getWrongBookEntryState(entry) === 'mastered',
+            'is-paused': getWrongBookEntryState(entry) === 'paused',
+          }"
           :data-entry-word="entry.word"
         >
           <div class="quiz-wrongbook-item-head">
@@ -162,13 +165,9 @@
               </span>
               <span
                 class="quiz-status-badge"
-                :class="entry.status === 'mastered' ? 'is-mastered' : 'is-active'"
+                :class="entryBadgeClass(entry)"
               >
-                {{
-                  entry.status === 'mastered'
-                    ? t('quiz.wrongBook.statusMastered')
-                    : t('quiz.wrongBook.statusActive')
-                }}
+                {{ entryStatusLabel(entry) }}
               </span>
             </div>
             <a
@@ -210,12 +209,21 @@
           </ol>
 
           <div class="quiz-wrongbook-meta tabular-nums">
-            <span class="quiz-meta-chip quiz-wrongbook-wrong-count">
+            <span
+              v-if="entry.wrongCount > 0"
+              class="quiz-meta-chip quiz-wrongbook-wrong-count"
+            >
               {{
                 t('quiz.wrongBook.wrongCount', {
                   count: formatInteger(entry.wrongCount, locale),
                 })
               }}
+            </span>
+            <span
+              v-else
+              class="quiz-meta-chip quiz-wrongbook-manual-added"
+            >
+              {{ t('quiz.wrongBook.manualAdded') }}
             </span>
             <span class="quiz-meta-chip quiz-wrongbook-streak">
               {{
@@ -228,7 +236,10 @@
                 })
               }}
             </span>
-            <span class="quiz-wrongbook-last-missed">
+            <span
+              v-if="entry.wrongCount > 0 && entry.lastWrongAt"
+              class="quiz-wrongbook-last-missed"
+            >
               {{
                 t('quiz.wrongBook.lastMissed', {
                   date: formatLocalDateTime(entry.lastWrongAt, locale),
@@ -239,7 +250,7 @@
 
           <div class="quiz-wrongbook-item-actions">
             <button
-              v-if="entry.status === 'active'"
+              v-if="getWrongBookEntryState(entry) === 'active'"
               type="button"
               class="btn btn-secondary btn-sm quiz-wrongbook-master-btn"
               @click="onToggleStatus(entry.word, 'mastered')"
@@ -247,12 +258,20 @@
               {{ t('quiz.wrongBook.markMasteredBtn') }}
             </button>
             <button
-              v-else
+              v-else-if="getWrongBookEntryState(entry) === 'mastered'"
               type="button"
               class="btn btn-secondary btn-sm quiz-wrongbook-restore-btn"
               @click="onToggleStatus(entry.word, 'active')"
             >
               {{ t('quiz.wrongBook.restoreActiveBtn') }}
+            </button>
+            <button
+              v-else
+              type="button"
+              class="btn btn-secondary btn-sm quiz-wrongbook-requeue-btn"
+              @click="onToggleStatus(entry.word, 'active')"
+            >
+              {{ t('quiz.wrongBook.resumePracticeBtn') }}
             </button>
 
             <div
@@ -268,6 +287,7 @@
               <button
                 type="button"
                 class="btn btn-danger btn-sm quiz-wrongbook-confirm-delete-btn"
+                @keydown="guardConfirmKeydown"
                 @click="confirmDelete(entry.word)"
               >
                 {{ t('quiz.wrongBook.confirmDeleteBtn') }}
@@ -298,10 +318,14 @@
 <script setup lang="ts">
 import {computed, nextTick, ref} from 'vue';
 import {buildExploreWordHref, isPlainPrimaryClick} from '../../composables/explore_link';
+import {usePendingFocusRestore} from '../../composables/focus_restore';
 import {formatInteger} from '../../composables/format';
 import {useI18n, type MessageKey} from '../../composables/i18n';
+import {guardConfirmKeydown} from '../../composables/quiz_confirm';
 import {formatLocalDateTime, selectPracticeWords} from '../../composables/quiz_format';
 import {
+  getWrongBookEntryState,
+  isWrongBookEntryActive,
   MASTERED_STREAK_THRESHOLD,
   MAX_WRONGBOOK_SENSES,
 } from '../../composables/quiz_storage';
@@ -343,6 +367,7 @@ const sectionRef = ref<HTMLElement | null>(null);
 const emptyAllRef = ref<HTMLElement | null>(null);
 const emptyFilterRef = ref<HTMLElement | null>(null);
 const clearBannerRef = ref<HTMLElement | null>(null);
+const filterEmptyFocus = usePendingFocusRestore();
 
 const filter = ref<WrongBookFilter>('active');
 const sortMode = ref<WrongBookSort>('recent');
@@ -352,12 +377,38 @@ const clearResult = ref<QuizClearResult | null>(null);
 const allEntries = computed<WrongBookEntry[]>(() => Object.values(props.wrongBook.entries));
 
 const activeEntriesCount = computed<number>(
-  () => allEntries.value.filter((entry) => entry.status === 'active').length,
+  () => allEntries.value.filter(isWrongBookEntryActive).length,
 );
 
 const masteredEntriesCount = computed<number>(
-  () => allEntries.value.filter((entry) => entry.status === 'mastered').length,
+  () => allEntries.value.filter((entry) => getWrongBookEntryState(entry) === 'mastered').length,
 );
+
+const pausedEntriesCount = computed<number>(
+  () => allEntries.value.filter((entry) => getWrongBookEntryState(entry) === 'paused').length,
+);
+
+function entryBadgeClass(entry: WrongBookEntry): string {
+  const state = getWrongBookEntryState(entry);
+  if (state === 'mastered') {
+    return 'is-mastered';
+  }
+  if (state === 'paused') {
+    return 'is-paused';
+  }
+  return 'is-active';
+}
+
+function entryStatusLabel(entry: WrongBookEntry): string {
+  const state = getWrongBookEntryState(entry);
+  if (state === 'mastered') {
+    return t('quiz.wrongBook.statusMastered');
+  }
+  if (state === 'paused') {
+    return t('quiz.wrongBook.statusPaused');
+  }
+  return t('quiz.wrongBook.statusActive');
+}
 
 const formattedActiveCount = computed<string>(() =>
   formatInteger(activeEntriesCount.value, locale.value),
@@ -387,19 +438,21 @@ const filteredEntries = computed<WrongBookEntry[]>(() => {
   const list =
     filter.value === 'all'
       ? [...allEntries.value]
-      : allEntries.value.filter((entry) => entry.status === filter.value);
+      : allEntries.value.filter((entry) => getWrongBookEntryState(entry) === filter.value);
 
   return list.sort((a, b) => {
+    const aTs = a.lastWrongAt ?? a.updatedAt;
+    const bTs = b.lastWrongAt ?? b.updatedAt;
     if (sortMode.value === 'frequent') {
       if (a.wrongCount !== b.wrongCount) {
         return b.wrongCount - a.wrongCount;
       }
-      const tsCmp = compareTimestampsDesc(a.lastWrongAt, b.lastWrongAt);
+      const tsCmp = compareTimestampsDesc(aTs, bTs);
       if (tsCmp !== 0) {
         return tsCmp;
       }
     } else {
-      const tsCmp = compareTimestampsDesc(a.lastWrongAt, b.lastWrongAt);
+      const tsCmp = compareTimestampsDesc(aTs, bTs);
       if (tsCmp !== 0) {
         return tsCmp;
       }
@@ -411,11 +464,15 @@ const filteredEntries = computed<WrongBookEntry[]>(() => {
   });
 });
 
-const emptyFilterBody = computed<string>(() =>
-  filter.value === 'mastered'
-    ? t('quiz.wrongBook.emptyFilterMasteredBody', {target: formattedMasteredTarget.value})
-    : t('quiz.wrongBook.emptyFilterActiveBody'),
-);
+const emptyFilterBody = computed<string>(() => {
+  if (filter.value === 'mastered') {
+    return t('quiz.wrongBook.emptyFilterMasteredBody', {target: formattedMasteredTarget.value});
+  }
+  if (pausedEntriesCount.value > 0) {
+    return t('quiz.wrongBook.emptyFilterActivePausedBody');
+  }
+  return t('quiz.wrongBook.emptyFilterActiveBody');
+});
 
 const clearResultBanner = computed<string>(() =>
   clearResult.value ? t(CLEAR_MASTERED_KEYS[clearResult.value]) : '',
@@ -434,6 +491,18 @@ const clearBannerClass = computed<string>(() => {
 function setFilter(next: WrongBookFilter): void {
   filter.value = next;
   pendingDeleteWord.value = null;
+}
+
+function onShowAllFromEmpty(event: MouseEvent): void {
+  const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  filterEmptyFocus.arm(trigger);
+  setFilter('all');
+  void nextTick(() => {
+    const allFilterBtn = sectionRef.value?.querySelector<HTMLElement>(
+      '.quiz-filter-btn[data-filter="all"]',
+    );
+    filterEmptyFocus.restore(allFilterBtn);
+  });
 }
 
 function onStartPractice(): void {

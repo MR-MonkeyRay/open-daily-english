@@ -101,6 +101,10 @@ type Options struct {
 	RateLimitBurst       int
 	UsageStats           *usagestats.Collector
 	StatsRefreshInterval time.Duration
+	SEOBaseURL           string
+	SEOShellURL          string
+	SEOOGImageURL        string
+	SEOShellFetcher      func(context.Context) ([]byte, error)
 }
 
 // API serves the auth-free public REST endpoints for Open Daily English.
@@ -118,6 +122,7 @@ type API struct {
 	metrics        apiMetrics
 	usageStats     *usagestats.Collector
 	stats          statsState
+	seo            seoState
 }
 
 // New constructs an API handler wired to db, mgr, clk, and opts.
@@ -154,6 +159,7 @@ func New(
 		limiter:        lim,
 		usageStats:     opts.UsageStats,
 		stats:          statsState{interval: opts.StatsRefreshInterval},
+		seo:            newSEOState(opts.SEOBaseURL, opts.SEOShellURL, opts.SEOOGImageURL, opts.SEOShellFetcher),
 		metrics: apiMetrics{
 			requests:  make(map[requestSeries]uint64),
 			durations: make(map[string]*durationHistogram),
@@ -184,6 +190,15 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/dictionary", a.requireDataset(a.handleWordSearch))
 	mux.HandleFunc("GET /api/v1/dictionary/{word}", a.requireDataset(a.handleWordLookup))
 	mux.HandleFunc("GET /api/v1/words/{word}", a.requireDataset(a.handleWordLookup))
+
+	mux.HandleFunc("GET /{$}", a.requireDataset(a.handleHomePage))
+	mux.HandleFunc("GET /daily/{date}", a.requireDataset(a.handleDailyPage))
+	mux.HandleFunc("GET /daily/{date}/{$}", a.handleDailyTrailingSlash)
+	mux.HandleFunc("GET /word/{word}", a.requireDataset(a.handleWordPage))
+	mux.HandleFunc("GET /word/{word}/{$}", a.handleWordTrailingSlash)
+	mux.HandleFunc("GET /robots.txt", a.handleRobots)
+	mux.HandleFunc("GET /sitemap.xml", a.requireDataset(a.handleSitemapIndex))
+	mux.HandleFunc("GET /sitemaps/{file}", a.requireDataset(a.handleSitemapFile))
 
 	return a.observeRequest(mux)
 }
@@ -345,9 +360,10 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request, snap *sampler.
 	ed := resolved.Edition
 	ed.Word = lexicon.ProjectWord(ed.Word, includeSet, ipaVar)
 
+	nextRollover := clock.NextRollover(now)
 	rollover := clock.SecondsUntilNextMidnight(now)
 	if targetDate == today {
-		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", rollover))
+		w.Header().Set("Cache-Control", publicCache(min(60, rollover), min(600, rollover)))
 	} else if resolved.Persisted && resolved.FallbackFrom == "" && ed.Date == targetDate {
 		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
 	} else {
@@ -355,7 +371,8 @@ func (a *API) handleDaily(w http.ResponseWriter, r *http.Request, snap *sampler.
 	}
 
 	meta := a.buildMeta(now, snap.Version, 1, "", resolved.FallbackFrom)
-	meta.NextRolloverInSec = rollover
+	meta.NextRolloverInSec = rollover //nolint:staticcheck // Retained for backwards compatibility.
+	meta.NextRolloverAt = nextRollover.Format(time.RFC3339)
 
 	renderResponse(w, r, format, lexicon.Envelope{Data: &ed, Meta: meta}, formatter.Options{
 		Selector: query.Get("select"),
@@ -405,7 +422,8 @@ func (a *API) handleDailyHistory(w http.ResponseWriter, r *http.Request, snap *s
 		return
 	}
 
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	rollover := clock.SecondsUntilNextMidnight(now)
+	w.Header().Set("Cache-Control", publicCache(min(60, rollover), min(600, rollover)))
 	meta := a.buildMeta(now, snap.Version, len(items), "", "")
 	renderResponse(w, r, format, lexicon.Envelope{Data: items, Meta: meta}, formatter.Options{})
 }
@@ -450,7 +468,8 @@ func (a *API) handleDailyCalendar(w http.ResponseWriter, r *http.Request, snap *
 	}
 	cal.Month = month
 
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	rollover := clock.SecondsUntilNextMidnight(now)
+	w.Header().Set("Cache-Control", publicCache(min(60, rollover), min(600, rollover)))
 	meta := a.buildMeta(now, snap.Version, len(cal.Days), "", "")
 	renderResponse(w, r, format, lexicon.Envelope{Data: &cal, Meta: meta}, formatter.Options{})
 }
@@ -747,12 +766,19 @@ func (a *API) handleWordLookup(w http.ResponseWriter, r *http.Request, snap *sam
 	}
 
 	projected := lexicon.ProjectWord(*item, includeSet, ipaVar)
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Cache-Control", publicCache(3600, 86400))
 	now := a.clk.Now()
 	meta := a.buildMeta(now, snap.Version, 1, "", "")
 	renderResponse(w, r, format, lexicon.Envelope{Data: &projected, Meta: meta}, formatter.Options{
 		Theme: query.Get("theme"),
 	})
+}
+
+func publicCache(browser, shared int) string {
+	if browser == shared {
+		return fmt.Sprintf("public, max-age=%d", browser)
+	}
+	return fmt.Sprintf("public, max-age=%d, s-maxage=%d", browser, shared)
 }
 
 func (a *API) buildMeta(now time.Time, ver uint64, count int, seed, fallback string) lexicon.ResponseMeta {

@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -22,6 +23,9 @@ const DefaultAPIPort = 10621
 
 // DefaultDailySecretSalt is the public salt used when no override is configured.
 const DefaultDailySecretSalt = "open-daily-english-v1"
+
+// DefaultSEOShellURL is the default gateway HTML shell URL fetched for word pages.
+const DefaultSEOShellURL = "http://127.0.0.1:10620/index.html"
 
 // ServerConfig configures the HTTP listener, timeouts, and optional IANA timezone override.
 type ServerConfig struct {
@@ -80,6 +84,13 @@ type BootstrapConfig struct {
 	LockTimeout time.Duration `yaml:"lock_timeout"`
 }
 
+// SEOConfig configures canonical URLs, social preview images, sitemaps, and HTML shell fetching.
+type SEOConfig struct {
+	BaseURL    string `yaml:"base_url"`
+	ShellURL   string `yaml:"shell_url"`
+	OGImageURL string `yaml:"og_image_url"`
+}
+
 // Config aggregates all YAML configuration sections for the API server.
 type Config struct {
 	Server    ServerConfig    `yaml:"server"`
@@ -88,6 +99,7 @@ type Config struct {
 	Security  SecurityConfig  `yaml:"security"`
 	Stats     StatsConfig     `yaml:"stats"`
 	Bootstrap BootstrapConfig `yaml:"bootstrap"`
+	SEO       SEOConfig       `yaml:"seo"`
 }
 
 // Default returns a Config populated with production-ready baseline settings.
@@ -140,6 +152,9 @@ func Default() Config {
 			ETLCommand:  "/usr/local/bin/ode-etl",
 			ETLConfig:   "/etc/open-daily-english/etl.yaml",
 			LockTimeout: 10 * time.Minute,
+		},
+		SEO: SEOConfig{
+			ShellURL: DefaultSEOShellURL,
 		},
 	}
 }
@@ -313,5 +328,48 @@ func (c *Config) Validate() error {
 		prefixes = append(prefixes, p)
 	}
 	c.Security.TrustedProxyPrefixes = prefixes
+	if err := c.validateSEO(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c *Config) validateSEO() error {
+	base := strings.TrimSpace(c.SEO.BaseURL)
+	if base != "" {
+		u, err := url.Parse(base)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+			u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" ||
+			strings.ContainsAny(base, "?#") || (u.Path != "" && u.Path != "/") {
+			return fmt.Errorf("invalid seo.base_url %q: must be an http/https origin without path, query, or fragment (e.g. https://ode.example.com)", c.SEO.BaseURL)
+		}
+		c.SEO.BaseURL = strings.TrimRight(base, "/")
+	} else {
+		c.SEO.BaseURL = ""
+	}
+
+	shell := strings.TrimSpace(c.SEO.ShellURL)
+	if shell != "" {
+		u, err := url.Parse(shell)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+			u.User != nil || u.Fragment != "" || strings.Contains(shell, "#") {
+			return fmt.Errorf("invalid seo.shell_url %q: must be an http/https absolute URL", c.SEO.ShellURL)
+		}
+		c.SEO.ShellURL = shell
+	} else {
+		c.SEO.ShellURL = ""
+	}
+
+	ogImg := strings.TrimSpace(c.SEO.OGImageURL)
+	if ogImg != "" {
+		u, err := url.Parse(ogImg)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+			u.User != nil || u.Fragment != "" || strings.ContainsAny(ogImg, "# \t\r\n") {
+			return fmt.Errorf("invalid seo.og_image_url %q: must be an http/https absolute URL", c.SEO.OGImageURL)
+		}
+		c.SEO.OGImageURL = ogImg
+	} else {
+		c.SEO.OGImageURL = ""
+	}
 	return nil
 }

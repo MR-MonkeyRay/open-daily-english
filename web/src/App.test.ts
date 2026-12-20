@@ -371,20 +371,20 @@ describe('App.vue integration', () => {
       'fetch',
       vi.fn(async (input: string | URL | Request) => {
         const url = String(input);
-        if (url.startsWith('/api/v1/stats')) {
+        if (url.startsWith('/api/v1/stats.json')) {
           const r = (new URL(url, 'http://localhost').searchParams.get('range') ?? '7d') as StatsRange;
           return new Response(JSON.stringify(makeMockStats(r)), {
             status: 200,
             headers: DEFAULT_HEADERS,
           });
         }
-        if (url.startsWith('/api/v1/meta')) {
+        if (url.startsWith('/api/v1/meta.json')) {
           return new Response(JSON.stringify(MOCK_META), {
             status: 200,
             headers: DEFAULT_HEADERS,
           });
         }
-        if (url.startsWith('/api/v1/daily/calendar')) {
+        if (url.startsWith('/api/v1/daily/calendar.json')) {
           const month = new URL(url, 'http://localhost').searchParams.get('month') ?? '2026-11';
           if (month > '2026-11') {
             return new Response(JSON.stringify({detail: 'month must be YYYY-MM not exceeding server local month'}), {
@@ -398,7 +398,7 @@ describe('App.vue integration', () => {
             headers: DEFAULT_HEADERS,
           });
         }
-        if (url.startsWith('/api/v1/daily/history')) {
+        if (url.startsWith('/api/v1/daily/history.json')) {
           return new Response(
             JSON.stringify({
               data: [
@@ -436,7 +436,7 @@ describe('App.vue integration', () => {
             {status: 200, headers: DEFAULT_HEADERS},
           );
         }
-        if (url.startsWith('/api/v1/daily')) {
+        if (url.startsWith('/api/v1/daily.json')) {
           return new Response(JSON.stringify(MOCK_DAILY), {
             status: 200,
             headers: DEFAULT_HEADERS,
@@ -507,6 +507,10 @@ describe('App.vue integration', () => {
     vi.unstubAllGlobals();
   });
 
+  function currentUrl(): string {
+    return `${window.location.pathname}${window.location.search}`;
+  }
+
   it('renders today view, minimalist footer, explore lookup/pronunciation, and static API docs', async () => {
     const wrapper = mount(App);
     await flushPromises();
@@ -545,8 +549,10 @@ describe('App.vue integration', () => {
     expect(speakSpy).toHaveBeenCalledTimes(2);
 
     // Switch to Explore view
+    expect(document.title).toBe('Open Daily English');
     await switchView(wrapper, '词库');
-    expect(window.location.search).toBe('?view=explore');
+    expect(currentUrl()).toBe('/explore');
+    expect(document.title).toBe('探索与查词 | Open Daily English');
     expect(wrapper.text()).toContain('resilience');
 
     // Step next and back
@@ -565,6 +571,8 @@ describe('App.vue integration', () => {
     await lookupInput.setValue('serendipity');
     await wrapper.find('.search-form').trigger('submit');
     await flushPromises();
+    expect(currentUrl()).toBe('/word/serendipity');
+    expect(document.title).toBe('serendipity — 释义、音标与例句 | Open Daily English');
     expect(wrapper.text()).toContain('serendipity');
 
     await lookupInput.setValue('unknownword');
@@ -574,7 +582,8 @@ describe('App.vue integration', () => {
 
     // Switch to Docs view & verify two-pane Developer API Workbench + split Quickstart / Rate-Limits / Errors panes
     await switchView(wrapper, '文档');
-    expect(window.location.search).toBe('?view=docs');
+    expect(currentUrl()).toBe('/docs');
+    expect(document.title).toBe('API 文档 | Open Daily English');
     expect(wrapper.find('#ep-daily').exists()).toBe(true);
     expect(wrapper.find('#nav-protocol').exists()).toBe(false);
     expect(wrapper.findAll('.doc-lead')).toHaveLength(0);
@@ -648,7 +657,7 @@ describe('App.vue integration', () => {
     await calendar.find('.tearoff-open-btn').trigger('click');
     await flushPromises();
     expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
-    expect(window.location.search).toBe('?view=explore&word=pragmatic');
+    expect(currentUrl()).toBe('/word/pragmatic');
     expect(wrapper.find('main .headword').text()).toBe('pragmatic');
     expect(wrapper.find('.edition-today-pill').exists()).toBe(false);
 
@@ -728,7 +737,7 @@ describe('App.vue integration', () => {
 
     window.dispatchEvent(new KeyboardEvent('keydown', {key: '/', cancelable: true}));
     await flushPromises();
-    expect(window.location.search).toBe('?view=explore');
+    expect(currentUrl()).toBe('/explore');
     expect(document.activeElement).toBe(wrapper.find('.search-input').element);
 
     (document.activeElement as HTMLElement | null)?.blur();
@@ -743,13 +752,164 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
+  it('ignores handled, composing, repeat, Shift+Arrow, and arrow-widget events in global shortcuts', async () => {
+    const wrapper = mount(App, {attachTo: document.body});
+    await flushPromises();
+    await switchView(wrapper, '词库');
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+
+    // Already handled (defaultPrevented) events must not trigger global shortcuts.
+    const preventedArrow = new KeyboardEvent('keydown', {key: 'ArrowRight', cancelable: true});
+    preventedArrow.preventDefault();
+    window.dispatchEvent(preventedArrow);
+    const preventedCal = new KeyboardEvent('keydown', {key: 'c', cancelable: true});
+    preventedCal.preventDefault();
+    window.dispatchEvent(preventedCal);
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+    expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+
+    // Composition events (isComposing / keyCode 229) and key repeats must be ignored.
+    const composingArrow = new KeyboardEvent('keydown', {key: 'ArrowRight', cancelable: true});
+    Object.defineProperty(composingArrow, 'isComposing', {value: true});
+    window.dispatchEvent(composingArrow);
+    const ime229Cal = new KeyboardEvent('keydown', {key: 'c', cancelable: true});
+    Object.defineProperty(ime229Cal, 'keyCode', {value: 229});
+    window.dispatchEvent(ime229Cal);
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', repeat: true, cancelable: true}));
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', repeat: true, cancelable: true}));
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+    expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+
+    // Shift+ArrowRight must not advance the word.
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', shiftKey: true, cancelable: true}));
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+
+    // ArrowRight on a tab inside a tablist must not change the word.
+    const firstTab = wrapper.find('.explore-mode-seg [role="tab"]').element as HTMLButtonElement;
+    firstTab.focus();
+    const tabArrow = new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true});
+    firstTab.dispatchEvent(tabArrow);
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+
+    // Shortcuts still work on ordinary buttons outside arrow-consuming widgets.
+    const cefrAllBtn = wrapper.find('.explore-cefr-rail .cefr-pill').element as HTMLButtonElement;
+    cefrAllBtn.focus();
+    cefrAllBtn.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('eloquent');
+
+    // Shift+ArrowLeft must not step back, whereas plain ArrowLeft still does.
+    cefrAllBtn.dispatchEvent(
+      new KeyboardEvent('keydown', {key: 'ArrowLeft', shiftKey: true, bubbles: true, cancelable: true}),
+    );
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('eloquent');
+
+    cefrAllBtn.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(wrapper.find('.headword').text()).toBe('resilience');
+
+    wrapper.unmount();
+  });
+
+  it('lets ArrowLeft/ArrowRight turn words after a pointer click on Explore mode tabs while keeping keyboard tab arrows', async () => {
+    const wrapper = mount(App, {attachTo: document.body});
+    await flushPromises();
+    await switchView(wrapper, '词库');
+    await flushPromises();
+
+    const [lookupTab, flashTab] = wrapper.findAll('.explore-mode-seg [role="tab"]');
+    const lookupEl = lookupTab!.element as HTMLButtonElement;
+    const flashEl = flashTab!.element as HTMLButtonElement;
+    const headword = () => wrapper.find('.headword, .flashcard-headword').text();
+
+    // 1. Mouse click on Flashcards: focus stays on the tab, and ArrowRight / ArrowLeft turn the word.
+    await flashTab!.trigger('pointerdown');
+    await flashTab!.trigger('mousedown');
+    flashEl.focus();
+    await flashTab!.trigger('click', {detail: 1});
+    await flushPromises();
+    expect(flashTab!.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(flashEl);
+
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(flashTab!.attributes('aria-selected')).toBe('true');
+    expect(headword()).toBe('eloquent');
+    expect(document.activeElement).toBe(flashEl);
+
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(flashTab!.attributes('aria-selected')).toBe('true');
+    expect(headword()).toBe('resilience');
+
+    // 2. Mouse click on Lookup: focus stays on Lookup tab, and ArrowRight turns the word.
+    await lookupTab!.trigger('pointerdown');
+    await lookupTab!.trigger('mousedown');
+    lookupEl.focus();
+    await lookupTab!.trigger('click', {detail: 1});
+    await flushPromises();
+    expect(lookupTab!.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(lookupEl);
+
+    lookupEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(lookupTab!.attributes('aria-selected')).toBe('true');
+    expect(headword()).toBe('eloquent');
+    expect(document.activeElement).toBe(lookupEl);
+
+    // 3. Touch tap order (pointerdown -> pointerup -> mousedown -> focus -> click) on Flashcards also lets arrows turn words.
+    await flashTab!.trigger('pointerdown');
+    await flashTab!.trigger('pointerup');
+    await flashTab!.trigger('mousedown');
+    flashEl.focus();
+    await flashTab!.trigger('click', {detail: 1});
+    await flushPromises();
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(flashTab!.attributes('aria-selected')).toBe('true');
+    expect(headword()).toBe('resilience');
+
+    // 4. Pressing Enter or Space on the tab engages keyboard tab mode: arrows now switch tabs without turning the word.
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+    await flashTab!.trigger('click', {detail: 0});
+    await flushPromises();
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(lookupTab!.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(lookupEl);
+    expect(headword()).toBe('resilience');
+
+    // 5. Leaving the tablist and re-entering via keyboard keeps arrow keys switching tabs.
+    await flashTab!.trigger('pointerdown');
+    flashEl.focus();
+    await flashTab!.trigger('click', {detail: 1});
+    await flushPromises();
+    const cefrAll = wrapper.find('.explore-cefr-rail .cefr-pill').element as HTMLButtonElement;
+    cefrAll.focus();
+    flashEl.focus();
+    await flushPromises();
+    flashEl.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await flushPromises();
+    expect(lookupTab!.attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(lookupEl);
+    expect(headword()).toBe('resilience');
+
+    wrapper.unmount();
+  });
+
   it('automatically refreshes daily edition and history when midnight rollover timer hits zero', async () => {
     let dailyCalls = 0;
     const baseFetch = vi.mocked(fetch);
     const originalImpl = baseFetch.getMockImplementation()!;
     baseFetch.mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url === '/api/v1/daily') {
+      if (url === '/api/v1/daily.json') {
         dailyCalls += 1;
         return new Response(
           JSON.stringify({
@@ -783,11 +943,53 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
+  it('uses next_rollover_at when next_rollover_in_sec is stale from CDN cache', async () => {
+    let dailyCalls = 0;
+    const baseFetch = vi.mocked(fetch);
+    const originalImpl = baseFetch.getMockImplementation()!;
+    baseFetch.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v1/daily.json') {
+        dailyCalls += 1;
+        const rolloverAt = new Date(Date.now() + (dailyCalls === 1 ? 2000 : 86_400_000)).toISOString();
+        return new Response(
+          JSON.stringify({
+            ...MOCK_DAILY,
+            data: {
+              ...MOCK_DAILY.data,
+              word: {
+                ...MOCK_DAILY.data.word,
+                word: dailyCalls === 1 ? 'serendipity' : 'ephemeral',
+              },
+            },
+            meta: {
+              ...MOCK_DAILY.meta,
+              next_rollover_in_sec: dailyCalls === 1 ? 7202 : 86400,
+              next_rollover_at: rolloverAt,
+            },
+          }),
+          {status: 200, headers: DEFAULT_HEADERS},
+        );
+      }
+      return originalImpl(input, init);
+    });
+
+    const wrapper = mount(App);
+    await flushPromises();
+    expect(wrapper.text()).toContain('serendipity');
+
+    await vi.advanceTimersByTimeAsync(2500);
+    await flushPromises();
+    expect(wrapper.text()).toContain('ephemeral');
+
+    wrapper.unmount();
+  });
+
   it('displays RFC 9457 error detail when /api/v1/daily returns HTTP 503', async () => {
     const baseFetch = vi.mocked(fetch);
     const originalImpl = baseFetch.getMockImplementation()!;
     baseFetch.mockImplementation(async (input, init) => {
-      if (String(input).startsWith('/api/v1/daily') && !String(input).includes('history')) {
+      if (String(input).startsWith('/api/v1/daily.json') && !String(input).includes('history')) {
         return new Response(
           JSON.stringify({detail: 'database temporarily unavailable'}),
           {status: 503, headers: DEFAULT_HEADERS},
@@ -808,7 +1010,7 @@ describe('App.vue integration', () => {
     const baseFetch = vi.mocked(fetch);
     const originalImpl = baseFetch.getMockImplementation()!;
     baseFetch.mockImplementation(async (input, init) => {
-      if (String(input).startsWith('/api/v1/meta')) {
+      if (String(input).startsWith('/api/v1/meta.json')) {
         return new Response('unavailable', {status: 503});
       }
       return originalImpl(input, init);
@@ -901,20 +1103,30 @@ describe('App.vue integration', () => {
     wrapper.unmount();
   });
 
-  it('reads valid initial ?date=, strips invalid ?date=, and updates URL on history selection', async () => {
+  it('reads valid initial ?date= and /daily/<date>, strips invalid dates, and updates URL and title', async () => {
     window.history.replaceState(null, '', '/?ref=nav&date=2026-11-28#top');
     const wrapper1 = mount(App);
     await flushPromises();
     expect(wrapper1.text()).toContain('pragmatic');
-    expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
+    expect(currentUrl()).toBe('/daily/2026-11-28?ref=nav');
     expect(window.location.hash).toBe('#top');
+    expect(document.title).toBe('2026-11-28 每日一词 | Open Daily English');
     wrapper1.unmount();
+
+    window.history.replaceState(null, '', '/daily/2026-11-28');
+    const wrapperDaily = mount(App);
+    await flushPromises();
+    expect(wrapperDaily.text()).toContain('pragmatic');
+    expect(currentUrl()).toBe('/daily/2026-11-28');
+    expect(document.title).toBe('2026-11-28 每日一词 | Open Daily English');
+    wrapperDaily.unmount();
 
     window.history.replaceState(null, '', '/?date=not-a-date');
     const wrapper2 = mount(App);
     await flushPromises();
-    expect(window.location.search).toBe('');
+    expect(currentUrl()).toBe('/');
     expect(wrapper2.text()).toContain('serendipity');
+    expect(document.title).toBe('Open Daily English');
     wrapper2.unmount();
 
     window.history.replaceState(null, '', '/?ref=nav');
@@ -928,7 +1140,7 @@ describe('App.vue integration', () => {
     await stamp.trigger('click');
     await flushPromises();
     // Selecting a date inside the calendar previews it on the right without mutating the background URL or showing "回今日"
-    expect(window.location.search).toBe('?ref=nav');
+    expect(currentUrl()).toBe('/?ref=nav');
     expect(wrapper3.find('.edition-today-pill').exists()).toBe(false);
     expect(wrapper3.find('main .headword').text()).toBe('serendipity');
     wrapper3.unmount();
@@ -1067,13 +1279,13 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.edition-today-pill').exists()).toBe(false);
 
       // Clicking dates in the calendar never triggers /api/v1/daily?date=...
-      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily?'))).toHaveLength(0);
+      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily.json?'))).toHaveLength(0);
 
       // Clicking "查看详情" closes the calendar and switches to Explore exact lookup
       await calendar.find('.tearoff-open-btn').trigger('click');
       await flushPromises();
       expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
-      expect(window.location.search).toBe('?view=explore&word=pragmatic');
+      expect(currentUrl()).toBe('/word/pragmatic');
       expect(wrapper.find('main .headword').text()).toBe('pragmatic');
       wrapper.unmount();
     });
@@ -1086,7 +1298,7 @@ describe('App.vue integration', () => {
       await wrapper.find('#top-calendar-btn').trigger('click');
       await flushPromises();
 
-      expect(fetchedUrls()).toContain('/api/v1/daily/calendar?month=2026-10');
+      expect(fetchedUrls()).toContain('/api/v1/daily/calendar.json?month=2026-10');
       expect(wrapper.find('.cal-title').text()).toBe('2026年10月');
       expect(wrapper.find('.cal-cell.is-selected .cal-word').text()).toBe('nostalgia');
       const [prev, , next] = wrapper.findAll('.cal-nav button');
@@ -1115,7 +1327,7 @@ describe('App.vue integration', () => {
 
     it('keeps the word card usable when the calendar request fails', async () => {
       overrideFetch((url) =>
-        url.startsWith('/api/v1/daily/calendar') ? jsonResponse({detail: 'calendar offline'}, 503) : undefined,
+        url.startsWith('/api/v1/daily/calendar.json') ? jsonResponse({detail: 'calendar offline'}, 503) : undefined,
       );
       const wrapper = mount(App);
       await flushPromises();
@@ -1133,15 +1345,15 @@ describe('App.vue integration', () => {
       let resolveCalendar!: (resp: Response) => void;
       const calendarSignals: Array<AbortSignal | null | undefined> = [];
       overrideFetch((url, init) => {
-        if (url.startsWith('/api/v1/meta')) {
+        if (url.startsWith('/api/v1/meta.json')) {
           return new Promise<Response>((resolve) => {
             resolveMeta = resolve;
           });
         }
-        if (url.startsWith('/api/v1/daily') && !url.startsWith('/api/v1/daily/')) {
+        if (url.startsWith('/api/v1/daily.json') && !url.startsWith('/api/v1/daily/')) {
           return new Promise<Response>(() => {});
         }
-        if (url.startsWith('/api/v1/daily/calendar')) {
+        if (url.startsWith('/api/v1/daily/calendar.json')) {
           calendarSignals.push(init?.signal);
           return new Promise<Response>((resolve, reject) => {
             init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
@@ -1155,8 +1367,8 @@ describe('App.vue integration', () => {
       await wrapper.find('#top-calendar-btn').trigger('click');
       await flushPromises();
 
-      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily/calendar'))).toEqual([
-        '/api/v1/daily/calendar',
+      expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily/calendar.json'))).toEqual([
+        '/api/v1/daily/calendar.json',
       ]);
       expect(calendarSignals).toHaveLength(1);
       expect(calendarSignals[0]?.aborted).toBe(false);
@@ -1201,7 +1413,7 @@ describe('App.vue integration', () => {
 
       expect(wrapper.find('.alert-banner').text()).toContain('加载失败 (HTTP 502)');
       expect(wrapper.find('.headword').exists()).toBe(false);
-      expect(window.location.search).toBe('?date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28');
 
       await wrapper.find('.alert-retry').trigger('click');
       await flushPromises();
@@ -1221,9 +1433,9 @@ describe('App.vue integration', () => {
       down = false;
       await wrapper.find('.alert-retry').trigger('click');
       await flushPromises();
-      expect(fetchedUrls()).toContain('/api/v1/daily?date=2026-11-28');
+      expect(fetchedUrls()).toContain('/api/v1/daily.json?date=2026-11-28');
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
-      expect(window.location.search).toBe('?date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28');
       wrapper.unmount();
     });
 
@@ -1231,7 +1443,7 @@ describe('App.vue integration', () => {
       let todayCalls = 0;
       let historyCalls = 0;
       overrideFetch((url) => {
-        if (url.startsWith('/api/v1/daily/history')) {
+        if (url.startsWith('/api/v1/daily/history.json')) {
           historyCalls += 1;
           return undefined;
         }
@@ -1245,7 +1457,7 @@ describe('App.vue integration', () => {
             meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 50_000},
           });
         }
-        if (url === '/api/v1/daily') {
+        if (url === '/api/v1/daily.json') {
           todayCalls += 1;
           return todayCalls === 1
             ? jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 2}})
@@ -1262,7 +1474,7 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
       expect(historyCalls).toBe(1);
       expect(todayCalls).toBe(1);
-      expect(vi.mocked(fetch).mock.calls.find(([u]) => String(u) === '/api/v1/daily')?.[1]?.cache).toBe('no-cache');
+      expect(vi.mocked(fetch).mock.calls.find(([u]) => String(u) === '/api/v1/daily.json')?.[1]?.cache).toBe('no-cache');
 
       await vi.advanceTimersByTimeAsync(2500);
       await flushPromises();
@@ -1271,14 +1483,14 @@ describe('App.vue integration', () => {
       const historyCallsList = vi.mocked(fetch).mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/history'));
       expect(historyCallsList[1]![1]?.cache).toBe('no-cache');
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
-      expect(window.location.search).toBe('?date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28');
       wrapper.unmount();
     });
 
     it('keeps a historical date across midnight while another view is active and retries failed clock refresh on visibilitychange', async () => {
       let todayCalls = 0;
       overrideFetch((url) => {
-        if (url === '/api/v1/daily') {
+        if (url === '/api/v1/daily.json') {
           todayCalls += 1;
           return todayCalls === 1
             ? jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 2}})
@@ -1295,17 +1507,17 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
 
       await switchView(wrapper, '统计');
-      expect(window.location.search).toBe('?view=stats');
+      expect(currentUrl()).toBe('/stats');
 
       await vi.advanceTimersByTimeAsync(2500);
       await flushPromises();
-      expect(window.location.search).toBe('?view=stats');
+      expect(currentUrl()).toBe('/stats');
       const historyCalls = vi.mocked(fetch).mock.calls.filter(([u]) => String(u).startsWith('/api/v1/daily/history'));
       expect(historyCalls).toHaveLength(2);
       expect(historyCalls[1]![1]?.cache).toBe('no-cache');
 
       await switchView(wrapper, '今日');
-      expect(window.location.search).toBe('?date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28');
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
       wrapper.unmount();
     });
@@ -1314,7 +1526,7 @@ describe('App.vue integration', () => {
       const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
       let todayCalls = 0;
       overrideFetch((url) => {
-        if (url === '/api/v1/daily' && ++todayCalls <= 2) {
+        if (url === '/api/v1/daily.json' && ++todayCalls <= 2) {
           return jsonResponse({detail: 'Temporary outage'}, 503);
         }
         return undefined;
@@ -1334,7 +1546,7 @@ describe('App.vue integration', () => {
         expect(todayCalls).toBe(3);
         expect(wrapper.find('.alert-banner').exists()).toBe(false);
         expect(wrapper.get('.headword').text()).toBe('serendipity');
-        expect(window.location.search).toBe('');
+        expect(currentUrl()).toBe('/');
       } finally {
         wrapper.unmount();
         visibilitySpy.mockRestore();
@@ -1363,13 +1575,14 @@ describe('App.vue integration', () => {
       window.history.pushState(null, '', '/');
       window.dispatchEvent(new PopStateEvent('popstate'));
       await flushPromises();
-      expect(window.location.search).toBe('');
+      expect(currentUrl()).toBe('/');
+      expect(document.title).toBe('Open Daily English');
       expect(wrapper.find('.headword').text()).toBe('serendipity');
       const calDailyCalls = vi.mocked(fetch).mock.calls.filter(
-        ([u]) => String(u) === '/api/v1/daily' || String(u).startsWith('/api/v1/daily?'),
+        ([u]) => String(u) === '/api/v1/daily.json' || String(u).startsWith('/api/v1/daily.json?'),
       );
       expect(calDailyCalls).toHaveLength(1);
-      expect(String(calDailyCalls[0]![0])).toBe('/api/v1/daily');
+      expect(String(calDailyCalls[0]![0])).toBe('/api/v1/daily.json');
       expect(calDailyCalls[0]![1]?.cache).toBe('no-cache');
 
       // Now defer 2026-11-28 via popstate and abort it by navigating back to today
@@ -1397,7 +1610,7 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/?view=stats&date=2026-11-28&range=30d&ref=nav#top');
       const wStats = mount(App);
       await settle();
-      expect(window.location.search).toBe('?view=stats&range=30d&ref=nav');
+      expect(currentUrl()).toBe('/stats?range=30d&ref=nav');
       expect(window.location.hash).toBe('#top');
       await switchView(wStats, '今日');
       expect(window.location.search).toBe('?ref=nav');
@@ -1408,15 +1621,14 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/stats?date=2026-11-28&range=30d&ref=nav#top');
       const wStatsPath = mount(App);
       await settle();
-      expect(window.location.pathname).toBe('/');
-      expect(window.location.search).toBe('?view=stats&range=30d&ref=nav');
+      expect(currentUrl()).toBe('/stats?range=30d&ref=nav');
       expect(window.location.hash).toBe('#top');
       wStatsPath.unmount();
 
       window.history.replaceState(null, '', '/?view=docs&date=2026-11-28&ref=nav#ep-daily');
       const wDocs = mount(App);
       await settle();
-      expect(window.location.search).toBe('?view=docs&ref=nav');
+      expect(currentUrl()).toBe('/docs?ref=nav');
       expect(window.location.hash).toBe('#ep-daily');
       wDocs.unmount();
 
@@ -1436,15 +1648,15 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/?ref=nav&date=2026-11-28#top');
       const wrapper = mount(App);
       await flushPromises();
-      expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28?ref=nav');
 
       await switchView(wrapper, '统计');
-      expect(window.location.search).toBe('?ref=nav&view=stats');
+      expect(currentUrl()).toBe('/stats?ref=nav');
       expect(pending28Signal?.aborted).toBe(false);
 
       const daily28CountBefore = fetchedUrls().filter((u) => u.includes('date=2026-11-28')).length;
       await switchView(wrapper, '今日');
-      expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28?ref=nav');
       expect(fetchedUrls().filter((u) => u.includes('date=2026-11-28'))).toHaveLength(daily28CountBefore);
 
       await switchView(wrapper, '统计');
@@ -1455,23 +1667,33 @@ describe('App.vue integration', () => {
         }),
       );
       await flushPromises();
-      expect(window.location.search).toBe('?ref=nav&view=stats');
+      expect(currentUrl()).toBe('/stats?ref=nav');
 
       defer28 = false;
       await switchView(wrapper, '今日');
-      expect(window.location.search).toBe('?ref=nav&date=2026-11-28');
+      expect(currentUrl()).toBe('/daily/2026-11-28?ref=nav');
       expect(wrapper.find('.headword').text()).toBe('pragmatic');
       wrapper.unmount();
     });
 
-    it('strips invalid or future ?date= params on load while keeping other params and the hash', async () => {
+    it('strips invalid or future ?date= and /daily/ paths on load while keeping other params and the hash', async () => {
       window.history.replaceState(null, '', '/?lang=zh&date=2026-02-30#top');
       const wrapper1 = mount(App);
       await flushPromises();
       expect(wrapper1.find('.headword').text()).toBe('serendipity');
-      expect(window.location.search).toBe('?lang=zh');
+      expect(currentUrl()).toBe('/?lang=zh');
       expect(window.location.hash).toBe('#top');
+      expect(document.title).toBe('Open Daily English');
       wrapper1.unmount();
+
+      window.history.replaceState(null, '', '/daily/not-a-date?lang=zh#top');
+      const wrapperBadDaily = mount(App);
+      await flushPromises();
+      expect(wrapperBadDaily.find('.headword').text()).toBe('serendipity');
+      expect(currentUrl()).toBe('/?lang=zh');
+      expect(window.location.hash).toBe('#top');
+      expect(document.title).toBe('Open Daily English');
+      wrapperBadDaily.unmount();
 
       overrideFetch((url) =>
         url.includes('date=2099-01-01')
@@ -1481,13 +1703,14 @@ describe('App.vue integration', () => {
           )
           : undefined,
       );
-      window.history.replaceState(null, '', '/?keep=1&date=2099-01-01#section');
+      window.history.replaceState(null, '', '/daily/2099-01-01?keep=1#section');
       const wrapper2 = mount(App);
       await flushPromises();
       expect(wrapper2.find('.headword').text()).toBe('serendipity');
       expect(wrapper2.find('.alert-banner').exists()).toBe(false);
-      expect(window.location.search).toBe('?keep=1');
+      expect(currentUrl()).toBe('/?keep=1');
       expect(window.location.hash).toBe('#section');
+      expect(document.title).toBe('Open Daily English');
       wrapper2.unmount();
     });
 
@@ -1496,11 +1719,11 @@ describe('App.vue integration', () => {
       let historyFetchCount = 0;
       const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
       overrideFetch((url) => {
-        if (url.startsWith('/api/v1/daily/history')) {
+        if (url.startsWith('/api/v1/daily/history.json')) {
           historyFetchCount += 1;
           return undefined;
         }
-        if (url !== '/api/v1/daily') {
+        if (url !== '/api/v1/daily.json') {
           return undefined;
         }
         dailyFetchCount += 1;
@@ -1550,6 +1773,401 @@ describe('App.vue integration', () => {
       visibilitySpy.mockRestore();
     });
 
+    it('shows the localized past-edition date and Back to today action with history, focus, and live announcement', async () => {
+      // Today's edition renders no past-edition notice.
+      const wToday = mount(App);
+      await flushPromises();
+      expect(wToday.find('.notice-banner').exists()).toBe(false);
+      expect(wToday.find('.today-return-btn').exists()).toBe(false);
+      wToday.unmount();
+
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await flushPromises();
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+        expect(wrapper.findAll('.notice-banner')).toHaveLength(1);
+        expect(wrapper.find('.notice-banner').text()).toContain('2026年11月28日');
+        expect(wrapper.find('.today-return-btn').text()).toBe('回到今天');
+
+        // Switching language updates the formatted date and action label in place.
+        await wrapper.find('.locale-toggle-btn').trigger('click');
+        await flushPromises();
+        expect(wrapper.find('.notice-banner').text()).toContain('November 28, 2026');
+        expect(wrapper.find('.today-return-btn').text()).toBe('Back to today');
+
+        const returnBtn = wrapper.find('.today-return-btn');
+        (returnBtn.element as HTMLButtonElement).focus();
+        expect(document.activeElement).toBe(returnBtn.element);
+
+        pushSpy.mockClear();
+        await returnBtn.trigger('click');
+        await flushPromises();
+
+        expect(pushSpy).toHaveBeenCalledWith(null, '', '/');
+        expect(currentUrl()).toBe('/');
+        expect(document.title).toBe('Open Daily English');
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+        expect(wrapper.find('.notice-banner').exists()).toBe(false);
+        expect(wrapper.find('.today-return-btn').exists()).toBe(false);
+        // Focus moves from the removed button to the page heading rather than body.
+        expect(document.activeElement).not.toBe(document.body);
+        expect(document.activeElement?.tagName).toBe('H1');
+        expect(wrapper.find('.today-live-region').text()).toContain('serendipity');
+
+        // Browser Back returns to the past edition without flashing today's date while loading.
+        let resolveBack!: (resp: Response) => void;
+        overrideFetch((url) =>
+          url.includes('date=2026-11-28')
+            ? new Promise<Response>((resolve) => {
+              resolveBack = resolve;
+            })
+            : undefined,
+        );
+        window.history.replaceState(null, '', '/?date=2026-11-28');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await flushPromises();
+        expect(wrapper.find('.notice-banner').exists()).toBe(false);
+        resolveBack(
+          jsonResponse({
+            data: {
+              ...MOCK_DAILY.data,
+              date: '2026-11-28',
+              word: {...MOCK_DAILY.data.word, id: 102, word: 'pragmatic'},
+            },
+            meta: MOCK_DAILY.meta,
+          }),
+        );
+        await flushPromises();
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+        expect(wrapper.find('.notice-banner').text()).toContain('November 28, 2026');
+
+        // Browser Forward returns to today without the notice.
+        overrideFetch(() => undefined);
+        window.history.replaceState(null, '', '/');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await flushPromises();
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+        expect(wrapper.find('.notice-banner').exists()).toBe(false);
+      } finally {
+        pushSpy.mockRestore();
+        wrapper.unmount();
+      }
+    });
+
+    it('keeps a single notice with a way back on fallback and failed past editions', async () => {
+      window.history.replaceState(null, '', '/?date=2026-10-01');
+      const wGap = mount(App);
+      await flushPromises();
+      expect(wGap.findAll('.notice-banner')).toHaveLength(1);
+      expect(wGap.find('.notice-banner').text()).toContain('2026-10-01');
+      expect(wGap.find('.notice-banner').text()).toContain('2026-09-28');
+      expect(wGap.find('.today-return-btn').exists()).toBe(true);
+
+      await wGap.find('.today-return-btn').trigger('click');
+      await flushPromises();
+      expect(currentUrl()).toBe('/');
+      expect(wGap.find('.headword').text()).toBe('serendipity');
+      expect(wGap.find('.notice-banner').exists()).toBe(false);
+      wGap.unmount();
+
+      // Today itself falling back shows the fallback notice without a Back to today button.
+      overrideFetch((url) =>
+        url === '/api/v1/daily.json'
+          ? jsonResponse({
+            data: {...MOCK_DAILY.data, date: '2026-11-28'},
+            meta: {...MOCK_DAILY.meta, fallback_from_date: '2026-11-29'},
+          })
+          : undefined,
+      );
+      window.history.replaceState(null, '', '/');
+      const wTodayGap = mount(App);
+      await flushPromises();
+      expect(wTodayGap.findAll('.notice-banner')).toHaveLength(1);
+      expect(wTodayGap.find('.today-return-btn').exists()).toBe(false);
+      wTodayGap.unmount();
+
+      // Failed past edition (including before server date is known) offers both Retry and Back to today in one alert.
+      let down = true;
+      overrideFetch((url) => {
+        if (url.includes('date=2026-11-28') || (down && url !== '/api/v1/daily.json')) {
+          return new Response('down', {status: 503});
+        }
+        return undefined;
+      });
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const wErr = mount(App, {attachTo: document.body});
+      try {
+        await flushPromises();
+        expect(wErr.findAll('.alert-banner')).toHaveLength(1);
+        expect(wErr.find('.notice-banner').exists()).toBe(false);
+        expect(wErr.find('.alert-banner .alert-retry').exists()).toBe(true);
+        const errReturnBtn = wErr.find('.alert-banner .today-return-btn');
+        expect(errReturnBtn.exists()).toBe(true);
+
+        down = false;
+        (errReturnBtn.element as HTMLButtonElement).focus();
+        await errReturnBtn.trigger('click');
+        await flushPromises();
+        expect(currentUrl()).toBe('/');
+        expect(wErr.find('.alert-banner').exists()).toBe(false);
+        expect(wErr.find('.headword').text()).toBe('serendipity');
+        expect(document.activeElement?.tagName).toBe('H1');
+      } finally {
+        wErr.unmount();
+      }
+    });
+
+    it('returns to today when clicking the site name from any view while Today nav keeps the selected date', async () => {
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const wrapper = mount(App);
+      try {
+        await settle();
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+
+        // Leaving Today and returning via the Today nav button keeps the selected past date.
+        await switchView(wrapper, '词库');
+        expect(document.title).toBe('探索与查词 | Open Daily English');
+        await switchView(wrapper, '今日');
+        expect(currentUrl()).toBe('/daily/2026-11-28');
+        expect(document.title).toBe('2026-11-28 每日一词 | Open Daily English');
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+
+        // Clicking the site name on Today goes back to today with a history entry.
+        const pushSpy = vi.spyOn(window.history, 'pushState');
+        await wrapper.find('.brand-mark').trigger('click');
+        await flushPromises();
+        expect(pushSpy).toHaveBeenCalledWith(null, '', '/');
+        expect(currentUrl()).toBe('/');
+        expect(document.title).toBe('Open Daily English');
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+        expect(wrapper.find('.notice-banner').exists()).toBe(false);
+        pushSpy.mockRestore();
+
+        // Selecting a past date again, moving to another view, then clicking the site name resets to today.
+        window.history.replaceState(null, '', '/?date=2026-11-28');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await flushPromises();
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+
+        for (const tabLabel of ['词库', '测验', '统计', '文档'] as const) {
+          await switchView(wrapper, tabLabel);
+          expect(currentUrl()).not.toContain('date=');
+          expect(currentUrl()).not.toContain('/daily/');
+
+          await wrapper.find('.brand-mark').trigger('click');
+          await flushPromises();
+          expect(currentUrl()).toBe('/');
+          expect(wrapper.find('.headword').text()).toBe('serendipity');
+          expect(wrapper.find('.notice-banner').exists()).toBe(false);
+
+          // Re-select past edition before testing the next view.
+          window.history.replaceState(null, '', '/?date=2026-11-28');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+          await flushPromises();
+          expect(wrapper.find('.headword').text()).toBe('pragmatic');
+        }
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('clears the past-edition card into the loading skeleton while returning to today via Back to today or site name and ignores duplicate presses', async () => {
+      let deferToday = false;
+      let todayRequests = 0;
+      let resolveToday: ((resp: Response) => void) | null = null;
+      overrideFetch((url) => {
+        if (url === '/api/v1/daily.json' && deferToday) {
+          todayRequests += 1;
+          return new Promise<Response>((resolve) => {
+            resolveToday = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      window.history.replaceState(null, '', '/?date=2026-11-28');
+      const wrapper = mount(App);
+      try {
+        await settle();
+        for (const trigger of ['return-btn', 'brand'] as const) {
+          if (currentUrl() !== '/daily/2026-11-28') {
+            window.history.replaceState(null, '', '/daily/2026-11-28');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+            await flushPromises();
+          }
+          expect(wrapper.find('.headword').text()).toBe('pragmatic');
+          expect(wrapper.find('.notice-banner').exists()).toBe(true);
+
+          deferToday = true;
+          todayRequests = 0;
+          resolveToday = null;
+          if (trigger === 'return-btn') {
+            await wrapper.find('.today-return-btn').trigger('click');
+          } else {
+            await wrapper.find('.brand-mark').trigger('click');
+          }
+          await flushPromises();
+
+          // Old past card is cleared into the usual loading state; reader cannot start it twice.
+          expect(currentUrl()).toBe('/');
+          expect(wrapper.find('.notice-banner').exists()).toBe(false);
+          expect(wrapper.find('.today-return-btn').exists()).toBe(false);
+          expect(wrapper.find('.headword').exists()).toBe(false);
+          expect(wrapper.find('.skeleton-word').exists()).toBe(true);
+          expect(todayRequests).toBe(1);
+
+          await wrapper.find('.brand-mark').trigger('click');
+          await flushPromises();
+          expect(todayRequests).toBe(1);
+
+          deferToday = false;
+          resolveToday!(jsonResponse(MOCK_DAILY));
+          resolveToday = null;
+          await flushPromises();
+          expect(wrapper.find('.headword').text()).toBe('serendipity');
+          expect(wrapper.find('.skeleton-word').exists()).toBe(false);
+        }
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('clears the past-edition card into the loading skeleton when browser Back returns from a past date to today', async () => {
+      let deferToday = false;
+      let todayRequests = 0;
+      let resolveToday: ((resp: Response) => void) | null = null;
+      overrideFetch((url) => {
+        if (url === '/api/v1/daily.json' && deferToday) {
+          todayRequests += 1;
+          return new Promise<Response>((resolve) => {
+            resolveToday = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      window.history.replaceState(null, '', '/');
+      const wrapper = mount(App);
+      try {
+        await settle();
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+
+        // Navigate to a past edition, then simulate browser Back to today while /api/v1/daily is slow.
+        window.history.pushState(null, '', '/?date=2026-11-28');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(wrapper.find('.headword').text()).toBe('pragmatic');
+        expect(wrapper.find('.notice-banner').exists()).toBe(true);
+
+        deferToday = true;
+        todayRequests = 0;
+        resolveToday = null;
+        window.history.replaceState(null, '', '/');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await flushPromises();
+
+        expect(currentUrl()).toBe('/');
+        expect(wrapper.find('.notice-banner').exists()).toBe(false);
+        expect(wrapper.find('.headword').exists()).toBe(false);
+        expect(wrapper.find('.skeleton-word').exists()).toBe(true);
+        expect(todayRequests).toBe(1);
+
+        // Pressing the site brand while Back-to-today is in flight must not fire a second request.
+        await wrapper.find('.brand-mark').trigger('click');
+        await flushPromises();
+        expect(todayRequests).toBe(1);
+
+        deferToday = false;
+        resolveToday!(jsonResponse(MOCK_DAILY));
+        resolveToday = null;
+        await flushPromises();
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+        expect(wrapper.find('.skeleton-word').exists()).toBe(false);
+        expect(wrapper.find('.today-live-region').text()).toContain('serendipity');
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('uses server date across midnight so readers following today never see the past-edition notice during rollover', async () => {
+      let resolveRolloverDaily!: (resp: Response) => void;
+      let dailyCalls = 0;
+      let historyCalls = 0;
+      overrideFetch((url) => {
+        if (url.startsWith('/api/v1/daily/history.json')) {
+          historyCalls += 1;
+          return jsonResponse({
+            data: [{...MOCK_DAILY.data, date: historyCalls === 1 ? '2026-11-29' : '2026-11-30'}],
+            meta: {
+              ...MOCK_DAILY.meta,
+              server_date: historyCalls === 1 ? '2026-11-29' : '2026-11-30',
+            },
+          });
+        }
+        if (url === '/api/v1/daily.json') {
+          dailyCalls += 1;
+          if (dailyCalls === 1) {
+            return jsonResponse({...MOCK_DAILY, meta: {...MOCK_DAILY.meta, next_rollover_in_sec: 2}});
+          }
+          return new Promise<Response>((resolve) => {
+            resolveRolloverDaily = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      const wrapper = mount(App);
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('serendipity');
+      expect(wrapper.find('.notice-banner').exists()).toBe(false);
+
+      // Midnight fires: history already advances server_date to 2026-11-30 while /api/v1/daily is still pending.
+      await vi.advanceTimersByTimeAsync(2500);
+      await flushPromises();
+      expect(historyCalls).toBe(2);
+      expect(wrapper.find('.notice-banner').exists()).toBe(false);
+      expect(wrapper.find('.today-return-btn').exists()).toBe(false);
+
+      // Even if the rollover daily request fails (keeping the old card), no past-edition return button appears.
+      resolveRolloverDaily(jsonResponse({detail: 'Rollover outage'}, 503));
+      await flushPromises();
+      expect(wrapper.find('.alert-banner').exists()).toBe(true);
+      expect(wrapper.find('.alert-banner .today-return-btn').exists()).toBe(false);
+      expect(wrapper.find('.notice-banner').exists()).toBe(false);
+      wrapper.unmount();
+
+      // Conversely, a cached dated edition whose stale meta matches its date becomes a past edition once the live clock advances server_date.
+      overrideFetch((url) => {
+        if (url.includes('date=2026-11-29')) {
+          return jsonResponse({
+            data: {...MOCK_DAILY.data, date: '2026-11-29'},
+            meta: {...MOCK_DAILY.meta, server_date: '2026-11-29'},
+          });
+        }
+        if (url === '/api/v1/daily.json') {
+          return jsonResponse({
+            data: {...MOCK_DAILY.data, date: '2026-11-30'},
+            meta: {...MOCK_DAILY.meta, server_date: '2026-11-30', next_rollover_in_sec: 86400},
+          });
+        }
+        if (url.startsWith('/api/v1/meta.json')) {
+          return jsonResponse({
+            ...MOCK_META,
+            data: {...MOCK_META.data, server_date: '2026-11-29'},
+          });
+        }
+        return undefined;
+      });
+      window.history.replaceState(null, '', '/?date=2026-11-29');
+      const wCached = mount(App);
+      await flushPromises();
+      expect(wCached.find('.notice-banner').text()).toContain('2026年11月29日');
+      expect(wCached.find('.today-return-btn').exists()).toBe(true);
+      wCached.unmount();
+    });
+
     it('isolates Top-Nav glider during Explore Lookup/Flashcards toggles, flips 3D flashcards in place, and syncs QueueToggleButton to Quiz badge', async () => {
       const wrapper = mount(App);
       await flushPromises();
@@ -1563,11 +2181,56 @@ describe('App.vue integration', () => {
       await flushPromises();
       expect(queueBtn.text()).toBe('已待练');
       expect(wrapper.find('.nav-badge-count').text()).toBe('1');
+      // Manually queued entry has 0 misses and no miss dates.
+      const queuedStorage = JSON.parse(
+        window.localStorage.getItem('ode-quiz-wrongbook') || 'null',
+      )?.data?.entries;
+      const queuedWord = Object.keys(queuedStorage)[0]!;
+      expect(queuedStorage[queuedWord].wrongCount).toBe(0);
+      expect(queuedStorage[queuedWord].firstWrongAt).toBeUndefined();
 
       await queueBtn.trigger('click');
       await flushPromises();
       expect(queueBtn.text()).toBe('待练');
       expect(wrapper.find('.nav-badge-count').exists()).toBe(false);
+      // Never-answered entry was deleted outright.
+      const afterUnqueue = JSON.parse(
+        window.localStorage.getItem('ode-quiz-wrongbook') || 'null',
+      )?.data?.entries;
+      expect(afterUnqueue[queuedWord]).toBeUndefined();
+
+      // If the word has real quiz history, clicking Queued pauses it (preserves history, drops badge) and clicking again restores it with history intact.
+      const sharedStore = (await import('./composables/quiz_storage')).useQuizStorage();
+      sharedStore.recordWrong({
+        word: queuedWord,
+        id: 1,
+        datasetVersion: 42,
+        diff: 3,
+        senses: [{pos: 'n', zh: '释义'}],
+      });
+      sharedStore.recordCorrect(queuedWord);
+      await flushPromises();
+      expect(queueBtn.text()).toBe('已待练');
+      expect(wrapper.find('.nav-badge-count').text()).toBe('1');
+
+      await queueBtn.trigger('click');
+      await flushPromises();
+      expect(queueBtn.text()).toBe('待练');
+      expect(wrapper.find('.nav-badge-count').exists()).toBe(false);
+      expect(sharedStore.wrongBook.value.entries[queuedWord]?.paused).toBe(true);
+      expect(sharedStore.wrongBook.value.entries[queuedWord]?.wrongCount).toBe(1);
+      expect(sharedStore.wrongBook.value.entries[queuedWord]?.correctStreak).toBe(1);
+
+      await queueBtn.trigger('click');
+      await flushPromises();
+      expect(queueBtn.text()).toBe('已待练');
+      expect(wrapper.find('.nav-badge-count').text()).toBe('1');
+      expect(sharedStore.wrongBook.value.entries[queuedWord]?.paused).toBeUndefined();
+      expect(sharedStore.wrongBook.value.entries[queuedWord]?.wrongCount).toBe(1);
+      expect(sharedStore.wrongBook.value.entries[queuedWord]?.correctStreak).toBe(1);
+      // Clean up so subsequent assertions start cleanly.
+      sharedStore.deleteWrongWord(queuedWord);
+      await flushPromises();
 
       // Switch to Explore view and verify Top-Nav glider stays strictly isolated when toggling Lookup <-> Flashcards
       await switchView(wrapper, '词库');
@@ -1580,7 +2243,7 @@ describe('App.vue integration', () => {
       await flushPromises();
       expect(topGlider.attributes('style')).toBe(topTransformBefore);
 
-      // True two-sided 3D Flashcard flips in-place on click and Space key
+      // True two-sided 3D Flashcard flips in-place via card surface and semantic flip button
       const flashBody = wrapper.find('.flashcard-3d-body');
       expect(flashBody.exists()).toBe(true);
       expect(flashBody.classes()).not.toContain('is-flipped');
@@ -1588,7 +2251,7 @@ describe('App.vue integration', () => {
       await flashBody.trigger('click');
       expect(flashBody.classes()).toContain('is-flipped');
 
-      await flashBody.trigger('keydown', {key: ' '});
+      await wrapper.find('.flashcard-face-back .flashcard-hint-pill').trigger('click');
       expect(flashBody.classes()).not.toContain('is-flipped');
 
       wrapper.unmount();
@@ -1733,6 +2396,210 @@ describe('App.vue integration', () => {
       wrapper.unmount();
     });
 
+    it('invalidates a highlighted suggestion when the query changes so Enter looks up the typed word', async () => {
+      overrideFetch((url) => {
+        if (url === '/api/v1/dictionary/seriously.json') {
+          return jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 910, word: 'seriously'},
+            meta: MOCK_DAILY.meta,
+          });
+        }
+        if (url === '/api/v1/dictionary/apple.json') {
+          return jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 911, word: 'apple'},
+            meta: MOCK_DAILY.meta,
+          });
+        }
+        return undefined;
+      });
+      const wrapper = mount(App);
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      const input = wrapper.find('.search-input');
+
+      // Highlight "serendipity" for "ser", then append to "seriously" and submit before debounce settles.
+      await input.setValue('ser');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      await input.trigger('keydown', {key: 'ArrowDown'});
+      expect(input.attributes('aria-activedescendant')).toBe('explore-suggestion-0');
+
+      await input.setValue('seriously');
+      expect(input.attributes('aria-activedescendant')).toBeUndefined();
+      const enterAppend = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
+      input.element.dispatchEvent(enterAppend);
+      expect(enterAppend.defaultPrevented).toBe(false);
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('seriously');
+      expect(currentUrl()).toBe('/word/seriously');
+
+      // Repeat with direct replacement (paste) from "ser" to "apple".
+      await input.setValue('ser');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      await input.trigger('keydown', {key: 'ArrowDown'});
+      expect(input.attributes('aria-activedescendant')).toBe('explore-suggestion-0');
+
+      await input.setValue('apple');
+      expect(input.attributes('aria-activedescendant')).toBeUndefined();
+      const enterPaste = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
+      input.element.dispatchEvent(enterPaste);
+      expect(enterPaste.defaultPrevented).toBe(false);
+      await wrapper.find('.search-form').trigger('submit');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('apple');
+      expect(currentUrl()).toBe('/word/apple');
+      wrapper.unmount();
+    });
+
+    it('keeps dismissed suggestions closed on late responses, closes on focusout and Escape while loading, wraps first ArrowUp to the last entry, ignores IME composition keys, and keeps click/touch selection working', async () => {
+      const suggestionWords = [
+        {...MOCK_DAILY.data.word, id: 920, word: 'serendipity'},
+        {...MOCK_DAILY.data.word, id: 921, word: 'serene'},
+        {...MOCK_DAILY.data.word, id: 922, word: 'serious'},
+      ];
+      let resolveSlowSuggest: ((resp: Response) => void) | null = null;
+      let holdNextSuggest = true;
+      overrideFetch((url) => {
+        if (url.startsWith('/api/v1/dictionary?')) {
+          if (holdNextSuggest) {
+            holdNextSuggest = false;
+            return new Promise<Response>((resolve) => {
+              resolveSlowSuggest = resolve;
+            });
+          }
+          return jsonResponse({data: suggestionWords, meta: {count: suggestionWords.length}});
+        }
+        if (url === '/api/v1/dictionary/serious.json') {
+          return jsonResponse({data: suggestionWords[2], meta: MOCK_DAILY.meta});
+        }
+        if (url === '/api/v1/dictionary/serene.json') {
+          return jsonResponse({data: suggestionWords[1], meta: MOCK_DAILY.meta});
+        }
+        return undefined;
+      });
+
+      const wrapper = mount(App, {attachTo: document.body});
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      const input = wrapper.find('.search-input');
+
+      // 1. Escape closes the loading popover, and the late response must not reopen it.
+      await input.setValue('ser');
+      vi.advanceTimersByTime(250);
+      await flushPromises();
+      expect(wrapper.find('.search-suggestion-status').exists()).toBe(true);
+
+      const escWhileLoading = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true});
+      input.element.dispatchEvent(escWhileLoading);
+      await flushPromises();
+      expect(escWhileLoading.defaultPrevented).toBe(true);
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      resolveSlowSuggest!(jsonResponse({data: suggestionWords, meta: {count: suggestionWords.length}}));
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      // 2. Re-focusing shows matching suggestions; first ArrowUp selects the last entry (index 2).
+      await input.trigger('focus');
+      await flushPromises();
+      expect(wrapper.findAll('.search-suggestion-row')).toHaveLength(3);
+      await input.trigger('keydown', {key: 'ArrowUp'});
+      expect(input.attributes('aria-activedescendant')).toBe('explore-suggestion-2');
+
+      // 3. IME composition keys (isComposing / keyCode 229 / compositionstart) must not act on the list.
+      for (const key of ['ArrowDown', 'ArrowUp', 'Escape', 'Enter']) {
+        const ev = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true});
+        Object.defineProperty(ev, 'isComposing', {value: true});
+        input.element.dispatchEvent(ev);
+        expect(ev.defaultPrevented).toBe(false);
+      }
+      expect(wrapper.find('.search-suggestions').exists()).toBe(true);
+      expect(input.attributes('aria-activedescendant')).toBe('explore-suggestion-2');
+
+      const ime229Enter = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
+      Object.defineProperty(ime229Enter, 'keyCode', {value: 229});
+      input.element.dispatchEvent(ime229Enter);
+      expect(ime229Enter.defaultPrevented).toBe(false);
+      expect(wrapper.find('.search-suggestions').exists()).toBe(true);
+
+      // 4. Moving focus outside the field (e.g. Tab to submit button) closes the list.
+      const submitBtn = wrapper.find('.search-form button[type="submit"]').element as HTMLButtonElement;
+      await input.trigger('focusout', {relatedTarget: submitBtn});
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      // 5. Touch/pointer selection (focusout to a suggestion row followed by click) still selects the entry.
+      await input.trigger('focus');
+      await flushPromises();
+      const secondRow = wrapper.findAll('.search-suggestion-row')[1]!;
+      await input.trigger('focusout', {relatedTarget: secondRow.element});
+      await flushPromises();
+      expect(wrapper.find('.search-suggestions').exists()).toBe(true);
+      await secondRow.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.headword').text()).toBe('serene');
+      expect(wrapper.find('.search-suggestions').exists()).toBe(false);
+
+      wrapper.unmount();
+    });
+
+    it('shows a retry action when the Explore quote fails and retries automatically on return to Explore', async () => {
+      let blockQuote = true;
+      let quoteCalls = 0;
+      overrideFetch((url) => {
+        if (url.startsWith('/api/v1/quotes/random')) {
+          quoteCalls += 1;
+          if (blockQuote) {
+            return Promise.reject(new TypeError('network down'));
+          }
+          return jsonResponse({data: [MOCK_DAILY.data.quote], meta: MOCK_DAILY.meta});
+        }
+        return undefined;
+      });
+
+      const wrapper = mount(App);
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      await flushPromises();
+
+      // Failed first load renders a compact retry card in the companion slot.
+      expect(quoteCalls).toBe(1);
+      expect(wrapper.find('.spread-companion .bookplate').exists()).toBe(true);
+      expect(wrapper.find('.spread-companion .quote-en').exists()).toBe(false);
+      expect(wrapper.find('.spread-companion .quote-refresh-btn').text()).toContain('重试');
+
+      // Leaving Explore and returning retries the missing quote automatically.
+      blockQuote = false;
+      await switchView(wrapper, '今日');
+      await flushPromises();
+      await switchView(wrapper, '词库');
+      await flushPromises();
+
+      expect(quoteCalls).toBe(2);
+      expect(wrapper.find('.spread-companion .quote-en').text()).toContain('Fortune favors the prepared mind.');
+      expect(wrapper.find('.spread-companion .quote-refresh-btn').exists()).toBe(true);
+      wrapper.unmount();
+
+      // Clicking the inline retry action directly also recovers the quote.
+      window.history.replaceState(null, '', '/');
+      blockQuote = true;
+      quoteCalls = 0;
+      const wRetry = mount(App);
+      await flushPromises();
+      await switchView(wRetry, '词库');
+      await flushPromises();
+      expect(wRetry.find('.spread-companion .quote-refresh-btn').exists()).toBe(true);
+
+      blockQuote = false;
+      await wRetry.find('.spread-companion .quote-refresh-btn').trigger('click');
+      await flushPromises();
+      expect(quoteCalls).toBe(2);
+      expect(wRetry.find('.spread-companion .quote-en').text()).toContain('Fortune favors the prepared mind.');
+      wRetry.unmount();
+    });
+
     it('guards fuzzy suggestions at 64 trimmed Unicode code points while preserving exact submit', async () => {
       const suggestQueries: string[] = [];
       overrideFetch((url) => {
@@ -1868,7 +2735,7 @@ describe('App.vue integration', () => {
 
     it('re-renders lookup and load errors in the new language after switching locale', async () => {
       overrideFetch((url) =>
-        url === '/api/v1/daily' ? new Response('down', {status: 503}) : undefined,
+        url === '/api/v1/daily.json' ? new Response('down', {status: 503}) : undefined,
       );
       const wrapper = mount(App);
       await flushPromises();
@@ -1910,7 +2777,7 @@ describe('App.vue integration', () => {
       await flushPromises();
       await vi.advanceTimersByTimeAsync(200);
       await flushPromises();
-      expect(window.location.search).toBe('?view=explore');
+      expect(currentUrl()).toBe('/explore');
       expect(document.activeElement).toBe(wrapper.find('.search-input').element);
       wrapper.unmount();
     });
@@ -1955,19 +2822,19 @@ describe('App.vue integration', () => {
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/stats'))).toBe(false);
 
       await switchView(wrapper, '统计');
-      expect(window.location.search).toBe('?view=stats');
-      expect(fetchedUrls()).toContain('/api/v1/stats?range=7d');
+      expect(currentUrl()).toBe('/stats');
+      expect(fetchedUrls()).toContain('/api/v1/stats.json?range=7d');
       expect(wrapper.find('.stats-stage').exists()).toBe(true);
 
       // Changing the range in StatsView updates the URL via replaceState.
       await wrapper.find('button.stats-range-pill[data-range="30d"]').trigger('click');
       await settle();
-      expect(window.location.search).toBe('?view=stats&range=30d');
-      expect(fetchedUrls()).toContain('/api/v1/stats?range=30d');
+      expect(currentUrl()).toBe('/stats?range=30d');
+      expect(fetchedUrls()).toContain('/api/v1/stats.json?range=30d');
 
       // Leaving stats drops `range` from the URL.
       await switchView(wrapper, '文档');
-      expect(window.location.search).toBe('?view=docs');
+      expect(currentUrl()).toBe('/docs');
       wrapper.unmount();
     });
 
@@ -1976,8 +2843,8 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/?view=stats');
       const wDefault = mount(App);
       await settle();
-      expect(fetchedUrls()).toContain('/api/v1/stats?range=7d');
-      expect(window.location.search).toBe('?view=stats');
+      expect(fetchedUrls()).toContain('/api/v1/stats.json?range=7d');
+      expect(currentUrl()).toBe('/stats');
       wDefault.unmount();
 
       // 2. ?view=stats&range=30d fetches 30d and keeps URL intact; leaving stats drops range.
@@ -1986,8 +2853,8 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/?view=stats&range=30d');
       const w30 = mount(App);
       await settle();
-      expect(fetchedUrls()).toContain('/api/v1/stats?range=30d');
-      expect(window.location.search).toBe('?view=stats&range=30d');
+      expect(fetchedUrls()).toContain('/api/v1/stats.json?range=30d');
+      expect(currentUrl()).toBe('/stats?range=30d');
       expect(w30.find('.stats-kpi-value').text()).toBe('42,000');
 
       await switchView(w30, '今日');
@@ -2000,8 +2867,8 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/?view=stats&range=bogus');
       const wInvalid = mount(App);
       await settle();
-      expect(fetchedUrls()).toContain('/api/v1/stats?range=7d');
-      expect(window.location.search).toBe('?view=stats');
+      expect(fetchedUrls()).toContain('/api/v1/stats.json?range=7d');
+      expect(currentUrl()).toBe('/stats');
       wInvalid.unmount();
 
       // 4. /stats pathname normalizes to /?view=stats (and keeps valid range).
@@ -2010,9 +2877,8 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/stats?range=30d');
       const wPath = mount(App);
       await settle();
-      expect(window.location.pathname).toBe('/');
-      expect(window.location.search).toBe('?view=stats&range=30d');
-      expect(fetchedUrls()).toContain('/api/v1/stats?range=30d');
+      expect(currentUrl()).toBe('/stats?range=30d');
+      expect(fetchedUrls()).toContain('/api/v1/stats.json?range=30d');
       wPath.unmount();
 
       vi.mocked(fetch).mockClear();
@@ -2020,8 +2886,7 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/stats');
       const wBarePath = mount(App);
       await settle();
-      expect(window.location.pathname).toBe('/');
-      expect(window.location.search).toBe('?view=stats');
+      expect(currentUrl()).toBe('/stats');
       wBarePath.unmount();
     });
 
@@ -2038,19 +2903,19 @@ describe('App.vue integration', () => {
         .findAll('a.ranked-row-btn')
         .find((a) => a.text().includes('serendipity'));
       expect(hotWordLink).toBeDefined();
-      expect(hotWordLink!.attributes('href')).toBe('/?view=explore&word=serendipity');
+      expect(hotWordLink!.attributes('href')).toBe('/word/serendipity');
 
       const ctrlEv = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0, ctrlKey: true});
       hotWordLink!.element.dispatchEvent(ctrlEv);
       await settle();
       expect(ctrlEv.defaultPrevented).toBe(false);
-      expect(window.location.search).toBe('?view=stats&range=30d');
+      expect(currentUrl()).toBe('/stats?range=30d');
 
       const plainEv = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
       hotWordLink!.element.dispatchEvent(plainEv);
       await settle();
       expect(plainEv.defaultPrevented).toBe(true);
-      expect(window.location.search).toBe('?view=explore&word=serendipity');
+      expect(currentUrl()).toBe('/word/serendipity');
       expect(fetchedUrls()).toContain('/api/v1/dictionary/serendipity.json');
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
       expect(wrapper.find('.headword').text()).toBe('serendipity');
@@ -2066,10 +2931,7 @@ describe('App.vue integration', () => {
       expect(cefrBtn).toBeDefined();
       await cefrBtn!.trigger('click');
       await settle();
-      const exploreParams = new URLSearchParams(window.location.search);
-      expect(exploreParams.get('view')).toBe('explore');
-      expect(exploreParams.get('range')).toBeNull();
-      expect(exploreParams.get('word')).toBeNull();
+      expect(currentUrl()).toBe('/explore');
       expect((wrapper.find('.search-input').element as HTMLInputElement).value).toBe('');
       expect(wrapper.find('.search-clear-btn').exists()).toBe(false);
       expect(wrapper.find('.headword').text()).toBe('resilience');
@@ -2083,7 +2945,7 @@ describe('App.vue integration', () => {
     it('reverts URL range and selector when a stats range switch fails and restores URL on retry', async () => {
       let fail30d = true;
       overrideFetch((url) => {
-        if (url === '/api/v1/stats?range=30d' && fail30d) {
+        if (url === '/api/v1/stats.json?range=30d' && fail30d) {
           fail30d = false;
           return new Response(JSON.stringify({detail: 'upstream busy'}), {
             status: 503,
@@ -2100,7 +2962,7 @@ describe('App.vue integration', () => {
       await settle();
 
       // Failed switch reverts URL range, selector, and keeps 7d labels/data.
-      expect(window.location.search).toBe('?view=stats');
+      expect(currentUrl()).toBe('/stats');
       expect(wrapper.find('button.stats-range-pill[data-range="7d"]').attributes('aria-pressed')).toBe('true');
       expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 7 天');
       expect(wrapper.find('.alert-banner').text()).toContain('近 30 天');
@@ -2108,7 +2970,7 @@ describe('App.vue integration', () => {
       // Retry recovers 30d and updates URL.
       await wrapper.find('.alert-banner .alert-retry').trigger('click');
       await settle();
-      expect(window.location.search).toBe('?view=stats&range=30d');
+      expect(currentUrl()).toBe('/stats?range=30d');
       expect(wrapper.find('button.stats-range-pill[data-range="30d"]').attributes('aria-pressed')).toBe('true');
       expect(wrapper.find('.stats-kpi-range-tag').text()).toBe('近 30 天');
       expect(wrapper.find('.stats-kpi-value').text()).toBe('42,000');
@@ -2144,14 +3006,14 @@ describe('App.vue integration', () => {
 
         await wrapper.find('.tearoff-open-btn').trigger('click');
         await settle();
-        expect(window.location.search).toBe('?view=explore&word=pragmatic');
+        expect(currentUrl()).toBe('/word/pragmatic');
         expect(pushSpy).toHaveBeenCalledTimes(1);
 
         // 2. Top-nav view switch to Stats uses pushState.
         pushSpy.mockClear();
         replaceSpy.mockClear();
         await switchView(wrapper, '统计');
-        expect(window.location.search).toBe('?view=stats');
+        expect(currentUrl()).toBe('/stats');
         expect(pushSpy).toHaveBeenCalledTimes(1);
 
         // 3. Range switch inside Stats uses replaceState (not pushState).
@@ -2159,7 +3021,7 @@ describe('App.vue integration', () => {
         replaceSpy.mockClear();
         await wrapper.find('button.stats-range-pill[data-range="30d"]').trigger('click');
         await settle();
-        expect(window.location.search).toBe('?view=stats&range=30d');
+        expect(currentUrl()).toBe('/stats?range=30d');
         expect(pushSpy).not.toHaveBeenCalled();
         expect(replaceSpy).toHaveBeenCalledTimes(1);
 
@@ -2171,7 +3033,7 @@ describe('App.vue integration', () => {
           .find((a) => a.text().includes('serendipity'))!;
         await hotWordLink.trigger('click');
         await settle();
-        expect(window.location.search).toBe('?view=explore&word=serendipity');
+        expect(currentUrl()).toBe('/word/serendipity');
         expect(pushSpy).toHaveBeenCalledTimes(1);
 
         // 5. Browser Back (popstate) restores Stats view and 30d range without pushing new history.
@@ -2201,7 +3063,7 @@ describe('App.vue integration', () => {
         await settle();
         expect(pushSpy).not.toHaveBeenCalled();
         expect(replaceSpy).toHaveBeenCalled();
-        expect(window.location.search).toBe('?view=stats');
+        expect(currentUrl()).toBe('/stats');
         expect(wrapper.find('button.stats-range-pill[data-range="7d"]').attributes('aria-pressed')).toBe('true');
 
         // 9. Cross-view filter click from Stats pushes Explore.
@@ -2213,7 +3075,7 @@ describe('App.vue integration', () => {
         await cefrBtn.trigger('click');
         await settle();
         expect(pushSpy).toHaveBeenCalledTimes(1);
-        expect(new URLSearchParams(window.location.search).get('view')).toBe('explore');
+        expect(currentUrl()).toBe('/explore');
 
         wrapper.unmount();
 
@@ -2226,8 +3088,7 @@ describe('App.vue integration', () => {
         await settle();
         expect(pushSpy).not.toHaveBeenCalled();
         expect(replaceSpy).toHaveBeenCalled();
-        expect(window.location.pathname).toBe('/');
-        expect(window.location.search).toBe('?view=stats');
+        expect(currentUrl()).toBe('/stats');
         wNorm.unmount();
       } finally {
         pushSpy.mockRestore();
@@ -2242,8 +3103,8 @@ describe('App.vue integration', () => {
       await settle();
 
       const statsUrls = fetchedUrls();
-      expect(statsUrls).toContain('/api/v1/meta');
-      expect(statsUrls).toContain('/api/v1/stats?range=7d');
+      expect(statsUrls).toContain('/api/v1/meta.json');
+      expect(statsUrls).toContain('/api/v1/stats.json?range=7d');
       expect(statsUrls.some((u) => u.startsWith('/api/v1/daily'))).toBe(false);
       expect(statsUrls.some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
       expect(statsUrls.some((u) => u.startsWith('/api/v1/quotes/random'))).toBe(false);
@@ -2251,7 +3112,7 @@ describe('App.vue integration', () => {
       // Switching to Today loads daily + history once, and countdown/rollover still works.
       let dailyCalls = 0;
       overrideFetch((url) => {
-        if (url === '/api/v1/daily') {
+        if (url === '/api/v1/daily.json') {
           dailyCalls += 1;
           return jsonResponse({
             ...MOCK_DAILY,
@@ -2266,17 +3127,17 @@ describe('App.vue integration', () => {
       });
 
       await switchView(wStats, '今日');
-      expect(fetchedUrls()).toContain('/api/v1/daily');
-      expect(fetchedUrls()).toContain('/api/v1/daily/history?days=5');
+      expect(fetchedUrls()).toContain('/api/v1/daily.json');
+      expect(fetchedUrls()).toContain('/api/v1/daily/history.json?days=5');
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
       expect(wStats.find('.headword').text()).toBe('serendipity');
 
       // Leaving Today and returning does NOT re-fetch daily or history.
-      const beforeReturnDaily = fetchedUrls().filter((u) => u === '/api/v1/daily').length;
+      const beforeReturnDaily = fetchedUrls().filter((u) => u === '/api/v1/daily.json').length;
       const beforeReturnHistory = fetchedUrls().filter((u) => u.startsWith('/api/v1/daily/history')).length;
       await switchView(wStats, '文档');
       await switchView(wStats, '今日');
-      expect(fetchedUrls().filter((u) => u === '/api/v1/daily')).toHaveLength(beforeReturnDaily);
+      expect(fetchedUrls().filter((u) => u === '/api/v1/daily.json')).toHaveLength(beforeReturnDaily);
       expect(fetchedUrls().filter((u) => u.startsWith('/api/v1/daily/history'))).toHaveLength(beforeReturnHistory);
 
       // Midnight rollover works after late switch to Today.
@@ -2303,7 +3164,7 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/?view=docs');
       const wDocs = mount(App);
       await settle();
-      expect(fetchedUrls()).toEqual(['/api/v1/meta']);
+      expect(fetchedUrls()).toEqual(['/api/v1/meta.json']);
       wDocs.unmount();
 
       // 3. Direct open at /stats: only /api/v1/meta and /api/v1/stats.
@@ -2658,7 +3519,7 @@ describe('App.vue integration', () => {
       expect(statsSpy).toHaveBeenCalledTimes(2);
       expect(deepWrapper.find('.stats-stage').exists()).toBe(true);
       expect(deepWrapper.find('.stats-kpi-value').text()).toBe('42,000');
-      expect(window.location.search).toBe('?view=stats&range=30d');
+      expect(currentUrl()).toBe('/stats?range=30d');
       deepWrapper.unmount();
     });
 
@@ -2709,9 +3570,10 @@ describe('App.vue integration', () => {
         const wrapper = mount(App);
         await settle();
 
-        expect(window.location.search).toBe('?view=explore&word=serendipity');
+        expect(currentUrl()).toBe('/word/serendipity');
+        expect(document.title).toBe('serendipity — 释义、音标与例句 | Open Daily English');
         expect(pushSpy).not.toHaveBeenCalled();
-        expect(replaceSpy).not.toHaveBeenCalled();
+        expect(replaceSpy).toHaveBeenCalledTimes(1);
         expect(fetchedUrls()).toContain('/api/v1/dictionary/serendipity.json');
         expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
         expect(wrapper.find('.headword').text()).toBe('serendipity');
@@ -2724,7 +3586,8 @@ describe('App.vue integration', () => {
         await wrapper.find('.search-clear-btn').trigger('click');
         await settle();
 
-        expect(window.location.search).toBe('?view=explore');
+        expect(currentUrl()).toBe('/explore');
+        expect(document.title).toBe('探索与查词 | Open Daily English');
         expect(pushSpy).not.toHaveBeenCalled();
         expect(replaceSpy).toHaveBeenCalledTimes(1);
         expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(true);
@@ -2743,7 +3606,7 @@ describe('App.vue integration', () => {
       const wrapper = mount(App);
       await settle();
 
-      expect(window.location.search).toBe('?view=explore&word=node.json');
+      expect(currentUrl()).toBe('/word/node.json');
       expect(fetchedUrls()).toContain('/api/v1/dictionary/node.json.json');
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
       expect(wrapper.find('.headword').text()).toBe('node.json');
@@ -2752,14 +3615,14 @@ describe('App.vue integration', () => {
       await wrapper.find('.filter-toggle-btn').trigger('click');
       await wrapper.find('#filter-ipa').setValue('us');
       await settle();
-      expect(window.location.search).toBe('?view=explore');
+      expect(currentUrl()).toBe('/explore');
 
       vi.mocked(fetch).mockClear();
       await wrapper.find('.search-input').setValue('foo/bar.md');
       await wrapper.find('.search-form').trigger('submit');
       await settle();
       expect(fetchedUrls()).toContain('/api/v1/dictionary/foo%2Fbar.md.json?ipa_variant=us');
-      expect(new URLSearchParams(window.location.search).get('word')).toBe('foo/bar.md');
+      expect(currentUrl()).toBe('/word/foo%2Fbar.md');
       expect(wrapper.find('.headword').text()).toBe('foo/bar.md');
 
       vi.mocked(fetch).mockClear();
@@ -2767,7 +3630,7 @@ describe('App.vue integration', () => {
       await wrapper.find('.search-form').trigger('submit');
       await settle();
       expect(fetchedUrls()).toContain('/api/v1/dictionary/node.json.json?ipa_variant=us');
-      expect(new URLSearchParams(window.location.search).get('word')).toBe('node.json');
+      expect(currentUrl()).toBe('/word/node.json');
       expect(wrapper.find('.headword').text()).toBe('node.json');
 
       wrapper.unmount();
@@ -2787,7 +3650,7 @@ describe('App.vue integration', () => {
         await wrapper.find('.search-input').setValue('beta');
         await wrapper.find('.search-form').trigger('submit');
         await settle();
-        expect(window.location.search).toBe('?view=explore&word=beta');
+        expect(currentUrl()).toBe('/word/beta');
         expect(pushSpy).toHaveBeenCalledTimes(1);
         expect(fetchedUrls()).toContain('/api/v1/dictionary/beta.json');
         expect(wrapper.find('.headword').text()).toBe('beta');
@@ -2801,7 +3664,7 @@ describe('App.vue integration', () => {
         await flushPromises();
         await wrapper.find('#explore-suggestion-0').trigger('click');
         await settle();
-        expect(window.location.search).toBe('?view=explore&word=serendipity');
+        expect(currentUrl()).toBe('/word/serendipity');
         expect(pushSpy).toHaveBeenCalledTimes(1);
         expect(fetchedUrls()).toContain('/api/v1/dictionary/serendipity.json');
         expect(wrapper.find('.headword').text()).toBe('serendipity');
@@ -2878,7 +3741,7 @@ describe('App.vue integration', () => {
       const w404 = mount(App);
       await settle();
 
-      expect(window.location.search).toBe('?view=explore&word=UnknownWord');
+      expect(currentUrl()).toBe('/word/UnknownWord');
       expect(fetchedUrls()).toContain('/api/v1/dictionary/UnknownWord.json');
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(false);
       expect(w404.find('.notice-banner-inline').text()).toContain('未找到 “UnknownWord”');
@@ -2888,7 +3751,7 @@ describe('App.vue integration', () => {
       vi.mocked(fetch).mockClear();
       await w404.find('.notice-banner-inline button').trigger('click');
       await settle();
-      expect(window.location.search).toBe('?view=explore');
+      expect(currentUrl()).toBe('/explore');
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/words/random'))).toBe(true);
       expect(w404.find('.notice-banner-inline').exists()).toBe(false);
       expect(w404.find('.headword').text()).toBe('resilience');
@@ -2908,7 +3771,7 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/?view=explore&word=BrokenWord');
       const w500 = mount(App);
       await settle();
-      expect(window.location.search).toBe('?view=explore&word=BrokenWord');
+      expect(currentUrl()).toBe('/word/BrokenWord');
       expect(w500.find('.alert-banner').text()).toContain('database offline');
       expect(w500.find('.empty-state-card').exists()).toBe(false);
       w500.unmount();
@@ -2926,22 +3789,21 @@ describe('App.vue integration', () => {
       window.history.replaceState(null, '', '/stats?word=serendipity&range=30d&ref=nav#top');
       const wStatsPath = mount(App);
       await settle();
-      expect(window.location.pathname).toBe('/');
-      expect(window.location.search).toBe('?view=stats&range=30d&ref=nav');
+      expect(currentUrl()).toBe('/stats?range=30d&ref=nav');
       expect(window.location.hash).toBe('#top');
       wStatsPath.unmount();
 
       window.history.replaceState(null, '', '/?view=docs&word=serendipity&ref=nav#ep-daily');
       const wDocs = mount(App);
       await settle();
-      expect(window.location.search).toBe('?view=docs&ref=nav');
+      expect(currentUrl()).toBe('/docs?ref=nav');
       expect(window.location.hash).toBe('#ep-daily');
       wDocs.unmount();
 
       window.history.replaceState(null, '', '/?view=explore&word=%20%20&ref=nav');
       const wEmpty = mount(App);
       await settle();
-      expect(window.location.search).toBe('?view=explore&ref=nav');
+      expect(currentUrl()).toBe('/explore?ref=nav');
       expect(wEmpty.find('.headword').text()).toBe('resilience');
       wEmpty.unmount();
 
@@ -2952,18 +3814,18 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.headword').text()).toBe('serendipity');
 
       await switchView(wrapper, '文档');
-      expect(window.location.search).toBe('?view=docs&ref=nav');
+      expect(currentUrl()).toBe('/docs?ref=nav');
 
       vi.mocked(fetch).mockClear();
       await switchView(wrapper, '词库');
-      expect(window.location.search).toBe('?view=explore&ref=nav&word=serendipity');
+      expect(currentUrl()).toBe('/word/serendipity?ref=nav');
       expect(wrapper.find('.headword').text()).toBe('serendipity');
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/dictionary/'))).toBe(false);
 
       // Stepping to next random word clears ?word= via replaceState and fetches random words.
       await findButton(wrapper, '换一词').trigger('click');
       await settle();
-      expect(window.location.search).toBe('?view=explore&ref=nav');
+      expect(currentUrl()).toBe('/explore?ref=nav');
       expect(wrapper.find('.headword').text()).toBe('resilience');
       wrapper.unmount();
     });
@@ -2997,7 +3859,8 @@ describe('App.vue integration', () => {
       await input.setValue('beta');
       await wrapper.find('.search-form').trigger('submit');
       await flushPromises();
-      expect(window.location.search).toBe('?view=explore&word=beta');
+      // Pending lookups do not push history until they resolve.
+      expect(currentUrl()).toBe('/word/alpha');
       expect(betaCalls).toBe(1);
       expect(firstBetaSignal?.aborted).toBe(false);
 
@@ -3009,14 +3872,260 @@ describe('App.vue integration', () => {
 
       // 3. Navigate away and back to ?view=explore&word=beta -> must fetch beta, not reuse alpha.
       await switchView(wrapper, '文档');
-      expect(window.location.search).toBe('?view=docs');
+      expect(currentUrl()).toBe('/docs');
 
       window.history.replaceState(null, '', '/?view=explore&word=beta');
       window.dispatchEvent(new PopStateEvent('popstate'));
       await settle();
       expect(betaCalls).toBe(2);
+      expect(document.title).toBe('beta — 释义、音标与例句 | Open Daily English');
       expect(wrapper.find('.headword').text()).toBe('beta');
       wrapper.unmount();
+    });
+
+    it('keeps the URL in step with the shown card without adding history entries when an in-flight lookup is cancelled by typing', async () => {
+      let resolveApril: ((resp: Response) => void) | null = null;
+      overrideFetch((url) => {
+        if (url === '/api/v1/dictionary/april.json') {
+          return new Promise<Response>((resolve) => {
+            resolveApril = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      try {
+        // 1. Deep-linked word on screen: cancelling slow "april" never pushes a duplicate history stop.
+        window.history.replaceState(null, '', '/?view=explore&word=alpha');
+        const wWord = mount(App);
+        await settle();
+        expect(wWord.find('.headword').text()).toBe('alpha');
+
+        pushSpy.mockClear();
+        const input1 = wWord.find('.search-input');
+        await input1.setValue('april');
+        await wWord.find('.search-form').trigger('submit');
+        await flushPromises();
+        expect(currentUrl()).toBe('/word/alpha');
+        expect(pushSpy).not.toHaveBeenCalled();
+
+        await input1.setValue('aprilx');
+        await input1.trigger('input');
+        await flushPromises();
+        expect(wWord.find('.headword').text()).toBe('alpha');
+        expect(currentUrl()).toBe('/word/alpha');
+        expect(pushSpy).not.toHaveBeenCalled();
+
+        // A finished lookup still pushes its ?word= entry cleanly.
+        await input1.setValue('april');
+        await wWord.find('.search-form').trigger('submit');
+        await flushPromises();
+        expect(pushSpy).not.toHaveBeenCalled();
+        resolveApril!(
+          jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 404, word: 'april'},
+            meta: MOCK_DAILY.meta,
+          }),
+        );
+        resolveApril = null;
+        await flushPromises();
+        expect(wWord.find('.headword').text()).toBe('april');
+        expect(currentUrl()).toBe('/word/april');
+        expect(pushSpy).toHaveBeenCalledTimes(1);
+        wWord.unmount();
+
+        // 2. Random word on screen: cancelling slow "april" leaves ?view=explore untouched with no push.
+        window.history.replaceState(null, '', '/?view=explore');
+        const wRandom = mount(App);
+        await settle();
+        expect(wRandom.find('.headword').text()).toBe('resilience');
+
+        pushSpy.mockClear();
+        const input2 = wRandom.find('.search-input');
+        await input2.setValue('april');
+        await wRandom.find('.search-form').trigger('submit');
+        await flushPromises();
+        expect(currentUrl()).toBe('/explore');
+        expect(document.title).toBe('探索与查词 | Open Daily English');
+        expect(pushSpy).not.toHaveBeenCalled();
+
+        await input2.setValue('ap');
+        await input2.trigger('input');
+        await flushPromises();
+        expect(wRandom.find('.headword').text()).toBe('resilience');
+        expect(currentUrl()).toBe('/explore');
+        expect(document.title).toBe('探索与查词 | Open Daily English');
+        expect(pushSpy).not.toHaveBeenCalled();
+        wRandom.unmount();
+      } finally {
+        pushSpy.mockRestore();
+      }
+    });
+
+    it('preserves URL and history integrity on submitted 404/500 lookups and when leaving and returning to Explore with an in-flight lookup', async () => {
+      let resolveApril: ((resp: Response) => void) | null = null;
+      let resolveAugust: ((resp: Response) => void) | null = null;
+      overrideFetch((url) => {
+        if (url === '/api/v1/dictionary/alpha.json') {
+          return jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 401, word: 'alpha'},
+            meta: MOCK_DAILY.meta,
+          });
+        }
+        if (url === '/api/v1/dictionary/missing.json') {
+          return new Response(JSON.stringify({detail: 'not found'}), {
+            status: 404,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        if (url === '/api/v1/dictionary/broken.json') {
+          return new Response(JSON.stringify({detail: 'database offline'}), {
+            status: 500,
+            headers: DEFAULT_HEADERS,
+          });
+        }
+        if (url === '/api/v1/dictionary/april.json') {
+          return new Promise<Response>((resolve) => {
+            resolveApril = resolve;
+          });
+        }
+        if (url === '/api/v1/dictionary/august.json') {
+          return new Promise<Response>((resolve) => {
+            resolveAugust = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      window.history.replaceState(null, '', '/?view=explore&word=alpha');
+      const wrapper = mount(App);
+      try {
+        await settle();
+        expect(wrapper.find('.headword').text()).toBe('alpha');
+
+        // 1. Submitted 404 keeps ?word=alpha with no extra pushState, and stays consistent across leaving/returning.
+        pushSpy.mockClear();
+        const input = wrapper.find('.search-input');
+        await input.setValue('missing');
+        await wrapper.find('.search-form').trigger('submit');
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(currentUrl()).toBe('/word/alpha');
+        expect(wrapper.find('.notice-banner-inline').text()).toContain('missing');
+        expect(wrapper.find('.headword').text()).toBe('alpha');
+
+        await switchView(wrapper, '文档');
+        expect(currentUrl()).toBe('/docs');
+        await switchView(wrapper, '词库');
+        await settle();
+        expect(currentUrl()).toBe('/word/alpha');
+        expect(wrapper.find('.notice-banner-inline').text()).toContain('missing');
+        expect(wrapper.find('.headword').text()).toBe('alpha');
+
+        // 2. Submitted 500 keeps ?word=alpha with no extra pushState, and stays consistent across leaving/returning.
+        pushSpy.mockClear();
+        await wrapper.find('.search-input').setValue('broken');
+        await wrapper.find('.search-form').trigger('submit');
+        await settle();
+        expect(pushSpy).not.toHaveBeenCalled();
+        expect(currentUrl()).toBe('/word/alpha');
+        expect(wrapper.find('.alert-banner').text()).toContain('database offline');
+
+        await switchView(wrapper, '文档');
+        await switchView(wrapper, '词库');
+        await settle();
+        expect(currentUrl()).toBe('/word/alpha');
+        expect(wrapper.find('.alert-banner').text()).toContain('database offline');
+
+        // 3a. In-flight lookup still running when leaving Explore and returning -> keeps loading state, then pushes on resolve.
+        await wrapper.find('.search-input').setValue('april');
+        await wrapper.find('.search-form').trigger('submit');
+        await flushPromises();
+        expect(currentUrl()).toBe('/word/alpha');
+
+        await switchView(wrapper, '文档');
+        expect(currentUrl()).toBe('/docs');
+        await switchView(wrapper, '词库');
+        await flushPromises();
+        expect(currentUrl()).toBe('/word/alpha');
+        expect(wrapper.find('.search-form button[type="submit"]').attributes('aria-busy')).toBe(
+          'true',
+        );
+
+        pushSpy.mockClear();
+        resolveApril!(
+          jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 404, word: 'april'},
+            meta: MOCK_DAILY.meta,
+          }),
+        );
+        resolveApril = null;
+        await flushPromises();
+        expect(wrapper.find('.headword').text()).toBe('april');
+        expect(currentUrl()).toBe('/word/april');
+        expect(pushSpy).toHaveBeenCalledTimes(1);
+
+        // 3b. In-flight lookup resolves while reader is on Docs -> Docs URL is untouched, and returning to Explore syncs ?word=august.
+        await wrapper.find('.search-input').setValue('august');
+        await wrapper.find('.search-form').trigger('submit');
+        await flushPromises();
+        await switchView(wrapper, '文档');
+        expect(currentUrl()).toBe('/docs');
+
+        pushSpy.mockClear();
+        resolveAugust!(
+          jsonResponse({
+            data: {...MOCK_DAILY.data.word, id: 408, word: 'august'},
+            meta: MOCK_DAILY.meta,
+          }),
+        );
+        resolveAugust = null;
+        await flushPromises();
+        expect(currentUrl()).toBe('/docs');
+        expect(pushSpy).not.toHaveBeenCalled();
+
+        await switchView(wrapper, '词库');
+        await settle();
+        expect(currentUrl()).toBe('/word/august');
+        expect(wrapper.find('.headword').text()).toBe('august');
+
+        // 3c. In-flight lookup fails with 500 while reader is on Docs -> Docs URL untouched, return shows alert with ?word=august.
+        let resolveSlowFail: ((resp: Response) => void) | null = null;
+        overrideFetch((url) => {
+          if (url === '/api/v1/dictionary/slowfail.json') {
+            return new Promise<Response>((resolve) => {
+              resolveSlowFail = resolve;
+            });
+          }
+          return undefined;
+        });
+        await wrapper.find('.search-input').setValue('slowfail');
+        await wrapper.find('.search-form').trigger('submit');
+        await flushPromises();
+        await switchView(wrapper, '文档');
+        expect(currentUrl()).toBe('/docs');
+
+        resolveSlowFail!(
+          new Response(JSON.stringify({detail: 'upstream timeout'}), {
+            status: 500,
+            headers: DEFAULT_HEADERS,
+          }),
+        );
+        resolveSlowFail = null;
+        await flushPromises();
+        expect(currentUrl()).toBe('/docs');
+
+        await switchView(wrapper, '词库');
+        await settle();
+        expect(currentUrl()).toBe('/word/august');
+        expect(wrapper.find('.headword').text()).toBe('august');
+        expect(wrapper.find('.alert-banner').text()).toContain('upstream timeout');
+      } finally {
+        wrapper.unmount();
+        pushSpy.mockRestore();
+      }
     });
   });
 
@@ -3032,7 +4141,7 @@ describe('App.vue integration', () => {
       const wrapper = mount(App);
       await settle();
 
-      expect(window.location.search).toBe('?view=quiz');
+      expect(currentUrl()).toBe('/quiz');
       expect(wrapper.find('h1').text()).toBe('Open Daily English · 测验');
       expect(wrapper.find('.quiz-stage').exists()).toBe(true);
       expect(wrapper.find('.quiz-page-title').text()).toBe('词汇测验');
@@ -3043,7 +4152,7 @@ describe('App.vue integration', () => {
       expect(wrapper.find('.quiz-setup-panel').exists()).toBe(true);
       expect(wrapper.find('.quiz-start-btn').text()).toBe('开始测验');
 
-      expect(fetchedUrls()).toEqual(['/api/v1/meta']);
+      expect(fetchedUrls()).toEqual(['/api/v1/meta.json']);
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/quiz'))).toBe(false);
 
       // Wrong-book and history sub-tabs render their real panels (empty states on fresh storage).
@@ -3086,12 +4195,12 @@ describe('App.vue integration', () => {
 
       // Modified click on "查看完整词条" must NOT leave QuizView.
       const meadowLink = wrapper.findAll('.quiz-option-entry-link')[0]!;
-      expect(meadowLink.attributes('href')).toBe('/?view=explore&word=meadow');
+      expect(meadowLink.attributes('href')).toBe('/word/meadow');
       const ctrlClick = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0, ctrlKey: true});
       meadowLink.element.dispatchEvent(ctrlClick);
       await settle();
       expect(ctrlClick.defaultPrevented).toBe(false);
-      expect(window.location.search).toBe('?view=quiz');
+      expect(currentUrl()).toBe('/quiz');
 
       // 2. Plain primary click opens Explore deep link and shows the return banner above ExploreView.
       vi.mocked(fetch).mockClear();
@@ -3099,7 +4208,7 @@ describe('App.vue integration', () => {
       meadowLink.element.dispatchEvent(plainClick);
       await settle();
       expect(plainClick.defaultPrevented).toBe(true);
-      expect(window.location.search).toBe('?view=explore&word=meadow');
+      expect(currentUrl()).toBe('/word/meadow');
       expect(fetchedUrls()).toContain('/api/v1/dictionary/meadow.json');
       expect(wrapper.find('.headword').text()).toBe('meadow');
 
@@ -3116,7 +4225,7 @@ describe('App.vue integration', () => {
       vi.mocked(fetch).mockClear();
       await wrapper.find('.quiz-return-btn').trigger('click');
       await settle();
-      expect(window.location.search).toBe('?view=quiz');
+      expect(currentUrl()).toBe('/quiz');
       expect(wrapper.find('.quiz-return-banner').exists()).toBe(false);
       expect(fetchedUrls().some((u) => u.startsWith('/api/v1/quiz'))).toBe(false);
       expect(wrapper.find('.quiz-prompt-word').text()).toBe('harbor');
@@ -3179,12 +4288,12 @@ describe('App.vue integration', () => {
 
       // 1. Open 'harbor' from QuizSummary -> banner shows "← 返回测验" / "← Back to quiz" and returns to ?view=quiz.
       const summaryLink = wrapper.find('.quiz-summary-word-link');
-      expect(summaryLink.attributes('href')).toBe('/?view=explore&word=harbor');
+      expect(summaryLink.attributes('href')).toBe('/word/harbor');
       summaryLink.element.dispatchEvent(
         new MouseEvent('click', {bubbles: true, cancelable: true, button: 0}),
       );
       await settle();
-      expect(window.location.search).toBe('?view=explore&word=harbor');
+      expect(currentUrl()).toBe('/word/harbor');
       expect(wrapper.find('.quiz-return-banner').text()).toBe('← 返回测验');
 
       await wrapper.find('.locale-toggle-btn').trigger('click');
@@ -3193,7 +4302,7 @@ describe('App.vue integration', () => {
 
       await wrapper.find('.quiz-return-btn').trigger('click');
       await settle();
-      expect(window.location.search).toBe('?view=quiz');
+      expect(currentUrl()).toBe('/quiz');
       expect(wrapper.find('.quiz-return-banner').exists()).toBe(false);
       expect(wrapper.find('.quiz-summary-card').exists()).toBe(true);
 
@@ -3202,17 +4311,17 @@ describe('App.vue integration', () => {
       await flushPromises();
       await wrapper.find('.quiz-subtab[data-quiz-tab="wrongbook"]').trigger('click');
       await flushPromises();
-      expect(window.location.search).toBe('?view=quiz&tab=wrongbook');
+      expect(currentUrl()).toBe('/quiz?tab=wrongbook');
       expect(wrapper.find('.quiz-wrongbook-word').text()).toBe('harbor');
 
       // 2. Open 'harbor' from QuizWrongBook -> banner shows "← 返回错题本" / "← Back to wrong book" and returns to ?view=quiz&tab=wrongbook.
       const wbLink = wrapper.find('.quiz-wrongbook-word-link');
-      expect(wbLink.attributes('href')).toBe('/?view=explore&word=harbor');
+      expect(wbLink.attributes('href')).toBe('/word/harbor');
       wbLink.element.dispatchEvent(
         new MouseEvent('click', {bubbles: true, cancelable: true, button: 0}),
       );
       await settle();
-      expect(window.location.search).toBe('?view=explore&word=harbor');
+      expect(currentUrl()).toBe('/word/harbor');
       expect(wrapper.find('.quiz-return-banner').text()).toBe('← 返回错题本');
 
       await wrapper.find('.locale-toggle-btn').trigger('click');
@@ -3221,7 +4330,7 @@ describe('App.vue integration', () => {
 
       await wrapper.find('.quiz-return-btn').trigger('click');
       await settle();
-      expect(window.location.search).toBe('?view=quiz&tab=wrongbook');
+      expect(currentUrl()).toBe('/quiz?tab=wrongbook');
       expect(wrapper.find('.quiz-return-banner').exists()).toBe(false);
       expect(wrapper.find('.quiz-subtab[data-quiz-tab="wrongbook"]').attributes('aria-pressed')).toBe('true');
       expect(wrapper.find('.quiz-wrongbook').exists()).toBe(true);
@@ -3239,15 +4348,16 @@ describe('App.vue integration', () => {
         replaceSpy.mockClear();
         const wHistory = mount(App);
         await settle();
-        expect(window.location.search).toBe('?view=quiz&tab=history');
+        expect(currentUrl()).toBe('/quiz?tab=history');
         expect(pushSpy).not.toHaveBeenCalled();
-        expect(replaceSpy).not.toHaveBeenCalled();
+        expect(replaceSpy).toHaveBeenCalledTimes(1);
         expect(wHistory.find('.quiz-subtab[data-quiz-tab="history"]').attributes('aria-pressed')).toBe('true');
 
         // Clicking sub-tabs updates ?tab= via replaceState; default start tab drops ?tab=.
+        replaceSpy.mockClear();
         await wHistory.find('.quiz-subtab[data-quiz-tab="wrongbook"]').trigger('click');
         await flushPromises();
-        expect(window.location.search).toBe('?view=quiz&tab=wrongbook');
+        expect(currentUrl()).toBe('/quiz?tab=wrongbook');
         expect(pushSpy).not.toHaveBeenCalled();
         expect(replaceSpy).toHaveBeenCalledTimes(1);
         expect(wHistory.find('.quiz-subtab[data-quiz-tab="wrongbook"]').attributes('aria-pressed')).toBe('true');
@@ -3255,7 +4365,7 @@ describe('App.vue integration', () => {
         replaceSpy.mockClear();
         await wHistory.find('.quiz-subtab[data-quiz-tab="start"]').trigger('click');
         await flushPromises();
-        expect(window.location.search).toBe('?view=quiz');
+        expect(currentUrl()).toBe('/quiz');
         expect(pushSpy).not.toHaveBeenCalled();
         expect(replaceSpy).toHaveBeenCalledTimes(1);
 
@@ -3286,19 +4396,19 @@ describe('App.vue integration', () => {
         await settle();
         expect(pushSpy).not.toHaveBeenCalled();
         expect(replaceSpy).toHaveBeenCalled();
-        expect(window.location.search).toBe('?view=quiz');
+        expect(currentUrl()).toBe('/quiz');
         expect(wHistory.find('.quiz-subtab[data-quiz-tab="start"]').attributes('aria-pressed')).toBe('true');
 
         // Leaving Quiz drops ?tab=; returning restores active tab.
         await wHistory.find('.quiz-subtab[data-quiz-tab="history"]').trigger('click');
         await flushPromises();
-        expect(window.location.search).toBe('?view=quiz&tab=history');
+        expect(currentUrl()).toBe('/quiz?tab=history');
 
         await switchView(wHistory, '文档');
-        expect(window.location.search).toBe('?view=docs');
+        expect(currentUrl()).toBe('/docs');
 
         await switchView(wHistory, '测验');
-        expect(window.location.search).toBe('?view=quiz&tab=history');
+        expect(currentUrl()).toBe('/quiz?tab=history');
         expect(wHistory.find('.quiz-subtab[data-quiz-tab="history"]').attributes('aria-pressed')).toBe('true');
         wHistory.unmount();
 
@@ -3306,14 +4416,14 @@ describe('App.vue integration', () => {
         window.history.replaceState(null, '', '/?view=quiz&tab=bogus&ref=nav');
         const wInvalid = mount(App);
         await settle();
-        expect(window.location.search).toBe('?view=quiz&ref=nav');
+        expect(currentUrl()).toBe('/quiz?ref=nav');
         expect(wInvalid.find('.quiz-subtab[data-quiz-tab="start"]').attributes('aria-pressed')).toBe('true');
         wInvalid.unmount();
 
         window.history.replaceState(null, '', '/?view=quiz&tab=start');
         const wStartParam = mount(App);
         await settle();
-        expect(window.location.search).toBe('?view=quiz');
+        expect(currentUrl()).toBe('/quiz');
         wStartParam.unmount();
 
         window.history.replaceState(null, '', '/?tab=history&ref=nav#top');
@@ -3326,13 +4436,49 @@ describe('App.vue integration', () => {
         window.history.replaceState(null, '', '/stats?tab=wrongbook&range=30d&ref=nav');
         const wStatsPath = mount(App);
         await settle();
-        expect(window.location.pathname).toBe('/');
-        expect(window.location.search).toBe('?view=stats&range=30d&ref=nav');
+        expect(currentUrl()).toBe('/stats?range=30d&ref=nav');
         wStatsPath.unmount();
       } finally {
         pushSpy.mockRestore();
         replaceSpy.mockRestore();
       }
+    });
+
+    it('opens the Quiz start tab from word-card Quiz buttons while top-nav Quiz keeps the last used tab', async () => {
+      window.history.replaceState(null, '', '/?view=quiz&tab=history');
+      const wrapper = mount(App);
+      await settle();
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="history"]').attributes('aria-pressed')).toBe('true');
+
+      // Leaving Quiz and returning via top navigation keeps the last tab (history).
+      await switchView(wrapper, '今日');
+      await settle();
+      await switchView(wrapper, '测验');
+      await settle();
+      expect(currentUrl()).toBe('/quiz?tab=history');
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="history"]').attributes('aria-pressed')).toBe('true');
+
+      // Clicking the word-card Quiz button on Today opens the Start tab instead.
+      await switchView(wrapper, '今日');
+      await settle();
+      await wrapper.find('.word-quiz-btn').trigger('click');
+      await settle();
+      expect(currentUrl()).toBe('/quiz');
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="start"]').attributes('aria-pressed')).toBe('true');
+
+      // Same from Explore's word-card Quiz button after visiting wrongbook.
+      await wrapper.find('.quiz-subtab[data-quiz-tab="wrongbook"]').trigger('click');
+      await flushPromises();
+      expect(currentUrl()).toBe('/quiz?tab=wrongbook');
+
+      await switchView(wrapper, '词库');
+      await settle();
+      await wrapper.find('.word-quiz-btn').trigger('click');
+      await settle();
+      expect(currentUrl()).toBe('/quiz');
+      expect(wrapper.find('.quiz-subtab[data-quiz-tab="start"]').attributes('aria-pressed')).toBe('true');
+
+      wrapper.unmount();
     });
 
     it('renders QuizSkeleton after delay without leaking attrs, shows localized AsyncViewError on load failure, and recovers on Retry or revisit', async () => {
@@ -3433,6 +4579,383 @@ describe('App.vue integration', () => {
       expect(card.classes()).not.toContain('is-flipped');
 
       wrapper.unmount();
+    });
+  });
+
+  describe('calendar modal keyboard isolation and focus management', () => {
+    it('blocks / and quiz 1-4/Enter behind the open calendar modal while preserving Escape and outside-quiz c', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      await settle();
+
+      // Today view: '/' must NOT leave for Explore while calendar modal is open; 'c' still closes it.
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await settle();
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(true);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '/', cancelable: true}));
+      await settle();
+      expect(window.location.search).toBe('');
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(true);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', cancelable: true}));
+      await settle();
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+
+      // Quiz view: '/' and 1-4/Enter must NOT act on the quiz behind the open calendar modal.
+      await switchView(wrapper, '测验');
+      await settle();
+      await wrapper.find('.quiz-start-btn').trigger('click');
+      await settle();
+      expect(wrapper.find('.quiz-prompt-word').text()).toBe('harbor');
+      expect(wrapper.find('.quiz-option-btn.is-revealed').exists()).toBe(false);
+
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await settle();
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(true);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '/', cancelable: true}));
+      await settle();
+      expect(currentUrl()).toBe('/quiz');
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(true);
+
+      // 'c' stays a no-op inside Quiz even when the dialog is open.
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', cancelable: true}));
+      await settle();
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(true);
+
+      // Keys 1-4 must not answer the question behind the open dialog.
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '1', cancelable: true}));
+      await settle();
+      expect(wrapper.find('.quiz-option-btn.is-revealed').exists()).toBe(false);
+
+      // Closing with Escape re-enables quiz shortcuts.
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
+      await settle();
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '1', cancelable: true}));
+      await settle();
+      expect(wrapper.find('.quiz-option-btn.is-revealed').exists()).toBe(true);
+
+      // Open calendar modal again while revealed: Enter and 1-4 must NOT advance or toggle details.
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await settle();
+      expect(document.activeElement?.id).toBe('edition-calendar-heading');
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
+      await settle();
+      expect(wrapper.find('.quiz-prompt-word').text()).toBe('harbor');
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: '3', cancelable: true}));
+      await settle();
+      expect(wrapper.findAll('.quiz-option-card')[2]!.find('.quiz-option-detail').exists()).toBe(false);
+
+      wrapper.unmount();
+    });
+
+    it('marks background chrome inert and aria-hidden and traps Tab / Shift+Tab inside the calendar dialog', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      await settle();
+
+      const header = wrapper.find('header.topbar');
+      const main = wrapper.find('main.page-container');
+      const footer = wrapper.find('footer.site-footer');
+
+      expect(header.attributes('inert')).toBeUndefined();
+      expect(main.attributes('inert')).toBeUndefined();
+      expect(footer.attributes('inert')).toBeUndefined();
+
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await settle();
+
+      expect(header.attributes('inert')).toBeDefined();
+      expect(header.attributes('aria-hidden')).toBe('true');
+      expect(main.attributes('inert')).toBeDefined();
+      expect(main.attributes('aria-hidden')).toBe('true');
+      expect(footer.attributes('inert')).toBeDefined();
+      expect(footer.attributes('aria-hidden')).toBe('true');
+
+      const firstTabbable = wrapper.find('.cal-mode-seg .seg-btn.is-active').element as HTMLElement;
+      const lastTabbable = wrapper.find('.tearoff-open-btn').element as HTMLElement;
+      expect(document.activeElement?.id).toBe('edition-calendar-heading');
+
+      // Shift+Tab from heading wraps to last visible tabbable inside the dialog (not inert wordlist layer).
+      const shiftFromHeading = new KeyboardEvent('keydown', {
+        key: 'Tab',
+        shiftKey: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(shiftFromHeading);
+      expect(shiftFromHeading.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(lastTabbable);
+
+      // Tab from last tabbable wraps to first tabbable inside the dialog.
+      const tabFromLast = new KeyboardEvent('keydown', {key: 'Tab', cancelable: true});
+      window.dispatchEvent(tabFromLast);
+      expect(tabFromLast.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(firstTabbable);
+
+      // Shift+Tab from first tabbable wraps back to last tabbable.
+      const shiftFromFirst = new KeyboardEvent('keydown', {
+        key: 'Tab',
+        shiftKey: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(shiftFromFirst);
+      expect(shiftFromFirst.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(lastTabbable);
+
+      // Escape closes modal and removes inert / aria-hidden from background.
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
+      await settle();
+      expect(header.attributes('inert')).toBeUndefined();
+      expect(header.attributes('aria-hidden')).toBeUndefined();
+      expect(main.attributes('inert')).toBeUndefined();
+      expect(main.attributes('aria-hidden')).toBeUndefined();
+      expect(footer.attributes('inert')).toBeUndefined();
+      expect(footer.attributes('aria-hidden')).toBeUndefined();
+
+      wrapper.unmount();
+    });
+
+    it('restores focus to the previously focused element when opened and closed with c/Escape', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      await settle();
+
+      const quizCta = wrapper.find('.word-quiz-btn').element as HTMLButtonElement;
+      quizCta.focus();
+      expect(document.activeElement).toBe(quizCta);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', cancelable: true}));
+      await settle();
+      expect(document.activeElement?.id).toBe('edition-calendar-heading');
+
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
+      await settle();
+      expect(document.activeElement).toBe(quizCta);
+
+      wrapper.unmount();
+    });
+
+    it('moves focus to the new view heading instead of document.body when picking a word closes the dialog', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      await settle();
+
+      await wrapper.find('#top-calendar-btn').trigger('click');
+      await settle();
+      const openDetailsBtn = wrapper.find('.tearoff-open-btn');
+      (openDetailsBtn.element as HTMLButtonElement).focus();
+      await openDetailsBtn.trigger('click');
+      await settle();
+
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+      expect(currentUrl()).toBe('/word/serendipity');
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).toBe(wrapper.find('main h1').element);
+
+      wrapper.unmount();
+    });
+
+    it('closes open help tips when opening the calendar so Escape closes only the dialog without jumping focus to the tip', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      await settle();
+
+      const tipBtn = wrapper.find('.help-tip-btn');
+      expect(tipBtn.exists()).toBe(true);
+      // Closed tip has no dangling aria-controls.
+      expect(tipBtn.attributes('aria-controls')).toBeUndefined();
+
+      await tipBtn.trigger('click');
+      await settle();
+      expect(wrapper.find('.help-tip-popover').exists()).toBe(true);
+
+      // Click the non-focusable popover (activeElement falls to body), then press 'c'.
+      (tipBtn.element as HTMLButtonElement).blur();
+      window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', cancelable: true}));
+      await settle();
+
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(true);
+      expect(wrapper.find('.help-tip-popover').exists()).toBe(false);
+
+      // Escape closes the calendar and restores focus to #top-calendar-btn (not .help-tip-btn).
+      document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+      await settle();
+
+      expect(wrapper.find('.cal-modal-backdrop').exists()).toBe(false);
+      expect(document.activeElement).toBe(wrapper.find('#top-calendar-btn').element);
+
+      wrapper.unmount();
+    });
+
+    it('restores focus on Today Retry (fail again, success to page heading, and respects opening calendar)', async () => {
+      let dailyCall = 0;
+      let resolveDaily: ((resp: Response) => void) | null = null;
+      overrideFetch((url) => {
+        if (url === '/api/v1/daily.json') {
+          dailyCall += 1;
+          if (dailyCall === 1) {
+            return Promise.resolve(jsonResponse({detail: 'boom'}, 500));
+          }
+          return new Promise<Response>((resolve) => {
+            resolveDaily = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await settle();
+
+        // 1. Retry fails again -> focus lands on the new Retry button.
+        const retry1 = wrapper.get<HTMLButtonElement>('.alert-retry');
+        retry1.element.focus();
+        await retry1.trigger('click');
+        resolveDaily!(jsonResponse({detail: 'boom again'}, 500));
+        resolveDaily = null;
+        await settle();
+        const retry2 = wrapper.get<HTMLButtonElement>('.alert-retry');
+        expect(document.activeElement).toBe(retry2.element);
+
+        // 2. Opening calendar while Retry is in flight keeps focus inside the calendar.
+        await retry2.trigger('click');
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', cancelable: true}));
+        await settle();
+        expect(document.activeElement?.id).toBe('edition-calendar-heading');
+        resolveDaily!(jsonResponse({detail: 'boom 3'}, 500));
+        resolveDaily = null;
+        await settle();
+        expect(document.activeElement?.id).toBe('edition-calendar-heading');
+
+        // Close calendar, then retry and succeed -> focus moves to main h1.
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
+        await settle();
+        const retry3 = wrapper.get<HTMLButtonElement>('.alert-retry');
+        retry3.element.focus();
+        await retry3.trigger('click');
+        resolveDaily!(jsonResponse(MOCK_DAILY));
+        resolveDaily = null;
+        await settle();
+        expect(wrapper.find('.headword').text()).toBe('serendipity');
+        expect(document.activeElement).toBe(wrapper.find('main h1').element);
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('restores focus on AsyncViewError Retry when a lazy tab fails again and when it recovers', async () => {
+      const originalLoadDocs = asyncViewRuntime.loadDocsView;
+      let docsAttempt = 0;
+      const loadSpy = vi.spyOn(asyncViewRuntime, 'loadDocsView').mockImplementation(async () => {
+        docsAttempt += 1;
+        if (docsAttempt <= 2) {
+          throw new Error('chunk failed');
+        }
+        return originalLoadDocs();
+      });
+
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await settle();
+        await switchView(wrapper, '文档');
+        await settle();
+
+        // 1. Retry fails again -> focus moves to the new AsyncViewError Retry button.
+        const retry1 = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-primary');
+        retry1.element.focus();
+        await retry1.trigger('click');
+        await settle();
+        const retry2 = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-primary');
+        expect(document.activeElement).toBe(retry2.element);
+
+        // 2. Retry succeeds -> focus moves to main h1.
+        await retry2.trigger('click');
+        await settle();
+        expect(wrapper.find('.async-view-error').exists()).toBe(false);
+        expect(document.activeElement).toBe(wrapper.find('main h1').element);
+      } finally {
+        wrapper.unmount();
+        loadSpy.mockRestore();
+      }
+    });
+
+    it('does not arm or keep focus restore on the sibling Reload button inside AsyncViewError', async () => {
+      const originalLoadDocs = asyncViewRuntime.loadDocsView;
+      let docsAttempt = 0;
+      let rejectRetry: ((err: Error) => void) | null = null;
+      const loadSpy = vi.spyOn(asyncViewRuntime, 'loadDocsView').mockImplementation(() => {
+        docsAttempt += 1;
+        if (docsAttempt === 1) {
+          return Promise.reject(new Error('chunk failed'));
+        }
+        if (docsAttempt === 2) {
+          return new Promise<Awaited<ReturnType<typeof originalLoadDocs>>>((_resolve, reject) => {
+            rejectRetry = reject;
+          });
+        }
+        return originalLoadDocs();
+      });
+
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await settle();
+        await switchView(wrapper, '文档');
+        await settle();
+
+        const retryBtn = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-primary');
+        const reloadBtn = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-secondary');
+        retryBtn.element.focus();
+        // Dispatch click synchronously so Reload is still mounted when focus moves to it.
+        retryBtn.element.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+        reloadBtn.element.focus();
+        expect(document.activeElement).toBe(reloadBtn.element);
+        await flushPromises();
+
+        rejectRetry!(new Error('chunk failed again'));
+        rejectRetry = null;
+        await settle();
+
+        const retryBtn2 = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-primary');
+        // Focus must NOT have been pulled back onto the Retry button.
+        expect(document.activeElement).not.toBe(retryBtn2.element);
+
+        // Similarly, when focus sits on Reload and Retry is clicked without focusing Retry,
+        // recovery must NOT arm on the error card and steal focus to h1.
+        const reloadBtn2 = wrapper.get<HTMLButtonElement>('.async-view-error button.btn-secondary');
+        reloadBtn2.element.focus();
+        await retryBtn2.trigger('click');
+        await settle();
+        expect(wrapper.find('.async-view-error').exists()).toBe(false);
+        expect(document.activeElement).not.toBe(wrapper.find('main h1').element);
+      } finally {
+        wrapper.unmount();
+        loadSpy.mockRestore();
+      }
+    });
+
+    it('moves focus to main h1 when an in-page CTA switches views while keeping focus on top nav clicks', async () => {
+      const wrapper = mount(App, {attachTo: document.body});
+      try {
+        await settle();
+
+        // 1. Clicking a top nav tab keeps focus on that nav button.
+        const exploreNavBtn = wrapper
+          .findAll('#desktop-primary-nav .nav-link')
+          .find((btn) => btn.text().includes('词库'))!;
+        (exploreNavBtn.element as HTMLButtonElement).focus();
+        await exploreNavBtn.trigger('click');
+        await settle();
+        expect(document.activeElement).toBe(exploreNavBtn.element);
+
+        // 2. Activating the WordCard Quiz button inside <main> moves focus to main h1 instead of body.
+        const wordQuizBtn = wrapper.get<HTMLButtonElement>('.word-quiz-btn');
+        wordQuizBtn.element.focus();
+        await wordQuizBtn.trigger('click');
+        await settle();
+        expect(document.activeElement).toBe(wrapper.find('main h1').element);
+      } finally {
+        wrapper.unmount();
+      }
     });
   });
 });

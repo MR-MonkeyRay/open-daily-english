@@ -47,6 +47,7 @@
 
         <div class="cal-nav" role="group" :aria-label="t('calendar.navAria')">
           <button
+            ref="prevMonthBtnRef"
             type="button"
             class="cal-nav-btn"
             :disabled="!canPrev"
@@ -57,6 +58,7 @@
             <AppIcon name="chevron-left" :size="15" />
           </button>
           <button
+            ref="thisMonthBtnRef"
             type="button"
             class="cal-nav-current"
             :disabled="!canGoCurrent"
@@ -65,6 +67,7 @@
             {{ t('calendar.thisMonth') }}
           </button>
           <button
+            ref="nextMonthBtnRef"
             type="button"
             class="cal-nav-btn"
             :disabled="!canNext"
@@ -78,6 +81,7 @@
 
         <button
           v-if="closable"
+          ref="closeBtnRef"
           type="button"
           class="cal-close-btn"
           :aria-label="t('calendar.closeAria')"
@@ -92,7 +96,13 @@
       <div v-if="errorText && monthData" class="alert-banner cal-inline-alert" role="alert">
         <AppIcon name="alert" :size="15" />
         <span>{{ errorText }}</span>
-        <button type="button" class="btn-link alert-retry" @click="retry">
+        <button
+          ref="inlineRetryBtnRef"
+          type="button"
+          class="btn-link alert-retry"
+          @keydown="guardBusyKeydown($event)"
+          @click="retry($event)"
+        >
           {{ t('today.retry') }}
         </button>
       </div>
@@ -223,10 +233,12 @@
                   :key="activePreviewDay.date"
                   class="tearoff-leaf-content"
                 >
-                  <span class="tearoff-watermark tabular-nums" aria-hidden="true">
-                    {{ activePreviewDay.date.slice(8, 10) }}
-                  </span>
-                  <h3 class="tearoff-word">{{ activePreviewDay.word }}</h3>
+                  <div class="tearoff-word-row">
+                    <h3 class="tearoff-word">{{ activePreviewDay.word }}</h3>
+                    <span class="tearoff-watermark tabular-nums" aria-hidden="true">
+                      {{ activePreviewDay.date.slice(8, 10) }}
+                    </span>
+                  </div>
 
                   <div
                     v-if="activeWordDetail?.ipa?.uk || activeWordDetail?.ipa?.us"
@@ -304,7 +316,13 @@
             <AppIcon name="alert" :size="20" class="empty-state-icon" />
           </span>
           <p class="cal-state-text">{{ errorText }}</p>
-          <button type="button" class="btn btn-secondary btn-sm" @click="retry">
+          <button
+            ref="stateRetryBtnRef"
+            type="button"
+            class="btn btn-secondary btn-sm"
+            @keydown="guardBusyKeydown($event)"
+            @click="retry($event)"
+          >
             {{ t('today.retry') }}
           </button>
         </div>
@@ -339,6 +357,7 @@
 
 <script setup lang="ts">
 import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue';
+import {guardBusyKeydown, usePendingFocusRestore} from '../composables/focus_restore';
 import {useI18n} from '../composables/i18n';
 import {scrollElementIntoView, syncGliderTrack} from '../composables/motion';
 import {useSpeech} from '../composables/speech';
@@ -396,7 +415,12 @@ const JEWEL_LEGEND_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
 
 const i18n = useI18n();
 const {t} = i18n;
-const {speakingAccent, speak: speakWord} = useSpeech();
+const {
+  speaking: isSpeakingWord,
+  speakingAccent,
+  speak: speakWord,
+  cancel: cancelSpeech,
+} = useSpeech();
 
 const rootRef = ref<HTMLElement | null>(null);
 const headingRef = ref<HTMLElement | null>(null);
@@ -404,7 +428,14 @@ const modeTrackRef = ref<HTMLElement | null>(null);
 const modeGliderRef = ref<HTMLElement | null>(null);
 const gridModeBtnRef = ref<HTMLButtonElement | null>(null);
 const listModeBtnRef = ref<HTMLButtonElement | null>(null);
+const prevMonthBtnRef = ref<HTMLButtonElement | null>(null);
+const thisMonthBtnRef = ref<HTMLButtonElement | null>(null);
+const nextMonthBtnRef = ref<HTMLButtonElement | null>(null);
+const closeBtnRef = ref<HTMLButtonElement | null>(null);
+const inlineRetryBtnRef = ref<HTMLButtonElement | null>(null);
+const stateRetryBtnRef = ref<HTMLButtonElement | null>(null);
 const wordListLayerRef = ref<HTMLElement | null>(null);
+const retryFocus = usePendingFocusRestore();
 
 const viewMode = ref<'grid' | 'list'>('grid');
 const previewDate = ref<string>('');
@@ -463,6 +494,16 @@ function setViewMode(nextMode: 'grid' | 'list'): void {
 }
 
 function onModeTabKeydown(event: KeyboardEvent): void {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  ) {
+    return;
+  }
   if (
     event.key !== 'ArrowLeft' &&
     event.key !== 'ArrowRight' &&
@@ -823,7 +864,7 @@ async function loadMonth(month: string, revalidate = false): Promise<void> {
   loadError.value = null;
   try {
     const query = month ? `?month=${month}` : '';
-    const resp = await fetch(`/api/v1/daily/calendar${query}`, {
+    const resp = await fetch(`/api/v1/daily/calendar.json${query}`, {
       headers: JSON_HEADERS,
       signal: controller.signal,
       ...(revalidate ? {cache: 'no-cache' as RequestCache} : {}),
@@ -860,6 +901,18 @@ async function loadMonth(month: string, revalidate = false): Promise<void> {
     }
     if (!month && data.month < currentMonth.value) {
       await loadMonth(currentMonth.value, true);
+      return;
+    }
+    // Revalidate once if the HTTP cache served a previous day's copy for an affected month.
+    if (
+      !revalidate &&
+      typeof serverDate === 'string' &&
+      ISO_DATE_RE.test(serverDate) &&
+      today.value &&
+      serverDate < today.value &&
+      (data.month === currentMonth.value || data.month === monthOf(serverDate))
+    ) {
+      await loadMonth(month, true);
       return;
     }
     months.value = {...months.value, [data.month]: data};
@@ -908,8 +961,29 @@ function shiftMonth(delta: number): void {
   goToMonth(next);
 }
 
-function retry(): void {
-  void loadMonth(lastRequest.month, lastRequest.revalidate);
+async function retry(event?: MouseEvent): Promise<void> {
+  if (isLoading.value) {
+    return;
+  }
+  const trigger =
+    event?.currentTarget instanceof HTMLElement
+      ? event.currentTarget
+      : (inlineRetryBtnRef.value ?? stateRetryBtnRef.value);
+  const pending = retryFocus.begin(trigger);
+  try {
+    await loadMonth(lastRequest.month, lastRequest.revalidate);
+    await nextTick();
+    if (!pending.isActive() || isLoading.value) {
+      return;
+    }
+    if (errorText.value) {
+      pending.restore(inlineRetryBtnRef.value ?? stateRetryBtnRef.value);
+    } else if (monthData.value) {
+      pending.restore(headingRef.value);
+    }
+  } finally {
+    pending.cancel();
+  }
 }
 
 function reveal(): void {
@@ -930,14 +1004,57 @@ watch(
 );
 
 watch(
-  () => activePreviewDay.value?.word ?? '',
-  (word) => {
+  [() => activePreviewDay.value?.date ?? '', () => activePreviewDay.value?.word ?? ''],
+  ([, word], prev) => {
+    if (prev !== undefined && isSpeakingWord.value) {
+      cancelSpeech();
+    }
     if (word) {
       void ensureWordDetail(word);
     }
   },
   {immediate: true},
 );
+
+watch([canPrev, canNext, canGoCurrent], ([nextPrev, nextNext, nextCurrent]) => {
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  if (!activeEl) {
+    return;
+  }
+  // Move focus before a nav button disables itself at the first or last month.
+  let fallback: HTMLElement | null = null;
+  if (activeEl === prevMonthBtnRef.value && !nextPrev) {
+    fallback =
+      (nextCurrent ? thisMonthBtnRef.value : null) ??
+      (nextNext ? nextMonthBtnRef.value : null) ??
+      closeBtnRef.value ??
+      headingRef.value;
+  } else if (activeEl === nextMonthBtnRef.value && !nextNext) {
+    fallback =
+      (nextPrev ? prevMonthBtnRef.value : null) ??
+      closeBtnRef.value ??
+      headingRef.value;
+  } else if (activeEl === thisMonthBtnRef.value && !nextCurrent) {
+    fallback =
+      (nextPrev ? prevMonthBtnRef.value : null) ??
+      closeBtnRef.value ??
+      headingRef.value;
+  }
+  if (fallback) {
+    const target = fallback;
+    void nextTick(() => {
+      if (target.isConnected && !target.hasAttribute('disabled')) {
+        target.focus({preventScroll: true});
+      }
+    });
+  }
+});
+
+watch(viewMode, () => {
+  if (isSpeakingWord.value) {
+    cancelSpeech();
+  }
+});
 
 watch(
   () => props.selectedDate,
@@ -964,10 +1081,11 @@ watch(
 watch(
   () => props.serverDate,
   (next, prev) => {
-    if (!prev || !next || next === prev) {
+    const baseline = prev || responseServerDate.value;
+    if (!baseline || !next || next <= baseline) {
       return;
     }
-    const stale = new Set([monthOf(prev), monthOf(next)]);
+    const stale = new Set([monthOf(baseline), monthOf(next)]);
     const target = targetMonth.value;
     months.value = Object.fromEntries(
       Object.entries(months.value).filter(([m]) => !stale.has(m) || m === displayMonth.value),

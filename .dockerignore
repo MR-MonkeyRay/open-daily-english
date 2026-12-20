@@ -12,6 +12,7 @@ docs/
 deployments/configs/api.yaml
 deployments/configs/etl.yaml
 deployments/data
+deployments/nginx/cdn/*.map
 *.log
 *.patch
 *.zip

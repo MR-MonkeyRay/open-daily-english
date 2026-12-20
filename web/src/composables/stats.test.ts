@@ -140,7 +140,7 @@ describe('useStats composable', () => {
     expect(stats.range.value).toBe('7d');
     await vi.waitFor(() => expect(stats.loading.value).toBe(false));
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0]![0])).toBe('/api/v1/stats?range=7d');
+    expect(String(fetchMock.mock.calls[0]![0])).toBe('/api/v1/stats.json?range=7d');
 
     // Invalid setRange call is ignored without network activity.
     await stats.setRange('not-a-range');
@@ -419,7 +419,7 @@ describe('useStats composable', () => {
     expect(stats.error.value).not.toBeNull();
 
     await stats.retry();
-    expect(String(fetchMock.mock.calls[2]![0])).toBe('/api/v1/stats?range=30d');
+    expect(String(fetchMock.mock.calls[2]![0])).toBe('/api/v1/stats.json?range=30d');
     expect(fetchMock.mock.calls[2]![1]?.cache).toBe('no-cache');
     expect(stats.range.value).toBe('30d');
     expect(stats.loadedRange.value).toBe('30d');

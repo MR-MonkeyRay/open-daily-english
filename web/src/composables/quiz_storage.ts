@@ -6,7 +6,15 @@
  * fallback, and `QuotaExceededError` history trimming.
  */
 
-import {computed, shallowRef, type ComputedRef} from 'vue';
+import {
+  computed,
+  effectScope,
+  getCurrentScope,
+  onScopeDispose,
+  shallowRef,
+  type ComputedRef,
+  type EffectScope,
+} from 'vue';
 import {
   QUESTION_KINDS,
   QUIZ_MODES,
@@ -40,6 +48,7 @@ import {
   type QuizWordDiff,
   type QuizWrongBookData,
   type WrongBookEntry,
+  type WrongBookEntryState,
   type WrongBookStatus,
 } from '../quiz_types';
 import type {IpaTranscription, WordSense} from '../types';
@@ -71,6 +80,8 @@ export const QUIZ_STORAGE_KEYS = {
 } as const;
 
 export type QuizStorageKeyName = keyof typeof QUIZ_STORAGE_KEYS;
+
+const QUIZ_STORAGE_KEY_SET: ReadonlySet<string> = new Set(Object.values(QUIZ_STORAGE_KEYS));
 
 export const MAX_WRONGBOOK_ENTRIES = 500;
 export const MAX_WRONGBOOK_SENSES = 3;
@@ -530,19 +541,72 @@ function sanitizeWrongBookEntry(expectedKey: string, raw: unknown): WrongBookEnt
     !isPositiveInt(raw.id) ||
     !isNonNegativeInt(raw.datasetVersion) ||
     !isQuizWordDiff(raw.diff) ||
-    !isPositiveInt(raw.wrongCount) ||
+    !isNonNegativeInt(raw.wrongCount) ||
     !isNonNegativeInt(raw.correctStreak) ||
     !isWrongBookStatus(raw.status) ||
-    !isValidTimestamp(raw.firstWrongAt) ||
-    !isValidTimestamp(raw.lastWrongAt) ||
     !isValidTimestamp(raw.lastSeenAt) ||
     !isValidTimestamp(raw.updatedAt)
   ) {
     return null;
   }
+  if (raw.paused !== undefined && typeof raw.paused !== 'boolean') {
+    return null;
+  }
+  if (raw.answered !== undefined && typeof raw.answered !== 'boolean') {
+    return null;
+  }
+  const paused = raw.paused === true;
+  // Reject contradictory answered=false mixtures on entries that carry quiz answers,
+  // except streaks above the mastery threshold which can only come from real answers.
+  if (
+    raw.answered === false &&
+    (raw.wrongCount > 0 ||
+      (raw.status === 'active' &&
+        raw.correctStreak > 0 &&
+        raw.correctStreak <= MASTERED_STREAK_THRESHOLD))
+  ) {
+    return null;
+  }
+  const hasQuizRecord = hasWrongBookQuizRecord({
+    wrongCount: raw.wrongCount,
+    correctStreak: raw.correctStreak,
+    answered: raw.answered,
+  });
+  // Paused is only valid for an active-status entry that has real quiz answers.
+  if (paused && (raw.status === 'mastered' || !hasQuizRecord)) {
+    return null;
+  }
+
+  let firstWrongAt: string | undefined;
+  let lastWrongAt: string | undefined;
+  if (raw.wrongCount === 0) {
+    // Reject invalid mixtures where zero misses still carry a miss timestamp.
+    if (
+      (raw.firstWrongAt !== undefined && raw.firstWrongAt !== null) ||
+      (raw.lastWrongAt !== undefined && raw.lastWrongAt !== null)
+    ) {
+      return null;
+    }
+  } else {
+    if (!isValidTimestamp(raw.firstWrongAt) || !isValidTimestamp(raw.lastWrongAt)) {
+      return null;
+    }
+    firstWrongAt = raw.firstWrongAt;
+    lastWrongAt = raw.lastWrongAt;
+  }
+
   const cefr = isQuizCefrLevel(raw.cefr) ? raw.cefr : undefined;
   const ipa = sanitizeIpa(raw.ipa);
   const senses = sanitizeSenses(raw.senses, MAX_WRONGBOOK_SENSES);
+  const answered =
+    raw.wrongCount === 0
+      ? raw.answered === true ||
+        (raw.answered === false && raw.correctStreak > MASTERED_STREAK_THRESHOLD)
+        ? true
+        : raw.answered === false && raw.status === 'mastered'
+          ? false
+          : undefined
+      : undefined;
   return {
     word: raw.word,
     id: raw.id,
@@ -554,16 +618,67 @@ function sanitizeWrongBookEntry(expectedKey: string, raw: unknown): WrongBookEnt
     wrongCount: raw.wrongCount,
     correctStreak: raw.correctStreak,
     status: raw.status,
-    firstWrongAt: raw.firstWrongAt,
-    lastWrongAt: raw.lastWrongAt,
+    ...(paused ? {paused: true as const} : {}),
+    ...(answered !== undefined ? {answered} : {}),
+    ...(firstWrongAt ? {firstWrongAt} : {}),
+    ...(lastWrongAt ? {lastWrongAt} : {}),
     lastSeenAt: raw.lastSeenAt,
     updatedAt: raw.updatedAt,
   };
 }
 
+/** Reads a wrong-book entry by own property key so prototype names never collide. */
+export function getWrongBookEntry(
+  book: QuizWrongBookData,
+  word: string,
+): WrongBookEntry | undefined {
+  return hasOwn(book.entries, word) ? book.entries[word] : undefined;
+}
+
+/** Returns the logical lifecycle state (`active` | `mastered` | `paused`) of a wrong-book entry. */
+export function getWrongBookEntryState(
+  entry: Pick<WrongBookEntry, 'status' | 'paused'>,
+): WrongBookEntryState {
+  if (entry.status === 'mastered') {
+    return 'mastered';
+  }
+  return entry.paused ? 'paused' : 'active';
+}
+
+/** True when an entry is actively queued for practice (neither mastered nor paused). */
+export function isWrongBookEntryActive(
+  entry: Pick<WrongBookEntry, 'status' | 'paused'>,
+): boolean {
+  return getWrongBookEntryState(entry) === 'active';
+}
+
+/** True when an entry has any real quiz answer (missed or answered right at least once). */
+export function hasWrongBookQuizRecord(
+  entry: Pick<WrongBookEntry, 'wrongCount' | 'correctStreak' | 'answered'>,
+): boolean {
+  if (entry.wrongCount > 0 || entry.correctStreak > MASTERED_STREAK_THRESHOLD) {
+    return true;
+  }
+  if (entry.answered !== undefined) {
+    return entry.answered;
+  }
+  return entry.correctStreak > 0;
+}
+
+function wrongBookEvictionRank(entry: WrongBookEntry): number {
+  const state = getWrongBookEntryState(entry);
+  if (state === 'mastered') {
+    return 0;
+  }
+  if (state === 'paused') {
+    return 1;
+  }
+  return 2;
+}
+
 /**
  * Enforces the wrong-book capacity ceiling (`MAX_WRONGBOOK_ENTRIES`).
- * Evicts oldest `mastered` entries first (by `updatedAt`), then oldest `active` entries.
+ * Evicts oldest `mastered` entries first, then oldest `paused`, then oldest `active` (by `updatedAt`).
  */
 export function evictWrongBookOverflow(
   entries: Record<string, WrongBookEntry>,
@@ -576,8 +691,9 @@ export function evictWrongBookOverflow(
   const sorted = keys
     .map((key) => entries[key]!)
     .sort((a, b) => {
-      if (a.status !== b.status) {
-        return a.status === 'mastered' ? -1 : 1;
+      const rankDiff = wrongBookEvictionRank(a) - wrongBookEvictionRank(b);
+      if (rankDiff !== 0) {
+        return rankDiff;
       }
       const timeDiff = Date.parse(a.updatedAt) - Date.parse(b.updatedAt);
       if (timeDiff !== 0) {
@@ -902,6 +1018,97 @@ export function recordWrongAnswer(
   };
 }
 
+function cloneEntryWithoutPaused(entry: WrongBookEntry): WrongBookEntry {
+  if (!entry.paused) {
+    return {...entry};
+  }
+  const copy: WrongBookEntry = {...entry};
+  delete copy.paused;
+  return copy;
+}
+
+/**
+ * Manually queues a word for practice from a word card:
+ * - Creates a 0-miss active entry with no miss dates if absent.
+ * - Re-activates a paused entry while preserving all recorded misses, dates, and streak.
+ * - Restores a mastered entry to active (`correctStreak = 0`), preserving prior misses and dates.
+ */
+export function addWrongBookPracticeWord(
+  book: QuizWrongBookData,
+  snapshot: WrongWordSnapshot,
+  now: () => Date = DEFAULT_NOW,
+): QuizWrongBookData {
+  if (!isNonEmptyString(snapshot.word)) {
+    return book;
+  }
+  const existing = hasOwn(book.entries, snapshot.word) ? book.entries[snapshot.word] : undefined;
+  if (existing) {
+    if (isWrongBookEntryActive(existing)) {
+      return book;
+    }
+    return restoreWrongWordActive(book, snapshot.word, now);
+  }
+  const ts = now().toISOString();
+  const cleanIpa = sanitizeIpa(snapshot.ipa);
+  const cleanSenses = sanitizeSenses(snapshot.senses, MAX_WRONGBOOK_SENSES);
+  const entry: WrongBookEntry = {
+    word: snapshot.word,
+    id: snapshot.id,
+    datasetVersion: snapshot.datasetVersion,
+    diff: snapshot.diff,
+    ...(snapshot.cefr && isQuizCefrLevel(snapshot.cefr) ? {cefr: snapshot.cefr} : {}),
+    ...(cleanIpa ? {ipa: cleanIpa} : {}),
+    senses: cleanSenses,
+    wrongCount: 0,
+    correctStreak: 0,
+    status: 'active',
+    lastSeenAt: ts,
+    updatedAt: ts,
+  };
+
+  const nextEntries: Record<string, WrongBookEntry> = {};
+  for (const key of Object.keys(book.entries)) {
+    setOwnProperty(nextEntries, key, book.entries[key]!);
+  }
+  setOwnProperty(nextEntries, snapshot.word, entry);
+  return {
+    entries: evictWrongBookOverflow(nextEntries, MAX_WRONGBOOK_ENTRIES),
+  };
+}
+
+/**
+ * Removes an active word from the practice queue via a word card button:
+ * - Deletes the entry outright when it has never been answered in a quiz.
+ * - Marks it `paused: true` otherwise so recorded misses, dates, and progress stay intact.
+ */
+export function removeWrongBookPracticeWord(
+  book: QuizWrongBookData,
+  word: string,
+  now: () => Date = DEFAULT_NOW,
+): QuizWrongBookData {
+  if (!hasOwn(book.entries, word)) {
+    return book;
+  }
+  const existing = book.entries[word]!;
+  if (!isWrongBookEntryActive(existing)) {
+    return book;
+  }
+  if (!hasWrongBookQuizRecord(existing)) {
+    return removeWrongWord(book, word);
+  }
+  const ts = now().toISOString();
+  const nextEntries: Record<string, WrongBookEntry> = {};
+  for (const key of Object.keys(book.entries)) {
+    setOwnProperty(nextEntries, key, book.entries[key]!);
+  }
+  setOwnProperty(nextEntries, word, {
+    ...existing,
+    paused: true,
+    updatedAt: ts,
+  });
+  return {entries: nextEntries};
+}
+
 /**
  * Records a correct answer for a word already present in the wrong-answer
  * notebook: increments `correctStreak` and promotes to `'mastered'` once it
@@ -925,17 +1132,25 @@ export function recordCorrectAnswer(
   for (const key of Object.keys(book.entries)) {
     setOwnProperty(nextEntries, key, book.entries[key]!);
   }
+  const base = nextStatus === 'mastered' ? cloneEntryWithoutPaused(existing) : {...existing};
+  if (existing.wrongCount > 0) {
+    delete base.answered;
+  }
   setOwnProperty(nextEntries, word, {
-    ...existing,
+    ...base,
     correctStreak: nextStreak,
     status: nextStatus,
+    ...(existing.wrongCount === 0 ? {answered: true} : {}),
     lastSeenAt: ts,
     updatedAt: ts,
   });
   return {entries: nextEntries};
 }
 
-/** Manually toggles a wrong-book entry between `'active'` and `'mastered'`. */
+/**
+ * Manually toggles a wrong-book entry between `'active'` and `'mastered'`.
+ * Putting a `paused` entry back into `'active'` clears `paused` and preserves its `correctStreak`.
+ */
 export function setWrongWordStatus(
   book: QuizWrongBookData,
   word: string,
@@ -947,19 +1162,33 @@ export function setWrongWordStatus(
   }
   const existing = book.entries[word]!;
   const ts = now().toISOString();
+  const hadQuizRecord = hasWrongBookQuizRecord(existing);
   const nextStreak =
     status === 'mastered'
       ? Math.max(existing.correctStreak, MASTERED_STREAK_THRESHOLD)
-      : 0;
+      : existing.status === 'active' && existing.paused
+        ? existing.correctStreak
+        : 0;
 
   const nextEntries: Record<string, WrongBookEntry> = {};
   for (const key of Object.keys(book.entries)) {
     setOwnProperty(nextEntries, key, book.entries[key]!);
   }
+  const base = cloneEntryWithoutPaused(existing);
+  delete base.answered;
+  const nextAnswered =
+    existing.wrongCount === 0
+      ? hadQuizRecord
+        ? true
+        : status === 'mastered'
+          ? false
+          : undefined
+      : undefined;
   setOwnProperty(nextEntries, word, {
-    ...existing,
+    ...base,
     status,
     correctStreak: nextStreak,
+    ...(nextAnswered !== undefined ? {answered: nextAnswered} : {}),
     updatedAt: ts,
   });
   return {entries: nextEntries};
@@ -997,14 +1226,14 @@ export function removeWrongWord(book: QuizWrongBookData, word: string): QuizWron
   return {entries: nextEntries};
 }
 
-/** Removes all `'mastered'` entries while keeping `'active'` wrong words intact. */
+/** Removes all `'mastered'` entries while keeping `'active'` and `'paused'` entries intact. */
 export function clearMasteredWrongWords(book: QuizWrongBookData): QuizWrongBookData {
   const keys = Object.keys(book.entries);
   const nextEntries: Record<string, WrongBookEntry> = {};
   let keptCount = 0;
   for (const key of keys) {
     const entry = book.entries[key]!;
-    if (entry.status === 'active') {
+    if (entry.status !== 'mastered') {
       setOwnProperty(nextEntries, key, entry);
       keptCount += 1;
     }
@@ -1216,6 +1445,8 @@ export interface CreateQuizStorageOptions {
   now?: () => Date;
   /** Optional custom `Storage` backend (defaults to `window.localStorage`). */
   storage?: Storage | null;
+  /** Attach a `window` `storage` listener so cross-tab changes stay reactive from creation. */
+  syncAcrossTabs?: boolean;
 }
 
 export interface CompleteSessionResult {
@@ -1229,6 +1460,21 @@ export type ReloadSessionResult =
   | {status: 'ok'; session: QuizSessionData | null}
   | {status: 'future-version'; session: QuizSessionData | null}
   | {status: 'unavailable'};
+
+export type PeekStoredSessionResult =
+  | {status: 'none'}
+  | {status: 'ok'; session: QuizSessionData | null}
+  | {status: 'future-version'; session: QuizSessionData | null}
+  | {status: 'unavailable'};
+
+export interface ClearSessionOptions {
+  /**
+   * When true, attempt to remove `ode-quiz-session` from backing storage even
+   * when degraded to memory mode (for explicit discard/abandon/retry completion
+   * after the caller verified backing storage holds the same round).
+   */
+  removeFromBackend?: boolean;
+}
 
 /** Backup payload containing persistent quiz data (`session` excluded). */
 export interface QuizBackupPayload {
@@ -1252,8 +1498,14 @@ export interface QuizStorageController {
   reload: () => void;
   /** Re-reads only `ode-quiz-session` from backing storage without writing or clearing. */
   reloadSession: () => ReloadSessionResult;
+  /** Inspects persisted `ode-quiz-session` without mutating in-memory state or `storageMode`. */
+  peekStoredSession: () => PeekStoredSessionResult;
   /** Checks whether a `StorageEvent.storageArea` refers to this store's backing `Storage`. */
   matchesStorageArea: (area: Storage | null) => boolean;
+  /** Applies a matching cross-tab `StorageEvent` once; returns true when relevant to this store. */
+  syncFromStorageEvent: (event: StorageEvent) => boolean;
+  /** Detaches any cross-tab `storage` listener owned by this store. */
+  dispose: () => void;
 
   // Prefs & deck cursors
   updatePrefs: (patch: QuizPrefsPatch) => void;
@@ -1262,9 +1514,11 @@ export interface QuizStorageController {
 
   // In-progress session
   saveSession: (nextSession: QuizSessionData | null) => void;
-  clearSession: () => QuizClearResult;
+  clearSession: (options?: ClearSessionOptions) => QuizClearResult;
 
   // Wrong-answer notebook
+  addToPractice: (snapshot: WrongWordSnapshot) => void;
+  removeFromPractice: (word: string) => void;
   recordWrong: (snapshot: WrongWordSnapshot) => void;
   recordCorrect: (word: string) => void;
   markMastered: (word: string) => void;
@@ -1495,12 +1749,77 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     return {status: 'ok', session: fresh.value};
   }
 
+  function peekStoredSession(): PeekStoredSessionResult {
+    const resolved = resolveBackingStorage(options.storage);
+    if (resolved.kind === 'none') {
+      return {status: 'none'};
+    }
+    if (resolved.kind === 'unavailable') {
+      return {status: 'unavailable'};
+    }
+    const fresh = readFreshKey(resolved.storage, 'session', sanitizeQuizSession, () => null);
+    if (fresh.status === 'unavailable') {
+      return {status: 'unavailable'};
+    }
+    if (fresh.status === 'future-version') {
+      return {status: 'future-version', session: fresh.value};
+    }
+    return {status: 'ok', session: fresh.value};
+  }
+
   function matchesStorageArea(area: Storage | null): boolean {
     if (area === null) {
       return true;
     }
     const resolved = resolveBackingStorage(options.storage);
     return resolved.kind === 'available' && resolved.storage === area;
+  }
+
+  let lastSyncedEvent: StorageEvent | null = null;
+  let lastSyncedMatched = false;
+
+  function syncFromStorageEvent(event: StorageEvent): boolean {
+    // Deduplicate when both this store and a session engine observe the same StorageEvent.
+    if (event === lastSyncedEvent) {
+      return lastSyncedMatched;
+    }
+    lastSyncedEvent = event;
+    if (event.key !== null && !QUIZ_STORAGE_KEY_SET.has(event.key)) {
+      lastSyncedMatched = false;
+      return false;
+    }
+    if (event.storageArea !== null && !matchesStorageArea(event.storageArea)) {
+      lastSyncedMatched = false;
+      return false;
+    }
+    if (storageMode.value !== 'persistent') {
+      // Preserve unsaved in-memory state and degraded warning when another tab updates storage.
+      lastSyncedMatched = false;
+      return false;
+    }
+    if (event.key === QUIZ_STORAGE_KEYS.session) {
+      reloadSession();
+    } else {
+      reload();
+    }
+    lastSyncedMatched = true;
+    return true;
+  }
+
+  let storageListenerAttached = false;
+  function handleWindowStorageEvent(event: StorageEvent): void {
+    syncFromStorageEvent(event);
+  }
+
+  function dispose(): void {
+    if (
+      storageListenerAttached &&
+      typeof window !== 'undefined' &&
+      typeof window.removeEventListener === 'function'
+    ) {
+      window.removeEventListener('storage', handleWindowStorageEvent);
+      storageListenerAttached = false;
+    }
   }
 
   function writeKeyWithQuotaRecovery<T>(
@@ -1691,6 +2010,7 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     if (failed === 0) {
       if (
         allowFutureVersion &&
+        keyNames.length === ALL_STORAGE_KEYS.length &&
         storageMode.value === 'readonly' &&
         !anyKeyHasFutureVersion(backend)
       ) {
@@ -1794,9 +2114,33 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     }
   }
 
-  function clearSession(): QuizClearResult {
-    session.value = null;
-    return removeKeysFromBackend(['session'], false);
+  function clearSession(clearOptions?: ClearSessionOptions): QuizClearResult {
+    if (clearOptions?.removeFromBackend) {
+      const result = removeKeysFromBackend(['session'], false);
+      if (result === 'ok') {
+        session.value = null;
+      }
+      return result;
+    }
+    if (storageMode.value !== 'persistent') {
+      // Never delete a persisted session (such as an unsettled recovery copy or another
+      // tab's round) from localStorage on automatic clear once degraded.
+      session.value = null;
+      return resolveBackingStorage(options.storage).kind === 'none' ? 'ok' : 'failed';
+    }
+    const result = removeKeysFromBackend(['session'], false);
+    if (result === 'ok') {
+      session.value = null;
+    }
+    return result;
+  }
+
+  function addToPractice(snapshot: WrongWordSnapshot): void {
+    mutateWrongBook((current) => addWrongBookPracticeWord(current, snapshot, now));
+  }
+
+  function removeFromPractice(word: string): void {
+    mutateWrongBook((current) => removeWrongBookPracticeWord(current, word, now));
   }
 
   function recordWrong(snapshot: WrongWordSnapshot): void {
@@ -1837,12 +2181,13 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
   }
 
   function clearMastered(): QuizClearResult {
-    if (storageMode.value === 'readonly') {
+    if (storageMode.value !== 'persistent') {
+      // Work on the newer in-memory state rather than re-reading stale backing storage.
       const next = clearMasteredWrongWords(wrongBook.value);
       if (next !== wrongBook.value) {
         wrongBook.value = next;
       }
-      return 'failed';
+      return resolveBackingStorage(options.storage).kind === 'none' ? 'ok' : 'failed';
     }
 
     const resolved = resolveBackingStorage(options.storage);
@@ -1910,7 +2255,13 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
 
   function clearHistory(): QuizClearResult {
     history.value = createDefaultQuizHistory();
-    return removeKeysFromBackend(['history'], true);
+    if (storageMode.value !== 'persistent') {
+      // Degraded tabs ignore cross-tab updates and may hold unsaved in-memory data;
+      // clear only the visible in-memory history without deleting unseen stored rounds
+      // or flipping back to persistent with stale keys.
+      return resolveBackingStorage(options.storage).kind === 'none' ? 'ok' : 'failed';
+    }
+    return removeKeysFromBackend(['history'], false);
   }
 
   function clearAllData(): QuizClearResult {
@@ -2044,6 +2395,18 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
 
   reload();
 
+  if (
+    options.syncAcrossTabs &&
+    typeof window !== 'undefined' &&
+    typeof window.addEventListener === 'function'
+  ) {
+    window.addEventListener('storage', handleWindowStorageEvent);
+    storageListenerAttached = true;
+    if (getCurrentScope()) {
+      onScopeDispose(dispose);
+    }
+  }
+
   return {
     storageMode: computed(() => storageMode.value),
     storageReason: computed(() => storageReason.value),
@@ -2053,12 +2416,17 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
     history: computed(() => history.value),
     reload,
     reloadSession,
+    peekStoredSession,
     matchesStorageArea,
+    syncFromStorageEvent,
+    dispose,
     updatePrefs,
     getDeckCursor: getDeckCursorForKey,
     saveDeckCursor,
     saveSession,
     clearSession,
+    addToPractice,
+    removeFromPractice,
     recordWrong,
     recordCorrect,
     markMastered,
@@ -2073,12 +2441,27 @@ export function createQuizStorage(options: CreateQuizStorageOptions = {}): QuizS
   };
 }
 
+let sharedQuizStorageScope: EffectScope | null = null;
 let sharedQuizStorage: QuizStorageController | null = null;
 
-/** Returns the shared app-wide quiz storage controller, lazily initialized on first use. */
+/**
+ * Returns the shared app-wide quiz storage controller, lazily initialized inside
+ * a detached scope with cross-tab `storage` syncing enabled from creation.
+ */
 export function useQuizStorage(): QuizStorageController {
   if (!sharedQuizStorage) {
-    sharedQuizStorage = createQuizStorage();
+    sharedQuizStorageScope = effectScope(true);
+    sharedQuizStorage = sharedQuizStorageScope.run(() =>
+      createQuizStorage({syncAcrossTabs: true}),
+    )!;
   }
   return sharedQuizStorage;
+}
+
+/** Disposes and clears the shared quiz storage singleton (for test isolation). */
+export function resetSharedQuizStorage(): void {
+  sharedQuizStorage?.dispose();
+  sharedQuizStorageScope?.stop();
+  sharedQuizStorage = null;
+  sharedQuizStorageScope = null;
 }

@@ -24,6 +24,7 @@ interface WordPrefetchQueue {
   errorMessage: ComputedRef<string>;
   nextWord: () => Promise<void>;
   previousWord: () => void;
+  cancelPendingNext: () => void;
   resetWithFilters: (filters: RandomFilterOptions) => Promise<void>;
 }
 
@@ -80,6 +81,16 @@ export function useWordPrefetchQueue(
   let activeAbort: AbortController | null = null;
   let lastReplenishError: UiMessage | null = null;
   let generation = 0;
+  let navSeq = 0;
+  let pendingNextNav: number | null = null;
+
+  function cancelPendingNext(): void {
+    navSeq += 1;
+    if (pendingNextNav !== null) {
+      pendingNextNav = null;
+      isLoading.value = false;
+    }
+  }
 
   function abortActiveRequest(): void {
     activeAbort?.abort();
@@ -166,6 +177,7 @@ export function useWordPrefetchQueue(
 
   async function nextWord(): Promise<void> {
     if (historyIndex.value >= 0 && historyIndex.value < history.value.length - 1) {
+      navSeq += 1;
       errorState.value = null;
       historyIndex.value += 1;
       currentWord.value = history.value[historyIndex.value] ?? null;
@@ -173,6 +185,7 @@ export function useWordPrefetchQueue(
     }
 
     if (queue.value.length > 0) {
+      navSeq += 1;
       errorState.value = null;
       const shifted = queue.value.shift() ?? null;
       if (shifted !== null) {
@@ -189,10 +202,13 @@ export function useWordPrefetchQueue(
 
     errorState.value = null;
     const reqGen = generation;
+    const reqNav = ++navSeq;
+    pendingNextNav = reqNav;
     isLoading.value = true;
     try {
       await replenishIfNeeded();
-      if (reqGen !== generation) {
+      // Keep the replenished queue, but do not override a newer reader action (e.g. Prev).
+      if (reqGen !== generation || reqNav !== navSeq) {
         return;
       }
       const shifted = queue.value.shift() ?? null;
@@ -210,7 +226,8 @@ export function useWordPrefetchQueue(
         errorState.value = keyedMessage('explore.emptyNext');
       }
     } finally {
-      if (reqGen === generation) {
+      if (reqGen === generation && pendingNextNav === reqNav) {
+        pendingNextNav = null;
         isLoading.value = false;
       }
     }
@@ -220,6 +237,7 @@ export function useWordPrefetchQueue(
     if (historyIndex.value <= 0) {
       return;
     }
+    cancelPendingNext();
     errorState.value = null;
     historyIndex.value -= 1;
     currentWord.value = history.value[historyIndex.value] ?? null;
@@ -227,6 +245,8 @@ export function useWordPrefetchQueue(
 
   async function resetWithFilters(filters: RandomFilterOptions): Promise<void> {
     generation += 1;
+    navSeq += 1;
+    pendingNextNav = null;
     abortActiveRequest();
     inflightPromise = null;
     lastReplenishError = null;
@@ -268,6 +288,8 @@ export function useWordPrefetchQueue(
   if (getCurrentScope()) {
     onScopeDispose(() => {
       generation += 1;
+      navSeq += 1;
+      pendingNextNav = null;
       abortActiveRequest();
       inflightPromise = null;
     });
@@ -285,6 +307,7 @@ export function useWordPrefetchQueue(
     errorMessage,
     nextWord,
     previousWord,
+    cancelPendingNext,
     resetWithFilters,
   };
 }

@@ -113,7 +113,7 @@
           <thead>
             <tr>
               <th scope="col">{{ t('stats.donut.colItem') }}</th>
-              <th scope="col" class="stats-data-num">{{ t('stats.chart.colRequests') }}</th>
+              <th scope="col" class="stats-data-num">{{ countLabel || t('stats.chart.colRequests') }}</th>
               <th scope="col" class="stats-data-num">{{ t('stats.donut.colShare') }}</th>
             </tr>
           </thead>
@@ -158,6 +158,7 @@ const props = withDefaults(
     maxSlices?: number;
     monoLabels?: boolean;
     unitLabel?: string;
+    countLabel?: string;
     hideToolbar?: boolean;
   }>(),
   {
@@ -166,6 +167,7 @@ const props = withDefaults(
     maxSlices: 5,
     monoLabels: false,
     unitLabel: '',
+    countLabel: '',
     hideToolbar: false,
   },
 );

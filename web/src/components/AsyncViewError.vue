@@ -13,6 +13,7 @@
       <button
         type="button"
         class="btn btn-primary"
+        @keydown="guardBusyKeydown($event)"
         @click="emit('retry')"
       >
         <AppIcon name="refresh" :size="15" />
@@ -32,6 +33,7 @@
 <script setup lang="ts">
 import {computed} from 'vue';
 import type {AsyncViewId} from '../composables/async_view';
+import {guardBusyKeydown} from '../composables/focus_restore';
 import {useI18n, type MessageKey} from '../composables/i18n';
 import AppIcon from './AppIcon.vue';
 

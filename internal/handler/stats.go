@@ -159,7 +159,7 @@ func (a *API) handleStats(w http.ResponseWriter, r *http.Request) {
 		writeServerError(w, r, http.StatusInternalServerError, "Response Encoding Error", "stats response encoding", err)
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.Header().Set("Cache-Control", "private, max-age=60")
 	// A reload may have occurred since the middleware read the dataset version.
 	w.Header().Set("X-Dataset-Version", strconv.FormatUint(snap.Version, 10))
 	writeEncodedResponse(w, r, encoded)

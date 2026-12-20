@@ -63,9 +63,9 @@ func FormatUTCOffset(t time.Time) string {
 	return fmt.Sprintf("%s%02d:%02d", sign, hours, mins)
 }
 
-// SecondsUntilNextMidnight returns the remaining seconds (>= 1) until
-// the next local calendar date change, including changes at offset transitions.
-func SecondsUntilNextMidnight(now time.Time) int {
+// NextRollover returns the exact instant of the next local calendar date
+// change, including changes at timezone offset transitions.
+func NextRollover(now time.Time) time.Time {
 	y, m, d := now.Date()
 	tomorrow := time.Date(y, m, d+1, 0, 0, 0, 0, time.UTC)
 	for at := now; ; {
@@ -74,14 +74,20 @@ func SecondsUntilNextMidnight(now time.Time) int {
 		_, end := at.ZoneBounds()
 		// Extrapolated zone bounds can end at or before at on a leap year's last day.
 		if end.IsZero() || !end.After(at) || next.Before(end) {
-			return max(1, int(next.Sub(now).Seconds()))
+			return next.In(now.Location())
 		}
 		ey, em, ed := end.Date()
 		if ey != y || em != m || ed != d {
-			return max(1, int(end.Sub(now).Seconds()))
+			return end.In(now.Location())
 		}
 		at = end
 	}
+}
+
+// SecondsUntilNextMidnight returns the remaining seconds (>= 1) until
+// the next local calendar date change, including changes at offset transitions.
+func SecondsUntilNextMidnight(now time.Time) int {
+	return max(1, int(NextRollover(now).Sub(now).Seconds()))
 }
 
 func detectTimezoneName(loc *time.Location) string {

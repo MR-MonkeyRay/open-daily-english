@@ -7,6 +7,7 @@ WORKDIR /build
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund --registry=https://registry.npmjs.org
 
+COPY api/openapi.yaml /api/openapi.yaml
 COPY web/ ./
 RUN npm run build
 

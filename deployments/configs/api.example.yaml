@@ -89,9 +89,8 @@ stats:
 security:
   # 允许跨域访问的 Origin（默认 "*" 允许任意来源，也可限定前端站点源；修改时须同步 nginx.conf @rate_limited）
   cors_allow_origin: "*"
-  # 留空时不信任任何转发头。仅当直连 TCP 对端 IP 命中此处的无主机位 CIDR（禁止 /0 与 IPv4-mapped IPv6）时，
-  # 才采信 X-Forwarded-For 转发链及单值合法 X-Request-ID（本机 Nginx 反代可填 ["127.0.0.1/32"]）；切勿加入公网网段。
-  trusted_proxy_cidrs: []
+  # 只信任本机 Nginx；网关仅发送单个已校验的 X-Forwarded-For 值（非本机反代留空 []；禁止 /0、IPv4-mapped IPv6 与公网网段）。
+  trusted_proxy_cidrs: ["127.0.0.1/32"]
   # 应用层令牌桶限流：IPv4 按地址、IPv6 按 /64，最多 8192 个桶，活动桶不驱逐。
   # 默认交由前置 Nginx 网关处理；若直接对外暴露 10621 则必须启用。
   rate_limit:
@@ -101,3 +100,11 @@ security:
     requests_per_second: 25
     # 每个令牌桶允许的瞬时突发请求上限（>= 1，enabled 为 true 时生效）
     burst: 50
+
+seo:
+  # 站点公开访问根地址（用于页面 canonical、og:url、/robots.txt 与 /sitemap.xml；留空时仅输出相对路径 canonical，站点地图返回 404）
+  # base_url: "https://ode.example.com"
+  # 社交分享预览图绝对地址（可选，建议 1200×630 PNG/JPG；设置后自动输出 og:image 并切换 twitter:card 为 summary_large_image）
+  # og_image_url: "https://ode.example.com/og-image.png"
+  # 前置网关 index.html 地址，供服务端渲染页面获取外壳；留空则关闭服务端注入（网关将回退至 SPA）
+  shell_url: "http://127.0.0.1:10620/index.html"

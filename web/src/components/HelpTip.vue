@@ -7,7 +7,8 @@
       :class="{'is-open': isOpen}"
       :aria-label="label"
       :aria-expanded="isOpen"
-      :aria-controls="popoverId"
+      :aria-controls="isOpen ? popoverId : undefined"
+      :aria-describedby="isOpen ? popoverId : undefined"
       @click.stop="toggle"
     >
       <span aria-hidden="true">?</span>
@@ -32,6 +33,14 @@
 
 <script lang="ts">
 let nextHelpTipSeq = 0;
+const openTipClosers = new Set<() => void>();
+
+/** Closes any open HelpTip popovers without moving focus (e.g. before opening a modal). */
+export function closeAllHelpTips(): void {
+  for (const closeTip of Array.from(openTipClosers)) {
+    closeTip();
+  }
+}
 </script>
 
 <script setup lang="ts">
@@ -80,11 +89,21 @@ function syncDynamicOrigin(): void {
   let shiftX = 0;
   if (vw > 0) {
     const pad = 12;
-    if (baseRight > vw - pad) {
-      shiftX = Math.round(vw - pad - baseRight);
+    let minLeft = pad;
+    let maxRight = vw - pad;
+    const card = wrap.closest('.word-card, .bookplate-frame');
+    if (card && typeof card.getBoundingClientRect === 'function') {
+      const cRect = card.getBoundingClientRect();
+      if (cRect.width > 0) {
+        minLeft = Math.max(minLeft, cRect.left + 10);
+        maxRight = Math.min(maxRight, cRect.right - 10);
+      }
     }
-    if (baseLeft + shiftX < pad) {
-      shiftX = Math.round(pad - baseLeft);
+    if (baseRight > maxRight) {
+      shiftX = Math.round(maxRight - baseRight);
+    }
+    if (baseLeft + shiftX < minLeft) {
+      shiftX = Math.round(minLeft - baseLeft);
     }
     if (shiftX !== 0) {
       panel.style.setProperty('--help-shift-x', `${shiftX}px`);
@@ -95,7 +114,12 @@ function syncDynamicOrigin(): void {
   panel.style.transformOrigin = `${Math.round(ox)}px top`;
 }
 
+function closeSilent(): void {
+  close(false);
+}
+
 function close(restoreFocus = false): void {
+  openTipClosers.delete(closeSilent);
   if (!isOpen.value) {
     return;
   }
@@ -109,7 +133,9 @@ function toggle(): void {
   if (isOpen.value) {
     close();
   } else {
+    closeAllHelpTips();
     isOpen.value = true;
+    openTipClosers.add(closeSilent);
     void nextTick(syncDynamicOrigin);
   }
 }
@@ -129,19 +155,29 @@ function onOutsidePointerDown(event: PointerEvent): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && isOpen.value) {
-    event.stopPropagation();
-    close(true);
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.repeat ||
+    event.key !== 'Escape' ||
+    !isOpen.value ||
+    wrapRef.value?.closest('[inert]')
+  ) {
+    return;
   }
+  event.preventDefault();
+  event.stopPropagation();
+  close(true);
 }
 
 onMounted(() => {
   document.addEventListener('pointerdown', onOutsidePointerDown);
-  window.addEventListener('keydown', onKeydown);
+  document.addEventListener('keydown', onKeydown);
 });
 
 onUnmounted(() => {
+  openTipClosers.delete(closeSilent);
   document.removeEventListener('pointerdown', onOutsidePointerDown);
-  window.removeEventListener('keydown', onKeydown);
+  document.removeEventListener('keydown', onKeydown);
 });
 </script>

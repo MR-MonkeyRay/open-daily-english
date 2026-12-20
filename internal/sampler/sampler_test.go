@@ -577,3 +577,31 @@ func TestSampleWordsFilteredUnseeded(t *testing.T) {
 		t.Errorf("got %v for no matches, want nil", got)
 	}
 }
+
+func TestCoreHeadwords(t *testing.T) {
+	var nilSnap *sampler.Snapshot
+	if got := nilSnap.CoreHeadwords(); got != nil {
+		t.Errorf("nil.CoreHeadwords() = %v, want nil", got)
+	}
+
+	fallback := sampler.NewSnapshot(1, 2, 0, 1, "", []sampler.WordEntry{
+		{ID: 1, Headword: "zebra", DailyEligible: false},
+		{ID: 2, Headword: "apple", DailyEligible: false},
+	}, []sampler.QuoteEntry{{ID: 1}})
+	if !fallback.DailyPoolFallback {
+		t.Fatal("expected DailyPoolFallback=true")
+	}
+	if got := fallback.CoreHeadwords(); got != nil {
+		t.Errorf("fallback.CoreHeadwords() = %v, want nil", got)
+	}
+
+	realCore := sampler.NewSnapshot(1, 3, 0, 1, "", []sampler.WordEntry{
+		{ID: 1, Headword: "zebra", DailyEligible: true},
+		{ID: 2, Headword: "noncore", DailyEligible: false},
+		{ID: 3, Headword: "apple", DailyEligible: true},
+	}, []sampler.QuoteEntry{{ID: 1}})
+	want := []string{"apple", "zebra"}
+	if diff := cmp.Diff(want, realCore.CoreHeadwords()); diff != "" {
+		t.Errorf("CoreHeadwords() mismatch (-want +got):\n%s", diff)
+	}
+}

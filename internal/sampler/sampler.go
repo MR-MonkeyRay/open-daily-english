@@ -318,6 +318,16 @@ func (s *Snapshot) IsCoreHeadword(headword string) bool {
 	return i < len(s.coreHeadwords) && s.coreHeadwords[i] == headword
 }
 
+// CoreHeadwords returns the read-only sorted headwords of the real
+// daily-eligible core pool, or nil when s is nil or fell back to all words.
+// Callers must not modify the returned slice.
+func (s *Snapshot) CoreHeadwords() []string {
+	if s == nil || s.DailyPoolFallback {
+		return nil
+	}
+	return s.coreHeadwords
+}
+
 // HasWords reports whether the in-memory index contains any words.
 func (s *Snapshot) HasWords() bool { return len(s.words) > 0 }
 
