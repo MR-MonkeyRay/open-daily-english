@@ -186,7 +186,7 @@ func TestStatsRepresentations(t *testing.T) {
 			result := statsResult(t, rec)
 			tag := rec.Header().Get("ETag")
 			if rec.Header().Get("Content-Type") != tc.mediaType+"; charset=utf-8" ||
-				rec.Header().Get("Cache-Control") != "public, max-age=300" ||
+				rec.Header().Get("Cache-Control") != "private, max-age=60" ||
 				!strings.HasPrefix(tag, `"`) || !strings.HasSuffix(tag, `"`) || result.Data.Corpus.DatasetVersion != 5 {
 				t.Fatalf("unexpected representation: headers=%v corpus=%+v", rec.Header(), result.Data.Corpus)
 			}

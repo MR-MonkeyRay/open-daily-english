@@ -87,11 +87,13 @@ type DailyResolution struct {
 
 // ResponseMeta carries server timezone, dataset version, seed, and attribution metadata.
 type ResponseMeta struct {
-	DatasetVersion    uint64 `json:"dataset_version" yaml:"dataset_version" xml:"dataset_version"`
-	ServerDate        string `json:"server_date" yaml:"server_date" xml:"server_date"`
-	ServerTimezone    string `json:"server_timezone" yaml:"server_timezone" xml:"server_timezone"`
-	UTCOffset         string `json:"utc_offset" yaml:"utc_offset" xml:"utc_offset"`
+	DatasetVersion uint64 `json:"dataset_version" yaml:"dataset_version" xml:"dataset_version"`
+	ServerDate     string `json:"server_date" yaml:"server_date" xml:"server_date"`
+	ServerTimezone string `json:"server_timezone" yaml:"server_timezone" xml:"server_timezone"`
+	UTCOffset      string `json:"utc_offset" yaml:"utc_offset" xml:"utc_offset"`
+	// Deprecated: use NextRolloverAt.
 	NextRolloverInSec int    `json:"next_rollover_in_sec,omitempty" yaml:"next_rollover_in_sec,omitempty" xml:"next_rollover_in_sec,omitempty"`
+	NextRolloverAt    string `json:"next_rollover_at,omitempty" yaml:"next_rollover_at,omitempty" xml:"next_rollover_at,omitempty"`
 	Count             int    `json:"count,omitempty" yaml:"count,omitempty" xml:"count,omitempty"`
 	Seed              string `json:"seed,omitempty" yaml:"seed,omitempty" xml:"seed,omitempty"`
 	FallbackFromDate  string `json:"fallback_from_date,omitempty" yaml:"fallback_from_date,omitempty" xml:"fallback_from_date,omitempty"`

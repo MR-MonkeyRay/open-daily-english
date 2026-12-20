@@ -173,8 +173,8 @@ paths:
         - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
-          description: Public statistics (Cache-Control is public, max-age=300)
-          headers: &shortCacheHeaders
+          description: Public statistics (Cache-Control is private, max-age=60; not cached by CDNs)
+          headers:
             X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
             X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
             X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
@@ -185,7 +185,7 @@ paths:
             Cache-Control:
               schema:
                 type: string
-                const: public, max-age=300
+                const: private, max-age=60
             Vary: *cacheableVaryHeader
             ETag: *strongETagHeader
           content:
@@ -242,13 +242,20 @@ paths:
             RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
             Cache-Control:
               description: >-
-                public, max-age=<rollover> for today; public, max-age=86400, immutable
-                for a persisted historical date; public, max-age=60 for a fallback or
-                synthesized historical date.
+                public, max-age=min(60, R), s-maxage=min(600, R) for today (R = seconds
+                until local midnight; s-maxage omitted when equal); public, max-age=86400,
+                immutable for a persisted historical date; public, max-age=60 for a fallback
+                or synthesized historical date.
               schema:
                 type: string
             Vary: *cacheableVaryHeader
-            ETag: *strongETagHeader
+            ETag:
+              description: >-
+                Weak SHA-256 ETag (W/"...") for formats containing meta (JSON, YAML, XML),
+                excluding deprecated next_rollover_in_sec so conditional GETs return 304
+                across seconds; strong SHA-256 ETag for all other formats.
+              schema:
+                type: string
           content:
             application/json: &dailyRepresentation
               schema:
@@ -302,8 +309,23 @@ paths:
         - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
-          description: Ordered list of daily editions
-          headers: *shortCacheHeaders
+          description: Ordered list of daily editions (Cache-Control caps browser at 60s and CDN at 600s without crossing midnight)
+          headers: &dailyRollingCacheHeaders
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
+            Cache-Control:
+              description: >-
+                public, max-age=min(60, R), s-maxage=min(600, R) where R is seconds until
+                local midnight (s-maxage omitted when equal).
+              schema:
+                type: string
+            Vary: *cacheableVaryHeader
+            ETag: *strongETagHeader
           content:
             application/json: &historyRepresentation
               schema:
@@ -350,7 +372,7 @@ paths:
       responses:
         '200':
           description: Persisted editions of the month and the overall edition range
-          headers: *shortCacheHeaders
+          headers: *dailyRollingCacheHeaders
           content:
             application/json: &calendarRepresentation
               schema:
@@ -815,7 +837,20 @@ paths:
       responses:
         '200':
           description: Matching lexical entries without example sentences (Cache-Control is public, max-age=300)
-          headers: *shortCacheHeaders
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
+            X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
+            X-Dataset-Version: { $ref: '#/components/headers/X-Dataset-Version' }
+            X-Server-Timezone: { $ref: '#/components/headers/X-Server-Timezone' }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimit-Limit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
+            RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
+            Cache-Control:
+              schema:
+                type: string
+                const: public, max-age=300
+            Vary: *cacheableVaryHeader
+            ETag: *strongETagHeader
           content:
             application/json:
               schema:
@@ -862,7 +897,7 @@ paths:
         - $ref: '#/components/parameters/IfNoneMatch'
       responses: &dictionaryResponses
         '200':
-          description: Matched lexical card (Cache-Control is public, max-age=86400)
+          description: Matched lexical card (Cache-Control is public, max-age=3600, s-maxage=86400)
           headers:
             X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
             X-Service-Version: { $ref: '#/components/headers/X-Service-Version' }
@@ -874,7 +909,7 @@ paths:
             Cache-Control:
               schema:
                 type: string
-                const: public, max-age=86400
+                const: public, max-age=3600, s-maxage=86400
             Vary: *cacheableVaryHeader
             ETag: *strongETagHeader
           content:
@@ -1043,9 +1078,10 @@ components:
         RateLimit-Remaining: { $ref: '#/components/headers/RateLimit-Remaining' }
         RateLimit-Reset: { $ref: '#/components/headers/RateLimit-Reset' }
         Cache-Control:
-          description: Set to no-store on Go-generated 429 responses; omitted on gateway-generated 429 responses.
+          description: Always no-store on both Go-generated and gateway-generated 429 responses.
           schema:
             type: string
+            const: no-store
         Retry-After: &retryAfterHeader
           description: Seconds to wait. Nginx always sets this to 1.
           schema:
@@ -1058,6 +1094,10 @@ components:
     GatewayRateLimitedResponse:
       description: Probe throttled by Nginx; Go does not rate-limit probes.
       headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
         X-Request-ID: { $ref: '#/components/headers/X-Request-ID' }
         Retry-After: *retryAfterHeader
       content:
@@ -1257,7 +1297,12 @@ components:
         next_rollover_in_sec:
           type: integer
           minimum: 1
-          description: Seconds until the next local midnight; returned by daily lookup, including historical requests.
+          deprecated: true
+          description: Deprecated; prefer next_rollover_at. Seconds until the next local midnight; returned by daily lookup, including historical requests. Excluded from ETag hashing.
+        next_rollover_at:
+          type: string
+          format: date-time
+          description: Exact RFC 3339 timestamp of the next server-local calendar date rollover; returned by daily lookup, including historical requests.
         count:
           type: integer
           minimum: 1

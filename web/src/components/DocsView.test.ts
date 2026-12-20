@@ -125,7 +125,7 @@ describe('DocsView.vue', () => {
     expect(statsPane.text()).toContain('range');
     expect(statsPane.text()).toContain('7d');
     expect(statsPane.text()).toContain('format');
-    expect(statsPane.text()).toContain('cached 5 min');
+    expect(statsPane.text()).toContain('cached 1 min in browser');
     expect(statsPane.text()).toContain('ETag/304');
     expect(statsPane.text()).toContain('not counted itself');
     expect(statsPane.text()).toContain('/api/v1/quiz');
@@ -214,8 +214,8 @@ describe('DocsView.vue', () => {
 
     setLocale('zh-CN');
     await flushPromises();
-    expect(wrapper.find('#ep-stats').text()).toContain('缓存 5 分钟');
-    expect(wrapper.find('#ep-stats').text()).toContain('只收 range 和 format 两个参数；结果缓存 5 分钟（支持 ETag/304）');
+    expect(wrapper.find('#ep-stats').text()).toContain('浏览器缓存 1 分钟');
+    expect(wrapper.find('#ep-stats').text()).toContain('只收 range 和 format 两个参数；浏览器缓存 1 分钟，CDN 不缓存（支持 ETag/304）');
 
     wrapper.unmount();
   });

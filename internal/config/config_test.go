@@ -37,8 +37,9 @@ func TestLoadDeploymentExampleConfigAndConnection(t *testing.T) {
 	if cfg.Security.RateLimit.Enabled {
 		t.Errorf("cfg.Security.RateLimit.Enabled = true, want false by default")
 	}
-	if len(cfg.Security.TrustedProxyPrefixes) != 0 {
-		t.Errorf("cfg.Security.TrustedProxyPrefixes = %v, want empty", cfg.Security.TrustedProxyPrefixes)
+	wantProxies := []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
+	if !slices.Equal(cfg.Security.TrustedProxyPrefixes, wantProxies) {
+		t.Errorf("cfg.Security.TrustedProxyPrefixes = %v, want %v", cfg.Security.TrustedProxyPrefixes, wantProxies)
 	}
 	if got, want := cfg.Lexicon.ReloadPollInterval, 60*time.Second; got != want {
 		t.Errorf("cfg.Lexicon.ReloadPollInterval = %v, want %v", got, want)
@@ -58,6 +59,9 @@ func TestLoadDeploymentExampleConfigAndConnection(t *testing.T) {
 	db := mysqlConfig(t, cfg.Database)
 	if db.DBName != "open_daily_english" || db.TLS != nil {
 		t.Error("the example must select open_daily_english with TLS disabled by default")
+	}
+	if cfg.SEO.BaseURL != "" || cfg.SEO.ShellURL != config.DefaultSEOShellURL || cfg.SEO.OGImageURL != "" {
+		t.Errorf("cfg.SEO = %+v, want empty base_url, empty og_image_url, and default shell_url %q", cfg.SEO, config.DefaultSEOShellURL)
 	}
 }
 
@@ -489,5 +493,168 @@ func TestServerDefaultsAndShutdownTimeout(t *testing.T) {
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "server.shutdown_timeout") {
 			t.Errorf("shutdown timeout %v: validation error = %v", timeout, err)
 		}
+	}
+}
+
+func TestSEOConfigValidation(t *testing.T) {
+	if got := config.Default().SEO.ShellURL; got != config.DefaultSEOShellURL {
+		t.Errorf("default seo.shell_url = %q, want %q", got, config.DefaultSEOShellURL)
+	}
+
+	for _, tc := range []struct {
+		name        string
+		yaml        string
+		wantBase    string
+		wantShell   string
+		wantOGImage string
+		wantErr     string
+	}{
+		{
+			name:        "defaults_when_omitted",
+			yaml:        "",
+			wantBase:    "",
+			wantShell:   config.DefaultSEOShellURL,
+			wantOGImage: "",
+		},
+		{
+			name:        "base_url_trailing_slash_trimmed_and_og_image_valid",
+			yaml:        "seo:\n  base_url: \"https://ode.example.com/\"\n  shell_url: \"http://127.0.0.1:10620/index.html\"\n  og_image_url: \"https://ode.example.com/og-image.png\"\n",
+			wantBase:    "https://ode.example.com",
+			wantShell:   "http://127.0.0.1:10620/index.html",
+			wantOGImage: "https://ode.example.com/og-image.png",
+		},
+		{
+			name:      "shell_url_explicitly_disabled",
+			yaml:      "seo:\n  shell_url: \"\"\n",
+			wantBase:  "",
+			wantShell: "",
+		},
+		{
+			name:    "base_url_rejects_path",
+			yaml:    "seo:\n  base_url: \"https://ode.example.com/sub\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_query",
+			yaml:    "seo:\n  base_url: \"https://ode.example.com?a=1\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_fragment",
+			yaml:    "seo:\n  base_url: \"https://ode.example.com#top\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_non_http_scheme",
+			yaml:    "seo:\n  base_url: \"ftp://ode.example.com\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_relative",
+			yaml:    "seo:\n  base_url: \"/relative\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_empty_query_suffix",
+			yaml:    "seo:\n  base_url: \"https://ode.example.com?\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_empty_fragment_suffix",
+			yaml:    "seo:\n  base_url: \"https://ode.example.com#\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "base_url_rejects_empty_hostname",
+			yaml:    "seo:\n  base_url: \"https://:8080\"\n",
+			wantErr: "seo.base_url",
+		},
+		{
+			name:    "shell_url_rejects_relative",
+			yaml:    "seo:\n  shell_url: \"/index.html\"\n",
+			wantErr: "seo.shell_url",
+		},
+		{
+			name:    "shell_url_rejects_empty_hostname",
+			yaml:    "seo:\n  shell_url: \"http://:10620/index.html\"\n",
+			wantErr: "seo.shell_url",
+		},
+		{
+			name:    "shell_url_rejects_empty_fragment",
+			yaml:    "seo:\n  shell_url: \"http://127.0.0.1:10620/index.html#\"\n",
+			wantErr: "seo.shell_url",
+		},
+		{
+			name:    "shell_url_rejects_ftp",
+			yaml:    "seo:\n  shell_url: \"ftp://127.0.0.1/index.html\"\n",
+			wantErr: "seo.shell_url",
+		},
+		{
+			name:    "og_image_url_rejects_relative",
+			yaml:    "seo:\n  og_image_url: \"/og-image.png\"\n",
+			wantErr: "seo.og_image_url",
+		},
+		{
+			name:    "og_image_url_rejects_ftp",
+			yaml:    "seo:\n  og_image_url: \"ftp://ode.example.com/og-image.png\"\n",
+			wantErr: "seo.og_image_url",
+		},
+		{
+			name:    "og_image_url_rejects_empty_hostname",
+			yaml:    "seo:\n  og_image_url: \"https://:8080/og-image.png\"\n",
+			wantErr: "seo.og_image_url",
+		},
+		{
+			name:    "og_image_url_rejects_fragment",
+			yaml:    "seo:\n  og_image_url: \"https://ode.example.com/og-image.png#v1\"\n",
+			wantErr: "seo.og_image_url",
+		},
+		{
+			name:    "og_image_url_rejects_empty_fragment",
+			yaml:    "seo:\n  og_image_url: \"https://ode.example.com/og-image.png#\"\n",
+			wantErr: "seo.og_image_url",
+		},
+		{
+			name:        "og_image_url_http_with_query_and_whitespace",
+			yaml:        "seo:\n  og_image_url: \"  http://ode.example.com/og.png?v=1  \"\n",
+			wantBase:    "",
+			wantShell:   config.DefaultSEOShellURL,
+			wantOGImage: "http://ode.example.com/og.png?v=1",
+		},
+		{
+			name:        "og_image_url_explicitly_empty",
+			yaml:        "seo:\n  og_image_url: \"\"\n",
+			wantBase:    "",
+			wantShell:   config.DefaultSEOShellURL,
+			wantOGImage: "",
+		},
+		{
+			name:    "og_image_url_rejects_unencoded_space",
+			yaml:    "seo:\n  og_image_url: \"https://ode.example.com/og image.png\"\n",
+			wantErr: "seo.og_image_url",
+		},
+		{
+			name:    "og_image_url_rejects_userinfo",
+			yaml:    "seo:\n  og_image_url: \"https://user:pass@ode.example.com/og-image.png\"\n",
+			wantErr: "seo.og_image_url",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "api.yaml")
+			writeTestFile(t, path, []byte(tc.yaml+"\n"))
+			cfg, err := config.Load(path)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("config.Load error = %v, want substring %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("config.Load unexpected error: %v", err)
+			}
+			if cfg.SEO.BaseURL != tc.wantBase || cfg.SEO.ShellURL != tc.wantShell || cfg.SEO.OGImageURL != tc.wantOGImage {
+				t.Errorf("cfg.SEO = %+v, want base=%q shell=%q og_image=%q", cfg.SEO, tc.wantBase, tc.wantShell, tc.wantOGImage)
+			}
+		})
 	}
 }

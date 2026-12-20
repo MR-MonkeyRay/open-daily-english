@@ -765,9 +765,9 @@ describe('StatsView.vue', () => {
     const serendipityLink = hotWordLinks.find((a) => a.text().includes('serendipity'))!;
     const cppLink = hotWordLinks.find((a) => a.text().includes('C++'))!;
     const registerLink = hotWordLinks.find((a) => a.text().includes('foo/bar.md'))!;
-    expect(serendipityLink.attributes('href')).toBe('/?view=explore&word=serendipity');
-    expect(cppLink.attributes('href')).toBe('/?view=explore&word=C%2B%2B');
-    expect(registerLink.attributes('href')).toBe('/?view=explore&word=foo%2Fbar.md');
+    expect(serendipityLink.attributes('href')).toBe('/word/serendipity');
+    expect(cppLink.attributes('href')).toBe('/word/C%2B%2B');
+    expect(registerLink.attributes('href')).toBe('/word/foo%2Fbar.md');
 
     // Modified and non-primary clicks fall through to native browser navigation.
     for (const init of [

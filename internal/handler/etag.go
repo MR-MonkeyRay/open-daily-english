@@ -48,13 +48,29 @@ func encodeResponse(format string, env lexicon.Envelope, opts formatter.Options)
 	}
 	contentType := buf.header.Get("Content-Type")
 	body := buf.body.Bytes()
+	tagBody := body
+	weak := false
+	if env.Meta.NextRolloverInSec != 0 { //nolint:staticcheck // Exclude deprecated countdown from ETag hash.
+		stable := env
+		stable.Meta.NextRolloverInSec = 0 //nolint:staticcheck // Exclude deprecated countdown from ETag hash.
+		stableBuf := renderBuffer{header: make(http.Header)}
+		if err := formatter.Render(&stableBuf, format, stable, opts); err != nil {
+			return encodedResponse{}, err
+		}
+		tagBody = stableBuf.body.Bytes()
+		weak = !bytes.Equal(tagBody, body)
+	}
 	// Hash the representation, not the input: negotiation and projection can
 	// change the media type or bytes independently of the edition or dataset.
 	h := sha256.New()
 	h.Write([]byte(contentType))
 	h.Write([]byte{0})
-	h.Write(body)
-	return encodedResponse{contentType: contentType, tag: fmt.Sprintf(`"%x"`, h.Sum(nil)), body: body}, nil
+	h.Write(tagBody)
+	tag := fmt.Sprintf(`"%x"`, h.Sum(nil))
+	if weak {
+		tag = "W/" + tag
+	}
+	return encodedResponse{contentType: contentType, tag: tag, body: body}, nil
 }
 
 func writeEncodedResponse(w http.ResponseWriter, r *http.Request, encoded encodedResponse) {
@@ -76,6 +92,11 @@ func writeEncodedResponse(w http.ResponseWriter, r *http.Request, encoded encode
 }
 
 func matchesETag(values []string, tag string) bool {
+	want := strings.TrimPrefix(tag, "W/")
+	if len(want) < 2 || !strings.HasPrefix(want, `"`) || !strings.HasSuffix(want, `"`) {
+		return false
+	}
+	wantOpaque := want[1 : len(want)-1]
 	list := strings.Trim(strings.Join(values, ","), " \t")
 	if list == "*" {
 		return true
@@ -95,7 +116,7 @@ func matchesETag(values []string, tag string) bool {
 		if rest != "" && rest[0] != ',' {
 			break
 		}
-		if opaque == tag[1:len(tag)-1] {
+		if opaque == wantOpaque {
 			return true
 		}
 		list = rest

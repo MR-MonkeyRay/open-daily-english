@@ -864,7 +864,7 @@ async function loadMonth(month: string, revalidate = false): Promise<void> {
   loadError.value = null;
   try {
     const query = month ? `?month=${month}` : '';
-    const resp = await fetch(`/api/v1/daily/calendar${query}`, {
+    const resp = await fetch(`/api/v1/daily/calendar.json${query}`, {
       headers: JSON_HEADERS,
       signal: controller.signal,
       ...(revalidate ? {cache: 'no-cache' as RequestCache} : {}),

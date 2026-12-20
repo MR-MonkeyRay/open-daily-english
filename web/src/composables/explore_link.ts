@@ -1,17 +1,14 @@
 /**
  * @fileoverview Shared helpers for Explore exact-word deep links
- * (`/?view=explore&word=...`) and SPA plain-click interception.
+ * (`/word/<headword>`) and SPA plain-click interception.
  */
+
+import {buildWordPath} from './route_url';
 
 /** Builds an encoded Explore deep-link URL for a headword. */
 export function buildExploreWordHref(word: string): string {
-  const params = new URLSearchParams();
-  params.set('view', 'explore');
   const trimmed = word.trim();
-  if (trimmed.length > 0) {
-    params.set('word', trimmed);
-  }
-  return `/?${params.toString()}`;
+  return trimmed.length > 0 ? buildWordPath(trimmed) : '/explore';
 }
 
 /**

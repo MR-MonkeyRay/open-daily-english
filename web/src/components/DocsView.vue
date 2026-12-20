@@ -821,7 +821,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     id: 'ep-daily',
     category: 'daily',
     path: '/api/v1/daily',
-    sampleUrlPath: '/api/v1/daily',
+    sampleUrlPath: '/api/v1/daily.json',
     summaryKey: 'docs.ep.daily',
     quotaTier: 'standard',
     params: [
@@ -836,7 +836,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       SHARED_SELECT_PARAM,
     ],
     requestTemplate: (base) =>
-      `# Today's word (JSON)\ncurl -sS "${base}/api/v1/daily"\n\n# Historical date in Markdown\ncurl -sS "${base}/api/v1/daily.md?date=2026-12-01"`,
+      `# Today's word (explicit .json is CDN-cacheable)\ncurl -sS "${base}/api/v1/daily.json"\n\n# Historical date in Markdown (or negotiate via Accept header)\ncurl -sS "${base}/api/v1/daily.md?date=2026-12-01"\ncurl -sS -H "Accept: text/markdown" "${base}/api/v1/daily?date=2026-12-01"`,
     responseJson: `{
   "data": {
     "date": "2026-12-06",
@@ -870,6 +870,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     "server_timezone": "Asia/Shanghai",
     "utc_offset": "+08:00",
     "next_rollover_in_sec": 39600,
+    "next_rollover_at": "2026-12-07T00:00:00+08:00",
     "count": 1,
     "license_notice": "ECDICT (MIT); Kaikki.org/Wiktionary (CC BY-SA 4.0); Open English WordNet (CC BY 4.0); CEFR-J Vocabulary Profile v1.5 (Tono Lab, attribution required); Octanove C1/C2 (CC BY-SA 4.0); NGSL 1.2 (CC BY-SA 4.0); Tatoeba/ManyThings.org (CC BY 2.0 FR); CC-CEDICT (CC BY-SA 4.0); chinese-poetry (MIT); Legge's Analects via Standard Ebooks (public domain/CC0); Wikiquote (CC BY-SA 4.0); curated CC0/public-domain entries. Per-record license and attribution fields take precedence."
   }
@@ -884,7 +885,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     id: 'ep-history',
     category: 'daily',
     path: '/api/v1/daily/history',
-    sampleUrlPath: '/api/v1/daily/history?days=7',
+    sampleUrlPath: '/api/v1/daily/history.json?days=7',
     summaryKey: 'docs.ep.history',
     quotaTier: 'standard',
     params: [
@@ -894,7 +895,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     ],
     commonParams: [],
     requestTemplate: (base) =>
-      `curl -sS "${base}/api/v1/daily/history?days=1"\ncurl -sS "${base}/api/v1/daily/history.csv?days=7"`,
+      `curl -sS "${base}/api/v1/daily/history.json?days=1"\ncurl -sS "${base}/api/v1/daily/history.csv?days=7"`,
     responseJson: `{
   "data": [
     {
@@ -927,7 +928,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     id: 'ep-calendar',
     category: 'daily',
     path: '/api/v1/daily/calendar',
-    sampleUrlPath: '/api/v1/daily/calendar?month=2026-12',
+    sampleUrlPath: '/api/v1/daily/calendar.json?month=2026-12',
     summaryKey: 'docs.ep.calendar',
     quotaTier: 'standard',
     params: [
@@ -936,7 +937,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     ],
     commonParams: [],
     requestTemplate: (base) =>
-      `curl -sS "${base}/api/v1/daily/calendar?month=2026-12"\ncurl -sS "${base}/api/v1/daily/calendar.csv?month=2026-11"`,
+      `curl -sS "${base}/api/v1/daily/calendar.json?month=2026-12"\ncurl -sS "${base}/api/v1/daily/calendar.csv?month=2026-11"`,
     responseJson: `{
   "data": {
     "month": "2026-12",
@@ -1247,7 +1248,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     id: 'ep-dictionary',
     category: 'dictionary',
     path: '/api/v1/dictionary/{word}',
-    sampleUrlPath: '/api/v1/dictionary/serendipity',
+    sampleUrlPath: '/api/v1/dictionary/serendipity.json',
     summaryKey: 'docs.ep.dictionary',
     noteKey: 'docs.ref.deprecatedAlias',
     quotaTier: 'standard',
@@ -1262,7 +1263,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
       SHARED_THEME_PARAM,
     ],
     requestTemplate: (base) =>
-      `curl -sS "${base}/api/v1/dictionary/serendipity"\ncurl -sS "${base}/api/v1/dictionary/serendipity.yaml"`,
+      `curl -sS "${base}/api/v1/dictionary/serendipity.json"\ncurl -sS "${base}/api/v1/dictionary/serendipity.yaml"`,
     responseJson: `{
   "data": {
     "id": 1,
@@ -1289,7 +1290,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     id: 'ep-meta',
     category: 'system',
     path: '/api/v1/meta',
-    sampleUrlPath: '/api/v1/meta',
+    sampleUrlPath: '/api/v1/meta.json',
     summaryKey: 'docs.ep.meta',
     quotaTier: 'standard',
     params: [
@@ -1297,7 +1298,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     ],
     commonParams: [],
     requestTemplate: (base) =>
-      `curl -sS "${base}/api/v1/meta"\ncurl -sS "${base}/api/v1/meta.yaml"`,
+      `curl -sS "${base}/api/v1/meta.json"\ncurl -sS "${base}/api/v1/meta.yaml"`,
     responseJson: `{
   "data": {
     "service": "open-daily-english",
@@ -1340,7 +1341,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     id: 'ep-stats',
     category: 'system',
     path: '/api/v1/stats',
-    sampleUrlPath: '/api/v1/stats?range=7d',
+    sampleUrlPath: '/api/v1/stats.json?range=7d',
     summaryKey: 'docs.ep.stats',
     noteKey: 'docs.ref.statsNote',
     quotaTier: 'standard',
@@ -1350,7 +1351,7 @@ const ENDPOINT_SPECS: readonly EndpointSpec[] = [
     ],
     commonParams: [],
     requestTemplate: (base) =>
-      `# Default 7-day rolling window (JSON)\ncurl -sS "${base}/api/v1/stats"\n\n# 30-day window in YAML\ncurl -sS "${base}/api/v1/stats.yaml?range=30d"`,
+      `# Default 7-day rolling window (JSON)\ncurl -sS "${base}/api/v1/stats.json"\n\n# 30-day window in YAML\ncurl -sS "${base}/api/v1/stats.yaml?range=30d"`,
     responseJson: `{
   "data": {
     "corpus": {
@@ -1672,15 +1673,15 @@ function langToHighlight(lang: QuickLang): CodeLanguage {
 const quickstartCode = computed<string>(() => {
   const base = apiOrigin.value;
   if (quickLang.value === 'fetch') {
-    return `const res = await fetch('${base}/api/v1/daily');\nconst { data } = await res.json();\nconsole.log(data.word.word, data.word.senses[0]?.zh);`;
+    return `const res = await fetch('${base}/api/v1/daily.json');\nconst { data } = await res.json();\nconsole.log(data.word.word, data.word.senses[0]?.zh);`;
   }
   if (quickLang.value === 'python') {
-    return `import json, urllib.request\n\nwith urllib.request.urlopen('${base}/api/v1/daily') as r:\n    data = json.load(r)['data']\nprint(data['word']['word'])`;
+    return `import json, urllib.request\n\nwith urllib.request.urlopen('${base}/api/v1/daily.json') as r:\n    data = json.load(r)['data']\nprint(data['word']['word'])`;
   }
   if (quickLang.value === 'go') {
-    return `package main\n\nimport (\n\t"fmt"\n\t"io"\n\t"net/http"\n)\n\nfunc main() {\n\tresp, err := http.Get("${base}/api/v1/daily")\n\tif err != nil {\n\t\tpanic(err)\n\t}\n\tdefer resp.Body.Close()\n\tbody, _ := io.ReadAll(resp.Body)\n\tfmt.Println(string(body))\n}`;
+    return `package main\n\nimport (\n\t"fmt"\n\t"io"\n\t"net/http"\n)\n\nfunc main() {\n\tresp, err := http.Get("${base}/api/v1/daily.json")\n\tif err != nil {\n\t\tpanic(err)\n\t}\n\tdefer resp.Body.Close()\n\tbody, _ := io.ReadAll(resp.Body)\n\tfmt.Println(string(body))\n}`;
   }
-  return `curl -sS "${base}/api/v1/daily"\ncurl -sS "${base}/api/v1/daily.md"`;
+  return `curl -sS "${base}/api/v1/daily.json"\ncurl -sS "${base}/api/v1/daily.md"`;
 });
 
 function selectQuickLang(lang: QuickLang): void {
