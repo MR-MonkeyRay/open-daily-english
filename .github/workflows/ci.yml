@@ -762,7 +762,9 @@ jobs:
           elif [[ "${IS_HISTORICAL}" == true ]]; then
             flags+=(--latest=false)
           fi
+          notes="${RUNNER_TEMP}/release-notes.md"
+          bash build/release-notes.sh "${VERSION}" > "${notes}"
           gh release create "${VERSION}" dist/* \
             --verify-tag \
             --title "${VERSION}" \
-            --generate-notes "${flags[@]}"
+            --notes-file "${notes}" "${flags[@]}"
