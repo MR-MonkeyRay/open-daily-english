@@ -10,7 +10,8 @@
 - [4. 腾讯云 EdgeOne 配置](#4-腾讯云-edgeone-配置)
 - [5. 发版与语料更新后的缓存清除](#5-发版与语料更新后的缓存清除)
 - [6. 上线验证命令](#6-上线验证命令)
-- [7. 已知影响与注意事项](#7-已知影响与注意事项)
+- [7. SEO 配置与搜索引擎收录](#7-seo-配置与搜索引擎收录)
+- [8. 已知影响与注意事项](#8-已知影响与注意事项)
 
 ## 1. 架构原理与缓存策略
 
@@ -38,10 +39,13 @@ flowchart LR
 | 路由 / 资源 | 源站 `Cache-Control` | CDN 行为 | 浏览器行为 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
 | `/assets/*` | `public, max-age=2592000, immutable` | 缓存 30 天 | 缓存 30 天 | Vite 内容哈希静态资源 |
-| `/` 与其他 SPA HTML（`/index.html`） | `no-cache` | 不缓存 | 每次校验 | 首页内容每日变化，且发版后立即生效 |
+| `/favicon.svg` | `public, max-age=86400` | 缓存 24 小时 | 缓存 24 小时 | 站点图标 |
+| `/`（首页，Go SSR） | `public, max-age=0, s-maxage=min(600,R)` | 最长 10 分钟且不跨零点 | 每次校验 | Go 注入当日词卡、名言、近 7 期链接与 JSON-LD；旧 `/?view=`/`/?word=`/`/?date=` 返回 `301`（`public, max-age=600`）；发版后需清除 |
+| `/daily/{date}`（往期归档页） | 已固化往期 `200` / 畸形日期 `404`：`public, max-age=0, s-maxage=600`；当日 `200` / 未来日期 `404`：`s-maxage=min(600,R)`；无存档 `200 noindex`：`s-maxage=60` | 最长 10 分钟（当日/未来不跨零点；无存档 1 分钟） | 每次校验 | Go 注入该日词卡、上下期链接与 JSON-LD；`/daily` 与 `/daily/` 跳转 `/`；发版后需清除 |
+| `/index.html` 与未知路径（`404`） | `no-cache` | **不缓存** | 每次校验 | `/index.html` 供服务端获取页面外壳与 5xx 回退；未知路径返回真实 HTTP `404`（附带 SPA 内容，避免软 404） |
 | `/explore`、`/quiz`、`/stats`、`/docs` | `public, max-age=0, s-maxage=600` | 缓存 10 分钟 | 每次校验 | 构建时预生成页面外壳；发版后需清除 |
-| `/word/{word}`（`200` / `404`） | `public, max-age=0, s-maxage=600` | 缓存 10 分钟 | 每次校验 | Go 注入单词元信息与降级正文；发版后需清除 |
-| `/word/{word}` 规范化跳转（`301`） | `public, max-age=600` | 缓存 10 分钟 | 缓存 10 分钟 | 大小写/空白归一化跳转到正式词头 |
+| `/word/{word}`（`200` / `404`） | `public, max-age=0, s-maxage=600` | 缓存 10 分钟 | 每次校验 | Go 注入单词元信息、面包屑与降级正文；发版后需清除 |
+| `/word/{word}` 与 `/daily/{date}/` 规范化跳转（`301`） | `public, max-age=600` | 缓存 10 分钟 | 缓存 10 分钟 | 大小写/空白/尾斜杠归一化跳转 |
 | `/api/v1/daily.<ext>`（当天） | `public, max-age=min(60,R), s-maxage=min(600,R)` | 最长 10 分钟且不跨零点 | 最长 60 秒 | JSON/YAML/XML 发弱 `ETag`（排除 `next_rollover_in_sec`）；前端使用 `next_rollover_at` 计算倒计时 |
 | `/api/v1/daily.<ext>?date=...`（已固化往期） | `public, max-age=86400, immutable` | 缓存 24 小时 | 缓存 24 小时 | 历史刊期不可变 |
 | `/api/v1/daily.<ext>?date=...`（回退/合成日） | `public, max-age=60` | 缓存 1 分钟 | 缓存 1 分钟 | — |
@@ -53,7 +57,7 @@ flowchart LR
 | `/api/v1/stats.<ext>` | `private, max-age=60` | **不缓存** | 缓存 1 分钟 | 统计数据频繁刷新，仅浏览器短缓存 |
 | `/api/v1/quiz`、无 `seed` 的随机接口、探针、错误、`429` | `no-store` | **不缓存** | **不缓存** | 严禁在 CDN 规则中覆盖 |
 | `/openapi.yaml` | `public, max-age=300, s-maxage=600` | 缓存 10 分钟 | 缓存 5 分钟 | 发版后建议一并清除 |
-| `/robots.txt`、`/sitemap.xml`、`/sitemaps/*` | `public, max-age=3600` | 缓存 1 小时 | 缓存 1 小时 | 需配置 `seo.base_url` 才启用站点地图 |
+| `/robots.txt`、`/sitemap.xml`、`/sitemaps/*` | `public, max-age=3600`（索引降级时 `max-age=60`） | 缓存 1 小时 | 缓存 1 小时 | `/robots.txt` 含 `Disallow: /api/v1/quiz`；配置 `seo.base_url` 后启用站点地图（含 `pages.xml`、`daily.xml`、`words-*.xml` 与 `lastmod`） |
 
 > **为什么前端全部请求显式 `.json` 后缀？**  
 > `/api/v1/daily` 等无后缀路径通过 `Accept` 请求头协商 JSON / Markdown / SVG 等 8 种格式，但 Cloudflare 等 CDN 默认不按 `Vary: Accept` 拆分缓存。前端统一请求 `.json` 后缀，CDN 规则也仅缓存显式后缀路径（以及只返回 JSON 的 `/api/v1/dictionary`），彻底避免不同格式串缓存。
@@ -89,7 +93,8 @@ flowchart LR
      trusted_proxy_cidrs: ["127.0.0.1/32"]
 
    seo:
-     base_url: "https://你的公开域名"   # 用于单词页 canonical、og:url、/robots.txt 与 /sitemap.xml
+     base_url: "https://你的公开域名"   # 用于页面 canonical、og:url、/robots.txt 与 /sitemap.xml
+     # og_image_url: "https://你的公开域名/og-image.png"  # 可选社交分享预览图（建议 1200×630 PNG/JPG）
      shell_url: "http://127.0.0.1:10620/index.html"
    ```
 
@@ -122,6 +127,8 @@ flowchart LR
 
      ```text
      (starts_with(http.request.uri.path, "/api/v1/") and not starts_with(http.request.uri.path, "/api/v1/quiz") and (http.request.uri.path.extension in {"json" "txt" "text" "csv" "xml" "yaml" "yml" "md" "markdown" "svg" "js"} or http.request.uri.path eq "/api/v1/dictionary"))
+     or http.request.uri.path eq "/"
+     or starts_with(http.request.uri.path, "/daily/")
      or starts_with(http.request.uri.path, "/word/")
      or http.request.uri.path in {"/explore" "/quiz" "/stats" "/docs" "/openapi.yaml" "/robots.txt" "/sitemap.xml"}
      or starts_with(http.request.uri.path, "/sitemaps/")
@@ -143,7 +150,7 @@ flowchart LR
      curl -fsS -X POST "https://api.cloudflare.com/client/v4/zones/${CF_ZONE_ID}/purge_cache" \
        -H "Authorization: Bearer ${CF_API_TOKEN}" \
        -H "Content-Type: application/json" \
-       --data '{"files":["https://你的域名/explore","https://你的域名/quiz","https://你的域名/stats","https://你的域名/docs","https://你的域名/openapi.yaml"]}'
+       --data '{"files":["https://你的域名/","https://你的域名/explore","https://你的域名/quiz","https://你的域名/stats","https://你的域名/docs","https://你的域名/openapi.yaml"]}'
      ```
 
 ## 4. 腾讯云 EdgeOne 配置
@@ -155,22 +162,24 @@ flowchart LR
      - Header 名称：`X-ODE-Origin-Auth`
      - Header 值：`<EdgeOne 专用密钥>`
 3. **缓存策略（节点缓存 TTL 与缓存键）**：
-   - 针对 `/assets/*`、显式后缀的 `/api/v1/*`（不含 `/api/v1/quiz`）、`/api/v1/dictionary`、`/word/*`、`/explore`、`/quiz`、`/stats`、`/docs`、`/openapi.yaml`、`/robots.txt`、`/sitemap.xml`、`/sitemaps/*`：
+   - 针对 `/assets/*`、`/favicon.svg`、显式后缀的 `/api/v1/*`（不含 `/api/v1/quiz`）、`/api/v1/dictionary`、`/`（首页遵循源站 `s-maxage`，最长 10 分钟且不跨零点）、`/daily/*`、`/word/*`、`/explore`、`/quiz`、`/stats`、`/docs`、`/openapi.yaml`、`/robots.txt`、`/sitemap.xml`、`/sitemaps/*`：
      - **节点缓存 TTL**：选择 **遵循源站**，且“源站未返回缓存头时”选择 **不缓存**；
      - **浏览器缓存 TTL**：选择 **遵循源站**；
      - **缓存键（Cache Key）**：**保留全部查询字符串（Query String）**。
-   - 确认根路径 `/`（首页 HTML）、`/api/v1/stats*`（源站返回 `private`）、`/api/v1/quiz*`（源站返回 `no-store`）均**不被节点缓存**。
+   - 确认 `/index.html`（源站返回 `no-cache`）、`/api/v1/stats*`（源站返回 `private`）、`/api/v1/quiz*`（源站返回 `no-store`）均**不被节点缓存**。
 4. **手动清除缓存**：
-   - 控制台进入 **站点加速 → 缓存刷新（清除缓存）**，支持按 **URL**（精确文件或单个单词页）或按 **目录**（如 `https://你的域名/word/`、`https://你的域名/api/v1/dictionary/`）清除。
+   - 控制台进入 **站点加速 → 缓存刷新（清除缓存）**，支持按 **URL**（精确文件、首页 `/` 或单个词条/刊期页）或按 **目录**（如 `https://你的域名/daily/`、`https://你的域名/word/`、`https://你的域名/api/v1/dictionary/`）清除。
 
 ## 5. 发版与语料更新后的缓存清除
 
 ### 5.1 发布新版本 Web 镜像后
 
-预生成的静态页面外壳与服务端渲染的单词页都会引用带内容哈希的 `/assets/index-<hash>.js` 与 `.css`。新镜像替换旧文件后，若 CDN 仍缓存旧版本 HTML，用户打开缓存页时可能因旧资源 404 而短暂白屏（最长 10 分钟）。
+预生成的静态页面外壳与服务端渲染的首页、往期刊期页、单词页都会引用带内容哈希的 `/assets/index-<hash>.js` 与 `.css`。新镜像替换旧文件后，若 CDN 仍缓存旧版本 HTML，用户打开缓存页时可能因旧资源 404 而短暂白屏（最长 10 分钟）。
 
 发版完成并确认新容器健康后，请清除以下路径的 CDN 缓存：
 
+- `/`
+- `/daily/*`（EdgeOne 按目录 `https://你的域名/daily/`；Cloudflare 免费版直接 **Purge Everything**）
 - `/word/*`（EdgeOne 按目录 `https://你的域名/word/`；Cloudflare 免费版直接 **Purge Everything**）
 - `/explore`
 - `/quiz`
@@ -180,7 +189,7 @@ flowchart LR
 
 ### 5.2 运行 ETL 更新语料后
 
-- 当天词条、历史、日历与单词页在 CDN 上最长缓存 10 分钟，通常无需立即干预；
+- 当天词条、首页、往期页、历史、日历与单词页在 CDN 上最长缓存 10 分钟，通常无需立即干预；
 - 精确查词（`/api/v1/dictionary/{word}.*`）在 CDN 上最长缓存 **24 小时**。若希望新语料立即对所有词生效，可按目录清除 `/api/v1/dictionary/` 与 `/word/`（或全站清除）。
 
 ## 6. 上线验证命令
@@ -195,12 +204,14 @@ curl -fsS "https://<DOMAIN>/api/v1/daily.json" | head -c 120
 # 2. 缓存命中验证：连续请求两次，第二次应出现 HIT（Cloudflare: cf-cache-status；EdgeOne: eo-cache-status）
 curl -fsSI "https://<DOMAIN>/api/v1/daily.json" | grep -iE "cache-control|etag|cf-cache-status|eo-cache-status"
 curl -fsSI "https://<DOMAIN>/api/v1/daily.json" | grep -iE "cache-control|etag|cf-cache-status|eo-cache-status"
+curl -fsSI "https://<DOMAIN>/" | grep -iE "cache-control|content-security-policy|cf-cache-status|eo-cache-status"
 curl -fsSI "https://<DOMAIN>/word/serendipity" | grep -iE "cache-control|content-security-policy|cf-cache-status|eo-cache-status"
 
-# 3. 禁止缓存的路由：首页 /、测验、统计不应出现 HIT
-curl -fsSI "https://<DOMAIN>/" | grep -iE "cache-control|cf-cache-status|eo-cache-status"
+# 3. 禁止缓存的路由：/index.html、测验、统计不应出现 HIT；未知路径应返回真实 HTTP 404
+curl -fsSI "https://<DOMAIN>/index.html" | grep -iE "cache-control|cf-cache-status|eo-cache-status"
 curl -fsSI "https://<DOMAIN>/api/v1/stats.json?range=7d" | grep -iE "cache-control|cf-cache-status|eo-cache-status"
 curl -fsSI "https://<DOMAIN>/api/v1/quiz?seed=0123456789abcdef0123456789abcdef&diff=0&count=1" | grep -iE "cache-control|cf-cache-status|eo-cache-status"
+curl -sSI "https://<DOMAIN>/nonexistent-seo-check" | head -n 5
 
 # 4. 真实客户端 IP 与防伪造验证（特别需要在 EdgeOne 上实测确认！）
 # 请求不被 CDN 缓存的 /api/v1/stats.json?range=7d 并携带伪造的 EO-Connecting-IP / CF-Connecting-IP，
@@ -209,8 +220,22 @@ curl -fsS -H "EO-Connecting-IP: 198.51.100.77" -H "CF-Connecting-IP: 198.51.100.
 docker compose logs --tail=10 web-gateway
 ```
 
-## 7. 已知影响与注意事项
+## 7. SEO 配置与搜索引擎收录
 
-1. **公开统计口径**：`/api/v1/stats` 仅统计到达 Go `api-server` 的**回源请求**，被 CDN 边缘命中的请求不计入统计，接入 CDN 后公开调用量会显著低于实际终端访问量。单词页（`/word/*`）与站点地图不计入 API 调用统计。
+服务已为搜索引擎与社交分享内置服务端元信息注入、结构化数据（JSON-LD）与自动站点地图：
+
+1. **必填公开根地址（`seo.base_url`）**：在 `deployments/configs/api.yaml` 中配置不带尾斜杠和路径的公开 Origin（如 `https://ode.example.com`）。启用后：
+   - 首页 `/`、往期归档页 `/daily/<YYYY-MM-DD>` 与独立单词页 `/word/<word>` 自动输出绝对 `canonical`、`og:url` 及结构化数据（`WebSite`、`WebPage`、`DefinedTerm`、`BreadcrumbList`、`Quotation`）。
+   - `/robots.txt` 自动附加 `Sitemap: https://<你的域名>/sitemap.xml`（并声明 `Disallow: /api/v1/quiz` 避免抓取无状态测验接口）。
+   - `/sitemap.xml` 按需索引三类子地图：`/sitemaps/pages.xml`（首页 `/` 带当日 `lastmod`）、`/sitemaps/daily.xml`（已固化往期归档，带各期 `lastmod`，最多 50,000 条）与 `/sitemaps/words-*.xml`（核心词库按 50,000 词分片）。
+2. **可选社交分享图（`seo.og_image_url`）**：配置可公开访问的 `http`/`https` 绝对图片地址（建议 `1200×630` PNG 或 JPG）。设置后，首页、往期页与单词页自动输出 `og:image` 并将 `twitter:card` 切换为 `summary_large_image`；未配置时回退为 `summary`。
+3. **提交站点地图**：部署并验证 `curl -fsS https://<你的域名>/sitemap.xml` 正常返回 XML 后，将 `https://<你的域名>/sitemap.xml` 提交至：
+   - **Google Search Console**（站点地图 → 添加新的站点地图）
+   - **百度搜索资源平台**（普通收录 → sitemap 提交；HTML 已包含 `applicable-device: pc,mobile` 适配标识）
+   - **Bing Webmaster Tools**（Sitemaps → Submit sitemap）
+
+## 8. 已知影响与注意事项
+
+1. **公开统计口径**：`/api/v1/stats` 仅统计到达 Go `api-server` 的**回源请求**，被 CDN 边缘命中的请求不计入统计，接入 CDN 后公开调用量会显著低于实际终端访问量。服务端渲染页面（`/`、`/daily/*`、`/word/*`）与站点地图不计入 API 调用统计。
 2. **EdgeOne `EO-Connecting-IP` 覆写确认**：本方案假设 EdgeOne 回源时会以真实客户端 IP 覆写请求中自带的 `EO-Connecting-IP`。上线前请务必执行第 6 节第 4 条命令，确认伪造头无法进入网关日志。如你的 EdgeOne 站点未自动覆写该头，请在 EdgeOne 规则引擎中启用官方客户端 IP 头并同步调整网关配置。
 3. **每日换日与时钟偏差**：`/api/v1/daily.json` 同时返回绝对时间 `meta.next_rollover_at` 与已弃用的相对秒数 `meta.next_rollover_in_sec`。即使 CDN 返回几分钟前的缓存响应，前端仍会按 `next_rollover_at` 在服务端零点准时刷新；JSON/YAML/XML 的弱 `ETag` 不受 `next_rollover_in_sec` 每秒递减影响，条件请求可稳定返回 `304 Not Modified`。

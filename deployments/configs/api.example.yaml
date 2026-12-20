@@ -102,7 +102,7 @@ security:
     burst: 50
 
 seo:
-  # 站点公开访问根地址（用于单词页 canonical、og:url 与 /sitemap.xml；留空时仅输出相对路径 canonical，站点地图返回 404）
+  # 站点公开访问根地址（用于页面 canonical、og:url、/robots.txt 与 /sitemap.xml；留空时仅输出相对路径 canonical，站点地图返回 404）
   # base_url: "https://ode.example.com"
   # 社交分享预览图绝对地址（可选，建议 1200×630 PNG/JPG；设置后自动输出 og:image 并切换 twitter:card 为 summary_large_image）
   # og_image_url: "https://ode.example.com/og-image.png"
