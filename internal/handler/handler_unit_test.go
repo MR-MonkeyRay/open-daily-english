@@ -36,6 +36,7 @@ type memStore struct {
 	ping            func(context.Context) error
 	dailyErr        error
 	dailyCalls      atomic.Int32
+	history         []lexicon.DailyEdition
 	histErr         error
 	// calendarDays holds the persisted editions, oldest first.
 	calendarDays []lexicon.CalendarDay
@@ -110,10 +111,23 @@ func (m *memStore) ResolveDailyEdition(
 	return result, nil
 }
 
-func (m *memStore) FetchDailyHistory(_ context.Context, beforeDate string, _ int) ([]lexicon.DailyEdition, error) {
+func (m *memStore) FetchDailyHistory(_ context.Context, beforeDate string, days int) ([]lexicon.DailyEdition, error) {
 	m.storeCalls.Add(1)
 	if m.histErr != nil {
 		return nil, m.histErr
+	}
+	if m.history != nil {
+		out := make([]lexicon.DailyEdition, 0, min(len(m.history), days))
+		for _, ed := range m.history {
+			if ed.Date > beforeDate {
+				continue
+			}
+			out = append(out, ed)
+			if days > 0 && len(out) >= days {
+				break
+			}
+		}
+		return out, nil
 	}
 	return []lexicon.DailyEdition{{
 		Date:     beforeDate,

@@ -806,3 +806,238 @@ func TestRobotsAndSitemaps(t *testing.T) {
 		}
 	})
 }
+
+func TestHomePageRenderAndLegacyRedirects(t *testing.T) {
+	st := newMemStore()
+	st.history = []lexicon.DailyEdition{
+		{Date: "2026-11-29", Word: st.words[1]},
+		{Date: "2026-11-28", Word: lexicon.Word{Word: "ephemeral"}},
+		{Date: "2026-11-27", Word: lexicon.Word{Word: "luminous"}},
+		{Date: "2026-11-26", Word: lexicon.Word{Word: "resilient"}},
+		{Date: "2026-11-25", Word: lexicon.Word{Word: "eloquent"}},
+		{Date: "2026-11-24", Word: lexicon.Word{Word: "candor"}},
+		{Date: "2026-11-23", Word: lexicon.Word{Word: "alacrity"}},
+		{Date: "2026-11-22", Word: lexicon.Word{Word: "halcyon"}},
+		{Date: "2026-11-21", Word: lexicon.Word{Word: "veracity"}},
+	}
+
+	t.Run("200_noon_and_near_midnight_and_304", func(t *testing.T) {
+		clk := &mutableClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+		usage := usagestats.New(usagestats.Options{Enabled: true, Clock: clk})
+		mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOBaseURL:      "https://ode.example.com",
+			SEOOGImageURL:   "https://ode.example.com/og-image.png",
+			SEOShellFetcher: staticShellFetcher(testSEOShell),
+			UsageStats:      usage,
+		}).Routes()
+
+		rec := get(mux, "/")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET / = %d, want 200; body=%s", rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+			t.Errorf("Content-Type = %q", got)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "public, max-age=0, s-maxage=600" {
+			t.Errorf("noon Cache-Control = %q, want s-maxage=600", got)
+		}
+		tag := rec.Header().Get("ETag")
+		if tag == "" {
+			t.Fatal("missing ETag on home page")
+		}
+
+		body := rec.Body.String()
+		for _, want := range []string{
+			`<title>Open Daily English — 每日一词：serendipity</title>`,
+			`<link rel="canonical" href="https://ode.example.com/">`,
+			`<meta property="og:url" content="https://ode.example.com/">`,
+			`<meta property="og:image" content="https://ode.example.com/og-image.png">`,
+			`<meta name="twitter:card" content="summary_large_image">`,
+			`<meta name="keywords" content="每日一词,英语单词,英语学习,双语词典,English word of the day">`,
+			`<article class="ode-ssr ode-ssr-home" lang="zh-CN">`,
+			`<h1>Open Daily English 每日一词</h1>`,
+			`<a href="/word/serendipity">查看完整词条</a>`,
+			`Fortune favors the bold.`,
+			`天道酬勇。`,
+			`Virgil`,
+			`<a href="/daily/2026-11-28">2026-11-28 — ephemeral</a>`,
+			`<a href="/daily/2026-11-22">2026-11-22 — halcyon</a>`,
+			`<a href="/explore">探索词库</a>`,
+			`<a href="/quiz">词汇测验</a>`,
+			`<a href="/stats">公开统计</a>`,
+			`<a href="/docs">API 文档</a>`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("home body missing %q", want)
+			}
+		}
+		if strings.Contains(body, `href="/daily/2026-11-29"`) {
+			t.Error("recent list on home page must skip today's date")
+		}
+		if strings.Contains(body, `href="/daily/2026-11-21"`) {
+			t.Error("recent list on home page must cap at 7 prior editions")
+		}
+		if strings.Contains(body, `style="`) {
+			t.Error("home page must not contain inline style attributes")
+		}
+
+		rawLD := extractJSONLD(t, body)
+		var ld struct {
+			Context string            `json:"@context"`
+			Graph   []json.RawMessage `json:"@graph"`
+		}
+		if err := json.Unmarshal([]byte(rawLD), &ld); err != nil {
+			t.Fatalf("home JSON-LD invalid: %v", err)
+		}
+		if ld.Context != "https://schema.org" || len(ld.Graph) != 2 {
+			t.Fatalf("home JSON-LD = %+v", ld)
+		}
+		var site struct {
+			Type        string   `json:"@type"`
+			Name        string   `json:"name"`
+			URL         string   `json:"url"`
+			Description string   `json:"description"`
+			InLanguage  []string `json:"inLanguage"`
+		}
+		if err := json.Unmarshal(ld.Graph[0], &site); err != nil {
+			t.Fatalf("unmarshal WebSite: %v", err)
+		}
+		if site.Type != "WebSite" || site.Name != "Open Daily English" || site.URL != "https://ode.example.com/" || len(site.InLanguage) != 2 {
+			t.Errorf("WebSite LD = %+v", site)
+		}
+		var term struct {
+			Type       string `json:"@type"`
+			Name       string `json:"name"`
+			URL        string `json:"url"`
+			InLanguage string `json:"inLanguage"`
+		}
+		if err := json.Unmarshal(ld.Graph[1], &term); err != nil {
+			t.Fatalf("unmarshal DefinedTerm: %v", err)
+		}
+		if term.Type != "DefinedTerm" || term.Name != "serendipity" || term.URL != "https://ode.example.com/word/serendipity" || term.InLanguage != "en" {
+			t.Errorf("DefinedTerm LD = %+v", term)
+		}
+
+		// Conditional GET 304 and HEAD
+		req304 := httptest.NewRequest(http.MethodGet, "/", nil)
+		req304.Header.Set("If-None-Match", tag)
+		rec304 := httptest.NewRecorder()
+		mux.ServeHTTP(rec304, req304)
+		if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
+			t.Errorf("GET / 304 = (%d, %d bytes)", rec304.Code, rec304.Body.Len())
+		}
+		reqHead := httptest.NewRequest(http.MethodHead, "/", nil)
+		recHead := httptest.NewRecorder()
+		mux.ServeHTTP(recHead, reqHead)
+		if recHead.Code != http.StatusOK || recHead.Body.Len() != 0 || recHead.Header().Get("ETag") != tag {
+			t.Errorf("HEAD / = (%d, %d bytes, %q)", recHead.Code, recHead.Body.Len(), recHead.Header().Get("ETag"))
+		}
+
+		// Near midnight (23:55 -> R = 300s)
+		clk.now = time.Date(2026, 11, 29, 23, 55, 0, 0, time.UTC)
+		recLate := get(mux, "/")
+		if recLate.Code != http.StatusOK {
+			t.Fatalf("near-midnight GET / = %d, want 200", recLate.Code)
+		}
+		if got := recLate.Header().Get("Cache-Control"); got != "public, max-age=0, s-maxage=300" {
+			t.Errorf("near-midnight Cache-Control = %q, want s-maxage=300", got)
+		}
+
+		// Must not record usage stats
+		if got := usage.Snapshot().TodayRequests(clk.Now()); got != 0 {
+			t.Errorf("home page recorded usage stats: %d", got)
+		}
+	})
+
+	t.Run("legacy_query_301_redirects_and_passthrough", func(t *testing.T) {
+		clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+		mux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOShellFetcher: staticShellFetcher(testSEOShell),
+		}).Routes()
+
+		for _, tc := range []struct {
+			path string
+			want string
+		}{
+			{"/?view=explore&word=a%2Fb", "/word/a%2Fb"},
+			{"/?view=explore&word=%20", "/explore"},
+			{"/?view=explore&word=..", "/explore"},
+			{"/?view=explore&word=.", "/explore"},
+			{"/?view=explore&word=" + strings.Repeat("a", 101), "/explore"},
+			{"/?view=explore&word=%FF%FE", "/explore"},
+			{"/?view=stats&range=30d&ref=nav", "/stats?range=30d&ref=nav"},
+			{"/?view=quiz&tab=history", "/quiz?tab=history"},
+			{"/?view=docs&date=2026-11-28", "/docs"},
+			{"/?date=2026-11-28", "/daily/2026-11-28"},
+			{"/?date=2026-11-28&ref=nav", "/daily/2026-11-28?ref=nav"},
+			{"/?view=today&date=2026-02-30&ref=nav", "/?ref=nav"},
+			{"/?view=foo", "/"},
+			{"/?word=serendipity", "/"},
+		} {
+			rec := get(mux, tc.path)
+			if rec.Code != http.StatusMovedPermanently {
+				t.Errorf("GET %s = %d, want 301", tc.path, rec.Code)
+			}
+			if got := rec.Header().Get("Location"); got != tc.want {
+				t.Errorf("GET %s Location = %q, want %q", tc.path, got, tc.want)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "public, max-age=600" {
+				t.Errorf("GET %s Cache-Control = %q, want public, max-age=600", tc.path, got)
+			}
+		}
+
+		// Non-legacy params and malformed query render 200 directly.
+		for _, target := range []string{"/?ref=nav", "/?a=%ZZ"} {
+			rec := get(mux, target)
+			if rec.Code != http.StatusOK {
+				t.Errorf("GET %s = %d, want 200", target, rec.Code)
+			}
+			if !strings.Contains(rec.Body.String(), `<h1>Open Daily English 每日一词</h1>`) {
+				t.Errorf("GET %s did not render home page", target)
+			}
+		}
+	})
+
+	t.Run("history_error_degrades_gracefully_and_fatal_errors_return_503", func(t *testing.T) {
+		clk := fakeClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), tz: "UTC"}
+
+		histErrSt := newMemStore()
+		histErrSt.histErr = errors.New("history down")
+		mux := handler.New(histErrSt, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOShellFetcher: staticShellFetcher(testSEOShell),
+		}).Routes()
+		rec := get(mux, "/")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET / with history error = %d, want 200", rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), `ode-ssr-recent`) {
+			t.Error("recent section should be omitted when history query fails")
+		}
+
+		// Unready dataset -> 503
+		unreadyMux := handler.New(st, memSnapProvider{snap: nil}, clk, handler.Options{
+			SEOShellFetcher: staticShellFetcher(testSEOShell),
+		}).Routes()
+		if rec := get(unreadyMux, "/"); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("unready GET / = %d, want 503", rec.Code)
+		}
+
+		// Daily lookup error -> 503
+		dailyErrSt := newMemStore()
+		dailyErrSt.dailyErr = errors.New("daily down")
+		dailyErrMux := handler.New(dailyErrSt, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOShellFetcher: staticShellFetcher(testSEOShell),
+		}).Routes()
+		if rec := get(dailyErrMux, "/"); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("daily error GET / = %d, want 503", rec.Code)
+		}
+
+		// Shell error -> 503
+		shellErrMux := handler.New(st, memSnapProvider{snap: buildMemSnapshot()}, clk, handler.Options{
+			SEOShellFetcher: func(context.Context) ([]byte, error) { return nil, errors.New("shell down") },
+		}).Routes()
+		if rec := get(shellErrMux, "/"); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("shell error GET / = %d, want 503", rec.Code)
+		}
+	})
+}

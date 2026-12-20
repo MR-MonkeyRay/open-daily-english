@@ -68,10 +68,8 @@ var (
     <script type="application/ld+json">{{.JSONLD}}</script>
 {{- end}}`))
 
-	seoWordBodyTmpl = template.Must(template.New("seo-word-body").Parse(
-		`<article class="ode-ssr ode-ssr-word" lang="en">
-  <header class="ode-ssr-head">
-    <h1>{{.Word}}</h1>
+	seoBodyTmpl = template.Must(template.New("seo-bodies").Parse(`
+{{- define "word-details" -}}
 {{- if or .IPAUK .IPAUS .CEFR}}
     <p class="ode-ssr-meta">
 {{- if .IPAUK}} <span class="ode-ssr-ipa">UK {{.IPAUK}}</span>{{end}}
@@ -79,7 +77,6 @@ var (
 {{- if .CEFR}} <span class="ode-ssr-badge">{{.CEFR}}</span>{{end}}
     </p>
 {{- end}}
-  </header>
 {{- if .Senses}}
   <ol class="ode-ssr-senses">
 {{- range .Senses}}
@@ -102,21 +99,78 @@ var (
     </ul>
   </section>
 {{- end}}
+{{- end -}}
+
+{{- define "quote-block" -}}
+{{- if or .QuoteEN .QuoteZH}}
+  <blockquote class="ode-ssr-quote">
+{{- if .QuoteEN}}
+    <p lang="en">{{.QuoteEN}}</p>
+{{- end}}
+{{- if .QuoteZH}}
+    <p>{{.QuoteZH}}</p>
+{{- end}}
+{{- if .QuoteAuthor}}
+    <footer>— {{.QuoteAuthor}}</footer>
+{{- end}}
+  </blockquote>
+{{- end}}
+{{- end -}}
+
+{{- define "word-page" -}}
+<article class="ode-ssr ode-ssr-word" lang="en">
+  <header class="ode-ssr-head">
+    <h1>{{.Word}}</h1>
+  </header>
+{{template "word-details" .}}
   <nav class="ode-ssr-nav" lang="zh-CN">
     <a href="/">每日一词</a>
     <a href="/explore">探索词库</a>
   </nav>
-</article>`))
+</article>
+{{- end -}}
 
-	seoNotFoundBodyTmpl = template.Must(template.New("seo-notfound-body").Parse(
-		`<article class="ode-ssr ode-ssr-word ode-ssr-notfound" lang="zh-CN">
+{{- define "home-page" -}}
+<article class="ode-ssr ode-ssr-home" lang="zh-CN">
+  <header class="ode-ssr-head">
+    <h1>Open Daily English 每日一词</h1>
+  </header>
+  <section class="ode-ssr-word" lang="en">
+    <h2><a href="{{.WordHref}}">{{.Word.Word}}</a></h2>
+{{template "word-details" .Word}}
+    <p lang="zh-CN"><a href="{{.WordHref}}">查看完整词条</a></p>
+  </section>
+{{template "quote-block" .}}
+{{- if .Recent}}
+  <section class="ode-ssr-recent">
+    <h2>近期每日一词</h2>
+    <ul>
+{{- range .Recent}}
+      <li><a href="/daily/{{.Date}}">{{.Date}} — {{.Word}}</a></li>
+{{- end}}
+    </ul>
+  </section>
+{{- end}}
+  <nav class="ode-ssr-nav">
+    <a href="/explore">探索词库</a>
+    <a href="/quiz">词汇测验</a>
+    <a href="/stats">公开统计</a>
+    <a href="/docs">API 文档</a>
+  </nav>
+</article>
+{{- end -}}
+
+{{- define "notfound-page" -}}
+<article class="ode-ssr ode-ssr-word ode-ssr-notfound" lang="zh-CN">
   <h1>{{.Word}}</h1>
   <p>词库中没有收录这个词。</p>
   <nav class="ode-ssr-nav">
     <a href="/explore">探索词库</a>
     <a href="/">每日一词</a>
   </nav>
-</article>`))
+</article>
+{{- end -}}
+`))
 )
 
 type seoState struct {
@@ -435,19 +489,10 @@ func (a *API) handleWordPage(w http.ResponseWriter, r *http.Request, _ *sampler.
 		return
 	}
 
-	bodyData := seoWordBodyData{
-		Word:     item.Word,
-		CEFR:     item.CEFR,
-		Senses:   item.Senses[:min(len(item.Senses), seoMaxSenses)],
-		Examples: item.Examples[:min(len(item.Examples), seoMaxExamples)],
-	}
-	if item.IPA != nil {
-		bodyData.IPAUK = strings.TrimSpace(item.IPA.UK)
-		bodyData.IPAUS = strings.TrimSpace(item.IPA.US)
-	}
+	bodyData := buildWordBodyData(*item)
 
 	var bodyBuf bytes.Buffer
-	if err := seoWordBodyTmpl.Execute(&bodyBuf, bodyData); err != nil {
+	if err := seoBodyTmpl.ExecuteTemplate(&bodyBuf, "word-page", bodyData); err != nil {
 		slog.WarnContext(r.Context(), "Word page body template failed", "request_id", requestID(r.Context()), "error", err)
 		writeSEOUnavailable(w, r)
 		return
@@ -457,7 +502,21 @@ func (a *API) handleWordPage(w http.ResponseWriter, r *http.Request, _ *sampler.
 	if !ok {
 		slog.WarnContext(r.Context(), "SEO shell markers missing; serving unmodified shell", "request_id", requestID(r.Context()))
 	}
-	writeWordHTMLResponse(w, r, http.StatusOK, page)
+	writeHTMLPage(w, r, http.StatusOK, page, "public, max-age=0, s-maxage=600")
+}
+
+func buildWordBodyData(w lexicon.Word) seoWordBodyData {
+	data := seoWordBodyData{
+		Word:     w.Word,
+		CEFR:     w.CEFR,
+		Senses:   w.Senses[:min(len(w.Senses), seoMaxSenses)],
+		Examples: w.Examples[:min(len(w.Examples), seoMaxExamples)],
+	}
+	if w.IPA != nil {
+		data.IPAUK = strings.TrimSpace(w.IPA.UK)
+		data.IPAUS = strings.TrimSpace(w.IPA.US)
+	}
+	return data
 }
 
 func (a *API) serveWordNotFoundPage(w http.ResponseWriter, r *http.Request, word string) {
@@ -500,7 +559,7 @@ func (a *API) serveWordNotFoundPage(w http.ResponseWriter, r *http.Request, word
 		bodyWord = "未找到词条"
 	}
 	var bodyBuf bytes.Buffer
-	if err := seoNotFoundBodyTmpl.Execute(&bodyBuf, struct{ Word string }{Word: bodyWord}); err != nil {
+	if err := seoBodyTmpl.ExecuteTemplate(&bodyBuf, "notfound-page", struct{ Word string }{Word: bodyWord}); err != nil {
 		writeSEOUnavailable(w, r)
 		return
 	}
@@ -509,15 +568,15 @@ func (a *API) serveWordNotFoundPage(w http.ResponseWriter, r *http.Request, word
 	if !ok {
 		slog.WarnContext(r.Context(), "SEO shell markers missing; serving unmodified shell", "request_id", requestID(r.Context()))
 	}
-	writeWordHTMLResponse(w, r, http.StatusNotFound, page)
+	writeHTMLPage(w, r, http.StatusNotFound, page, "public, max-age=0, s-maxage=600")
 }
 
-func writeWordHTMLResponse(w http.ResponseWriter, r *http.Request, status int, page []byte) {
+func writeHTMLPage(w http.ResponseWriter, r *http.Request, status int, page []byte, cacheControl string) {
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%d\x00", status)
 	h.Write(page)
 	tag := fmt.Sprintf(`"%x"`, h.Sum(nil))
-	w.Header().Set("Cache-Control", "public, max-age=0, s-maxage=600")
+	w.Header().Set("Cache-Control", cacheControl)
 	w.Header().Set("ETag", tag)
 	w.Header().Add("Vary", "Accept-Encoding")
 	if status == http.StatusOK && matchesETag(r.Header.Values("If-None-Match"), tag) {
@@ -539,11 +598,11 @@ func writeSEOUnavailable(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusServiceUnavailable)
 	if r.Method != http.MethodHead {
-		_, _ = io.WriteString(w, "word page temporarily unavailable\n")
+		_, _ = io.WriteString(w, "page temporarily unavailable\n")
 	}
 }
 
-func buildWordDescription(w lexicon.Word) string {
+func buildWordBrief(w lexicon.Word) (brief, firstEN string) {
 	var b strings.Builder
 	b.WriteString(w.Word)
 	if w.IPA != nil {
@@ -558,7 +617,6 @@ func buildWordDescription(w lexicon.Word) string {
 	}
 
 	var glosses []string
-	var firstEN string
 	for _, s := range w.Senses {
 		if firstEN == "" && strings.TrimSpace(s.EN) != "" {
 			firstEN = strings.TrimSpace(s.EN)
@@ -586,11 +644,15 @@ func buildWordDescription(w lexicon.Word) string {
 		b.WriteString("：")
 		b.WriteString(strings.Join(glosses, "；"))
 	}
-	if firstEN != "" && !strings.Contains(b.String(), firstEN) && utf8.RuneCountInString(b.String()) < seoDescMaxRunes-10 {
-		b.WriteString(" — ")
-		b.WriteString(firstEN)
+	return b.String(), firstEN
+}
+
+func buildWordDescription(w lexicon.Word) string {
+	brief, firstEN := buildWordBrief(w)
+	if firstEN != "" && !strings.Contains(brief, firstEN) && utf8.RuneCountInString(brief) < seoDescMaxRunes-10 {
+		brief += " — " + firstEN
 	}
-	return truncateRunes(b.String(), seoDescMaxRunes)
+	return truncateRunes(brief, seoDescMaxRunes)
 }
 
 func truncateRunes(s string, maxRunes int) string {
