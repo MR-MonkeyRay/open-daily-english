@@ -10,11 +10,11 @@
 [![Vue 3.5](https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs&logoColor=white)](web/package.json)
 [![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1-6BA539?logo=openapiinitiative&logoColor=white)](api/openapi.yaml)
 
-[快速开始](#快速开始docker-compose) · [在线使用](#在线使用与集成示例) · [API 文档](docs/api.md) · [ETL 行为参考](docs/etl.md) · [配置参考](#配置参考) · [许可证](#数据来源与许可证)
+[快速开始](#快速开始docker-compose) · [在线使用](#在线使用与集成示例) · [API 文档](docs/api.md) · [ETL 行为参考](docs/etl.md) · [CDN 接入](docs/cdn.md) · [配置参考](#配置参考) · [CI 与发布](#ci-与发布流程) · [许可证](#数据来源与许可证)
 
 </div>
 
-Open Daily English 是面向自托管场景的只读双语词典、每日刊期与公共 REST API 服务。镜像内置的 `ode-etl` 从开源合规语料构建词库，常驻 Go 服务在内存中维护无锁词库快照与匿名调用统计，并通过单页 Web 应用及 8 种标准格式对外输出。
+Open Daily English 是面向自托管场景的只读双语词典、每日刊期与公共 REST API 服务。镜像内置的 `ode-etl` 从开源合规语料构建词库，常驻 Go 服务在内存中维护无锁词库快照与匿名调用统计，并通过单页 Web 应用（含预生成静态页面外壳与服务端渲染页面）及 8 种标准格式对外输出。
 
 > **设计边界（Non-Goals）**：专注于零鉴权只读词库与公共 API 分发，不提供用户注册登录、个人生词本同步、打卡记录或任何写接口。
 
@@ -33,20 +33,21 @@ Open Daily English 是面向自托管场景的只读双语词典、每日刊期�
 ```mermaid
 flowchart LR
   Client["Browser / CLI / Embeds"] -->|":10620 HTTP"| Nginx["web-gateway (Nginx 1.31 :10620)"]
-  Nginx -->|"Static SPA & /openapi.yaml"| Client
-  Nginx -->|"Proxy /api/* & Probes (127.0.0.1:10621)"| API["api-server (Go 1.27 :10621)"]
+  Nginx -->|"SPA, page shells & /openapi.yaml"| Client
+  Nginx -->|"Proxy /api/*, SSR, sitemaps & probes"| API["api-server (Go 1.27 :10621)"]
+  API -->|"Fetch /index.html shell (seo.shell_url)"| Nginx
   API -->|"SELECT + INSERT IGNORE daily_editions"| DB[("MySQL 8.0+ / MariaDB 10.6+ (:3306)")]
   API <-->|"Atomic 0600 JSON Flush/Load"| Stats["data/api/stats.json"]
-  API -->|"First-boot bootstrap"| ETL
-  ETL["ode-etl (Go 1.27, inside api-server)"] -->|"Staging + Atomic RENAME TABLE"| DB
+  API -->|"Startup bootstrap (when etl.yaml mounted)"| ETL
+  ETL["ode-etl (Go 1.27 CLI, inside api-server)"] -->|"Staging + Atomic RENAME TABLE"| DB
   Corpora["Upstream Open Corpora (data/etl)"] --> ETL
 ```
 
 | 组件 | 技术栈 | 默认端口 / 运行形态 | 核心职责 |
 | :--- | :--- | :--- | :--- |
-| `web-gateway` | Vue 3.5 + TypeScript 6 + Nginx 1.31 | `:10620`（常驻容器） | 托管 SPA、预生成页面外壳与 `/openapi.yaml`，反代 API/SSR 页面/站点地图/探针，执行单 IP 限流（模糊搜索 `5 req/s`、突发 `10`；其余反代路由 `25 req/s`、突发 `50`）与 Gzip 压缩，拦截外部 `/metrics`。 |
-| `api-server` | Go 1.27 标准库 `net/http` | `127.0.0.1:10621`（常驻容器） | 提供只读 REST API、`ETag` 条件缓存、首页/往期归档/单词页服务端渲染与站点地图、内存快照热重载、匿名统计落盘、JSON 访问日志与 Prometheus 指标。 |
-| `ode-etl`（内置于 `api-server`） | Go 1.27 | 启动时按需引导，后续手动同步 | 拉取并校验开源语料，执行幂等建表与增量迁移（`001`–`006`），原子替换五张语料表并递增 `dataset_meta.version`。 |
+| `web-gateway` | Vue 3.5 + TypeScript 6 + Nginx 1.31 | `:10620`（常驻容器） | 托管 SPA、构建时预生成页面外壳（`/explore`、`/quiz`、`/stats`、`/docs`）与 `/openapi.yaml`，反代 API、SSR 页面（`/`、`/daily/{date}`、`/word/{word}`）、`/robots.txt`、站点地图与探针（SSR 返回 `500`/`502`/`503`/`504` 时回退 `/index.html`），执行单 IP 限流（模糊搜索 `5 req/s`、突发 `10`；其余反代路由 `25 req/s`、突发 `50`）与 Gzip 压缩，拦截外部 `/metrics`。 |
+| `api-server` | Go 1.27 标准库 `net/http` | `127.0.0.1:10621`（常驻容器） | 提供只读 REST API、`ETag` 条件缓存、首页/往期归档/单词页服务端渲染（经 `seo.shell_url` 拉取外壳）与 `/robots.txt`/站点地图、旧查询参数 301 重定向、内存快照热重载、匿名统计落盘、JSON 访问日志与 Prometheus 指标。 |
+| `ode-etl`（内置于 `api-server`） | Go 1.27 | 启用引导且挂载 `etl.yaml` 时随启动调用；平时按需手动执行 | 拉取并校验开源语料，执行幂等建表与增量迁移（`001`–`006`），原子替换五张语料表并递增 `dataset_meta.version`。 |
 | 外部数据库 | MySQL 8.0+ / MariaDB 10.6+ | `:3306`（外部独立实例） | 持久化词库、释义、例句、名言、历史刊期 `daily_editions` 与单行版本信标 `dataset_meta`。 |
 
 ## 快速开始（Docker Compose）
@@ -58,18 +59,40 @@ flowchart LR
 
 ### 1. 初始化数据库与最小权限账号
 
-先将 `scripts/grants.example.sql` 中的两处示例密码替换为强密码，再以管理员身份执行。脚本会建库、预建 `daily_editions` 表（用于单表 `INSERT` 授权）并创建最小权限双账号；其余 6 张表由首次启动的 `ode-etl` 自动初始化：
+从**仓库根目录**（或发行归档解压目录）创建权限为 `0600` 的私有 SQL 副本并打印路径，避免将密码写入受版本控制的 `scripts/grants.example.sql`。脚本会建库、预建 `daily_editions` 表（用于单表 `INSERT` 授权）并创建最小权限双账号，其余 6 张表由首次启动的 `ode-etl` 自动初始化：
 
 ```bash
-mysql -h 127.0.0.1 -u root -p < scripts/grants.example.sql
+grants_sql="$(mktemp)" && install -m 600 scripts/grants.example.sql "$grants_sql" && printf '私有副本路径：%s\n' "$grants_sql"
+```
+
+用编辑器打开上面打印的路径（`$grants_sql`），将两处 `CHANGE_ME_STRONG_` 占位密码替换为强密码并保存。确认编辑完成后，在**同一终端**执行导入（执行成功后自动删除副本）：
+
+```bash
+rc=0
+if [ -f "${grants_sql:-}" ] && [ ! -L "$grants_sql" ] && [ -r "$grants_sql" ]; then
+  grep -q 'CHANGE_ME_STRONG_' "$grants_sql" || rc=$?
+fi
+if [ "$rc" -eq 1 ]; then
+  mysql -h 127.0.0.1 -u root -p < "$grants_sql" && rm -f -- "$grants_sql" ||
+    echo "导入或删除副本失败，含密码副本可能仍保留，请排查或手动删除：$grants_sql" >&2
+else
+  echo '请检查临时文件，并替换两处示例密码' >&2
+fi
 ```
 
 ### 2. 准备配置文件、数据目录并启动
 
+从**仓库根目录**（或发行归档解压目录）进入 `deployments/`（仅切换一次，后续 `docker compose` 命令均在此执行；仅缺失时创建配置文件，避免覆盖已有配置）：
+
 ```bash
 cd deployments
-install -m 600 configs/api.example.yaml configs/api.yaml
-install -m 600 configs/etl.example.yaml configs/etl.yaml
+for name in api etl; do
+  file="configs/${name}.yaml"
+  if [ ! -e "$file" ]; then
+    install -m 600 "configs/${name}.example.yaml" "$file"
+  fi
+  test -f "$file" || { echo "$file must be a regular file" >&2; exit 1; }
+done
 
 # 容器以 UID:GID 1000:1000 运行，预先创建统计落盘与语料缓存目录并授权
 mkdir -p data/api data/etl
@@ -87,10 +110,10 @@ sudo chmod 600 configs/api.yaml configs/etl.yaml
 
 ```bash
 docker compose up -d          # v0.2.5 发布后可用 ODE_VERSION=v0.2.5 固定镜像版本
-docker compose logs -f api-server
+docker compose logs --tail 50 api-server
 ```
 
-使用 Makefile 时，先运行 `make deploy-init` 生成配置并按上述步骤编辑授权；`make compose-up` 与 `make compose-etl` 不会自动补建配置文件。
+> **Makefile 替代路径**（仅源码仓库根提供，发行归档不含）：在仓库根目录运行 `make deploy-init`（仅缺失时创建配置与数据目录，不覆盖已有文件，但**不**执行 `chown 1000:1000`），按上文编辑并授权后运行 `make compose-up` 启动。`make compose-up` 与 `make compose-etl` 不会自动补建配置文件。
 
 首次连接空库时，`api-server` 先同步导入内置种子词库并立即就绪，随后按 `bootstrap.mode`（默认 `full`，仅用种子库可设为 `seed`）在后台拉取上游语料并热切换内存快照。若遇锁竞争或导入失败，后台任务按 `1m → 5m → 15m → 1h` 间隔自动重试，直至导入完成或服务停机。
 
@@ -129,13 +152,13 @@ docker compose run --rm --no-deps --entrypoint ode-etl api-server --mode increme
 
 | 模式 | 导入内容与清理策略 |
 | :--- | :--- |
-| `seed` | 仅写入内置种子语料（含 12 条双语记录：9 条名言和 3 条谚语），不联网下载上游语料，不清理既有数据。 |
-| `incremental` | 导入上游语料，**不清理**本次未写入的旧词条、释义、例句或名言；仍会复制并重写五张语料暂存表（非仅写差量）。 |
-| `full` | 全量重建词义并清理未写入条目（自动保留已发布刊期引用的词条、释义与名言）；禁止配置调试行数上限，`kaikki_jsonl_path` 若配置须为现有普通文件。 |
+| `seed` | 仅写入内置种子语料（含 12 条双语记录：9 条名言和 3 条谚语），不联网下载上游语料，不清理既有数据。与首次自动引导（写 `bootstrap:seed`）不同，手动执行成功写入 `mode:seed` 后，API 重启不会自动拉取上游。 |
+| `incremental` | 导入上游语料，**不清理**本次未写入的旧词条、释义、例句或名言；仍会复制并重写五张语料暂存表（非仅写差量）。需裁剪旧记录时须先升级所有 API 再执行 `full`。 |
+| `full` | 仅复制四张表并从空表重建 `word_senses`，清理未写入条目（保留已落库刊期引用的词条与名言，并为本轮未写入的受保护词回填旧释义；例句无此豁免）；禁止配置调试行数上限，`kaikki_jsonl_path` 若配置须为现有普通文件。 |
 
 - **安全防呆与跳过规则**：任一启用的词条、例句或名言上游产出 `0` 条有效记录，或任一名言上游下载失败、解析报错，都会中止整个导入（四个名言上游分别在合并去重前计数）；词条、例句和名言均不发布，API 继续提供上一版数据。修复网络访问或等待上游恢复后重新运行。`full` 模式若将删减超 `50%` 的现有词条、例句或名言则拒绝换表（确认上游缩减后加 `--allow-shrink`）；输入指纹未变时自动跳过（输出 `"skipped": true`，`--force` 可强制重发）；数据库 ETL 锁被占用时返回退出码 `75`。
-- **资源与低峰建议**：`incremental` 与 `full` 均会复制整套语料表（MariaDB 12.3 实测约 `2 分钟`，`ode-etl` 峰值 RSS 约 `170 MB`），换表瞬间可能短暂等待元数据锁，建议在低峰期运行。
-- **写凭据物理隔离（可选）**：默认同容器共享挂载；若需彻底隔离写库凭据，可从 `docker-compose.yml` 的 `api-server` 移除 `etl.yaml`（及其密码文件）挂载，仅在初始化与手动同步时通过一次性容器挂载：
+- **资源与低峰建议**：`incremental` 会复制五张语料表，`full` 只复制四张并从空表重建 `word_senses`（MariaDB 12.3 实测约 `2 分钟`，`ode-etl` 峰值 RSS 约 `170 MB`），换表瞬间可能短暂等待元数据锁，建议在低峰期运行。
+- **写凭据物理隔离（可选）**：默认同容器共享挂载；若需彻底隔离写库凭据，可从 `docker-compose.yml` 的 `api-server` 移除 `etl.yaml`（及其密码文件）挂载，仅在初始化与手动同步时在 `deployments/` 下通过一次性容器挂载：
   ```bash
   docker compose run --rm --no-deps -v ./configs/etl.yaml:/etc/open-daily-english/etl.yaml:ro \
     --entrypoint ode-etl api-server --mode incremental
@@ -193,7 +216,7 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 
 | 路径 | 支持格式 | 说明 |
 | :--- | :--- | :--- |
-| `GET /api/v1/daily` | 全部 8 种 | 当日或 `?date=YYYY-MM-DD` 历史刊期（禁止未来日期；历史缺口回退至最近一期）。 |
+| `GET /api/v1/daily` | 全部 8 种 | 当日或 `?date=YYYY-MM-DD` 历史刊期（禁止未来日期；历史缺档取不晚于目标日的最近一期，无更早刊期则确定性临时生成且不落库；对照网页 `/daily/{date}` 历史缺档仅返回带 `noindex` 的无存档提示页，HTTP `200`）。 |
 | `GET /api/v1/daily/history` | `json` `csv` `xml` `yaml` `markdown` | 获取截至 `before`（含）最近 `1–30` 期已落库完整刊期（按日期倒序）。 |
 | `GET /api/v1/daily/calendar` | `json` `csv` `yaml` | 指定 `month=YYYY-MM` 月度已落库刊期摘要及全库归档首末日期边界。 |
 | `GET /api/v1/words/random` | 全部 8 种 | 按词池（`core`/`all`）、CEFR、词性、标签、难度、词长及可选 `seed` 无放回抽样 `1–50` 词。 |
@@ -223,7 +246,7 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 | `server.idle_timeout` / `shutdown_timeout` | `60s` / `8s` | 空闲连接超时（`0` 沿用 `read_timeout`）与停机 HTTP 排空上限（`shutdown_timeout > 0`；排空后另有最长 `3s` 统计刷盘）。 |
 | `database.*` | `127.0.0.1:3306` / `open_daily_english` | 使用 `ode_api_ro` 账号；连接池默认 `max_open_conns: 30`（`>=1`）、`max_idle_conns: 10`（`>=0`）、`conn_max_lifetime: 15m`（`<=0` 时重置为 `15m`）、建连/读/写超时各 `5s`（`0` 不限驱动层单次 I/O）。 |
 | `database.query_timeout` | `5s`；若 `server.write_timeout ≤ 5s` 则取其一半 | 单次 HTTP 请求的数据库总预算（含连接池等待），显式设置时须为正且小于 `server.write_timeout`。旧版镜像不识别此键，请保持注释。 |
-| `bootstrap.enabled` / `mode` | `true` / `"full"` | 启动时调用 `ode-etl` 建表、迁移、恢复未完成换表，并在 `version == 0` 时导入种子；随后按 `mode`（`seed` \| `incremental` \| `full`）后台同步上游（`seed` 或写配置缺失时跳过后台导入）。 |
+| `bootstrap.enabled` / `mode` | `true` / `"full"` | 启动时调用 `ode-etl` 建表、迁移、恢复未完成换表，并在 `version == 0` 时导入种子；随后按 `mode`（`seed` \| `incremental` \| `full`）后台同步上游（写配置缺失或命令不可执行时跳过整段引导；`seed` 或已完成上游导入时跳过后台同步）。 |
 | `bootstrap.etl_command` / `etl_config` | `"/usr/local/bin/ode-etl"` / `"/etc/open-daily-english/etl.yaml"` | ETL 可执行文件与写库配置文件路径（非普通文件或不可执行时自动跳过引导）。 |
 | `bootstrap.lock_timeout` | `10m` | 等锁时长（`>= 0`，向上取整为整秒）；同步引导阶段封顶 `30s`，后台导入使用完整配置值。锁占用且已有可用词库时继续启动，否则启动失败。 |
 | `lexicon.daily_secret_salt` | `"open-daily-english-v1"` | 非空哈希盐值；使用公开默认值时启动打印提示，生产环境请替换为随机高熵密钥（已落库刊期不受影响）。 |
@@ -255,40 +278,54 @@ Markdown / GitHub README 静态嵌入 SVG 词卡：
 
 ## 本地开发与测试
 
-需要 **Go `1.27+`**、**Node.js `26+`** 与 `npm`（`make lint` 另需 `golangci-lint`）。启动前先按[快速开始](#快速开始docker-compose)初始化数据库账号，运行 `make deploy-init` 生成配置文件；若直接在宿主机运行二进制，请将 `api.yaml` 的 `stats.data_file` 改为 `"./deployments/data/api/stats.json"`（或 `""`），并将 `etl.yaml` 的 `etl.data_dir` 改为 `"./deployments/data/etl"`：
+需要 **Go `1.27+`**、**Node.js `26+`** 与 `npm`（`make lint` 另需 `golangci-lint`）。以下命令均在**仓库根目录**执行。
+
+**本地启动（必需步骤）**：先按[快速开始](#快速开始docker-compose)初始化数据库账号，运行 `make deploy-init` 生成配置文件（不覆盖已有文件），填写 `ode_api_ro` / `ode_etl_rw` 密码，并将 `api.yaml` 的 `stats.data_file` 改为 `"./deployments/data/api/stats.json"`（或 `""`）、`etl.yaml` 的 `etl.data_dir` 改为 `"./deployments/data/etl"`（宿主机通常不存在 `/etc/open-daily-english/etl.yaml`，API 会跳过引导，需先执行 `make etl-seed`）：
 
 ```bash
-# 全量测试（设置 TEST_MYSQL_PORT 时 Go 包串行运行；TEST_MYSQL_DB 只能指向可清空的测试库）
-make test
-make lint check-version
-make all
-
-# 本地导入种子词库、运行 ETL 专项测试（-p 1 串行执行）或只读巡检
+# 安装前端依赖（子 shell 执行，保持当前目录在仓库根目录）并导入种子词库
+(cd web && npm ci --no-audit --no-fund)
 make etl-seed
-make test-etl
-go run ./cmd/ode-etl --config deployments/configs/etl.yaml --verify-only
+```
 
-# 本地启动 Go API (:10621) 与 Vite 开发服务器 (:10620 自动代理 /api、探针与 /openapi.yaml)
+在**两个终端**（均位于仓库根目录）分别启动前台进程：
+
+```bash
+# 终端 1：Go API (:10621)
 go run ./cmd/api-server -config deployments/configs/api.yaml
-cd web && npm ci && npm run dev
 
-# 单独构建二进制、前端静态包、Linux 发行归档包（dist/）或容器镜像
-make build-api build-etl build-web
-make package
-make images
+# 终端 2：Vite 开发服务器 (:10620；代理 /api 与探针至 :10621，并直接提供 /openapi.yaml，不含网关侧 SSR、站点地图与限流)
+(cd web && npm run dev)
+```
+
+**测试、校验与构建（可选）**：运行前端测试或构建前需已完成上述 `npm ci`；设置 `TEST_MYSQL_PORT` 时 Go 包串行运行，`TEST_MYSQL_DB` 只能指向可清空的测试库：
+
+```bash
+make test                                                                   # 全量测试
+make test-etl                                                               # ETL 专项测试（-p 1 串行）
+go run ./cmd/ode-etl --config deployments/configs/etl.yaml --verify-only    # 只读巡检
+make build-api build-etl build-web                                          # 单独构建二进制与前端包
+make package                                                                # Linux 发行归档包（dist/）
+make images                                                                 # 容器镜像
 ```
 
 本地构建会复用 `web/node_modules`；更新依赖锁文件后可用 `CLEAN_NPM=true make build-web` 按锁文件重装。
 
 API 容器镜像内置 `/usr/local/bin/api-server` 与 `/usr/local/bin/ode-etl`（通过 `nice -n 10` 调用 `/usr/local/libexec/open-daily-english/ode-etl`）。若将 `etl.init_schema` 设为 `false`，需提前由 DBA 手动执行发行包 `sql/`（或 API 镜像 `/usr/local/share/open-daily-english/sql/`）下的 `schema.sql` 与 `migrations/*.sql`。
 
-提交 Pull Request 前请确保通过与 CI 一致的本地校验：
+提交 Pull Request 前请确保通过与 CI 一致的本地校验（仓库根目录，且已安装 `web/node_modules`）：
 
 ```bash
 test -z "$(gofmt -l .)" && go vet ./...
 make check-version lint test build-web
-bash build/check-version.test.sh && bash build/release-image.test.sh
+bash build/check-version.test.sh && bash build/release-image.test.sh && bash build/release-notes.test.sh
 ```
+
+### CI 与发布流程
+
+- **触发与路径（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）**：`push` / `pull_request`（`main`、`develop`）与手动触发 `workflow_dispatch` 都会运行全部验证作业（含本地镜像 Compose 冒烟）；但发布作业仅在全部验证通过，且 `push` 或 `workflow_dispatch` 运行于 `main` 时执行。PR（含指向 `main` 的 PR）、`develop` 推送及非 `main` 分支手动运行不会发布；将目标 `VERSION` 合并到 `main` 后才会触发正式发布。
+- **跳过与恢复**：发布作业核对 `VERSION`（带 `-` 后缀为预发布）对应的 Git 标签、GitHub Release 及两个 GHCR 版本镜像；四项齐全时不重复构建和发布（稳定版且标签指向当前 `HEAD` 时仍会核对 `:latest`，该步骤仍可能失败）。**请勿提前手动打标签**——若发布中途失败，标签指向其他提交而制品缺失须重跑原提交或先递增 `VERSION`；已有 Release 或镜像但缺标签时，须核对来源提交并恢复标签后再重试。
+- **制品与顺序**：缺失 Release 时先构建 `dist/` 归档（`linux-amd64`、`linux-arm64`、`web` 三个 `.tar.gz` 与 `SHA256SUMS.txt`）；缺失标签时自动创建并推送附注标签；再仅构建并推送缺失的双架构版本镜像（`linux/amd64,linux/arm64`）`api-server:<ver>`、`web-gateway:<ver>`。稳定版且当前为最新版本时提升双镜像 `:latest`（不降级更新的 `:latest`）；最后调用 [`build/release-notes.sh`](build/release-notes.sh) 按提交标题分组生成说明并创建 Release（预发布加 `--prerelease`，历史稳定版加 `--latest=false`）。
 
 ## 目录结构
 
@@ -303,8 +340,9 @@ open-daily-english/
 │   └── etl.md                     # Go ETL 行为、Schema、解析归一化与原子发布参考
 ├── build/
 │   ├── build.sh                   # Go 二进制、Web 产物、发行归档包与多架构镜像统一构建脚本
-│   ├── check-version.sh           # 校验 VERSION、OpenAPI、Web 清单、API 文档与 Compose 镜像标签
-│   ├── release-image.sh           # GHCR 镜像清单摘要查询辅助函数（含配套 *.test.sh 自测）
+│   ├── check-version.sh           # 校验 VERSION、OpenAPI、Web 清单、API 文档与 Compose 镜像标签（含 *.test.sh 自测）
+│   ├── release-image.sh           # GHCR 镜像清单摘要查询与稳定版 latest 提升辅助函数（含 *.test.sh 自测）
+│   ├── release-notes.sh           # 按提交标题分组生成 GitHub Release 说明（含 *.test.sh 自测）
 │   └── package/                   # Dockerfile.{api,web} 与容器内 ode-etl 低优先级包装脚本
 ├── cmd/
 │   ├── api-server/                # Go API 服务启动、后台协程编排与优雅停机刷盘入口
@@ -336,7 +374,7 @@ open-daily-english/
 └── deployments/
     ├── docker-compose.yml         # 生产级非特权只读双容器编排文件
     ├── configs/                   # api.example.yaml 与 etl.example.yaml 配置模板
-    └── nginx/nginx.conf           # Nginx 反代、双档限流、缓存、安全头与 CSP 配置
+    └── nginx/                     # nginx.conf（反代、双档限流、缓存、安全头与 CSP）与 cdn/origin-auth.map.example
 ```
 
 ## 数据来源与许可证
