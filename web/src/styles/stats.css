@@ -689,7 +689,7 @@ html[data-theme='dark'] {
 
 /* --- 9. Top lookups --- */
 .stats-popular-bento {
-  align-items: start;
+  align-items: stretch;
   display: grid;
   gap: 16px;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
@@ -700,6 +700,11 @@ html[data-theme='dark'] {
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+}
+
+/* Let the last card in the left column fill the remaining height so both columns end level */
+.stats-popular-left > :last-child {
+  flex: 1 1 auto;
 }
 
 .stats-specimen-board {
